@@ -893,6 +893,272 @@ TEST_CASE("the soundfont codec saves only an exact soundfont node with its own p
   CHECK(output.str().empty());
 }
 
+namespace {
+// What a client that saves event-merge nodes passes: the primitives' codecs and,
+// beside them, the merge's, which primitiveCodecs() leaves out.
+std::vector<NodeCodec> eventMergeClientCodecs() {
+  std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
+  codecs.insert(codecs.end(), eventMergeCodecs().begin(), eventMergeCodecs().end());
+  return codecs;
+}
+
+// (stream frame, status, data1, data2), in the order the events arrived.
+using Arrival = std::tuple<std::uint64_t, int, int, int>;
+
+class MidiArrivals : public Node {
+public:
+  explicit MidiArrivals(Graph& graph) : Node(graph) {
+    in = addInput(PortType::event(subtype::Midi), "in");
+  }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in)) {
+      const auto m = e.as<MidiMsg>();
+      seen.push_back({ctx.blockStartFrame() + e.offset, m.status, m.data1, m.data2});
+    }
+  }
+  PortId in;
+  std::vector<Arrival> seen;
+};
+
+// Start -> two MIDI blocks -> a merge whose inputs have been edited: its middle
+// input was removed and one appended, so its port ids are neither contiguous nor
+// in declaration order with the wires. The second block feeds the first input,
+// the first block the last, and the input between them stays unwired.
+struct MergeGraph {
+  Workspace workspace;
+  NodeId start = kNoNode, merge = kNoNode;
+  std::vector<PortId> inputs;
+  PortId removed = kNoPort;
+  MergeGraph() {
+    auto& graph = workspace.graph();
+    start = graph.addNode<ManualTriggerNode>();
+    const auto trigger = static_cast<ManualTriggerNode&>(graph.node(start)).trigger();
+    const auto block = [&](std::vector<MidiBlockNode::Entry> entries) {
+      const auto id = graph.addNode<MidiBlockNode>(std::move(entries));
+      graph.connect(start, trigger, id,
+                    static_cast<MidiBlockNode&>(graph.node(id)).trigger());
+      return id;
+    };
+    // A note-off and a note-on share frame 2003 in one block; both blocks start
+    // a note on frame 101.
+    const auto first = block({{101, {0x90, 60, 100}}, {2003, {0x80, 60, 0}},
+                              {2003, {0x90, 64, 90}}, {2999, {0x80, 64, 0}}});
+    const auto second = block({{101, {0x91, 67, 80}}, {1499, {0x81, 67, 0}}});
+    merge = graph.addNode<EventMergeNode>(subtype::Midi, 3);
+    auto& node = mergeNode();
+    removed = node.in(1);
+    graph.removePort(merge, removed);
+    node.appendInput();
+    inputs = {node.in(0), node.in(1), node.in(2)};
+    graph.connect(second, static_cast<MidiBlockNode&>(graph.node(second)).midi(),
+                  merge, inputs[0]);
+    graph.connect(first, static_cast<MidiBlockNode&>(graph.node(first)).midi(),
+                  merge, inputs[2]);
+  }
+  EventMergeNode& mergeNode() {
+    return static_cast<EventMergeNode&>(workspace.graph().node(merge));
+  }
+};
+
+// Presses Start on frame 101 at every block size and logs the merge's output to
+// frame 4001.
+std::vector<Arrival> renderMerge(Workspace& workspace, const MergeGraph& ids,
+                                 std::uint32_t block) {
+  auto& graph = workspace.graph();
+  const auto logId = graph.addNode<MidiArrivals>();
+  auto& log = static_cast<MidiArrivals&>(graph.node(logId));
+  graph.connect(ids.merge, static_cast<EventMergeNode&>(graph.node(ids.merge)).out(),
+                logId, log.in);
+  Engine engine(graph, 48000, block);
+  const auto runTo = [&](std::uint64_t end) {
+    while (engine.streamTime() < end)
+      engine.process(static_cast<std::uint32_t>(
+          std::min<std::uint64_t>(block, end - engine.streamTime())));
+  };
+  runTo(101);
+  static_cast<ManualTriggerNode&>(graph.node(ids.start)).press();
+  runTo(4001);
+  return log.seen;
+}
+
+std::vector<std::tuple<NodeId, PortId, NodeId, PortId>> wires(const Graph& graph) {
+  std::vector<std::tuple<NodeId, PortId, NodeId, PortId>> result;
+  for (const auto& c : graph.connections())
+    result.push_back({c.srcNode, c.srcPort, c.dstNode, c.dstPort});
+  return result;
+}
+} // namespace
+
+TEST_CASE("a saved event merge reopens with its inputs and their port ids and renders the same") {
+  MergeGraph authored;
+  const auto codecs = eventMergeClientCodecs();
+  std::stringstream saved;
+  saveGraph(authored.workspace, saved, codecs);
+  const auto text = saved.str();
+  const auto& in = authored.inputs;
+  const auto out = authored.mergeNode().out();
+  const auto port = [](PortId id, const char* name) {
+    return "PORT " + std::to_string(id) + " 2 2 0 \"" + name + "\"\n";
+  };
+  CHECK(text.find("NODE " + std::to_string(authored.merge) +
+                  " \"modular.event-merge/1\"\nSETTINGS \"2\"\nCONTENT \"\"\n") !=
+        std::string::npos);
+  CHECK(text.find("INPUTS 3\n" + port(in[0], "in") + port(in[1], "in") +
+                  port(in[2], "in") + "OUTPUTS 1\n" + port(out, "out")) !=
+        std::string::npos);
+
+  MergeGraph reference;
+  const auto expected = renderMerge(reference.workspace, reference, 64);
+  // Start reaches both blocks on frame 101, so both notes start on frame 202: the
+  // first input's before the last input's, and within one block, order kept.
+  REQUIRE(expected.size() >= 6);
+  CHECK(expected[0] == Arrival{202, 0x91, 67, 80});
+  CHECK(expected[1] == Arrival{202, 0x90, 60, 100});
+  CHECK(std::find(expected.begin(), expected.end(), Arrival{2104, 0x80, 60, 0}) + 1 ==
+        std::find(expected.begin(), expected.end(), Arrival{2104, 0x90, 64, 90}));
+  CHECK(std::is_sorted(expected.begin(), expected.end(),
+                       [](const Arrival& a, const Arrival& b) {
+                         return std::get<0>(a) < std::get<0>(b);
+                       }));
+
+  for (const std::uint32_t block : {64u, 512u, 17u}) {
+    CAPTURE(block);
+    std::istringstream file(text);
+    auto reopened = openGraph(file, codecs);
+    auto& graph = reopened.graph();
+    auto& node = static_cast<EventMergeNode&>(graph.node(authored.merge));
+    REQUIRE(typeid(node) == typeid(EventMergeNode));
+    CHECK(node.eventSubtype() == subtype::Midi);
+    REQUIRE(node.inputCount() == 3);
+    for (std::uint32_t i = 0; i < 3; ++i) {
+      CHECK(node.in(i) == in[i]);
+      CHECK(node.inputs()[i].name == "in");
+      CHECK(node.inputs()[i].type == PortType::event(subtype::Midi));
+    }
+    CHECK(node.out() == out);
+    CHECK(wires(graph) == wires(authored.workspace.graph()));
+    CHECK(renderMerge(reopened, authored, block) == expected);
+  }
+
+  // Growth after Open resumes minting above the saved history.
+  std::istringstream file(text);
+  auto reopened = openGraph(file, codecs);
+  auto& node = static_cast<EventMergeNode&>(reopened.graph().node(authored.merge));
+  const auto grown = node.appendInput();
+  CHECK(grown != authored.removed);
+  for (const auto id : authored.workspace.graph().nodeIds()) CHECK(grown > id);
+  CHECK(grown > out);
+}
+
+TEST_CASE("an event merge with no inputs saves and reopens silent") {
+  Workspace authored;
+  const auto id = authored.graph().addNode<EventMergeNode>(subtype::Trigger, 0);
+  const auto codecs = eventMergeClientCodecs();
+  std::stringstream saved;
+  saveGraph(authored, saved, codecs);
+  CHECK(saved.str().find("SETTINGS \"1\"\nCONTENT \"\"\n") != std::string::npos);
+  CHECK(saved.str().find("INPUTS 0\n") != std::string::npos);
+  auto reopened = openGraph(saved, codecs);
+  auto& node = static_cast<EventMergeNode&>(reopened.graph().node(id));
+  CHECK(node.inputCount() == 0);
+  CHECK(node.eventSubtype() == subtype::Trigger);
+  CHECK_NOTHROW(Engine(reopened.graph(), 48000, 17).process(17));
+}
+
+TEST_CASE("the primitive codecs alone refuse a graph holding an event merge") {
+  MergeGraph authored;
+  std::stringstream saved;
+  saveGraph(authored.workspace, saved, eventMergeClientCodecs());
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  CHECK_THROWS_WITH_AS(current = openGraph(saved, primitiveCodecs()),
+                       "open: unsupported node kind modular.event-merge/1",
+                       std::invalid_argument);
+  CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+  std::ostringstream unsaved;
+  CHECK_THROWS_WITH_AS(saveGraph(authored.workspace, unsaved, primitiveCodecs()),
+                       "save: unsupported node kind; graph was not saved",
+                       std::invalid_argument);
+  CHECK(unsaved.str().empty());
+}
+
+TEST_CASE("corrupt saved event merge content fails open without replacing the current graph") {
+  const auto encoded = [](const std::string& settings, const std::string& content,
+                          const std::string& inputs, const std::string& outputs) {
+    return "MODULAR_GRAPH 2\nNEXT 5\nNODES 1\nNODE 1 \"modular.event-merge/1\"\n"
+        "SETTINGS \"" + settings + "\"\nCONTENT \"" + content + "\"\n"
+        "POSITION 0 0\n" + inputs + outputs + "WIRES 0\nEND\n";
+  };
+  const std::string twoInputs = "INPUTS 2\nPORT 2 2 7 0 \"in\"\nPORT 3 2 7 0 \"in\"\n";
+  const std::string oneOutput = "OUTPUTS 1\nPORT 4 2 7 0 \"out\"\n";
+  const auto codecs = eventMergeClientCodecs();
+  for (const auto& [settings, inputs] : std::vector<std::pair<std::string, std::string>>{
+       {"7", twoInputs}, {"7", "INPUTS 0\n"}}) {
+    std::istringstream input(encoded(settings, "", inputs, oneOutput));
+    CHECK_NOTHROW(openGraph(input, codecs));
+  }
+
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  const auto keeps = [&](const std::string& file) {
+    std::istringstream input(file);
+    CHECK_THROWS_AS(current = openGraph(input, codecs), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  };
+  // Malformed and trailing settings, and stored content.
+  for (const std::string settings : {"", "x", "-7", "+7", " 7", "7 ", "7 junk", "7.0",
+                                     "4294967296"}) {
+    CAPTURE(settings);
+    std::istringstream input(encoded(settings, "", twoInputs, oneOutput));
+    CHECK_THROWS_WITH_AS(current = openGraph(input, codecs),
+                         "open: invalid primitive authored content",
+                         std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+  }
+  {
+    std::istringstream input(encoded("7", "00", twoInputs, oneOutput));
+    CHECK_THROWS_WITH_AS(current = openGraph(input, codecs),
+                         "open: invalid primitive authored content",
+                         std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+  }
+  // A port whose saved type is not the settings' subtype, and a missing or extra output.
+  keeps(encoded("8", "", twoInputs, oneOutput));
+  keeps(encoded("7", "", "INPUTS 2\nPORT 2 2 7 0 \"in\"\nPORT 3 2 1 0 \"in\"\n",
+                oneOutput));
+  keeps(encoded("7", "", "INPUTS 1\nPORT 2 1 7 0 \"in\"\n", oneOutput));
+  keeps(encoded("7", "", twoInputs, "OUTPUTS 1\nPORT 4 0 7 1 \"out\"\n"));
+  keeps(encoded("7", "", twoInputs, "OUTPUTS 0\n"));
+  keeps(encoded("7", "", "INPUTS 1\nPORT 2 2 7 0 \"in\"\n",
+                "OUTPUTS 2\nPORT 3 2 7 0 \"out\"\nPORT 4 2 7 0 \"out\"\n"));
+}
+
+namespace {
+// A derived node may own more than its base's codec would save.
+class DerivedEventMergeNode : public EventMergeNode {
+public:
+  using EventMergeNode::EventMergeNode;
+};
+} // namespace
+
+TEST_CASE("the event merge codec saves only an exact merge node with its own ports") {
+  const auto codecs = eventMergeClientCodecs();
+  std::ostringstream output;
+  Workspace derived;
+  derived.graph().addNode<DerivedEventMergeNode>(subtype::Midi);
+  CHECK_THROWS_WITH_AS(saveGraph(derived, output, codecs),
+                       "save: unsupported node kind; graph was not saved",
+                       std::invalid_argument);
+  Workspace mute;
+  const auto id = mute.graph().addNode<EventMergeNode>(subtype::Midi);
+  mute.graph().removePort(id, static_cast<EventMergeNode&>(mute.graph().node(id)).out());
+  CHECK_THROWS_WITH_AS(saveGraph(mute, output, codecs),
+                       "save: unsupported primitive port configuration",
+                       std::invalid_argument);
+  CHECK(output.str().empty());
+}
+
 #ifdef _WIN32
 TEST_CASE("saved Windows output settings restore without opening or requiring a device") {
   Workspace authored;

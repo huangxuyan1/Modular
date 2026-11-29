@@ -158,6 +158,47 @@ std::vector<MidiBlockNode::Entry> sequence(
   return clip;
 }
 
+// An event subtype the node library does not define: the merge never reads a
+// payload, so its tests carry a bare tag that tells every event apart.
+constexpr std::uint32_t kTagged = 900;
+
+// (stream frame, tag), one per event, in the order the events arrived.
+using Tagged = std::pair<std::uint64_t, std::uint32_t>;
+
+// Emits each listed event at its stream frame, in list order within a frame.
+class TaggedEvents : public Node {
+public:
+  TaggedEvents(Graph& graph, std::vector<Tagged> events, std::uint32_t subtypeId = kTagged)
+      : Node(graph), events_(std::move(events)) {
+    out = addOutput(PortType::event(subtypeId), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t start = ctx.blockStartFrame();
+    for (const auto& [frame, tag] : events_)
+      if (frame >= start && frame < start + ctx.numFrames())
+        ctx.eventsOut(out).push(
+            Event::make(static_cast<std::uint32_t>(frame - start), tag));
+  }
+  PortId out;
+
+private:
+  std::vector<Tagged> events_;
+};
+
+// Logs what one input receives, unsorted: the order is what the merge tests test.
+class TaggedLog : public Node {
+public:
+  explicit TaggedLog(Graph& graph) : Node(graph) {
+    in = addInput(PortType::event(kTagged), "in");
+  }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in))
+      seen.push_back({ctx.blockStartFrame() + e.offset, e.as<std::uint32_t>()});
+  }
+  PortId in;
+  std::vector<Tagged> seen;
+};
+
 } // namespace
 
 TEST_CASE("a wired recorder captures the Start sample and excludes the Stop sample") {
@@ -388,6 +429,174 @@ TEST_CASE("a mixer needs at least one input") {
   Graph g;
   CHECK_THROWS_AS(g.addNode<MixNode>(0, 1), std::invalid_argument);
   CHECK(g.nodeCount() == 0); // a node whose constructor threw was never adopted
+}
+
+// --- EventMergeNode: the fan-in policy for events ---
+
+TEST_CASE("an event merge interleaves two inputs in sample-offset order") {
+  Graph g;
+  const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
+  const auto b = place<TaggedEvents>(g, std::vector<Tagged>{{47, 11}, {211, 12}, {397, 13}});
+  const auto merge = place<EventMergeNode>(g, kTagged);
+  const auto log = place<TaggedLog>(g);
+  g.connect(a.id, a->out, merge.id, merge->in(0));
+  g.connect(b.id, b->out, merge.id, merge->in(1));
+  g.connect(merge.id, merge->out(), log.id, log->in);
+
+  Engine e(g, 48000.0, 128);
+  render(e, 512, 128);
+  CHECK(log->seen == std::vector<Tagged>{
+      {3, 1}, {47, 11}, {101, 2}, {211, 12}, {389, 3}, {397, 13}});
+}
+
+TEST_CASE("simultaneous merged events keep input order first, then each input's own order") {
+  Graph g;
+  // The second input's source is placed and wired first, so neither node ids nor
+  // wiring order can stand in for the merge's own input order.
+  const auto late = place<TaggedEvents>(g,
+      std::vector<Tagged>{{211, 11}, {211, 12}, {499, 13}});
+  const auto early = place<TaggedEvents>(g,
+      std::vector<Tagged>{{211, 1}, {211, 2}, {500, 3}});
+  const auto merge = place<EventMergeNode>(g, kTagged);
+  const auto log = place<TaggedLog>(g);
+  g.connect(late.id, late->out, merge.id, merge->in(1));
+  g.connect(early.id, early->out, merge.id, merge->in(0));
+  g.connect(merge.id, merge->out(), log.id, log->in);
+
+  Engine e(g, 48000.0, 128);
+  render(e, 640, 128);
+  CHECK(log->seen == std::vector<Tagged>{
+      {211, 1}, {211, 2}, {211, 11}, {211, 12}, {499, 13}, {500, 3}});
+}
+
+TEST_CASE("an unconnected merge input adds nothing") {
+  Graph g;
+  const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{5, 1}, {263, 2}});
+  const auto c = place<TaggedEvents>(g, std::vector<Tagged>{{5, 21}, {131, 22}});
+  const auto merge = place<EventMergeNode>(g, kTagged, 3); // the middle one dangles
+  const auto log = place<TaggedLog>(g);
+  g.connect(a.id, a->out, merge.id, merge->in(0));
+  g.connect(c.id, c->out, merge.id, merge->in(2));
+  g.connect(merge.id, merge->out(), log.id, log->in);
+  const auto silent = place<EventMergeNode>(g, kTagged, 2); // nothing wired at all
+  const auto silentLog = place<TaggedLog>(g);
+  g.connect(silent.id, silent->out(), silentLog.id, silentLog->in);
+
+  Engine e(g, 48000.0, 128);
+  render(e, 384, 128);
+  CHECK(log->seen == std::vector<Tagged>{{5, 1}, {5, 21}, {131, 22}, {263, 2}});
+  CHECK(silentLog->seen.empty());
+}
+
+TEST_CASE("an event merge gives the same output with 64-frame and 512-frame blocks") {
+  // Ties, block edges at both sizes and a frame no block size divides.
+  const std::vector<std::vector<Tagged>> inputs{
+      {{0, 1}, {63, 2}, {64, 3}, {511, 4}, {512, 5}, {1031, 6}},
+      {{63, 11}, {64, 12}, {64, 13}, {701, 14}, {1031, 15}, {1999, 16}},
+      {{1, 21}, {512, 22}, {997, 23}, {1031, 24}}};
+  const auto merged = [&](std::uint32_t block) {
+    Graph g;
+    const auto merge = place<EventMergeNode>(g, kTagged, 3);
+    const auto log = place<TaggedLog>(g);
+    for (std::uint32_t i = 0; i < inputs.size(); ++i) {
+      const auto source = place<TaggedEvents>(g, inputs[i]);
+      g.connect(source.id, source->out, merge.id, merge->in(i));
+    }
+    g.connect(merge.id, merge->out(), log.id, log->in);
+    Engine e(g, 48000.0, block);
+    render(e, 2048, block);
+    return log->seen;
+  };
+  const auto at64 = merged(64);
+  CHECK(at64.size() == 16);
+  CHECK(std::is_sorted(at64.begin(), at64.end(),
+                       [](const Tagged& x, const Tagged& y) { return x.first < y.first; }));
+  CHECK(merged(512) == at64);
+  CHECK(merged(37) == at64);
+}
+
+TEST_CASE("every event of a crowded block comes out of the merge") {
+  // Four inputs of 300 events in one block: more than any input carries, so the
+  // output holds more events than any buffer feeding it.
+  Graph g;
+  const auto merge = place<EventMergeNode>(g, kTagged, 4);
+  const auto log = place<TaggedLog>(g);
+  std::vector<Tagged> expected;
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    std::vector<Tagged> events;
+    for (std::uint32_t k = 0; k < 300; ++k)
+      events.push_back({k % 7 * 73, i * 1000 + k}); // seven frames, many ties
+    std::stable_sort(events.begin(), events.end(), [](const Tagged& x, const Tagged& y) {
+      return x.first < y.first;
+    });
+    const auto source = place<TaggedEvents>(g, events);
+    g.connect(source.id, source->out, merge.id, merge->in(i));
+    expected.insert(expected.end(), events.begin(), events.end());
+  }
+  std::stable_sort(expected.begin(), expected.end(), [](const Tagged& x, const Tagged& y) {
+    return x.first < y.first;
+  });
+  g.connect(merge.id, merge->out(), log.id, log->in);
+
+  Engine e(g, 48000.0, 512);
+  render(e, 512, 512);
+  CHECK(log->seen.size() == 1200);
+  CHECK(log->seen == expected);
+}
+
+TEST_CASE("merge inputs are added and removed while authoring without disturbing order or ids") {
+  Graph g;
+  const auto merge = place<EventMergeNode>(g, kTagged); // two inputs to start
+  REQUIRE(merge->inputCount() == 2);
+  const auto first = merge->in(0), second = merge->in(1), out = merge->out();
+  const auto third = merge->appendInput();
+  CHECK(merge->inputCount() == 3);
+  CHECK(merge->in(2) == third);
+  CHECK(third > out);
+  for (const auto& port : merge->inputs()) {
+    CHECK(port.type == PortType::event(kTagged));
+    CHECK(port.name == "in");
+  }
+  CHECK(merge->outputs()[0].type == PortType::event(kTagged));
+  CHECK(merge->eventSubtype() == kTagged);
+
+  const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{17, 1}, {300, 2}});
+  const auto c = place<TaggedEvents>(g, std::vector<Tagged>{{17, 31}, {29, 32}});
+  g.connect(a.id, a->out, merge.id, first);
+  g.connect(c.id, c->out, merge.id, third);
+  // Another subtype cannot reach a merge input.
+  const auto trigger = place<TriggerAtNode>(g, 0);
+  CHECK_THROWS_AS(g.connect(trigger.id, trigger->trigger(), merge.id, second),
+                  std::invalid_argument);
+
+  CHECK_THROWS_AS(g.removePort(merge.id, third), std::invalid_argument); // RESTRICT
+  g.removePort(merge.id, second); // a middle input, unwired
+  CHECK(merge->inputCount() == 2);
+  CHECK(merge->in(0) == first);
+  CHECK(merge->in(1) == third);
+  const auto fourth = merge->appendInput();
+  CHECK(fourth != second);
+  CHECK(fourth > c.id);
+  CHECK(merge->in(2) == fourth);
+
+  const auto log = place<TaggedLog>(g);
+  g.connect(merge.id, merge->out(), log.id, log->in);
+  {
+    Engine e(g, 48000.0, 64);
+    render(e, 320, 64);
+    CHECK(log->seen == std::vector<Tagged>{{17, 1}, {17, 31}, {29, 32}, {300, 2}});
+  }
+
+  // With every input gone, the merge is a silent node.
+  g.disconnect(merge.id, first);
+  g.disconnect(merge.id, third);
+  for (const auto port : {first, third, fourth}) g.removePort(merge.id, port);
+  CHECK(merge->inputCount() == 0);
+  log->seen.clear();
+  Engine e(g, 48000.0, 64);
+  render(e, 320, 64);
+  CHECK(log->seen.empty());
+  CHECK(Graph().addNode<EventMergeNode>(kTagged, 0) != kNoNode);
 }
 
 // --- VoiceAllocatorNode: one stream in, N monophonic streams out ---
