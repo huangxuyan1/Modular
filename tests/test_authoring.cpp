@@ -1048,21 +1048,28 @@ TEST_CASE("a reopened event merge keeps its inputs and port ids and renders the 
   CHECK(grown != authored.removed);
   for (const auto id : authored.workspace.graph().nodeIds()) CHECK(grown > id);
   CHECK(grown > out);
+  CHECK(grown > in[2]);
 }
 
 TEST_CASE("an event merge with no inputs saves and reopens silent") {
   Workspace authored;
-  const auto id = authored.graph().addNode<EventMergeNode>(subtype::Trigger, 0);
+  const auto id = authored.graph().addNode<EventMergeNode>(subtype::Midi, 0);
   const auto codecs = eventMergeClientCodecs();
   std::stringstream saved;
   saveGraph(authored, saved, codecs);
-  CHECK(saved.str().find("SETTINGS \"1\"\nCONTENT \"\"\n") != std::string::npos);
+  CHECK(saved.str().find("SETTINGS \"2\"\nCONTENT \"\"\n") != std::string::npos);
   CHECK(saved.str().find("INPUTS 0\n") != std::string::npos);
   auto reopened = openGraph(saved, codecs);
-  auto& node = static_cast<EventMergeNode&>(reopened.graph().node(id));
+  auto& graph = reopened.graph();
+  auto& node = static_cast<EventMergeNode&>(graph.node(id));
   CHECK(node.inputCount() == 0);
-  CHECK(node.eventSubtype() == subtype::Trigger);
-  CHECK_NOTHROW(Engine(reopened.graph(), 48000, 17).process(17));
+  CHECK(node.eventSubtype() == subtype::Midi);
+  const auto logId = graph.addNode<MidiArrivals>();
+  auto& log = static_cast<MidiArrivals&>(graph.node(logId));
+  graph.connect(id, node.out(), logId, log.in);
+  Engine engine(graph, 48000, 17);
+  for (int block = 0; block < 5; ++block) engine.process(17);
+  CHECK(log.seen.empty());
 }
 
 TEST_CASE("the primitive codecs alone refuse a graph holding an event merge") {
@@ -1107,17 +1114,12 @@ TEST_CASE("corrupt saved event merge content fails open and keeps the current gr
     CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
   };
   // Malformed and trailing settings, and stored content.
-  for (const std::string settings : {"", "x", "-7", "+7", " 7", "7 ", "7 junk", "7.0",
-                                     "4294967296"}) {
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       {"", ""}, {"x", ""}, {"-7", ""}, {"+7", ""}, {" 7", ""}, {"7 ", ""},
+       {"7 junk", ""}, {"7.0", ""}, {"4294967296", ""}, {"7", "00"}}) {
     CAPTURE(settings);
-    std::istringstream input(encoded(settings, "", twoInputs, oneOutput));
-    CHECK_THROWS_WITH_AS(current = openGraph(input, codecs),
-                         "open: invalid primitive authored content",
-                         std::invalid_argument);
-    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
-  }
-  {
-    std::istringstream input(encoded("7", "00", twoInputs, oneOutput));
+    CAPTURE(content);
+    std::istringstream input(encoded(settings, content, twoInputs, oneOutput));
     CHECK_THROWS_WITH_AS(current = openGraph(input, codecs),
                          "open: invalid primitive authored content",
                          std::invalid_argument);

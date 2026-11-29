@@ -227,6 +227,7 @@ public:
   // input, a middle one included, is removed with graph.removePort(), which
   // refuses a wired one; with none left, the merge emits nothing.
   PortId appendInput() {
+    // Reserve first, so a port once minted is always recorded here.
     ins_.reserve(ins_.size() + 1);
     ins_.push_back(addInput(PortType::event(subtype_), "in"));
     return ins_.back();
@@ -261,11 +262,12 @@ public:
       if (next == nullptr) break;
       out.push(*next->at++);
     }
+    // No view outlives the call.
+    for (std::size_t i = 0; i < live; ++i) cursors_[i] = Cursor{};
   }
 
 private:
-  // A read position in one input's buffer, refilled every block and never
-  // read across calls.
+  // A read position in one input's buffer, valid only within process().
   struct Cursor {
     const Event* at = nullptr;
     const Event* end = nullptr;
