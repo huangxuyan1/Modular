@@ -194,7 +194,7 @@ T& at(Graph& g, NodeId id) { return static_cast<T&>(g.node(id)); }
 // The probe's song: a held A-major chord, audible at about -32 dBFS, plus a
 // silent arpeggio (gain 0) whose only job is steady event traffic, so that
 // EventBuffer::push runs in every few blocks rather than only at the start.
-// 21 primitives: about the size of the render CLI's chain.
+// 19 primitives plus the boundary node: about the size of the render CLI's chain.
 NodeId buildSong(Graph& g, double rate, bool realtime) {
   const auto frames = [rate](double seconds) {
     return static_cast<std::uint64_t>(std::llround(seconds * rate));
