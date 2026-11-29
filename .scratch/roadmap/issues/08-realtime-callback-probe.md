@@ -1,7 +1,7 @@
 # Probe: does the block loop survive a real driver callback and a mid-stream recompile?
 
 Type: prototype
-Status: open
+Status: claimed
 Blocked by: 07
 
 ## Question
