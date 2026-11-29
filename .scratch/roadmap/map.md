@@ -163,6 +163,21 @@ Concede cleanly when a generalization adds a concept without adding information.
   is its own effort. Built from a walking skeleton (MIDI clips on tracks, play/stop, bounce
   through the soundfont node), then one feature per claim, riskiest first.
 
+- [Probe: does the block loop survive a real driver callback and a mid-stream recompile?](issues/08-realtime-callback-probe.md)
+  — the block loop does; the recompile does not, and only because of the Engine's lifecycle.
+  The probe drove the shipped Engine from a WASAPI shared-mode callback, at up to 438 distinct
+  block sizes. Its output stayed bit-identical to the offline render, and the slowest callback
+  used 1.3% of its 10 ms period. A swap after `addNode` restarts the song with a click: the new
+  Engine starts its clock at zero and re-`prepare()`s every running node. Delayed 30 ms, the
+  swap drops 30 ms to silence, because that `prepare()` races the old Engine's `process()` on
+  the nodes they share. A probe-only Engine that skips both re-prepare and release for nodes it
+  carries over, and carries the clock across, swaps bit-exactly. Every new Engine allocates
+  again on the audio thread, in `EventBuffer::push` and also in `ValueSlot::set`, which the
+  contract does not name. Compiling 21 nodes costs about 0.1 ms, but the cost is quadratic:
+  258 ms at 21,000. **Ran before ticket 07**, so it measured `addNode` plus a whole-graph
+  recompile only. Live editing reads as near; ticket 10 gates it and widens to `release()` and
+  to the thread a re-prepare runs on.
+
 ## Not yet specified
 
 In scope, not yet sharp enough to ticket. Graduates as the frontier advances.
