@@ -1,0 +1,236 @@
+PROTOTYPE — raw output of run.ps1 on 2026-11-28, one development PC, default output
+device (WASAPI shared mode). Kept as the primary source for ticket 08's answer.
+
+build: SHIPPED kernel
+
+=== run: mix-rate ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms)
+callbacks: 607, 291840 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 2 distinct, 480..960 frames (size:count 480:606 960:1)
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 1.236  p50 9.999  p99 10.130  max 14.681; late (>1.5 period) 0
+Engine::process per callback (us): p50 22.6  p99 34.5  max 120.4; whole callback (us): p50 28.1  p99 40.5  max 126.3
+slowest callback used 1.05% of the tightest deadline, 1.26% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 9.0 us (4 allocs, 280 B); new Engine 113.3 us (460 allocs, 137855 B)
+swap: published -> taken at callback 299 after 8817.7 us; delete old Engine 33.5 us (291 frees, editing thread)
+edit start -> new Engine audible: 8.94 ms; swap at device frame 144000 (stream 3.000 s)
+audio-thread allocations: 22 (frees on the audio thread: 4)
+    8 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B g1/b0/36B g1/b0/72B g1/b0/108B
+    8 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    2 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g1/b0/36B
+capture vs offline render (block 480), whole run: first difference at frame 144000 (3.0000 s; swap at 144000, +0 frames from it)
+  before the swap: bit-identical
+  after the swap, compared with the render restarted from frame 0: bit-identical (the song starts again from its top)
+  after the swap, compared with the uninterrupted render: differs
+largest sample-to-sample step: 0.00745 within 50 ms of the swap vs 0.00081 anywhere in the offline render
+
+=== run: resampled-22050 ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 22050 Hz (AUTOCONVERTPCM: the shared engine resamples)
+device period: default 10.00 ms, minimum 3.00 ms; buffer 552 frames (25.03 ms)
+callbacks: 607, 134097 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 3 distinct, 220..474 frames (size:count 220:303 221:303 474:1)
+deadline (queued audio left at wake, ms, after the first): min 15.011  p50 15.057  max 15.057
+wake interval (ms): min 8.782  p50 9.999  p99 10.096  max 10.202; late (>1.5 period) 0
+Engine::process per callback (us): p50 16.0  p99 30.2  max 60.8; whole callback (us): p50 21.2  p99 39.0  max 65.8
+slowest callback used 0.44% of the tightest deadline, 0.66% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 8.2 us (4 allocs, 280 B); new Engine 101.9 us (460 allocs, 80315 B)
+swap: published -> taken at callback 299 after 9645.5 us; delete old Engine 20.9 us (291 frees, editing thread)
+edit start -> new Engine audible: 9.75 ms; swap at device frame 66183 (stream 3.001 s)
+audio-thread allocations: 22 (frees on the audio thread: 4)
+    8 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B g1/b0/36B g1/b0/72B g1/b0/108B
+    8 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    2 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g1/b0/36B
+capture vs offline render (block 480), whole run: first difference at frame 66183 (3.0015 s; swap at 66183, +0 frames from it)
+  before the swap: bit-identical
+  after the swap, compared with the render restarted from frame 0: bit-identical (the song starts again from its top)
+  after the swap, compared with the uninterrupted render: differs
+largest sample-to-sample step: 0.01024 within 50 ms of the swap vs 0.00177 anywhere in the offline render
+
+=== run: host-split ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms); each callback split at random
+callbacks: 607, 291840 frames, 4112 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 438 distinct, 1..480 frames
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 3.127  p50 9.999  p99 10.044  max 14.707; late (>1.5 period) 0
+Engine::process per callback (us): p50 25.6  p99 44.1  max 87.8; whole callback (us): p50 31.0  p99 51.7  max 93.2
+slowest callback used 0.78% of the tightest deadline, 0.93% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 6.7 us (4 allocs, 280 B); new Engine 65.3 us (460 allocs, 137855 B)
+swap: published -> taken at callback 299 after 8967.1 us; delete old Engine 19.1 us (291 frees, editing thread)
+edit start -> new Engine audible: 9.03 ms; swap at device frame 144000 (stream 3.000 s)
+audio-thread allocations: 22 (frees on the audio thread: 4)
+    8 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B g1/b0/36B g1/b0/72B g1/b0/108B
+    8 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    2 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g1/b0/36B
+capture vs offline render (block 480), whole run: first difference at frame 144000 (3.0000 s; swap at 144000, +0 frames from it)
+  before the swap: bit-identical
+  after the swap, compared with the render restarted from frame 0: bit-identical (the song starts again from its top)
+  after the swap, compared with the uninterrupted render: differs
+largest sample-to-sample step: 0.00745 within 50 ms of the swap vs 0.00081 anywhere in the offline render
+
+=== run: delayed-swap ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms); swap published 3 callbacks after the compile
+callbacks: 607, 291840 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 2 distinct, 480..960 frames (size:count 480:606 960:1)
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 3.303  p50 10.000  p99 10.152  max 14.517; late (>1.5 period) 0
+Engine::process per callback (us): p50 24.6  p99 40.4  max 70.8; whole callback (us): p50 30.3  p99 47.1  max 75.9
+slowest callback used 0.63% of the tightest deadline, 0.76% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 7.8 us (4 allocs, 280 B); new Engine 55.3 us (460 allocs, 137855 B)
+swap: published -> taken at callback 302 after 38996.9 us; delete old Engine 25.7 us (291 frees, editing thread)
+edit start -> new Engine audible: 39.06 ms; swap at device frame 145440 (stream 3.030 s)
+audio-thread allocations: 22 (frees on the audio thread: 4)
+    8 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B g1/b0/36B g1/b0/72B g1/b0/108B
+    8 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    2 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g1/b0/36B
+capture vs offline render (block 480), whole run: first difference at frame 144000 (3.0000 s; swap at 145440, -1440 frames from it)
+  before the swap: differs from frame 144000: the last 1440 frames (30.00 ms) of the old Engine, 1440 of them exact zeros
+  frames written when the new Engine finished compiling: 144000 (+0 from the first difference)
+  after the swap, compared with the render restarted from frame 0: bit-identical (the song starts again from its top)
+  after the swap, compared with the uninterrupted render: differs
+largest sample-to-sample step: 0.00745 within 50 ms of the swap vs 0.00081 anywhere in the offline render
+
+=== compile cost vs graph size (offline, Engine construction, median of 5; 1 run above 5000 nodes) ===
+    21 nodes: compile      17.6 us (    519 allocs); one 1056-frame block      9.8 us (real-time load 0% of its 22.00 ms)
+   210 nodes: compile     306.2 us (   4887 allocs); one 1056-frame block    121.0 us (real-time load 1% of its 22.00 ms)
+  2100 nodes: compile    6182.6 us (  48384 allocs); one 1056-frame block   1347.3 us (real-time load 6% of its 22.00 ms)
+ 21000 nodes: compile  257834.6 us ( 483111 allocs); one 1056-frame block  15126.4 us (real-time load 69% of its 22.00 ms)
+build: CONTROL (patched Engine: no re-prepare, no release of handed-over nodes, stream clock carried over)
+
+=== run: mix-rate ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms)
+callbacks: 607, 291840 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 2 distinct, 480..960 frames (size:count 480:606 960:1)
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 0.245  p50 10.000  p99 10.036  max 14.341; late (>1.5 period) 0
+Engine::process per callback (us): p50 22.7  p99 38.9  max 127.2; whole callback (us): p50 28.3  p99 45.9  max 132.9
+slowest callback used 1.11% of the tightest deadline, 1.33% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 15.9 us (4 allocs, 280 B); new Engine 141.7 us (470 allocs, 138571 B)
+swap: published -> taken at callback 299 after 9211.8 us; delete old Engine 38.4 us (292 frees, editing thread)
+edit start -> new Engine audible: 9.37 ms; swap at device frame 144000 (stream 3.000 s)
+audio-thread allocations: 15 (frees on the audio thread: 2)
+    5 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B
+    5 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    1 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B
+capture vs offline render (block 480), whole run: bit-identical
+largest sample-to-sample step: 0.00080 within 50 ms of the swap vs 0.00081 anywhere in the offline render
+
+=== run: resampled-22050 ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 22050 Hz (AUTOCONVERTPCM: the shared engine resamples)
+device period: default 10.00 ms, minimum 3.00 ms; buffer 552 frames (25.03 ms)
+callbacks: 607, 134097 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 3 distinct, 220..474 frames (size:count 220:303 221:303 474:1)
+deadline (queued audio left at wake, ms, after the first): min 15.011  p50 15.057  max 15.057
+wake interval (ms): min 6.529  p50 9.999  p99 10.141  max 11.560; late (>1.5 period) 0
+Engine::process per callback (us): p50 16.2  p99 24.6  max 75.0; whole callback (us): p50 21.4  p99 32.6  max 79.2
+slowest callback used 0.53% of the tightest deadline, 0.79% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 7.4 us (4 allocs, 280 B); new Engine 102.4 us (470 allocs, 81031 B)
+swap: published -> taken at callback 299 after 9304.8 us; delete old Engine 24.4 us (292 frees, editing thread)
+edit start -> new Engine audible: 9.41 ms; swap at device frame 66183 (stream 3.001 s)
+audio-thread allocations: 15 (frees on the audio thread: 2)
+    5 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b9/36B
+    4 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    1 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B
+    1 x modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g1/b9/36B
+capture vs offline render (block 480), whole run: bit-identical
+largest sample-to-sample step: 0.00173 within 50 ms of the swap vs 0.00177 anywhere in the offline render
+
+=== run: host-split ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms); each callback split at random
+callbacks: 607, 291840 frames, 4112 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 438 distinct, 1..480 frames
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 3.821  p50 10.002  p99 10.140  max 13.972; late (>1.5 period) 0
+Engine::process per callback (us): p50 26.7  p99 56.6  max 69.9; whole callback (us): p50 32.5  p99 64.3  max 76.4
+slowest callback used 0.64% of the tightest deadline, 0.76% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 8.5 us (4 allocs, 280 B); new Engine 71.8 us (470 allocs, 138571 B)
+swap: published -> taken at callback 299 after 8610.6 us; delete old Engine 20.3 us (292 frees, editing thread)
+edit start -> new Engine audible: 8.69 ms; swap at device frame 144000 (stream 3.000 s)
+audio-thread allocations: 15 (frees on the audio thread: 2)
+    5 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b0/36B
+    5 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B g1/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    1 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B
+capture vs offline render (block 480), whole run: bit-identical
+largest sample-to-sample step: 0.00080 within 50 ms of the swap vs 0.00081 anywhere in the offline render
+
+=== run: delayed-swap ===
+device: shared mode, event-driven; mix format 48000 Hz x 8 ch float32; stream 48000 Hz
+device period: default 10.00 ms, minimum 3.00 ms; buffer 1056 frames (22.00 ms); swap published 3 callbacks after the compile
+callbacks: 607, 291840 frames, 607 process() calls; 0 empty wakes, 0 timeouts
+block sizes: 2 distinct, 480..960 frames (size:count 480:606 960:1)
+deadline (queued audio left at wake, ms, after the first): min 12.000  p50 12.000  max 12.000
+wake interval (ms): min 5.239  p50 10.000  p99 10.057  max 12.657; late (>1.5 period) 0
+Engine::process per callback (us): p50 23.8  p99 35.3  max 63.7; whole callback (us): p50 30.0  p99 42.2  max 71.3
+slowest callback used 0.59% of the tightest deadline, 0.71% of a period
+underruns (wake with nothing queued): 0
+callbacks running process() while the new Engine compiled: 0; callbacks between edit start and compile end: 0
+edit: addNode 15.9 us (4 allocs, 280 B); new Engine 74.3 us (470 allocs, 138571 B)
+swap: published -> taken at callback 302 after 39832.3 us; delete old Engine 22.2 us (292 frees, editing thread)
+edit start -> new Engine audible: 39.92 ms; swap at device frame 145440 (stream 3.030 s)
+audio-thread allocations: 15 (frees on the audio thread: 2)
+    5 x modular::EventBuffer::push <- modular::nodes::MidiBlockNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/72B g0/b0/108B g1/b7/36B
+    4 x modular::EventBuffer::push <- modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B g0/b0/36B g0/b0/36B g0/b0/36B
+    4 x modular::ValueSlot::set <- modular::nodes::ConstFloatNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/4B g0/b0/4B g1/b0/4B g1/b0/4B
+    1 x modular::nodes::TriggerAtNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g0/b0/36B
+    1 x modular::nodes::VoiceAllocatorNode::process <- modular::Engine::process
+        generation/block-in-generation/size: g1/b7/36B
+capture vs offline render (block 480), whole run: bit-identical
+largest sample-to-sample step: 0.00077 within 50 ms of the swap vs 0.00081 anywhere in the offline render
