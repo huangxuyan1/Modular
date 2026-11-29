@@ -165,10 +165,13 @@ constexpr std::uint32_t kTagged = 900;
 // (stream frame, tag), one per event, in the order the events arrived.
 using Tagged = std::pair<std::uint64_t, std::uint32_t>;
 
+bool earlier(const Tagged& x, const Tagged& y) { return x.first < y.first; }
+
 // Emits each listed event at its stream frame, in list order within a frame.
 class TaggedEvents : public Node {
 public:
-  TaggedEvents(Graph& graph, std::vector<Tagged> events, std::uint32_t subtypeId = kTagged)
+  TaggedEvents(Graph& graph, std::vector<Tagged> events,
+               std::uint32_t subtypeId = kTagged)
       : Node(graph), events_(std::move(events)) {
     out = addOutput(PortType::event(subtypeId), "out");
   }
@@ -436,7 +439,8 @@ TEST_CASE("a mixer needs at least one input") {
 TEST_CASE("an event merge interleaves two inputs in sample-offset order") {
   Graph g;
   const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
-  const auto b = place<TaggedEvents>(g, std::vector<Tagged>{{47, 11}, {211, 12}, {397, 13}});
+  const auto b =
+      place<TaggedEvents>(g, std::vector<Tagged>{{47, 11}, {211, 12}, {397, 13}});
   const auto merge = place<EventMergeNode>(g, kTagged);
   const auto log = place<TaggedLog>(g);
   g.connect(a.id, a->out, merge.id, merge->in(0));
@@ -449,7 +453,7 @@ TEST_CASE("an event merge interleaves two inputs in sample-offset order") {
       {3, 1}, {47, 11}, {101, 2}, {211, 12}, {389, 3}, {397, 13}});
 }
 
-TEST_CASE("simultaneous merged events keep input order first, then each input's own order") {
+TEST_CASE("simultaneous merged events go by input order, then each input's own order") {
   Graph g;
   // The second input's source is placed and wired first, so neither node ids nor
   // wiring order can stand in for the merge's own input order.
@@ -509,8 +513,7 @@ TEST_CASE("an event merge gives the same output with 64-frame and 512-frame bloc
   };
   const auto at64 = merged(64);
   CHECK(at64.size() == 16);
-  CHECK(std::is_sorted(at64.begin(), at64.end(),
-                       [](const Tagged& x, const Tagged& y) { return x.first < y.first; }));
+  CHECK(std::is_sorted(at64.begin(), at64.end(), earlier));
   CHECK(merged(512) == at64);
   CHECK(merged(37) == at64);
 }
@@ -526,16 +529,12 @@ TEST_CASE("every event of a crowded block comes out of the merge") {
     std::vector<Tagged> events;
     for (std::uint32_t k = 0; k < 300; ++k)
       events.push_back({k % 7 * 73, i * 1000 + k}); // seven frames, many ties
-    std::stable_sort(events.begin(), events.end(), [](const Tagged& x, const Tagged& y) {
-      return x.first < y.first;
-    });
+    std::stable_sort(events.begin(), events.end(), earlier);
     const auto source = place<TaggedEvents>(g, events);
     g.connect(source.id, source->out, merge.id, merge->in(i));
     expected.insert(expected.end(), events.begin(), events.end());
   }
-  std::stable_sort(expected.begin(), expected.end(), [](const Tagged& x, const Tagged& y) {
-    return x.first < y.first;
-  });
+  std::stable_sort(expected.begin(), expected.end(), earlier);
   g.connect(merge.id, merge->out(), log.id, log->in);
 
   Engine e(g, 48000.0, 512);
@@ -544,7 +543,7 @@ TEST_CASE("every event of a crowded block comes out of the merge") {
   CHECK(log->seen == expected);
 }
 
-TEST_CASE("merge inputs are added and removed while authoring without disturbing order or ids") {
+TEST_CASE("merge inputs are added and removed while authoring, keeping order and ids") {
   Graph g;
   const auto merge = place<EventMergeNode>(g, kTagged); // two inputs to start
   REQUIRE(merge->inputCount() == 2);

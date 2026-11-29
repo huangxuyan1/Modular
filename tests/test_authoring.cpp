@@ -989,7 +989,7 @@ std::vector<std::tuple<NodeId, PortId, NodeId, PortId>> wires(const Graph& graph
 }
 } // namespace
 
-TEST_CASE("a saved event merge reopens with its inputs and their port ids and renders the same") {
+TEST_CASE("a reopened event merge keeps its inputs and port ids and renders the same") {
   MergeGraph authored;
   const auto codecs = eventMergeClientCodecs();
   std::stringstream saved;
@@ -1082,7 +1082,7 @@ TEST_CASE("the primitive codecs alone refuse a graph holding an event merge") {
   CHECK(unsaved.str().empty());
 }
 
-TEST_CASE("corrupt saved event merge content fails open without replacing the current graph") {
+TEST_CASE("corrupt saved event merge content fails open and keeps the current graph") {
   const auto encoded = [](const std::string& settings, const std::string& content,
                           const std::string& inputs, const std::string& outputs) {
     return "MODULAR_GRAPH 2\nNEXT 5\nNODES 1\nNODE 1 \"modular.event-merge/1\"\n"
