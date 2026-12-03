@@ -68,3 +68,40 @@ resize per-port storage while keeping everything else. The newly-added-node cold
 unchanged by ticket 03.
 
 See ADR-0004.
+
+**Sharpened by ticket 08 (2026-11-28).** The realtime probe ran a recompile under a real WASAPI
+callback. It confirmed this ticket's premise: with the shipped Engine, the swap restarts the
+song, because every running node is re-prepared. It also found that the question is wider than
+the shape of `prepare()`.
+
+- **Re-prepare runs concurrently with `process()`.** The new Engine is built on the editing
+  thread while the old one is still processing the same node objects. A re-prepare that writes
+  anything `process()` reads is therefore a data race, whichever shape this ticket picks. A swap
+  delayed by 30 ms produced exactly 30 ms of silence: the old Engine ran on the state the new
+  one had just reset. So a keep-state prepare must either touch nothing `process()` reads, or
+  split into off-thread preparation plus an allocation-free commit at the swap, on the audio
+  thread.
+- **`release()` has the mirror problem.** The outgoing Engine's teardown releases every node,
+  including those the incoming Engine now runs. `WavRecorderNode` would drop its take and
+  `AudioOutputNode` would close its device; that comes from reading the code, not from a run.
+  The contract needs a handover, so that a node continuing into the new Engine is released by
+  neither.
+- **The stream clock must carry across a swap.** A new Engine starts at frame zero
+  (`Engine.h:38`), so `TriggerAtNode(0)` fires again, which contradicts "the stream clock
+  never jumps". The fix is kernel-internal, but it lands with whatever lifecycle this ticket
+  settles.
+- **A new Engine allocates on the audio thread.** Its event and value storage starts empty, so
+  with the shipped Engine every recompile repeated the probe's 11 start-up allocations. Nine
+  were in `EventBuffer::push`, the documented exception. Two were in `ValueSlot::set`, on a
+  slot's first write, which the kernel contract does not name. With the probe-only Engine below,
+  some landed blocks after the swap. That is not this ticket's question, but a recompile
+  without a dropout has to answer it too.
+
+A probe-only Engine that skipped re-prepare and release for the nodes it carried over, and
+carried the clock across, swapped bit-exactly. So for nodes that size nothing per port, those
+three changes are enough. The third trigger above, a node resizing per-port storage, was not
+exercised. Nor were the PDC delay lines the body hands to ticket 08: PDC does not exist yet.
+The probe shows only that all Engine-owned storage starts fresh in every Engine.
+
+See ticket 08's [Answer](08-realtime-callback-probe.md#answer). The probe is on branch
+`prototype/realtime-callback-probe`, under `.scratch/roadmap/prototypes/08-realtime-callback/`.
