@@ -82,6 +82,59 @@ bare MIDI blocks complete at their last entry. Seek and loop remain deferred.
 
 The file rules follow the [Standard MIDI Files specification](https://midi.org/standard-midi-files-specification).
 
+## EventMergeNode
+
+Status: event-merge-node ticket 01
+(`.scratch/event-merge-node/issues/01-event-merge-node.md`), which holds the decisions.
+
+Include `modular/nodes/BasicNodes.h`; the node is header-only. It is the event
+counterpart of `MixNode`: an input takes one wire, so several event streams reach one
+consumer, such as a track's clips reaching its instrument, through this node. It never
+reads a payload, so it is medium-neutral and merges any event subtype.
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `EventMergeNode(graph, subtype, inputCount = 2)`; zero inputs is allowed |
+| `in(i)` inputs | `in`, `event<subtype>` each, in the node's order |
+| `out()` output | `out`, `event<subtype>`: every input's events, merged |
+| `eventSubtype()` | The subtype, fixed at construction |
+| `inputCount()` | How many inputs the node has now |
+| `appendInput()` | Edit-only; adds one input after the others with a new id |
+| `graph.removePort(id, port)` | Removes any input, a middle one included; refused while it is wired |
+
+- **Subtype.** Fixed at construction and shared by every input and the output. There is
+  no setter: changing it would retype every wired port, so a different subtype is a new
+  node.
+- **Arity.** Variable while the graph is authored (ADR-0004). Two inputs to start, the
+  fewest for which merging does anything. A merge with no inputs emits nothing, the
+  state a track reaches when its last clip goes, so construction, removal and Save/Open
+  all accept zero. The order is the order inputs were added in, less the removed ones.
+  Every input is named `in`: a number in the name would go stale once a middle input is
+  removed, and a view showing them as one port group reads their order.
+- **Ordering.** Each block, the output carries every input's events by sample offset.
+  Ties go by input order first, then by each input's own order. Offsets and payloads
+  pass through unchanged. So the output depends on the input streams and the node's
+  input order alone, never on block size, wiring order or node ids, and an unconnected
+  input adds nothing.
+- **Capacity.** Nothing is dropped, cut or delayed: no node downstream can recover a
+  lost event (a lost release is a held sound), and a delayed one changes timing. The
+  output `EventBuffer` has no fixed capacity, so a block's merged events, at most the
+  sum of its inputs', all fit. Its growth is the block loop's documented exception,
+  `EventBuffer::push`; the engine clears each buffer before a block and keeps its
+  storage, so it grows only in a block busier than any before. The node allocates
+  nothing else in `process()`: `prepare()` sizes one cursor per input, and arity cannot
+  change while an Engine borrows the graph. The merge reads each input with its cursor
+  and appends in final order, so `push` never inserts in the middle. A bounded,
+  preallocated event buffer for a realtime engine would be the kernel's decision; the
+  merge pushes as every producer does.
+- **Saving.** Codec `modular.event-merge/1`, from `eventMergeCodecs()` in
+  `modular_primitive_persistence`, which a client passes beside `primitiveCodecs()`. It
+  keeps the subtype, the inputs in order with their port ids and names, and the output.
+  The Windows editor has no presentation for the node and passes only
+  `primitiveCodecs()`, so its Open refuses a graph holding one, as it refuses a
+  soundfont node. See
+  [graph-persistence.md](graph-persistence.md#owned-event-merge-representation).
+
 ## SoundFontNode
 
 Status: soundfont-node ticket 01, the tracer, ticket 02, loops and the piano's tone,
