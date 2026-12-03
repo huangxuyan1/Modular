@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -189,6 +191,94 @@ private:
   std::vector<PortId> ins_;
   PortId out_ = kNoPort;
   std::uint32_t channels_;
+};
+
+// Merges event inputs of one subtype into one output: MixNode's job, for
+// events. It never reads a payload, so any subtype merges, fixed at
+// construction for every input and the output alike.
+//
+// Each block the output carries every input's events by offset. Ties go by
+// input order, then by each input's own order, so the result depends on the
+// streams and this node's input order alone: not on block size, wiring order
+// or node ids. Nothing is dropped, cut or delayed, because no node downstream
+// can recover a lost event. The output buffer holds however many a block
+// brings; its growth is the block loop's one allowed allocation, push().
+//
+// Inputs form a homogeneous set, like the mixer's, all named "in": a number in
+// the name would go stale once a middle input is removed. Their order lives in
+// the node's own vector.
+class EventMergeNode : public Node {
+public:
+  EventMergeNode(Graph& graph, std::uint32_t subtypeId, std::uint32_t inputCount = 2)
+      : Node(graph), subtype_(subtypeId) {
+    ins_.reserve(inputCount);
+    for (std::uint32_t i = 0; i < inputCount; ++i)
+      ins_.push_back(addInput(PortType::event(subtypeId), "in"));
+    out_ = addOutput(PortType::event(subtypeId), "out");
+  }
+
+  PortId in(std::uint32_t index) const { return ins_[index]; }
+  PortId out() const { return out_; }
+
+  std::uint32_t inputCount() const { return static_cast<std::uint32_t>(ins_.size()); }
+  std::uint32_t eventSubtype() const { return subtype_; }
+
+  // Edit-only. Adds one input after the others with a newly minted id. Any
+  // input, a middle one included, is removed with graph.removePort(), which
+  // refuses a wired one; with none left, the merge emits nothing.
+  PortId appendInput() {
+    // Reserve first, so a port once minted is always recorded here.
+    ins_.reserve(ins_.size() + 1);
+    ins_.push_back(addInput(PortType::event(subtype_), "in"));
+    return ins_.back();
+  }
+
+  // Arity cannot change while an Engine borrows the graph, so the cursors
+  // sized here last until the next prepare and process() never allocates.
+  void prepare(const PrepareInfo&) override {
+    cursors_.assign(ins_.size(), Cursor{});
+  }
+
+  void process(ProcessContext& ctx) override {
+    assert(cursors_.size() == ins_.size());
+    // Only inputs carrying events this block, kept in input order.
+    std::size_t live = 0;
+    for (const PortId port : ins_) {
+      const EventBuffer& in = ctx.eventsIn(port);
+      if (!in.empty()) cursors_[live++] = {in.begin(), in.end()};
+    }
+    // Take the earliest head each time. The strict comparison keeps the first
+    // input on a tie, and each input's own events leave in their order, so the
+    // output fills in final order and push() always appends.
+    EventBuffer& out = ctx.eventsOut(out_);
+    for (;;) {
+      Cursor* next = nullptr;
+      for (std::size_t i = 0; i < live; ++i) {
+        Cursor& cursor = cursors_[i];
+        if (cursor.at != cursor.end &&
+            (next == nullptr || cursor.at->offset < next->at->offset))
+          next = &cursor;
+      }
+      if (next == nullptr) break;
+      out.push(*next->at++);
+    }
+    // No view outlives the call.
+    for (std::size_t i = 0; i < live; ++i) cursors_[i] = Cursor{};
+  }
+
+private:
+  // A read position in one input's buffer, valid only within process().
+  struct Cursor {
+    const Event* at = nullptr;
+    const Event* end = nullptr;
+  };
+
+  void portRemoved(PortId port) override { std::erase(ins_, port); }
+
+  std::vector<PortId> ins_;
+  PortId out_ = kNoPort;
+  std::uint32_t subtype_;
+  std::vector<Cursor> cursors_; // one per input, sized in prepare()
 };
 
 // --- sinks ---------------------------------------------------------------

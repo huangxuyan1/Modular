@@ -16,4 +16,9 @@ std::span<const NodeCodec> primitiveCodecs();
 // A client that saves soundfont nodes passes it beside primitiveCodecs().
 std::span<const NodeCodec> soundFontCodecs();
 
+// The event-merge node's codec, modular.event-merge/1: its subtype, and its
+// inputs through the saved port list. It stays out of primitiveCodecs() for the
+// soundfont codec's reason: the Windows editor has no presentation for the node.
+std::span<const NodeCodec> eventMergeCodecs();
+
 } // namespace modular::nodes

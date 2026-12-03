@@ -151,6 +151,8 @@ the normal unsupported-kind error there. Loading never opens an output device;
 its configured channel count is restored and readiness is checked on Run.
 The SoundFontNode codec lives in the same library behind its own accessor,
 `soundFontCodecs()`; see [Owned soundfont representation](#owned-soundfont-representation).
+So does the EventMergeNode codec, behind `eventMergeCodecs()`; see
+[Owned event-merge representation](#owned-event-merge-representation).
 
 ### Recorder settings
 
@@ -242,6 +244,28 @@ in a graph: Save fails with `save: graph exceeds 256 MiB format limit`. The node
 itself sets no limit. A denser
 encoding, or sharing one soundfont between nodes, would be a container decision.
 
+### Owned event-merge representation
+
+`modular.event-merge/1` saves an `EventMergeNode`:
+
+| Settings | CONTENT |
+| --- | --- |
+| The event subtype, classic-locale decimal | Empty |
+
+The saved input list supplies the rest, as the mixer's does: how many inputs, their
+order, and each one's id and name, all surviving earlier edits, so a node whose middle
+input was removed reopens with the same gap in its ids. Zero inputs is a valid node and
+reopens silent. Every port saves as `event` with the node's subtype. Open fails, and the
+caller's graph stays as it was, on malformed or trailing settings, stored content, an
+input or output whose saved type is not `event` of that subtype, and a missing or extra
+output. Save refuses a node whose ports no longer match that declaration, and the codec
+matches the exact concrete type. Cursors are execution state and are not saved.
+
+The codec is outside `primitiveCodecs()` for the soundfont codec's reason: the Windows
+editor has no presentation for the node, so its Open refuses such a graph with
+`open: unsupported node kind modular.event-merge/1`. A client that saves merges passes
+`eventMergeCodecs()` beside the others.
+
 ## Verification
 
 Real-graph tests exercise settings, layout, topology, all surviving IDs and names,
@@ -280,3 +304,11 @@ two sample rates and four block sizes. It also covers an empty node reopened and
 then loaded, saving during Run, every Open failure above, the exact-type and port
 checks, and the refusal by `primitiveCodecs()` alone, both through `openGraph`
 and through the actual editor's Open.
+
+Event-merge coverage saves a merge fed by two MIDI blocks, with its middle input
+removed and one appended, and checks the saved records. The reopened node keeps its
+subtype, its inputs in order with their ids and names, its output and its wires, and
+renders the same events in the same order at three block sizes; growth after Open
+mints above the saved history. It also covers a merge with no inputs, every Open
+failure above, the exact-type and port checks, and the refusal by `primitiveCodecs()`
+alone through `openGraph`.

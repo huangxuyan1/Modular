@@ -398,4 +398,26 @@ std::span<const NodeCodec> soundFontCodecs() {
   return codecs;
 }
 
+std::span<const NodeCodec> eventMergeCodecs() {
+  // SETTINGS is the subtype in decimal; the saved input list supplies the
+  // arity, the order and each input's id and name, as the mixer's does.
+  static const NodeCodec codecs[]{
+    {"modular.event-merge/1",
+     [](const Node& n) { return typeid(n) == typeid(EventMergeNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const EventMergeNode&>(n);
+       const auto type = PortType::event(node.eventSubtype());
+       const std::vector inputs(node.inputCount(), type);
+       const std::array outputs{type};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{std::to_string(node.eventSubtype()), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return g.restoreNode<EventMergeNode>(id, ports, setting<std::uint32_t>(content),
+           static_cast<std::uint32_t>(ports.inputs.size()));
+     }},
+  };
+  return codecs;
+}
+
 } // namespace modular::nodes

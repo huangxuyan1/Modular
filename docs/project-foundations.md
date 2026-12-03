@@ -89,7 +89,8 @@ not settled by the feature spec.
   `docs/graph-persistence.md`.
 - One connection per input, unlimited fan-out. A node implements fan-in with variable
   arity; the kernel must not decide how to sum audio, order events or arbitrate
-  values from multiple incoming wires. A visual multi-input port is a
+  values from multiple incoming wires. `MixNode` and `EventMergeNode` are those nodes
+  for audio and events (`docs/node-io.md`). A visual multi-input port is a
   presentation-level group over individual ports. The runtime never changes arity
   within an executed graph.
 - An externally writable value source is needed for UI/configuration input, without
