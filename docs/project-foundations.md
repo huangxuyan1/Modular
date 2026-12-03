@@ -95,11 +95,14 @@ not settled by the feature spec.
   within an executed graph.
 - An externally writable value source is needed for UI/configuration input, without
   adding transport concepts to the kernel. Subtype registration/checking policy,
-  push vs pull evaluation, a graph-owned annotation layer and per-sink latency
-  compensation policy remain open.
+  push vs pull evaluation and per-sink latency compensation policy remain open.
+  App data and app rules are settled (ADR-0005): the workspace holds each app's
+  annotations beside the graph, in the project file's app part, and runs the app's
+  constraint checks; neither touches the kernel or changes what is heard.
 
-A MIDI-clip supernode demonstrates the distinction: an event processor consumes a
-transport-start event and clip-position value, then drives a MIDI block node. Delay,
+A MIDI clip demonstrates the distinction: a clip node keeps its start with its notes,
+consumes a transport-start event and a position value, and emits its notes at the right
+frames. Map ticket 06 made a clip one primitive node rather than a supernode. Delay,
 seek and tempo-follow can follow from ordinary wiring; no kernel transport is needed.
 
 ## Supernodes and history

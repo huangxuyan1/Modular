@@ -178,6 +178,18 @@ Concede cleanly when a generalization adds a concept without adding information.
   recompile only. Live editing reads as near; ticket 10 gates it and widens to `release()` and
   to the thread a re-prepare runs on.
 
+- [The constraint mechanism and the annotation layer](issues/06-constraint-and-annotation-layer.md)
+  — a track is a **supernode that declares the DAW's Track role and passes its check**;
+  declaring alone or matching alone is not enough, only supernodes declare roles, and a clip
+  is one primitive node known by its type. The track list is a query, sorted by each track's
+  own order number; a saved list would drift, a cache rebuilt on every change is allowed. A
+  project is **one file, a universal graph part and an app part** of annotations the
+  workspace stores without reading, each describing only its own node; positions move there.
+  A constraint is any app check over the whole project. Broken projects **open and report**,
+  never refused or silently repaired, and views are total; this corrects the ticket's premise.
+  For an edit the workspace reports new violations and the app decides: the DAW refuses by
+  default, with a setting to warn. Kernel rules always refuse. ADR-0005.
+
 ## Not yet specified
 
 In scope, not yet sharp enough to ticket. Graduates as the frontier advances.
@@ -234,9 +246,11 @@ In scope, not yet sharp enough to ticket. Graduates as the frontier advances.
   ports are created and deleted by command. The unconnected-value-reads-zero defect graduated
   out of here into ticket 13.
 - **The DAW view layer.** Piano roll, arrangement, mixer as projections of one graph.
-  Blocked behind the constraint/annotation ruling. *Narrowed by ticket 05:* a view is a pure
-  function of the graph, proved through text views, and the GUI that draws views is a
-  separate effort with its own planning, off this map. Which app carries it is decided there.
+  *Unblocked by ticket 06:* a view finds what to draw by role and node type, reads
+  annotations for names and order, and renders anything it does not recognize generically.
+  *Narrowed by ticket 05:* a view is a pure function of the graph, proved through text
+  views, and the GUI that draws views is a separate effort with its own planning, off this
+  map. Which app carries it is decided there.
 - **Node library growth** — what "most common requirements" means concretely once the
   checklist exists. Cheap-class throughout, so it never competes for ordering. *Sharpened by
   ticket 11:* a note payload needs a **variant tag in the payload** (one port carries
