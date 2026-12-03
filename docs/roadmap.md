@@ -232,9 +232,8 @@ Remaining candidates and their suspected classes are tracked under "Not yet
 specified" in `.scratch/roadmap/map.md`: rate beyond oversampling (unprobed; see below),
 the per-sample subgraph domain (catastrophic),
 threading (expensive), dynamic polyphony (catastrophic), the command/edit API and its
-offline-then-live cut, the constraint plus annotation layer, persistence and the subtype-id
-policy, PDC and cycles (moderate), plugin-host node design, full realtime device IO with
-JUCE, the DAW view layer, and engine-as-plugin-guest (last, and judged easy).
+offline-then-live cut, persistence and the subtype-id policy, PDC and cycles (moderate),
+plugin-host node design, full realtime device IO with JUCE, the DAW view layer, and engine-as-plugin-guest (last, and judged easy).
 
 Ticket 03 moved two of these. **Persistence gained a hard requirement** — ids are minted at
 authoring time now, so a save file must round-trip every id and each graph's `IdSource`
@@ -275,6 +274,21 @@ is now unblocked. After it, each remaining feature of the milestone's task is on
 riskiest first: live editing (the command/edit API and the realtime probe), automation,
 sends and buses, plugin hosting, undo. The user sets the exact order claim by claim, so this
 entry orders the DAW claims among themselves and does not displace the next claim above.
+
+**Ticket 06 said how the DAW finds its tracks, and what the skeleton still lacks.** A track
+is a supernode that declares the DAW's Track role and passes the DAW's check. The
+arrangement asks the graph for its tracks each time and sorts them by each track's own order
+annotation. An app keeps such data as annotations in the project file's app part, beside the
+universal graph part, and its rules as constraints that the workspace runs and reports. A
+project that breaks them opens and lists its violations (ADR-0005). Read the skeleton's
+falsifier with that in mind: an annotation on its own node is not a track list, and neither
+is a cache the DAW rebuilds on every graph change and never saves; a saved list that is the
+source of truth still falsifies the claim. Before the skeleton can pass it needs a format
+change that saves nested supernodes (Save refuses them today) and adds the app part, moving
+node positions into it; a timeline-aware clip node, since `MidiBlockNode` only plays from its
+top on a trigger; and the checks and total text views themselves. `EventMergeNode` already
+merges a track's clips before its instrument. The skeleton reports violations only: refusing
+an edit that adds one waits for ticket 07's atomic batches.
 
 ## Out of scope
 

@@ -18,8 +18,9 @@ the smallest layer; names no media concept, grep-enforced.
 _Avoid_: core, runtime, engine
 
 **Workspace** (`modular_workspace`):
-The media-neutral authoring layer that holds an authored graph, its presentation data and
-reusable editing behavior for interchangeable clients (DAW, CLI, script, RPC).
+The media-neutral authoring layer that holds an authored graph, its annotations and
+reusable editing behavior for interchangeable clients (DAW, CLI, script, RPC). It stores
+annotations and runs an app's constraint checks without knowing what either means.
 Hosts mechanism; the app supplies policy and content.
 _Avoid_: shell, session, host, the engine
 
@@ -58,6 +59,15 @@ supernode's outer face is derived from its boundary nodes. Never executes — th
 splices it out by rewiring through it. Exposure is wiring, not configuration.
 _Avoid_: port mapping, inlet/outlet (as kernel terms), proxy port
 
+**Role**:
+A named contract a supernode declares it fulfils, such as the DAW's track role: what a
+supernode has instead of a type. A supernode fulfils a role only while it declares it and
+passes the role's check, which may look at its ports, the other roles it fulfils and what is
+inside it. One whose ports and contents happen to match but that declares nothing never
+fulfils it. A primitive node is known by its type and has no role. The role's name and its
+check belong to the app that defines it.
+_Avoid_: interface (a node's C++ API), type, kind, tag
+
 **Authored graph**:
 The graph as the user built it, with supernodes intact and nodes, ports and connections
 available for authoring. The single source of truth from which execution and views are derived.
@@ -68,6 +78,25 @@ A pure function of the authored graph and its presentation data, such as an arra
 a piano roll or a mixer. It holds nothing the graph does not, apart from where it is
 looking: window size and scroll position.
 _Avoid_: display (as somewhere state lives), shadow model
+
+**Annotation**:
+An entry an app keeps on a node or port, such as a track's name or its order, saved in the
+app part of the project beside the graph. Modular stores it without reading it, and it never
+changes what is heard. It describes its own node and never names another; it is dropped
+with its node and kept by apps that do not know its key. Declaring a role is writing one.
+_Avoid_: metadata, tag, property
+
+**Constraint**:
+A rule an app checks over the whole project, such as "a track has one audio output" or
+"exactly one master bus". App code, never project data. Unlike the kernel's connection
+rules, which always refuse, a project can hold a constraint's violations: it opens and
+reports them, and the app decides whether an edit that would add one is refused or warned
+about.
+_Avoid_: invariant (for an app's rule), validation rule
+
+**Violation**:
+What a constraint's check reports: which nodes break which rule. A project with violations
+still opens, plays and shows everything.
 
 **DAW system**:
 The DAW as behavior on Modular: an authored graph built by templates, edited by commands
