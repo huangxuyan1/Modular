@@ -180,6 +180,18 @@ endif()
 add_executable(render_cli apps/render_cli/main.cpp)
 target_link_libraries(render_cli PRIVATE modular_nodes)
 
+# --- the DAW: a project that is nothing but an authored graph (docs/daw.md) ---
+# Its policy, the templates, views, bounce and the session, is a library, so
+# daw_cli and the session tests share it.
+add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
+  apps/daw/Session.cpp)
+target_include_directories(modular_daw PUBLIC apps/daw)
+target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
+  modular_soundfont)
+
+add_executable(daw_cli apps/daw/main.cpp)
+target_link_libraries(daw_cli PRIVATE modular_daw)
+
 add_executable(midi_cli apps/midi_cli/main.cpp)
 target_link_libraries(midi_cli PRIVATE modular_midi)
 if(WIN32)
@@ -308,6 +320,12 @@ if(NOT CMAKE_CROSSCOMPILING)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_soundfont_extract.cmake")
 endif()
 
+# The DAW session, driven by command text with no sound card.
+add_executable(daw_tests tests/test_daw_session.cpp)
+target_include_directories(daw_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_tests PRIVATE modular_daw)
+add_test(NAME daw_tests COMMAND daw_tests)
+
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
 target_link_libraries(web_core_tests PRIVATE modular_web_core)
@@ -375,10 +393,10 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests)
+                 web_core_tests daw_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
-  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests)
+  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()

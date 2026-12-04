@@ -1,0 +1,113 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "modular/Workspace.h"
+#include "modular/nodes/MidiFile.h"
+
+// The DAW's project policy: what a project, a track, an instrument and a clip
+// are in graph terms, the templates that build them, and the queries the views
+// and commands ask. A project is nothing but its authored graph and the
+// annotations on it (ADR-0005); nothing here keeps a list beside the graph.
+//
+//   top level:   timer -+-> Bass -+-> mix --> main output
+//                       +-> Keys -+
+//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
+//   inside an instrument: MIDI in --> soundfont node --> audio out
+//
+// The words "track" and "clip" are spelled in apps/daw and nowhere below it.
+namespace modular::daw {
+
+// Annotation keys the DAW writes, and the values of its role key. A role is
+// declared on a supernode only.
+inline constexpr char kRoleKey[] = "daw.role";
+inline constexpr char kNameKey[] = "daw.name";
+inline constexpr char kOrderKey[] = "daw.order";
+inline constexpr char kTrackRole[] = "track";
+inline constexpr char kInstrumentRole[] = "instrument";
+
+// A new project: a timer at 120 beats per minute, a stereo mix node with one
+// free input, and the main output, wired mix to output.
+Workspace newProject();
+
+// An instrument template builds an instrument inside a track's graph and
+// returns the supernode and its MIDI input and audio output. It may throw;
+// it is called on a graph that is not yet in the project, so a failure leaves
+// the project as it was. makeTrack declares the returned supernode the
+// Instrument.
+struct InstrumentPorts {
+  NodeId node = kNoNode;
+  PortId midiIn = kNoPort;
+  PortId audioOut = kNoPort;
+};
+using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
+
+// A soundfont instrument: a supernode around one soundfont node linked to
+// `file` (ADR-0007), playing the preset at `bank` and `program`. `bytes` are
+// the file's, and must outlive the template. A file that does not parse or
+// lacks the preset throws.
+InstrumentTemplate soundFontInstrument(std::filesystem::path file,
+                                       std::span<const std::uint8_t> bytes,
+                                       std::uint16_t bank, std::uint16_t program);
+
+// Adds a track named `name` holding the instrument the template builds, after
+// every numbered track in the order. Wires the timer into it and it into a
+// free input of the mix node feeding the main output, adding an input when
+// none is free. Throws, changing nothing, without exactly one timer, without
+// such a mix node, or when the template throws.
+NodeId makeTrack(Workspace& project, const std::string& name,
+                 const InstrumentTemplate& instrument);
+
+// Adds a clip of the file's notes at `start` beats inside the track, wired
+// from the track's transport input to a new input of its merge node, and
+// names it. Throws, changing nothing, on a track without exactly one
+// transport input and one MIDI merge node.
+NodeId importClip(Workspace& project, NodeId track, double start,
+                  const nodes::MidiFile& file, const std::string& name);
+
+// --- queries -----------------------------------------------------------------
+
+// Every top-level supernode that declares the Track role, sorted by its own
+// order annotation: numbered tracks by number, unnumbered ones after them,
+// and equal numbers in the order the nodes were added. Asked of the graph on
+// every call.
+std::vector<NodeId> tracks(const Workspace& project);
+
+// The track's name annotation, or empty.
+std::string nameOf(const Workspace& project, const GraphPath& path, NodeId node);
+
+// The clip nodes directly inside the track, by start and then by the order
+// they were added.
+std::vector<NodeId> clipsOf(const Workspace& project, NodeId track);
+
+// The supernode inside the track that declares the Instrument role, if any.
+std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
+
+// The top level's one node of each kind, or nothing when there is none or
+// more than one.
+std::optional<NodeId> timerOf(const Workspace& project);
+std::optional<NodeId> mainOutputOf(const Workspace& project);
+
+// --- musical time --------------------------------------------------------------
+
+// Four beats to a bar, in views and in what the user types only. Nothing
+// saved holds a bar.
+inline constexpr double kBeatsPerBar = 4.0;
+
+// "9" or "9:3", counted from 1; the beat may have a fraction and lies in
+// [1, 5). Throws on anything else.
+double parsePosition(const std::string& text);
+// "9:1", or "9:2.5"; the beat to a thousandth.
+std::string formatPosition(double beat);
+// A number to a thousandth with trailing zeros dropped: "128", "1.5".
+std::string formatNumber(double value);
+// A number with exactly three decimals: "15.000".
+std::string formatMillis(double value);
+
+} // namespace modular::daw
