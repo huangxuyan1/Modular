@@ -1343,7 +1343,7 @@ TEST_CASE("mixer edits retain surviving ports and reject removal of a wired inpu
   CHECK(sink.samples() == std::vector<float>(26, 0.5f));
 }
 
-TEST_CASE("annotations follow the authored graph through moves and do not change wiring") {
+TEST_CASE("annotations follow the authored graph through moves and leave wiring alone") {
   Workspace original;
   const auto id = original.graph().addNode<ConstFloatNode>(0.5f);
   CHECK(placed(original, id) == std::nullopt);
@@ -1486,7 +1486,7 @@ TEST_CASE("save writes version 3 with the graph part then every annotation") {
   CHECK(openGraph(plain, primitiveCodecs()).annotations(2).empty());
 }
 
-TEST_CASE("annotations of an app nobody here knows survive open and the next save unchanged") {
+TEST_CASE("annotations of an unknown app survive open and the next save unchanged") {
   // Written by hand as another app would: keys this repository never spells,
   // values in that app's own syntax, entries in an order Save would not choose.
   const std::string other =
@@ -1917,7 +1917,7 @@ TEST_CASE("a graph saved by version 2 opens with its nodes ports wires and posit
   }
 }
 
-TEST_CASE("a reopened version 2 graph saves as version 3 with its positions in the app part") {
+TEST_CASE("a reopened version 2 graph saves as version 3 with positions in the app part") {
   const auto path =
       std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-2.modular";
   const auto original = fileBytes(path);

@@ -697,18 +697,20 @@ void olderVersionLayoutChecks(const RunningApp& app) {
   const auto directory = std::filesystem::temp_directory_path() /
       (L"modular-app-versions-" + std::to_wstring(app.process.dwProcessId) + L"-" +
        std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()));
-  require(std::filesystem::create_directory(directory), "could not create version test directory");
+  require(std::filesystem::create_directory(directory),
+          "could not create version test directory");
   struct Cleanup {
     std::filesystem::path path;
     ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
   } cleanup{directory};
   const auto window = app.window;
   struct Shown { int x, y; const wchar_t* id; const wchar_t* at; };
+  struct Saved { const char* node; const char* position; };
   struct Version {
     const wchar_t* fixture;
     const wchar_t* summary;
-    std::vector<Shown> shown;           // a click inside one node, and its label
-    std::vector<std::string> positions; // every node's entry in the saved app part
+    std::vector<Shown> shown;     // a click inside one node, and its label
+    std::vector<Saved> positions; // every node's entry in the saved app part
   };
   // A click lands where no other node of the file overlaps, except node 19 of
   // version 1, which is clicked while it lies on top of node 15.
@@ -717,19 +719,15 @@ void olderVersionLayoutChecks(const RunningApp& app) {
        {{350, 290, L"#2\r\n", L"(40, 180)"}, {650, 300, L"#6\r\n", L"(200, 180)"},
         {700, 170, L"#9\r\n", L"(360, 60)"}, {920, 170, L"#11\r\n", L"(520, 60)"},
         {1150, 170, L"#19\r\n", L"(840, 60)"}, {1080, 170, L"#15\r\n", L"(680, 60)"}},
-       {"2 0 \"graph-editor.position\" \"40 180\"", "6 0 \"graph-editor.position\" \"200 180\"",
-        "9 0 \"graph-editor.position\" \"360 60\"", "11 0 \"graph-editor.position\" \"520 60\"",
-        "15 0 \"graph-editor.position\" \"680 60\"", "19 0 \"graph-editor.position\" \"840 60\"",
-        "22 0 \"graph-editor.position\" \"1000 180\""}},
+       {{"2", "40 180"}, {"6", "200 180"}, {"9", "360 60"}, {"11", "520 60"},
+        {"15", "680 60"}, {"19", "840 60"}, {"22", "1000 180"}}},
       {L"graph-version-2.modular", L"7 nodes | 6 wires",
        {{350, 170, L"#2\r\n", L"(40, 60)"}, {350, 290, L"#4\r\n", L"(40, 180)"},
         {620, 230, L"#8\r\n", L"(220, 120)"}, {800, 230, L"#13\r\n", L"(400, 120)"},
         {300, 410, L"#15\r\n", L"(-37, 300)"}, {980, 310, L"#19\r\n", L"(580, 200)"},
         {1180, 290, L"#23\r\n", L"(760, 180)"}},
-       {"2 0 \"graph-editor.position\" \"40 60\"", "4 0 \"graph-editor.position\" \"40 180\"",
-        "8 0 \"graph-editor.position\" \"220.5 120\"", "13 0 \"graph-editor.position\" \"400 120\"",
-        "15 0 \"graph-editor.position\" \"-37.25 300\"", "19 0 \"graph-editor.position\" \"580 200\"",
-        "23 0 \"graph-editor.position\" \"760 180.75\""}}};
+       {{"2", "40 60"}, {"4", "40 180"}, {"8", "220.5 120"}, {"13", "400 120"},
+        {"15", "-37.25 300"}, {"19", "580 200"}, {"23", "760 180.75"}}}};
   for (const auto& version : versions) {
     // The chooser is given a copy, byte for byte, beside where Save As will write.
     const auto fixture = directory / (std::wstring(L"older-") + version.fixture);
@@ -759,9 +757,12 @@ void olderVersionLayoutChecks(const RunningApp& app) {
             "a version 3 graph part still holds positions");
     require(bytes.find("ANNOTATIONS 7\n") != std::string::npos,
             "the saved app part does not hold one entry per node");
-    for (const auto& position : version.positions)
-      require(bytes.find("ANNOTATION 0 " + position + "\n") != std::string::npos,
-              "an older position was not saved as an annotation: " + position);
+    for (const auto& [node, position] : version.positions) {
+      const auto record = std::string("ANNOTATION 0 ") + node +
+          " 0 \"graph-editor.position\" \"" + position + "\"\n";
+      require(bytes.find(record) != std::string::npos,
+              "an older position was not saved as an annotation: " + record);
+    }
     // The version 3 file shows the same layout.
     PostMessageW(window, WM_COMMAND, kOpen, 0);
     chooseFile(app, L"Open graph", saved);
