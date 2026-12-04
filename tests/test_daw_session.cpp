@@ -953,8 +953,8 @@ TEST_CASE("help lists every command with one line each") {
   }
   for (const auto* expected :
        {"new", "open", "save", "quit", "tempo", "track add", "track rename",
-        "track move", "track remove", "track sound", "clip import", "clip move", "clip remove", "tracks",
-        "arrangement", "bounce", "help"}) {
+        "track move", "track remove", "track sound", "clip import", "clip move",
+        "clip remove", "tracks", "arrangement", "bounce", "help"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
   }
