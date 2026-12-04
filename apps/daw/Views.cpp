@@ -56,7 +56,8 @@ bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& found) {
     return true;
   if (typeid(node) == typeid(MixNode)) {
     for (const auto& wire : graph.connectionsOf(id))
-      if (wire.srcNode == id && typeid(graph.node(wire.dstNode)) == typeid(MainOutputNode))
+      if (wire.srcNode == id &&
+          typeid(graph.node(wire.dstNode)) == typeid(MainOutputNode))
         return true;
     return false;
   }

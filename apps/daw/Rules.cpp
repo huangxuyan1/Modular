@@ -156,7 +156,8 @@ void clipsOutside(const Workspace& project, const Graph& graph, GraphPath& path,
   for (const auto id : graph.nodeIds()) {
     const auto& node = graph.node(id);
     if (typeid(node) == typeid(ClipNode) && !inTrack)
-      found.push_back({clipLabel(project, path, id) + ": outside any track", {{path, id}}});
+      found.push_back(
+          {clipLabel(project, path, id) + ": outside any track", {{path, id}}});
     if (const auto* supernode = dynamic_cast<const Supernode*>(&node)) {
       const bool track = path.empty() && declares(project, path, id, kTrackRole);
       path.push_back(id);
@@ -185,8 +186,8 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
     if (timer && !fedBy(graph, id, transport, *timer))
       found.push_back({"track: not driven by the timer", {{{}, id}}});
     if (output && !reaches(graph, id, audio, *output))
-      found.push_back(
-          {"track: cannot be heard: its output does not reach the main output", {{{}, id}}});
+      found.push_back({"track: cannot be heard: its output does not reach the main output",
+                       {{{}, id}}});
     const auto transportIn = track.boundaryFor(transport);
     const auto audioOut = track.boundaryFor(audio);
     for (const auto clip : clipsOf(project, id)) {

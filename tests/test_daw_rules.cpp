@@ -278,7 +278,8 @@ TEST_CASE("the top level holds exactly one timer and one main output, or bounce 
   SUBCASE("two timers") {
     Song song;
     song.graph().addNode<TimerNode>(90.0);
-    CHECK(problems(song.session) == "violation: project: needs exactly one timer, has 2\n");
+    CHECK(problems(song.session) ==
+          "violation: project: needs exactly one timer, has 2\n");
     CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
   }
   SUBCASE("no timer") {
@@ -286,7 +287,8 @@ TEST_CASE("the top level holds exactly one timer and one main output, or bounce 
     const auto timer = nodesOf<TimerNode>(song.graph()).at(0);
     unwire(song.graph(), timer);
     song.graph().removeNode(timer);
-    CHECK(problems(song.session) == "violation: project: needs exactly one timer, has 0\n");
+    CHECK(problems(song.session) ==
+          "violation: project: needs exactly one timer, has 0\n");
     CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
   }
   SUBCASE("no main output, and then two") {
@@ -372,7 +374,8 @@ TEST_CASE("every clip is in the arrangement and can be heard") {
 TEST_CASE("anything at the top level a view does not recognize prints a generic line") {
   Session session;
   const auto gain = session.workspace().graph().addNode<GainNode>(2u);
-  CHECK(run(session, "tracks") == "no tracks\nother: node " + std::to_string(gain) + '\n');
+  CHECK(run(session, "tracks") ==
+        "no tracks\nother: node " + std::to_string(gain) + '\n');
   session.workspace().setAnnotation(gain, daw::kNameKey, "level");
   CHECK(run(session, "arrangement") ==
         "tempo 120\nno tracks\nother: node " + std::to_string(gain) + ", named level\n");
@@ -475,5 +478,6 @@ TEST_CASE("a missing soundfont's warning names it relative to the project file")
   // Saved elsewhere, the project names it from there.
   std::filesystem::create_directory(folder.path / "copies");
   run(session, "save " + folder.quoted("copies/song.modular"));
-  CHECK(problems(session) == "warning: Lead: soundfont: cannot find ../sounds/lost.sf2\n");
+  CHECK(problems(session) ==
+        "warning: Lead: soundfont: cannot find ../sounds/lost.sf2\n");
 }
