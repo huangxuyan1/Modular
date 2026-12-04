@@ -553,8 +553,8 @@ TEST_CASE("bounce gives the same bytes at several engine block sizes") {
     CAPTURE(block);
     Song song;
     Session session(Session::Options{block});
-    for (const auto& command :
-         {"tempo 133", "track add Bass " + song.font + " 33", "track add Keys " + song.font,
+    for (const auto& command : std::vector<std::string>{
+             "tempo 133", "track add Bass " + song.font + " 33", "track add Keys " + song.font,
           "clip import Bass " + song.riff + " 1:2.37",
           "clip import Keys " + song.hook + " 2:3.1"})
       REQUIRE(session.run(command).rfind("error:", 0) != 0);

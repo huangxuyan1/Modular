@@ -506,6 +506,18 @@ Windows editor has no presentation for either node, so its Open refuses such a g
 with `open: unsupported node kind modular.timer/1` or `modular.clip/1`. A client that
 saves timelines passes `timelineCodecs()` beside the others.
 
+### Main output representation
+
+`modular.main-output/1` saves a `MainOutputNode` (see
+[MainOutputNode](node-io.md#mainoutputnode)). SETTINGS and CONTENT are empty: the
+node is its one `audio<2>` input, which the saved port list carries. Open fails, and
+the caller's graph stays as it was, on any settings or stored content
+(`open: unexpected main output content`) and on a saved input of another type. Save
+refuses a node whose ports are not its own, and the codec matches the exact concrete
+type. The last block it holds is execution state and is not saved. The codec is
+outside `primitiveCodecs()` for the soundfont codec's reason; a client that saves a
+main output passes `mainOutputCodecs()` beside the others.
+
 ## Verification
 
 Real-graph tests exercise settings, layout, topology, all surviving IDs and names,

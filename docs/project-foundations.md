@@ -23,11 +23,14 @@ does the capability arise from the graph model, or is it inherited from DAW trad
 - `workspace/`: GUI-independent authored Graph ownership, NodeId layout and reusable
   explicit deletion. Policy and media-specific content remain with clients.
 - `apps/render_cli/`, `apps/midi_cli/`, `apps/graph_editor/`: offline render, MIDI-file
-  render/playback and the Windows editor respectively. `apps/web/` (`modular_web_core`)
+  render/playback and the Windows editor respectively. `apps/daw/` (`modular_daw`,
+  `daw_cli`) is the command-line DAW: its roles, templates, views, bounce and session
+  are app policy over an authored graph, and the words "track" and "clip" are spelled
+  there and nowhere below it. `apps/web/` (`modular_web_core`)
   holds the web render surface's C++ core, which builds and is tested on every platform,
   and, under Emscripten only, the web module (`modular_web`), its loader and declarations.
 - `tests/`: doctest suites for kernel, nodes, authoring, MIDI files, soundfonts, the web
-  render core and the real editor app, and the web module's Node smoke test.
+  render core, the DAW session and the real editor app, and the web module's Node smoke test.
   `scripts/check_kernel_purity.cmake` enforces media-free kernel and workspace code.
 
 Everything commonly called a DAW feature—tracks, mixers, buses, clips, transport,
@@ -180,6 +183,7 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
 - `docs/graph-editor.md`: editor interactions, node settings and execution contracts.
 - `docs/node-io.md`: MIDI-file and hardware-node behavior.
 - `docs/graph-persistence.md`: Save/Open, id restoration and content codecs.
+- `docs/daw.md`: the command-line DAW: project shape, commands, views and bounce.
 - `docs/windows.md`: native Windows build, tests and editor setup.
 - `docs/web.md`: the web build, the render surface a page calls, its version and
   manifest, its CI job and its local build.

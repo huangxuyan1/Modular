@@ -648,6 +648,23 @@ surface's [golden clips](web.md#golden-clips) pin the node's output through the 
 core too, in every build: a change to what the node renders updates their values in
 that same commit as well.
 
+## MainOutputNode
+
+Include `modular/nodes/MainOutputNode.h`; the node is header-only. It is where a
+project's sound leaves the graph: one `in`, `audio<2>`, no output, and no device.
+Whatever runs the Engine takes each block from it after `engine.process()`:
+`frames()` is the last block's frame count, and `left()` and `right()` its samples,
+valid until the next block and read on the thread that runs the Engine. `prepare()`
+sizes its two buffers to the maximum block, so `process()` only copies; a new Engine
+starts it with no block. An unwired input hands over silence. It knows neither a
+sound card nor a file, so the graph a DAW bounces is the graph it plays (see
+[daw.md](daw.md)). The web render keeps its own sink and does not use it.
+
+Codec `modular.main-output/1`, from `mainOutputCodecs()` in
+`modular_primitive_persistence`, outside `primitiveCodecs()` for the soundfont
+codec's reason; see
+[graph-persistence.md](graph-persistence.md#main-output-representation).
+
 ## AudioOutputNode
 
 Include `modular/nodes/AudioOutputNode.h` and link `modular_windows_audio` on Windows.
