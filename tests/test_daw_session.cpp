@@ -1085,7 +1085,8 @@ TEST_CASE("replaceInstrument refuses an instrument that does not fit and changes
     };
   };
   const auto before = fingerprint(song.session);
-  CHECK_THROWS_WITH_AS(daw::replaceInstrument(song.session.workspace(), bass, made(1, {})),
+  auto& project = song.session.workspace();
+  CHECK_THROWS_WITH_AS(daw::replaceInstrument(project, bass, made(1, {})),
                        "track: the new instrument's ports do not fit",
                        std::invalid_argument);
   CHECK(fingerprint(song.session) == before);
