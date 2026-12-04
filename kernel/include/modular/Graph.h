@@ -28,6 +28,11 @@ struct Connection {
 // Fan-out (one output feeding many inputs) is allowed. Fan-in to a single
 // input is not — merging is a node's job (e.g. an event mux), not the graph's.
 //
+// An Engine shares each node it runs with the graph that owns it, so a node
+// removed between two blocks lives until the recompile has released it
+// (ADR-0011). Nothing else shares a node: the graph is its one owner while
+// authoring, and a removed node is gone from it at once.
+//
 // Deleting a node, a port or a boundary node is RESTRICT: anything that still
 // carries a wire cannot be removed. The kernel would otherwise have to decide
 // what the author meant, which is the argument that rejected fan-in. Clients
@@ -138,10 +143,12 @@ public:
 
 private:
   friend class Node; // takes the id source at construction
+  // Kernel-internal (Flatten.h): how the compile shares a node with the Engine.
+  friend std::shared_ptr<Node> sharedNode(Graph& graph, NodeId id);
 
   struct Entry {
     NodeId id;
-    std::unique_ptr<Node> node;
+    std::shared_ptr<Node> node; // shared only with an Engine that runs it
   };
 
   // Takes ownership of a node built by addNode() above and gives it its id.

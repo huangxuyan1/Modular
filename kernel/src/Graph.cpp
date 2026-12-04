@@ -155,6 +155,10 @@ const Node& Graph::node(NodeId id) const {
   return *require(id, "node: no such node id").node;
 }
 
+std::shared_ptr<Node> sharedNode(Graph& graph, NodeId id) {
+  return graph.require(id, "node: no such node id").node;
+}
+
 Node& Graph::node(NodeId id) {
   return const_cast<Node&>(static_cast<const Graph*>(this)->node(id));
 }

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <span>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 #include "Flatten.h"
@@ -62,6 +63,35 @@ struct PortLookup {
     assert(p != ids.end() && *p == id && "process(): no such port id on this node");
     return at[static_cast<std::size_t>(p - ids.begin())];
   }
+};
+
+// One port as a running node last saw it: what Node::portsChanged() compares.
+// A name is display only, so it is not part of this.
+struct PortKey {
+  PortId id = kNoPort;
+  PortType type;
+  friend bool operator==(const PortKey& a, const PortKey& b) {
+    return a.id == b.id && a.type == b.type;
+  }
+};
+
+// A node's inputs, an empty key, then its outputs, in declared order.
+std::vector<PortKey> portsOf(const Node& node) {
+  std::vector<PortKey> ports;
+  const auto ins = node.inputs();
+  const auto outs = node.outputs();
+  ports.reserve(ins.size() + 1 + outs.size());
+  for (const PortSpec& p : ins) ports.push_back({p.id, p.type});
+  ports.push_back({});
+  for (const PortSpec& p : outs) ports.push_back({p.id, p.type});
+  return ports;
+}
+
+// A node in its running life: prepared, not yet released. Whichever Engine
+// holds this entry owes the node its release.
+struct Running {
+  std::shared_ptr<Node> node;
+  std::vector<PortKey> ports; // as of prepare() or the last portsChanged()
 };
 
 } // namespace
@@ -128,10 +158,22 @@ ValueSlot& ProcessContext::valueOut(PortId port) {
 }
 
 struct Engine::Impl {
-  std::size_t prepared = 0;
   ~Impl() {
-    while (prepared != 0) nodes[--prepared].node->release();
+    while (!running.empty()) {
+      running.back().node->release();
+      running.pop_back();
+    }
   }
+  void compile(Graph& authored);
+
+  PrepareInfo info;
+  const Graph* graph = nullptr; // identity only: which graph this was compiled from
+  bool spent = false;           // a recompile took this Engine's nodes over
+  // Every node this Engine must release, in the order they were prepared. It
+  // equals `nodes` except while a constructor runs and once a recompile has
+  // taken this Engine's nodes over, which leaves it empty.
+  std::vector<Running> running;
+
   // The executed graph: primitives only, supernodes already erased. Both
   // vectors below are indexed by position in `nodes`, not by NodeId — a
   // NodeId is only meaningful relative to one Graph, and the executed graph
@@ -146,11 +188,13 @@ struct Engine::Impl {
   ValueSlot zeroValue;       // zeroed blob
 };
 
-Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
-    : impl_(std::make_unique<Impl>()), maxBlockFrames_(maxBlockFrames) {
-  if (maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
-  impl_->nodes = flatten(graph);
-  const std::size_t n = impl_->nodes.size();
+// Builds the executed graph: flatten, order, wiring. It calls no node hook, so
+// a throw from here has changed nothing outside this Impl.
+void Engine::Impl::compile(Graph& authored) {
+  graph = &authored;
+  const std::uint32_t maxBlockFrames = info.maxBlockFrames;
+  nodes = flatten(authored);
+  const std::size_t n = nodes.size();
 
   // --- topological order (Kahn) ---
   // Edges come from the resolved sources, not the authored connections: a
@@ -159,7 +203,7 @@ Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
   std::vector<std::uint32_t> indegree(n, 0);
   std::vector<std::vector<std::size_t>> successors(n);
   for (std::size_t i = 0; i < n; ++i) {
-    for (const auto& src : impl_->nodes[i].inputs) {
+    for (const auto& src : nodes[i].inputs) {
       if (!src) continue;
       ++indegree[i];
       successors[src->node].push_back(i);
@@ -171,11 +215,11 @@ Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
   while (!ready.empty()) {
     const std::size_t id = ready.back();
     ready.pop_back();
-    impl_->order.push_back(id);
+    order.push_back(id);
     for (std::size_t s : successors[id])
       if (--indegree[s] == 0) ready.push_back(s);
   }
-  if (impl_->order.size() != n)
+  if (order.size() != n)
     throw std::invalid_argument(
         "engine: graph has a cycle (cycles need delay compensation; not in v1)");
 
@@ -183,17 +227,17 @@ Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
   // Silence buffer: one zeroed channel, pointer repeated up to the widest
   // audio input in the graph so any channel count can view it.
   std::uint32_t maxInChannels = 1;
-  for (const ResolvedNode& r : impl_->nodes)
+  for (const ResolvedNode& r : nodes)
     for (const PortSpec& p : r.node->inputs())
       if (p.type.domain == Domain::Audio)
         maxInChannels = std::max(maxInChannels, p.type.channels);
-  impl_->silence.data.assign(1, std::vector<float>(maxBlockFrames, 0.0f));
-  impl_->silence.ptrs.assign(maxInChannels, impl_->silence.data[0].data());
+  silence.data.assign(1, std::vector<float>(maxBlockFrames, 0.0f));
+  silence.ptrs.assign(maxInChannels, silence.data[0].data());
 
-  impl_->wiring.resize(n);
+  wiring.resize(n);
   for (std::size_t i = 0; i < n; ++i) {
-    Node& node = *impl_->nodes[i].node;
-    auto& w = impl_->wiring[i];
+    Node& node = *nodes[i].node;
+    auto& w = wiring[i];
     w.node = &node;
 
     const auto ins = node.inputs();
@@ -229,34 +273,109 @@ Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
   // The input port's own type decides the domain: resolution preserves type
   // equality end to end, since every hop it traced was itself type-checked.
   for (std::size_t i = 0; i < n; ++i) {
-    auto& w = impl_->wiring[i];
-    const auto ins = impl_->nodes[i].node->inputs();
+    auto& w = wiring[i];
+    const auto ins = nodes[i].node->inputs();
     for (std::size_t p = 0; p < ins.size(); ++p) {
-      const std::optional<SourcePort>& src = impl_->nodes[i].inputs[p];
+      const std::optional<SourcePort>& src = nodes[i].inputs[p];
       switch (ins[p].type.domain) {
         case Domain::Audio:
-          w.audioIns[p] = src ? impl_->wiring[src->node].audioOuts[src->port].get()
-                              : &impl_->silence;
+          w.audioIns[p] = src ? wiring[src->node].audioOuts[src->port].get()
+                              : &silence;
           w.audioInChannels[p] = ins[p].type.channels;
           break;
         case Domain::Event:
-          w.eventIns[p] = src ? impl_->wiring[src->node].eventOuts[src->port].get()
-                              : &impl_->noEvents;
+          w.eventIns[p] = src ? wiring[src->node].eventOuts[src->port].get()
+                              : &noEvents;
           break;
         case Domain::Value:
-          w.valueIns[p] = src ? impl_->wiring[src->node].valueOuts[src->port].get()
-                              : &impl_->zeroValue;
+          w.valueIns[p] = src ? wiring[src->node].valueOuts[src->port].get()
+                              : &zeroValue;
           break;
       }
     }
   }
+}
 
-  // --- prepare nodes ---
-  const PrepareInfo info{sampleRate, maxBlockFrames};
+Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
+    : impl_(std::make_unique<Impl>()), maxBlockFrames_(maxBlockFrames) {
+  if (maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
+  impl_->info = PrepareInfo{sampleRate, maxBlockFrames};
+  impl_->compile(graph);
+
+  // A node joins `running` before its prepare is attempted, so a prepare that
+  // throws is still paired with a release when the Impl unwinds.
+  impl_->running.reserve(impl_->nodes.size());
   for (const ResolvedNode& r : impl_->nodes) {
-    ++impl_->prepared;
-    r.node->prepare(info);
+    impl_->running.push_back({r.node, portsOf(*r.node)});
+    r.node->prepare(impl_->info);
   }
+}
+
+Engine::Engine(Graph& graph, Engine&& running)
+    : impl_(std::make_unique<Impl>()),
+      streamTime_(running.streamTime_),
+      maxBlockFrames_(running.maxBlockFrames_) {
+  Impl& old = *running.impl_;
+  // Either mistake would find no node to carry over and prepare every running
+  // node a second time, so both are refused before anything is touched.
+  if (old.spent)
+    throw std::invalid_argument(
+        "engine: recompile from an Engine that was already taken over");
+  if (old.graph != &graph)
+    throw std::invalid_argument(
+        "engine: recompile from an Engine built on another graph");
+  impl_->info = old.info;
+  impl_->compile(graph);
+  const std::size_t n = impl_->nodes.size();
+
+  // Identity is the node object. The running Engine shares every node it
+  // holds, so none of them can have been destroyed and its address reused.
+  std::unordered_map<const Node*, std::size_t> was; // position in old.running
+  was.reserve(old.running.size());
+  for (std::size_t i = 0; i < old.running.size(); ++i)
+    was.emplace(old.running[i].node.get(), i);
+
+  // Everything that allocates for the handover is done before any node hears
+  // of it, so the handover itself cannot fail.
+  std::vector<Running> next;
+  next.reserve(n);
+  for (const ResolvedNode& r : impl_->nodes) next.push_back({r.node, portsOf(*r.node)});
+  std::vector<char> carried(old.running.size(), 0);
+  impl_->running.reserve(n);
+
+  // New nodes first. Until the handover this Engine owes a release only to
+  // these, so a throw below releases them and leaves `running` as it was.
+  for (const ResolvedNode& r : impl_->nodes) {
+    if (was.contains(r.node.get())) continue;
+    impl_->running.push_back({r.node, {}});
+    r.node->prepare(impl_->info);
+  }
+
+  // Then the carried nodes whose ports changed. What each was told is
+  // recorded on the running Engine as it is told, so that after a throw, and
+  // the edit taken back, the next recompile tells those nodes once more.
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto at = was.find(impl_->nodes[i].node.get());
+    if (at == was.end()) continue;
+    carried[at->second] = 1;
+    Running& known = old.running[at->second];
+    if (known.ports == next[i].ports) continue;
+    std::vector<PortKey> told = next[i].ports;
+    known.node->portsChanged(impl_->info);
+    known.ports = std::move(told);
+  }
+
+  // The handover: nothing below throws. Nodes the edit removed are released,
+  // last prepared first, and the running Engine is left with nothing to run
+  // or release. Dropping its share is what finally destroys a removed node.
+  for (std::size_t i = old.running.size(); i-- > 0;)
+    if (!carried[i]) old.running[i].node->release();
+  old.running.clear();
+  old.wiring.clear();
+  old.order.clear();
+  old.nodes.clear();
+  old.spent = true;
+  impl_->running = std::move(next);
 }
 
 Engine::~Engine() = default;
@@ -271,6 +390,7 @@ std::string Engine::errorMessage() const {
 
 void Engine::process(std::uint32_t numFrames) {
   assert(numFrames <= maxBlockFrames_);
+  assert(!impl_->spent && "process(): this Engine was taken over by a recompile");
   // Events are per-block; values persist across blocks.
   for (auto& w : impl_->wiring)
     for (auto& e : w.eventOuts)
