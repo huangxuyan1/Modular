@@ -116,3 +116,33 @@ v1.93.1 is fetched by `cmake/DearImGui.cmake` as the archive of commit
   `windows-2025` runner. Not proved here, since it was not fetched. Dear ImGui itself
   now ships a null backend (no window, no graphics device), and `daw_gui_window_tests`
   runs on it; that was proved locally and is run by the hosted Windows jobs.
+
+**Checks run.** `scripts/build_windows.ps1` in Debug and in Release: 24 of 24 tests
+each, the `desktop` tests included, after the review fixes. An earlier Debug run failed
+`soundfont_extract` only because a commit landed between its two runs (the tool stamps
+the commit into its output); the rerun on a still tree passed. `check_docs.py`,
+`check_line_length.py`, `check_public_content.py` and `git diff --check` over
+`origin/main...HEAD`. The program was started by hand: it opened a window titled
+`daw_gui`, used no processor time while left alone, and ended with status 0 when its
+window was closed. Nobody looked at the window; how it looks is unchecked. The web
+build was not run locally; the `web` CI job runs it.
+
+**Review** (`/code-review` over `origin/main...HEAD`, Standards and Spec axes).
+- Standards: no documented standard broken. Fixed: the build check let a namespace
+  alias (`namespace m = modular;`) through; `\.` in its CMake regexes matched any
+  character; a `/*` inside a string literal hid the lines after it, and a word inside a
+  string failed; `modular::daw::Session::Options` failed. Planted cases cover each.
+  Fixed: the Direct3D back buffer's and resize's results were unchecked. Left, and
+  written in `docs/daw-gui.md`: every message wakes the window, not only input; Dear
+  ImGui's timed effects wait for the next message; the DPI scale is read once, so a
+  move to a monitor of another DPI is not rescaled; a lost graphics device is not
+  recreated. Left as judgement calls: the comment stripper is a copy of the purity
+  check's (that script was not touched); the tests' `quietSession()` is defined twice;
+  raw COM pointers rather than `ComPtr`, as in Dear ImGui's example. The purity
+  check's own self-test has the same `\.` in `Planted\.cpp` (outside this ticket).
+- Spec: the null-backend test is a meaningful stand-in, with two limits: it reads the
+  text the window drew, not whether it was in view, and the failure case compares the
+  error's first 20 characters. The build check allows every member of the session,
+  not only `run()`; this matches ADR-0009's wording ("the session and the view data")
+  and is now written in `docs/daw-gui.md`. `Status: done` stands over three open items:
+  they wait on the user's decision about the test engine.
