@@ -96,7 +96,7 @@ said above. Ticket 07's `new` case went red with the notice and was updated.
 **Checks.** On `9bd5c47`: `scripts/build_windows.ps1` in Debug and in Release, desktop
 editor tests included, 18 of 18 each (`daw_project_tests` 9 cases, `daw_cli_open`,
 `daw_tests` 20). `check_docs.py`, `check_line_length.py` and `git diff --check`
-clean. After the review fixes, the same again; see the PR for the final head.
+clean. After the review fixes, on `733109e`: Debug and Release again 18 of 18 each.
 
 ## Review
 
