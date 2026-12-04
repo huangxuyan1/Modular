@@ -52,7 +52,8 @@ struct Folder {
     std::filesystem::remove_all(path, error);
   }
   // Writes the bytes and returns the file's path, quoted for a command.
-  std::string write(const std::string& name, const std::vector<std::uint8_t>& bytes) const {
+  std::string write(const std::string& name,
+                    const std::vector<std::uint8_t>& bytes) const {
     std::ofstream out(path / name, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()),
               static_cast<std::streamsize>(bytes.size()));
@@ -135,7 +136,8 @@ std::vector<NodeId> boundaries(const Graph& graph, BoundaryDirection direction) 
 
 bool wired(const Graph& graph, NodeId src, PortId srcPort, NodeId dst, PortId dstPort) {
   for (const auto& c : graph.connections())
-    if (c.srcNode == src && c.srcPort == srcPort && c.dstNode == dst && c.dstPort == dstPort)
+    if (c.srcNode == src && c.srcPort == srcPort && c.dstNode == dst &&
+        c.dstPort == dstPort)
       return true;
   return false;
 }
@@ -148,8 +150,10 @@ void describe(const Workspace& workspace, const Graph& graph, const GraphPath& p
   for (const auto id : graph.nodeIds()) {
     const auto& node = graph.node(id);
     out << "node " << id << ' ' << typeid(node).name();
-    for (const auto& port : node.inputs()) out << " in" << port.id << ':' << port.type.sub;
-    for (const auto& port : node.outputs()) out << " out" << port.id << ':' << port.type.sub;
+    for (const auto& port : node.inputs())
+      out << " in" << port.id << ':' << port.type.sub;
+    for (const auto& port : node.outputs())
+      out << " out" << port.id << ':' << port.type.sub;
     out << '\n';
     for (const auto& entry : workspace.annotations(path, id))
       out << "  " << entry.port << ' ' << entry.key << '=' << entry.value << '\n';
@@ -165,8 +169,8 @@ void describe(const Workspace& workspace, const Graph& graph, const GraphPath& p
     }
   }
   for (const auto& c : graph.connections())
-    out << "wire " << c.srcNode << ':' << c.srcPort << ' ' << c.dstNode << ':' << c.dstPort
-        << '\n';
+    out << "wire " << c.srcNode << ':' << c.srcPort << ' ' << c.dstNode << ':'
+        << c.dstPort << '\n';
 }
 
 std::string fingerprint(const Session& session) {
@@ -202,7 +206,8 @@ struct Song {
 
 // --- the project's shape ---------------------------------------------------
 
-TEST_CASE("a new project holds a timer, a mix node and a main output, wired mix to output") {
+TEST_CASE("a new project holds a timer, a mix node and a main output, wired mix to "
+          "output") {
   Session session;
   CHECK(session.run("new") == "new project\n");
   const auto& graph = session.workspace().graph();
@@ -244,8 +249,8 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     REQUIRE(face.outputs().size() == 1);
     CHECK(face.inputs()[0].type == PortType::event(subtype::Transport));
     CHECK(face.outputs()[0].type == PortType::audio(2));
-    CHECK(wired(graph, timer, static_cast<const TimerNode&>(graph.node(timer)).transport(),
-                track, face.inputs()[0].id));
+    const auto transport = static_cast<const TimerNode&>(graph.node(timer)).transport();
+    CHECK(wired(graph, timer, transport, track, face.inputs()[0].id));
     CHECK(wired(graph, track, face.outputs()[0].id, mix, mixNode.in(std::uint32_t(t))));
 
     const auto& inner = face.inner();
@@ -292,7 +297,8 @@ TEST_CASE("clip import adds one named clip inside the track, transport input to 
   const auto clips = nodesOf<ClipNode>(inner);
   REQUIRE(clips.size() == 2);
   const auto transport = boundaries(inner, BoundaryDirection::Input).at(0);
-  const auto transportPort = static_cast<const BoundaryNode&>(inner.node(transport)).port();
+  const auto transportPort =
+      static_cast<const BoundaryNode&>(inner.node(transport)).port();
   const auto merge = nodesOf<EventMergeNode>(inner).at(0);
   const auto& mergeNode = static_cast<const EventMergeNode&>(inner.node(merge));
   REQUIRE(mergeNode.inputCount() == 2);
@@ -407,7 +413,8 @@ TEST_CASE("a track is named by its name or its number") {
         "error: no track named Drums\n");
   CHECK(fingerprint(song.session) == before);
   song.run("clip import 3 " + song.riff);
-  CHECK(song.run("tracks").ends_with("3. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"));
+  CHECK(song.run("tracks").ends_with(
+      "3. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"));
 }
 
 TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a fraction") {
@@ -424,7 +431,8 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
         "   4. chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
         "   5. hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
   const auto before = fingerprint(song.session);
-  for (const auto* bad : {"0", "-1", "2:0", "2:5", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
+  for (const auto* bad :
+       {"0", "-1", "2:0", "2:5", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
     CAPTURE(bad);
     CHECK(song.session.run("clip import Keys " + song.hook + ' ' + bad) ==
           "error: position must be a bar, or bar:beat, counted from 1: " +
@@ -482,8 +490,8 @@ TEST_CASE("tempo prints the tempo and sets it") {
   CHECK(session.run("tempo 97.5") == "tempo 97.5\n");
   CHECK(session.run("tempo") == "tempo 97.5\n");
   const auto& graph = session.workspace().graph();
-  CHECK(static_cast<const TimerNode&>(graph.node(nodesOf<TimerNode>(graph).at(0))).tempo() ==
-        97.5);
+  const auto timer = nodesOf<TimerNode>(graph).at(0);
+  CHECK(static_cast<const TimerNode&>(graph.node(timer)).tempo() == 97.5);
 }
 
 TEST_CASE("new replaces the project with an empty one") {
@@ -554,7 +562,8 @@ TEST_CASE("bounce gives the same bytes at several engine block sizes") {
     Song song;
     Session session(Session::Options{block});
     for (const auto& command : std::vector<std::string>{
-             "tempo 133", "track add Bass " + song.font + " 33", "track add Keys " + song.font,
+             "tempo 133", "track add Bass " + song.font + " 33",
+             "track add Keys " + song.font,
           "clip import Bass " + song.riff + " 1:2.37",
           "clip import Keys " + song.hook + " 2:3.1"})
       REQUIRE(session.run(command).rfind("error:", 0) != 0);
@@ -566,7 +575,8 @@ TEST_CASE("bounce gives the same bytes at several engine block sizes") {
   for (std::size_t i = 1; i < bounces.size(); ++i) CHECK(bounces[i] == bounces[0]);
 }
 
-TEST_CASE("the bounced graph is the authored graph, and the playhead stays where it was") {
+TEST_CASE("the bounced graph is the authored graph, and the playhead stays where it "
+          "was") {
   Song song;
   auto& graph = song.session.workspace().graph();
   auto& timer = static_cast<TimerNode&>(graph.node(nodesOf<TimerNode>(graph).at(0)));
@@ -586,8 +596,8 @@ TEST_CASE("bounce prints how many samples it clipped") {
   // Three notes at once: three times 30000 / 32768 * 0.617 is above full scale.
   folder.write("chord.mid", miditest::midiFile(
       {miditest::noteOn(0, 60, 127), miditest::noteOn(0, 64, 127),
-       miditest::noteOn(0, 67, 127), miditest::noteOff(480, 60), miditest::noteOff(480, 64),
-       miditest::noteOff(480, 67)},
+       miditest::noteOn(0, 67, 127), miditest::noteOff(480, 60),
+       miditest::noteOff(480, 64), miditest::noteOff(480, 67)},
       480));
   session.run("clip import Loud " + folder.quoted("chord.mid"));
   const auto reply = session.run("bounce " + folder.quoted("song.wav"));

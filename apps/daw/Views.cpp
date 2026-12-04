@@ -72,7 +72,8 @@ std::string arrangementView(const Workspace& project) {
     text += trackLine(project, track, i + 1) + '\n';
     const auto clips = clipsOf(project, track);
     if (clips.empty()) text += "   no clips\n";
-    const auto& inner = static_cast<const Supernode&>(project.graph().node(track)).inner();
+    const auto& inner =
+        static_cast<const Supernode&>(project.graph().node(track)).inner();
     for (std::size_t c = 0; c < clips.size(); ++c) {
       const auto& clip = static_cast<const ClipNode&>(inner.node(clips[c]));
       const double bars = clip.length() / kBeatsPerBar;

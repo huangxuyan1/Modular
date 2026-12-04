@@ -65,7 +65,8 @@ NodeId mixOf(const Workspace& project) {
     for (const auto& wire : graph.connectionsOf(*output, in))
       if (typeid(graph.node(wire.srcNode)) == typeid(MixNode)) return wire.srcNode;
   }
-  throw std::invalid_argument("track: the project has no mix node feeding its main output");
+  throw std::invalid_argument(
+      "track: the project has no mix node feeding its main output");
 }
 
 // The track's order annotation as a number, if it reads as one.
@@ -188,7 +189,8 @@ NodeId importClip(Workspace& project, NodeId track, double start,
                                      PortType::event(subtype::Transport));
   std::vector<NodeId> merges;
   for (const auto id : nodesOf<EventMergeNode>(inner))
-    if (static_cast<const EventMergeNode&>(inner.node(id)).eventSubtype() == subtype::Midi)
+    if (static_cast<const EventMergeNode&>(inner.node(id)).eventSubtype() ==
+        subtype::Midi)
       merges.push_back(id);
   if (transports.size() != 1 || merges.size() != 1)
     throw std::invalid_argument(
@@ -199,8 +201,8 @@ NodeId importClip(Workspace& project, NodeId track, double start,
   auto& clipNode = static_cast<ClipNode&>(inner.node(clip));
   auto& merge = static_cast<EventMergeNode&>(inner.node(merges[0]));
   const auto input = merge.appendInput();
-  inner.connect(transports[0], static_cast<BoundaryNode&>(inner.node(transports[0])).port(),
-                clip, clipNode.transport());
+  const auto transport = static_cast<BoundaryNode&>(inner.node(transports[0])).port();
+  inner.connect(transports[0], transport, clip, clipNode.transport());
   inner.connect(clip, clipNode.midi(), merges[0], input);
   project.setAnnotation({track}, clip, kNoPort, kNameKey, name);
   return clip;
@@ -213,7 +215,8 @@ std::vector<NodeId> tracks(const Workspace& project) {
   };
   std::vector<Entry> found;
   for (const auto id : nodesOf<Supernode>(project.graph()))
-    if (project.annotation(id, kRoleKey) == kTrackRole) found.push_back({id, orderOf(project, id)});
+    if (project.annotation(id, kRoleKey) == kTrackRole)
+      found.push_back({id, orderOf(project, id)});
   // Stable: equal numbers, and the unnumbered, keep the order of addition.
   std::stable_sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) {
     if (a.order && b.order) return *a.order < *b.order;
@@ -296,8 +299,9 @@ std::string formatNumber(double value) {
 
 std::string formatMillis(double value) {
   const auto thousandths = std::llround(value * 1000.0);
-  return (thousandths < 0 ? "-" : "") + std::to_string(std::llabs(thousandths) / 1000) + '.' +
-         std::to_string(1000 + std::llabs(thousandths) % 1000).substr(1);
+  const auto size = std::llabs(thousandths);
+  return (thousandths < 0 ? "-" : "") + std::to_string(size / 1000) + '.' +
+         std::to_string(1000 + size % 1000).substr(1);
 }
 
 } // namespace modular::daw

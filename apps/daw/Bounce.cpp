@@ -64,7 +64,8 @@ Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
   if (!timerId || !outputId)
     throw std::invalid_argument(
         "bounce: the project needs exactly one timer and one main output");
-  if (blockFrames == 0) throw std::invalid_argument("bounce: block size must be positive");
+  if (blockFrames == 0)
+    throw std::invalid_argument("bounce: block size must be positive");
   auto& graph = project.graph();
   auto& timer = static_cast<TimerNode&>(graph.node(*timerId));
   const auto& output = static_cast<const MainOutputNode&>(graph.node(*outputId));

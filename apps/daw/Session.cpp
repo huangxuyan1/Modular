@@ -81,8 +81,9 @@ std::optional<T> digits(const std::string& text) {
 // "33" is program 33 of bank 0; "5:9" is bank 5, program 9.
 std::pair<std::uint16_t, std::uint16_t> parsePreset(const std::string& text) {
   const auto colon = text.find(':');
-  const auto bank = colon == std::string::npos ? std::optional<std::uint16_t>(0)
-                                               : digits<std::uint16_t>(text.substr(0, colon));
+  const auto bank = colon == std::string::npos
+                        ? std::optional<std::uint16_t>(0)
+                        : digits<std::uint16_t>(text.substr(0, colon));
   const auto program =
       digits<std::uint16_t>(colon == std::string::npos ? text : text.substr(colon + 1));
   if (!bank || !program)
@@ -119,8 +120,8 @@ NodeId findTrack(const Workspace& project, const std::string& word) {
     std::string numbers;
     for (const auto number : named)
       numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
-    throw std::invalid_argument(std::to_string(named.size()) + " tracks are named " + word +
-                                ": " + numbers);
+    throw std::invalid_argument(std::to_string(named.size()) + " tracks are named " +
+                                word + ": " + numbers);
   }
   if (const auto number = digits<std::size_t>(word)) {
     if (*number >= 1 && *number <= all.size()) return all[*number - 1];
@@ -178,9 +179,9 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
   } catch (const std::exception&) {
     throw std::invalid_argument("bounce: cannot write " + words[1]);
   }
+  const auto seconds = static_cast<double>(rendering.frames) / kBounceRate;
   auto text = "bounced " + std::to_string(rendering.frames) + " frames (" +
-              formatMillis(static_cast<double>(rendering.frames) / kBounceRate) + " s) to " +
-              words[1] + '\n';
+              formatMillis(seconds) + " s) to " + words[1] + '\n';
   if (rendering.clipped > 0)
     text += "clipped " + std::to_string(rendering.clipped) +
             (rendering.clipped == 1 ? " sample\n" : " samples\n");
@@ -211,7 +212,8 @@ std::string Session::run(const std::string& line) {
     }
     if (command == "clip") {
       if (sub == "import") return clipImport(project_, words);
-      throw std::invalid_argument("usage: clip import <track> <MIDI file> [position] [name]");
+      throw std::invalid_argument(
+          "usage: clip import <track> <MIDI file> [position] [name]");
     }
     if (command == "tracks") {
       expect(words, 1, 1, "tracks");
