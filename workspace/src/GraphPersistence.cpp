@@ -141,14 +141,16 @@ void readAnnotations(Reader& input, Workspace& workspace) {
     const auto port = input.number<PortId>();
     const auto key = input.quoted();
     auto value = input.quoted();
+    const char* const missing = "open: annotation names a missing node or port";
+    if (depth != 0) throw std::invalid_argument(missing);
     bool present = false;
     try {
-      if (depth != 0) throw std::invalid_argument("no such graph");
       present = workspace.annotation(node, port, key).has_value();
     } catch (const std::invalid_argument&) {
-      throw std::invalid_argument("open: annotation names a missing node or port");
+      throw std::invalid_argument(missing);
     }
     if (present) throw std::invalid_argument("open: duplicate annotation");
+    // The node and port exist, so the key is all that can still be refused.
     try {
       workspace.setAnnotation(node, port, key, std::move(value));
     } catch (const std::invalid_argument&) {
@@ -157,16 +159,17 @@ void readAnnotations(Reader& input, Workspace& workspace) {
   }
 }
 
+// Writes to the caller's stream alone, which carries the classic locale: a
+// second stream here would format ids by the process's global locale.
 void writeAnnotations(std::ostream& output, const Workspace& workspace) {
-  std::size_t count = 0;
-  std::ostringstream records;
+  std::vector<std::pair<NodeId, Annotation>> entries;
   for (const auto node : workspace.graph().nodeIds())
-    for (const auto& entry : workspace.annotations(node)) {
-      records << "ANNOTATION 0 " << node << ' ' << entry.port << ' '
-              << std::quoted(entry.key) << ' ' << std::quoted(entry.value) << '\n';
-      ++count;
-    }
-  output << "ANNOTATIONS " << count << '\n' << records.str();
+    for (auto& entry : workspace.annotations(node))
+      entries.emplace_back(node, std::move(entry));
+  output << "ANNOTATIONS " << entries.size() << '\n';
+  for (const auto& [node, entry] : entries)
+    output << "ANNOTATION 0 " << node << ' ' << entry.port << ' '
+           << std::quoted(entry.key) << ' ' << std::quoted(entry.value) << '\n';
 }
 
 // Version 1 stored one number per port: an audio port's channel count, or a

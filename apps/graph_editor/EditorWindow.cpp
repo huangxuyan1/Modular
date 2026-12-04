@@ -610,8 +610,9 @@ void EditorWindow::leftUp(POINT point) {
 void EditorWindow::mouseMove(POINT point) {
   pointer_ = point;
   if (drag_ == Drag::Move && selected_ != kNoNode) {
-    setNodePosition(workspace_, selected_, {drag_origin_.x + point.x - drag_start_.x,
-                                      drag_origin_.y + point.y - drag_start_.y});
+    setNodePosition(workspace_, selected_,
+                    {drag_origin_.x + point.x - drag_start_.x,
+                     drag_origin_.y + point.y - drag_start_.y});
     updateSelectionLabel();
   } else if (drag_ == Drag::Pan) {
     pan_ = {drag_origin_.x + point.x - drag_start_.x,

@@ -6,6 +6,9 @@
 namespace modular {
 namespace {
 
+// A node's own entries sort before its ports' because no port id is lower.
+static_assert(kNoPort == 0);
+
 bool hasPort(const Node& node, PortId port) {
   const auto named = [port](const PortSpec& spec) { return spec.id == port; };
   return std::ranges::any_of(node.inputs(), named) ||

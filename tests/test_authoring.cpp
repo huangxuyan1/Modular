@@ -162,6 +162,7 @@ TEST_CASE("open rejects corrupt identities ports settings content and references
        {"CONTENT \"\"", "CONTENT \"0\""}, {"POSITION 0 0", "POSITION nan 0"},
        {"POSITION 0 0", "POSITION 0 inf"}, {"POSITION 0 0\n", ""},
        {"WIRE 2 1 6 4", "WIRE 2 1 66 4"}, {"WIRE 2 1 6 4", "WIRE 2 1 6 3"},
+       {"END", "ANNOTATIONS 0\nEND"}, // versions 1 and 2 have no app part
        {"WIRES 1", "WIRES 2\nWIRE 2 1 6 4"}, {"END", "END junk"}, {"END", ""}}) {
     auto corrupt = valid;
     const auto at = corrupt.find(before);
@@ -1437,6 +1438,60 @@ TEST_CASE("a removed port takes its annotations and leaves the rest of its node'
   CHECK(workspace.annotation(mix, mixer.in(2), "app.group") == std::nullopt);
 }
 
+TEST_CASE("a node removed through the graph itself leaves no annotation to read or save") {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto kept = graph.addNode<ConstFloatNode>(0.5f);
+  const auto gone = graph.addNode<GainNode>(1);
+  const auto port = static_cast<const GainNode&>(graph.node(gone)).in();
+  workspace.setAnnotation(kept, "app.label", "stays");
+  workspace.setAnnotation(gone, "app.label", "leaves");
+  workspace.setAnnotation(gone, port, "app.group", "leaves too");
+  graph.removeNode(gone); // the plain kernel call, not the workspace's delete
+  CHECK_THROWS_AS(workspace.annotation(gone, "app.label"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotations(gone), std::invalid_argument);
+  std::stringstream file;
+  saveGraph(workspace, file, primitiveCodecs());
+  CHECK(file.str().find("leaves") == std::string::npos);
+  CHECK(file.str().find("ANNOTATIONS 1\nANNOTATION 0 " + std::to_string(kept) +
+                        " 0 \"app.label\" \"stays\"\nEND\n") != std::string::npos);
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.graph().nodeIds() == std::vector<NodeId>{kept});
+  // A later node is a new identity and inherits nothing.
+  const auto later = graph.addNode<GainNode>(1);
+  CHECK(later > gone);
+  CHECK(workspace.annotations(later).empty());
+}
+
+TEST_CASE("saved annotation ids ignore the global locale") {
+  // A locale that groups digits would write id 5001 as "5,001".
+  struct Grouped : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  Workspace workspace;
+  workspace.graph() = Graph(5000);
+  auto& graph = workspace.graph();
+  const auto constant = graph.addNode<ConstFloatNode>(0.5f);
+  const auto value = static_cast<const ConstFloatNode&>(graph.node(constant)).value();
+  REQUIRE(value == 5000);
+  REQUIRE(constant == 5001);
+  workspace.setAnnotation(constant, value, "app.group", "x");
+  std::stringstream file;
+  const auto previous = std::locale::global(std::locale(std::locale::classic(), new Grouped));
+  try {
+    saveGraph(workspace, file, primitiveCodecs());
+  } catch (...) {
+    std::locale::global(previous);
+    throw;
+  }
+  std::locale::global(previous);
+  CHECK(file.str().find("ANNOTATIONS 1\nANNOTATION 0 5001 5000 \"app.group\" \"x\"\nEND\n") !=
+        std::string::npos);
+  CHECK(file.str().find(',') == std::string::npos);
+  CHECK(openGraph(file, primitiveCodecs()).annotation(constant, value, "app.group") == "x");
+}
+
 TEST_CASE("save writes version 3 with the graph part then every annotation") {
   Workspace workspace;
   auto& graph = workspace.graph();
@@ -1510,6 +1565,14 @@ TEST_CASE("annotations of an unknown app survive open and the next save unchange
   place(loaded, 6, "5 7"); // this app adds its own entry beside them
   std::stringstream saved;
   saveGraph(loaded, saved, primitiveCodecs());
+  // The other app's keys and values are written back byte for byte, in Save's order.
+  CHECK(saved.str().find(
+      "ANNOTATIONS 4\n"
+      "ANNOTATION 0 2 0 \"acme.colour\" \"\"\n"
+      "ANNOTATION 0 6 0 \"acme.colour\" \"  #ff8800\t\"\n"
+      "ANNOTATION 0 6 0 \"graph-editor.position\" \"5 7\"\n"
+      "ANNOTATION 0 6 4 \"acme.widget\" \"{\\\"depth\\\": [1, 2]}\"\n"
+      "END\n") != std::string::npos);
   const auto reopened = openGraph(saved, primitiveCodecs());
   CHECK(reopened.annotations(2) ==
         std::vector<Annotation>{{kNoPort, "acme.colour", ""}});

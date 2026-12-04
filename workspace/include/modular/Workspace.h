@@ -29,7 +29,10 @@ struct Annotation {
 // Every call below names a node, or a node and one of its ports, and throws
 // std::invalid_argument when the graph holds no such node or port. So an entry
 // whose node or port has gone can be neither read, listed nor saved, whichever
-// call removed it, and since ids are never reused it can never reattach.
+// call removed it. deleteNodeWithConnections() erases a node's entries at once.
+// An entry orphaned by a removal made directly on graph() stays out of reach
+// because an id is not minted twice; do not replace graph(), or restore a
+// removed id into it, on a workspace that already holds annotations.
 class Workspace {
 public:
   Graph& graph() { return graph_; }
