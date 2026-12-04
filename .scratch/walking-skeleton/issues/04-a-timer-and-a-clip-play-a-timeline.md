@@ -56,7 +56,8 @@ block by block.
 
 **2026-12-04 — implemented.** Branch `claude/skeleton-04-timer-and-clip-9f7d20`, cut from
 `origin/main` at `d518526`. Checkpoint `33681fd` holds the nodes, the tests and the doc;
-`7143296` applies the review findings below.
+`7143296` applies the review findings below; a later checkpoint only wraps one line of
+it to 90 columns, and `node_tests` was built and run again on that.
 
 - *Where it lives.* `TimerNode` and `ClipNode` in the new header-only
   `nodes/include/modular/nodes/TimelineNodes.h`; `subtype::Transport` and the

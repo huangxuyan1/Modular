@@ -179,7 +179,8 @@ public:
     double last = 0.0;
     for (const Entry& entry : entries_) {
       if (!std::isfinite(entry.beat) || entry.beat < 0)
-        throw std::invalid_argument("clip: an entry's beat must be finite, zero or later");
+        throw std::invalid_argument(
+            "clip: an entry's beat must be finite, zero or later");
       if (entry.beat < last)
         throw std::invalid_argument("clip: entries must be in beat order");
       if (!entry.message.isValidChannelMessage())
