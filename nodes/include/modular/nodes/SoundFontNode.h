@@ -32,6 +32,11 @@ namespace modular::nodes {
 // new note beside the old one, and its note-offs end its held notes oldest
 // first, whatever has become of their voices.
 //
+// The node holds its file one of two ways. Loaded whole, the file is its stored
+// content. Linked, the node also remembers where the file is, and a graph saves
+// that place; a linked node whose file is lost stays in the graph, silent, and
+// says so in warnings(). A node never given a file refuses to prepare.
+//
 // Loading parses the whole file at authoring time. prepare() never reads the
 // file again: it resets the pool for the sample rate, so a fresh Engine on the
 // same graph renders from a clean start. Each note-on derives its voices at
@@ -53,9 +58,35 @@ public:
     return *sound_font_;
   }
   // Edit-only. A failed load throws and keeps the previous content. A load
-  // selects the file's lowest preset and keeps the voice limit.
+  // selects the file's lowest preset and keeps the voice limit, and ends any
+  // link: the node then owns the file whole.
   void load(std::span<const std::uint8_t> bytes);
   void load(const std::filesystem::path& path);
+
+  // A linked node remembers where its file is, so a graph can save that place
+  // in the file's stead (ADR-0007). The node never opens the file itself: its
+  // caller reads it and hands over the bytes.
+  bool linked() const { return link_.has_value(); }
+  // Where the linked file is, as the node was told. Throws while not linked.
+  const std::filesystem::path& linkedFile() const {
+    if (!linked()) throw std::invalid_argument("soundfont: no linked file");
+    return link_->file;
+  }
+  // Edit-only. As load(bytes), with the node then linked to `file`. A failed
+  // load throws and keeps the previous content and link.
+  void loadLinked(std::filesystem::path file, std::span<const std::uint8_t> bytes);
+  // Edit-only; what Open uses. Links the node to `file` and to the preset that
+  // was wanted, whatever has become of the file. `bytes` are the file's, or
+  // nothing when it could not be read. With bytes that parse and hold the
+  // preset the node is ready. Otherwise it is not ready but still prepares,
+  // renders silence, keeps reporting that preset as its own and says why in
+  // warnings().
+  void restoreLink(std::filesystem::path file,
+                   std::optional<std::span<const std::uint8_t>> bytes,
+                   std::uint16_t bank, std::uint16_t program);
+  // One warning while the node is linked to a file it cannot play, naming the
+  // file: "soundfont: cannot find sounds/piano.sf2". Authored state only.
+  std::vector<std::string> warnings() const override;
   // What the loaded file uses that the node ignores or skips, built at load,
   // each kind once; empty while the node is empty. process() never reads it.
   std::span<const std::string> ignored() const {
@@ -63,7 +94,8 @@ public:
     return sound_font_->ignored();
   }
 
-  // The selected preset; zero while the node is empty.
+  // The selected preset; zero while the node is empty, and the wanted preset
+  // while a linked file cannot be played.
   std::uint16_t bank() const { return preset_.bank; }
   std::uint16_t program() const { return preset_.program; }
   // Edit-only. Throws for a preset the loaded file lacks.
@@ -217,7 +249,14 @@ private:
   static double modulation(const Voice& voice);
 
   PortId midi_ = kNoPort, out_ = kNoPort;
+  // Where a linked node's file is and, while it cannot be played, why not.
+  struct Link {
+    std::filesystem::path file;
+    std::string trouble; // the warning; empty while the file plays
+  };
+
   std::optional<SoundFont> sound_font_;
+  std::optional<Link> link_;
   SoundFont::PresetNumber preset_;
   std::vector<PlayedZone> zones_;
   std::uint32_t voices_per_note_ = 0; // the most voices one note can start
