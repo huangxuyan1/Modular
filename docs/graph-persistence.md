@@ -285,6 +285,8 @@ The SoundFontNode codec lives in the same library behind its own accessor,
 `soundFontCodecs()`; see [Owned soundfont representation](#owned-soundfont-representation).
 So does the EventMergeNode codec, behind `eventMergeCodecs()`; see
 [Owned event-merge representation](#owned-event-merge-representation).
+The mixer nodes' codecs are behind `mixerCodecs()`; see
+[Mixer representation](#mixer-representation).
 
 ### Recorder settings
 
@@ -522,6 +524,35 @@ refuses a node whose ports are not its own, and the codec matches the exact conc
 type. The last block it holds is execution state and is not saved. The codec is
 outside `primitiveCodecs()` for the soundfont codec's reason; a client that saves a
 main output passes `mainOutputCodecs()` beside the others.
+
+### Mixer representation
+
+`mixerCodecs()` holds the codecs of the nodes in `MixerNodes.h` (see
+[Mixer nodes](node-io.md#mixer-nodes)). The value source and the gain a strip also
+uses are `modular.const-float/1` and `modular.gain/1` in `primitiveCodecs()`, which the
+gain's smoothing leaves unchanged.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.pan/1` | Empty | Empty |
+| `modular.any-set/1` | Empty | Empty |
+| `modular.mute-solo-gate/1` | Empty | Empty |
+| `modular.level-meter/1` | The channel count, classic-locale decimal | Empty |
+
+The pan node and the gate are their ports. The any-set node's saved input list
+supplies its arity, order, ids and names, as the event merge's does, so a node whose
+middle input was removed reopens with the same gap in its ids, and zero inputs reopens
+writing 0. Ramps and the meter's peak are execution state and are not saved. Open
+fails, and the caller's graph stays as it was, on settings or stored content where the
+kind has none; on a meter channel count that is missing, malformed, zero, trailing or
+other than its ports'; and on any saved port whose type is not the node's. Save
+refuses a node whose ports are not its own, and each codec matches the exact concrete
+type.
+
+The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
+Windows editor has no presentation for them, so its Open refuses such a graph with
+`open: unsupported node kind`, naming the kind. A client that saves a mixer passes
+`mixerCodecs()` beside the others.
 
 ## Verification
 

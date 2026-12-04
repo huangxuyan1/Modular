@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -765,6 +766,79 @@ TEST_CASE("removing a middle allocator output preserves sound through the surviv
   REQUIRE(std::any_of(reference.begin(), reference.end(), [](float s) { return s != 0; }));
   CHECK(renderAfterEdit(true, 127) == reference);
   CHECK(renderAfterEdit(true, 331) == reference);
+}
+
+// --- nodes carried over a recompile whose own ports changed (ADR-0011) ---
+
+namespace {
+// The swap made between two blocks: the next Engine takes over from the running one.
+void recompile(std::unique_ptr<Engine>& engine, Graph& graph) {
+  auto next = std::make_unique<Engine>(graph, std::move(*engine));
+  engine = std::move(next);
+}
+} // namespace
+
+TEST_CASE("a merge that gains an input while it runs merges it from the next block") {
+  for (const std::uint32_t block : {64u, 127u}) {
+    CAPTURE(block);
+    Graph g;
+    const auto a =
+        place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
+    const auto late =
+        place<TaggedEvents>(g, std::vector<Tagged>{{11, 20}, {300, 21}, {450, 22}});
+    const auto merge = place<EventMergeNode>(g, kTagged, 1);
+    const auto log = place<TaggedLog>(g);
+    g.connect(a.id, a->out, merge.id, merge->in(0));
+    g.connect(merge.id, merge->out(), log.id, log->in);
+
+    auto engine = std::make_unique<Engine>(g, 48000.0, block);
+    render(*engine, 257, block);
+    g.connect(late.id, late->out, merge.id, merge->appendInput());
+    recompile(engine, g);
+    render(*engine, 512, block);
+    CHECK(log->seen ==
+          std::vector<Tagged>{{3, 1}, {101, 2}, {300, 21}, {389, 3}, {450, 22}});
+
+    g.disconnect(merge.id, merge->in(0));
+    g.removePort(merge.id, merge->in(0));
+    recompile(engine, g);
+    render(*engine, 1024, block); // one input left, and one cursor
+    CHECK(log->seen.size() == 5);
+  }
+}
+
+TEST_CASE("an allocator that loses an output while it runs keeps the notes it holds") {
+  Graph g;
+  const auto trig = place<TriggerAtNode>(g, 0);
+  const auto blk = place<MidiBlockNode>(
+      g, std::vector<MidiBlockNode::Entry>{{100, MidiMsg{0x90, 60, 100}},
+                                           {200, MidiMsg{0x90, 63, 100}},
+                                           {300, MidiMsg{0x90, 67, 100}},
+                                           {2000, MidiMsg{0x80, 67, 0}},
+                                           {2100, MidiMsg{0x80, 60, 0}},
+                                           {2203, MidiMsg{0x90, 72, 100}},
+                                           {2903, MidiMsg{0x80, 72, 0}}});
+  const auto alloc = place<VoiceAllocatorNode>(g, 3);
+  const auto log = place<EventLogNode>(g, 2);
+  g.connect(trig.id, trig->trigger(), blk.id, blk->trigger());
+  g.connect(blk.id, blk->midi(), alloc.id, alloc->midiIn());
+  g.connect(alloc.id, alloc->voice(0), log.id, log->in(0));
+  g.connect(alloc.id, alloc->voice(2), log.id, log->in(1));
+
+  auto engine = std::make_unique<Engine>(g, 48000.0, 127);
+  render(*engine, 1009, 127);
+  g.removePort(alloc.id, alloc->voice(1)); // the middle voice, heard by nobody
+  recompile(engine, g);
+  render(*engine, 3001, 127);
+
+  // Each note-off found the voice its note went to, and the freed first voice
+  // took the next note.
+  CHECK(log->sorted() == std::vector<EventLogNode::Rec>{{100, 0, 0x90, 60},
+                                                        {300, 1, 0x90, 67},
+                                                        {2000, 1, 0x80, 67},
+                                                        {2100, 0, 0x80, 60},
+                                                        {2203, 0, 0x90, 72},
+                                                        {2903, 0, 0x80, 72}});
 }
 
 // --- the timeline: a timer node and clip nodes -----------------------------
