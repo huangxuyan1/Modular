@@ -96,6 +96,12 @@ a piano roll or a mixer. It holds nothing the graph does not, apart from where t
 is looking: window size, scroll position, zoom and what is selected.
 _Avoid_: display (as somewhere state lives), shadow model
 
+**View data**:
+The DAW's one structured reading of a project, from which every text view is printed and
+every pane of its window is drawn. It has one stable serialized text form. Read again
+after each change; never saved.
+_Avoid_: view model, model (as something kept beside the graph)
+
 **Annotation**:
 An entry an app keeps on a node or port, such as a track's name or its order, saved in the
 app part of the project beside the graph. Modular stores it without reading it, and it never
