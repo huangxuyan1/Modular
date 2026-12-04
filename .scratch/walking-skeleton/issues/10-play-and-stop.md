@@ -116,3 +116,8 @@ origin/main...HEAD` at `0b481db`, Standards and Spec in parallel.
 **Open.** Real sound, the drain on Stop and a real device failure are the user's hand
 check in ticket 12; this session did not hear anything. No test calls the views from
 a second thread while the worker runs beyond the worker case's `status`.
+
+**2026-12-04 — suites.** After the review fixes, `scripts/build_windows.ps1` passes in
+Debug and in Release, desktop editor tests included, 16 of 16 each; `daw_tests` has 32
+cases. `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
+`git diff --check` pass over `origin/main...HEAD`.
