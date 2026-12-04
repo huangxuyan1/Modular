@@ -18,8 +18,10 @@ configuring to list the registered tests. The suite covers:
 
 - the kernel, node, authoring, MIDI-file and soundfont tests, graph persistence included;
   the soundfont tests' golden clips give the same bits under Node as natively;
-- the kernel and workspace purity check with its self-test, and the soundfont node's
+- the kernel and workspace purity check with its self-test, the DAW window's source
+  check with its self-test (`daw_gui_sources`, `daw_gui_check`), and the soundfont node's
   portable-maths check (`soundfont_portable_maths`), which read the source;
+- the DAW window's plain C++ layer (`daw_gui_core_tests`), which has no toolkit;
 - the render core's tests (`web_core_tests`), the [golden clips](#golden-clips) among them,
   and the module's smoke test (`web_smoke`). Its fixtures, its soundfont and the golden
   preview, are written by the build, with `web_smoke_fixture`, which the build runs under
@@ -37,6 +39,7 @@ Each exclusion is named, with its reason:
 | Left out | Why |
 | --- | --- |
 | The graph editor, the Windows audio node and their tests | Windows only. |
+| `daw_gui`, its drawing code, Dear ImGui and `daw_gui_window_tests` | Windows only ([daw-gui.md](daw-gui.md)). |
 | `midi_cli_smoke` | Its CMake script runs the CLI directly, with no emulator, so it is registered only natively. |
 | `soundfont_extract` | A check of a native tool: its script runs a native helper. Registered only natively. |
 | In `authoring_tests`, `a client can run and release a graph on a worker before editing and running again` and `a worker reports a processing boundary failure and releases execution` | The web build has no threads, so a graph cannot run on a worker: starting one throws `thread constructor failed: Not supported`. |

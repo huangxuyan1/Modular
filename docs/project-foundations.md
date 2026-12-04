@@ -26,7 +26,9 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   render/playback and the Windows editor respectively. `apps/daw/` (`modular_daw`,
   `daw_cli`) is the command-line DAW: its roles, templates, views, bounce and session
   are app policy over an authored graph, and the words "track" and "clip" are spelled
-  there and nowhere below it. `apps/web/` (`modular_web_core`)
+  there and nowhere below it. `apps/daw_gui/` (`daw_gui`, Windows) is the DAW's
+  window, which reaches the project only through the session's command text
+  (ADR-0009). `apps/web/` (`modular_web_core`)
   holds the web render surface's C++ core, which builds and is tested on every platform,
   and, under Emscripten only, the web module (`modular_web`), its loader and declarations.
 - `tests/`: doctest suites for kernel, nodes, authoring, MIDI files, soundfonts, the web
@@ -201,6 +203,7 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
 - `docs/node-io.md`: MIDI-file and hardware-node behavior.
 - `docs/graph-persistence.md`: Save/Open, id restoration and content codecs.
 - `docs/daw.md`: the command-line DAW: project shape, commands, views and bounce.
+- `docs/daw-gui.md`: the DAW's window, its layers and its build check.
 - `docs/windows.md`: native Windows build, tests and editor setup.
 - `docs/web.md`: the web build, the render surface a page calls, its version and
   manifest, its CI job and its local build.
