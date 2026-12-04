@@ -586,6 +586,17 @@ TEST_CASE("a slow line runs while the window keeps drawing") {
   modular::daw::Session session(options);
   Console console(session, Console::Running::OnWorker);
   daw_gui::Window window(console);
+  // Made after the console, so it goes first: a failed check still lets the
+  // worker's `play` end before the console joins it.
+  struct Releaser {
+    std::promise<void>& promise;
+    bool done = false;
+    void now() {
+      if (!done) promise.set_value();
+      done = true;
+    }
+    ~Releaser() { now(); }
+  } releaser{release};
   toolkit.settle(window);
 
   toolkit.key(window, ImGuiKey_Space);
@@ -597,7 +608,7 @@ TEST_CASE("a slow line runs while the window keeps drawing") {
   // A gesture while the line runs sends nothing.
   toolkit.key(window, ImGuiKey_Space);
   toolkit.key(window, ImGuiKey_N, true);
-  release.set_value();
+  releaser.now();
   console.finish();
   CHECK(linesOf(console) == Lines{"play"});
   CHECK(console.view().transport.playing);

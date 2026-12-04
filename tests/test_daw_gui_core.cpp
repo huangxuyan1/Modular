@@ -665,10 +665,26 @@ TEST_CASE("while playing, the window sends stop before new, open and bounce") {
               "save"});
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.line);
 
-  // Unsaved changes made while playing are asked about after the stop.
+  // With unsaved changes the question comes first, the song still playing:
+  // Cancel, or a cancelled chooser, leaves it playing, and an answer stops it
+  // in the same batch.
   console.send("tempo 99");
+  const auto before = linesOf(console).size();
   files.request(daw_gui::FileAction::New);
-  CHECK(files.asking());
-  CHECK(linesOf(console).back() == "stop");
+  REQUIRE(files.asking());
+  files.answer(daw_gui::Answer::Cancel);
+  choosers.open.reset();
+  files.request(daw_gui::FileAction::Open);
+  files.answer(daw_gui::Answer::Discard);
+  choosers.bounce.reset();
+  files.request(daw_gui::FileAction::Bounce);
+  CHECK(linesOf(console).size() == before);
+  CHECK(console.view().transport.playing);
+  files.request(daw_gui::FileAction::New);
+  files.answer(daw_gui::Answer::Discard);
+  const Lines after = linesOf(console);
+  CHECK(Lines(after.begin() + static_cast<std::ptrdiff_t>(before), after.end()) ==
+        Lines{"stop", "new", "new"});
   CHECK_FALSE(console.view().transport.playing);
+  CHECK_FALSE(console.unsaved());
 }

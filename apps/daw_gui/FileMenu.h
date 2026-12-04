@@ -10,7 +10,7 @@
 
 // The File menu as plain C++: what New, Open, Save, Save As, Bounce and closing
 // the window send as command lines, the unsaved-changes question they ask and
-// the stop they send first while the song plays. The window draws the menu and
+// the `stop` that goes first while the song plays. The window draws the menu and
 // the question; the program supplies the system's file choosers.
 namespace daw_gui {
 
@@ -32,14 +32,13 @@ public:
   FileMenu(Console& console, FileChoosers choosers)
       : console_(console), choosers_(std::move(choosers)) {}
 
-  // A File command, its key, or closing the window. While the song plays, New,
-  // Open and Bounce send `stop` first and go on once it has run. New, Open and
-  // Close with unsaved changes ask first. Ignored while a line runs or the
-  // question waits.
+  // A File command, its key, or closing the window. New, Open and Close with
+  // unsaved changes ask first. Once answered and every file is chosen, the
+  // lines go as one batch; while the song plays, New, Open and Bounce start it
+  // with `stop`, which the session needs before them. Cancel, or a cancelled
+  // chooser, sends nothing and leaves the song playing. Ignored while a line
+  // runs or the question waits.
   void request(FileAction action);
-  // Goes on with a request that waits for its `stop`; the window calls it once
-  // a frame, after the console's update().
-  void update();
 
   // Whether the unsaved-changes question waits for an answer.
   bool asking() const { return asking_.has_value(); }
@@ -49,13 +48,11 @@ public:
   void answer(Answer answer);
 
 private:
-  void proceed(FileAction action);
   void go(FileAction action, std::optional<Answer> answer);
 
   Console& console_;
   FileChoosers choosers_;
-  std::optional<FileAction> stopping_;  // waits for its stop to run
-  std::optional<FileAction> asking_;    // waits for the answer
+  std::optional<FileAction> asking_;  // waits for the answer
 };
 
 // The window's title: the project's file name, or "Untitled", with a `*` while

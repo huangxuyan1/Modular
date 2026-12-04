@@ -154,7 +154,6 @@ Window::Window(Console& console, FileChoosers choosers)
 
 void Window::draw() {
   console_.update();
-  files_.update();
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   const Layout layout = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                                     ImGui::GetFrameHeight());

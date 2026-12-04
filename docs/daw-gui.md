@@ -49,7 +49,8 @@ into a file, the console's lines replay with `daw_cli --script`.
 **Play** sends `play` and **Stop** sends `stop`; each is greyed while it would do
 nothing. **Space** plays and stops too, wherever the keyboard is, except while a tempo
 or a console line is being typed: an empty console prompt does not take Space, and a
-line typed there never starts with a space. The position shows the bar and beat the
+line typed there never starts with a space. Dear ImGui's keyboard navigation is off,
+since its Space would also press the last button clicked. The position shows the bar and beat the
 playhead is at, read from the view data, and moves while the song plays. The tempo
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in
@@ -69,7 +70,8 @@ The arrangement draws from the view data alone:
 - the **playhead**, a red line at the transport's position.
 
 Clicking the ruler sends `seek <bar>:<beat>` to the start of the beat under the
-pointer, stopped or playing. Clicking a clip selects it and sends nothing; clicking
+pointer, stopped or playing: a click anywhere in a beat seeks to its start, so the
+playhead lands on a beat, not between two. Clicking a clip selects it and sends nothing; clicking
 anywhere else in the arrangement selects nothing. The mouse wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
 around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
@@ -95,18 +97,23 @@ chooser offers `*.modular`; any name may be typed.
   `save "<file>"` from the chooser when the project has no file) and then the asked
   line; if the save fails, nothing more is sent. Discard sends the asked line twice:
   the first gets the session's notice, the second does it, exactly as at the
-  `daw_cli` prompt. Cancel, or Escape, sends nothing. Every file is chosen before
-  any line is sent.
-- **While playing,** New, Open and Bounce send `stop` first, since the session
-  refuses them while playing, and go on once it has run; the question comes after
-  the stop. Save runs while playing.
+  `daw_cli` prompt (a notice is not a failure, so the batch goes on). Cancel, or
+  Escape, sends nothing. Every file is chosen before any line is sent.
+- **While playing,** New, Open and Bounce start their lines with `stop`, since the
+  session refuses them while playing: `stop`, `new`; `stop`, `save`, `open "<file>"`.
+  The question and the choosers come first, so Cancel or a cancelled chooser leaves
+  the song playing. Save runs while playing and does not stop it.
+- A chooser is shown in the middle of a frame and holds the window until it closes:
+  the song plays on, but the playhead is not redrawn meanwhile.
 
 ### Slow commands
 
 Lines run on a worker thread of the console's own, one after another, so a slow
 command such as a bounce, or a `track add` reading a large soundfont, does not freeze
 the window: it keeps drawing, the status line says `Working...`, and the session's
-view data is read again only between lines, never beside one. While a line runs, the
+view data is read again only between lines, never beside one. While the song plays
+the view is read again every frame; the file and the unsaved check, a snapshot of the
+whole project, are read only after a line. While a line runs, the
 window's buttons, keys, clicks and File menu send nothing, since what they would send
 was read before that line changed the project; a line typed in the console waits its
 turn. Closing the window while a line runs does nothing until it ends.
@@ -114,7 +121,8 @@ turn. Closing the window while a line runs does nothing until it ends.
 The console lists each line sent, as `daw> <line>`, with the session's reply below
 it, exactly the text `daw_cli` would print; a failed command's reply is drawn in red.
 The prompt at its foot sends a typed line through the same call when Enter is pressed
-and keeps the keyboard for the next line. A line of nothing but spaces is not sent.
+and keeps the keyboard for the next line. A line of nothing but spaces is not sent,
+and a line never starts with a space: Space in an empty prompt plays and stops.
 The log scrolls to its end when a line is added.
 
 Where the user is looking, such as the open tab, is the window's own state and never
@@ -225,14 +233,6 @@ in CTest beside the purity check, on every platform.
   drawing while a slow line runs and its gestures send nothing meanwhile; and that
   selection, scroll and zoom send nothing and leave the project unchanged. It runs in
   hosted CI.
-- `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
-  code runs in process on Dear ImGui's null backend, with no window, no graphics device
-  and no person. Keys and characters go into Dear ImGui's input queue, as the Win32
-  backend would put them there, frame by frame as the program's pacer draws them; the
-  text the window drew is read back from Dear ImGui's text log. It checks that the
-  window opens on the console with its prompt, that a typed command reaches the session
-  and its reply is drawn line by line, and that a failed command's error is drawn and
-  the prompt takes the next line. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that

@@ -52,7 +52,8 @@ public:
   void update();
   // Waits until every line sent has run, then update().
   void finish();
-  // Whether a line is waiting or running on the worker.
+  // Whether a line is waiting or running on the worker, or has run and not yet
+  // been taken in by update().
   bool busy() const;
 
   const std::vector<ConsoleEntry>& entries() const { return entries_; }

@@ -30,25 +30,8 @@ bool drops(FileAction action) {
 } // namespace
 
 void FileMenu::request(FileAction action) {
-  if (console_.busy() || stopping_ || asking_) return;
-  if (stopsFirst(action) && console_.view().transport.playing) {
-    stopping_ = action;
-    console_.send("stop");
-    update();
-    return;
-  }
-  proceed(action);
-}
-
-void FileMenu::update() {
-  if (!stopping_ || console_.busy()) return;
-  const FileAction action = *stopping_;
-  stopping_.reset();
-  // A stop that failed leaves the song playing; the request ends there.
-  if (!console_.view().transport.playing) proceed(action);
-}
-
-void FileMenu::proceed(FileAction action) {
+  if (console_.busy() || asking_) return;
+  // Stopping changes nothing a save holds, so the question comes first.
   if (drops(action) && console_.unsaved()) {
     asking_ = action;
     return;
@@ -67,6 +50,7 @@ void FileMenu::go(FileAction action, std::optional<Answer> answer) {
   // Every file is chosen before anything is sent, so a cancelled chooser
   // sends nothing.
   std::vector<std::string> lines;
+  if (stopsFirst(action) && console_.view().transport.playing) lines.push_back("stop");
   const auto save = [&](bool chooseFile) {
     if (!chooseFile && !console_.file().empty()) {
       lines.push_back("save");

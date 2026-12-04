@@ -86,7 +86,13 @@ void Console::update() {
   finished_.clear();
   // The session is read only between lines, never beside one.
   if (running_ || !waiting_.empty()) return;
-  if (read_ != batches_ || view_.transport.playing) read();
+  if (read_ != batches_) {
+    read();
+  } else if (view_.transport.playing) {
+    // Only the view moves while the song plays; the file and the unsaved
+    // check, a snapshot of the whole project, change only by a line.
+    view_ = session_.view();
+  }
 }
 
 void Console::finish() {
@@ -99,7 +105,9 @@ void Console::finish() {
 
 bool Console::busy() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return running_ || !waiting_.empty();
+  // A line that ran is busy until update() has taken it in and read the
+  // session after it, so nothing acts on what was read before it.
+  return running_ || !waiting_.empty() || !finished_.empty() || read_ != batches_;
 }
 
 void Console::read() {
