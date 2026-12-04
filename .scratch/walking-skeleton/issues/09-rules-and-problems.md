@@ -133,8 +133,12 @@ soundfont: the problems print after Open, after `tempo`, on request and before
 bounce, and the exit status is 0. It passed on first run: both behaviours already
 existed when it was written, so it pins them.
 
-**Checks.** See the PR for the final runs. Before merging ticket 10, Release 19/19;
-after merging it, Debug 19/19 (desktop editor tests included).
+**Checks.** Before merging ticket 10, Release 19/19; after merging it, Debug and
+Release 19/19. After merging ticket 11, on `05f31e2`: `scripts/build_windows.ps1` in
+Debug and in Release, desktop editor tests included, 20 of 20 each
+(`daw_rules_tests` 12 cases). `check_docs.py`, `check_line_length.py`,
+`check_public_content.py` and `git diff --check` clean. The `web` presets were not
+built locally; CI's `web` job builds and runs them.
 
 ## Review
 
