@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -75,10 +76,16 @@ NodeId importClip(Workspace& project, NodeId track, double start,
 
 // --- queries -----------------------------------------------------------------
 
-// Every top-level supernode that declares the Track role, sorted by its own
-// order annotation: numbered tracks by number, unnumbered ones after them,
-// and equal numbers in the order the nodes were added. Asked of the graph on
-// every call.
+// Whether the supernode has the Track role's shape, the DAW's first rule
+// (Rules.h): exactly one transport event input and exactly one audio output.
+// Other ports are not checked. A supernode declaring Track fulfils the role
+// only while it has this shape.
+bool hasTrackShape(const Supernode& supernode);
+
+// Every top-level supernode that declares the Track role and has its shape,
+// sorted by its own order annotation: numbered tracks by number, unnumbered
+// ones after them, and equal numbers in the order the nodes were added. Asked
+// of the graph on every call.
 std::vector<NodeId> tracks(const Workspace& project);
 
 // The name annotation of the node at `path` and `node`, or empty.

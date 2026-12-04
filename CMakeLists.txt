@@ -185,7 +185,8 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
-  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp)
+  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
+  apps/daw/Rules.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -335,6 +336,11 @@ add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_project_tests PRIVATE modular_daw)
 add_test(NAME daw_project_tests COMMAND daw_project_tests)
+# The DAW's rules and problems: each rule broken through the plain graph calls.
+add_executable(daw_rules_tests tests/test_daw_rules.cpp)
+target_include_directories(daw_rules_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_rules_tests PRIVATE modular_daw)
+add_test(NAME daw_rules_tests COMMAND daw_rules_tests)
 # The real daw_cli run with a script. Native only, as the CLI smoke test is: it runs
 # the program itself.
 if(NOT CMAKE_CROSSCOMPILING)
@@ -417,11 +423,11 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests daw_tests daw_project_tests)
+                 web_core_tests daw_tests daw_project_tests daw_rules_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
   foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
-                 daw_project_tests)
+                 daw_project_tests daw_rules_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()

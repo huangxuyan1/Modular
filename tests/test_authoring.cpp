@@ -20,6 +20,7 @@
 #include "modular/nodes/BasicNodes.h"
 #include "modular/GraphPersistence.h"
 #include "modular/NodeWarnings.h"
+#include "modular/Constraints.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/PrimitivePersistence.h"
@@ -2920,4 +2921,59 @@ TEST_CASE("versions 1 and 2 hold no supernode or boundary records") {
     CHECK_THROWS_WITH_AS(openText(text, primitiveCodecs()), "open: expected NODE",
                          std::invalid_argument);
   }
+}
+
+TEST_CASE("constraint checks an app supplies receive the project and their violations "
+          "come back") {
+  Workspace project;
+  auto& graph = project.graph();
+  const auto lone = graph.addNode<GainNode>(1u);
+  const auto group = graph.addNode<Supernode>();
+  auto& inner = static_cast<Supernode&>(graph.node(group)).inner();
+  const auto deep = inner.addNode<GainNode>(1u);
+  project.setAnnotation(lone, "test.kind", "odd");
+
+  std::vector<const Workspace*> seen;
+  const Constraint first = [&](const Workspace& checked) {
+    seen.push_back(&checked);
+    std::vector<Violation> found;
+    if (checked.annotation(lone, "test.kind") == "odd")
+      found.push_back({"test: an odd node", {{{}, lone}}});
+    return found;
+  };
+  const Constraint second = [&](const Workspace& checked) {
+    seen.push_back(&checked);
+    return std::vector<Violation>{{"test: two nodes", {{{group}, deep}, {{}, lone}}}};
+  };
+  const Constraint none = [&](const Workspace& checked) {
+    seen.push_back(&checked);
+    return std::vector<Violation>{};
+  };
+
+  const std::vector<Constraint> checks{first, none, second};
+  const auto found = checkConstraints(project, checks);
+  CHECK(seen == std::vector<const Workspace*>{&project, &project, &project});
+  REQUIRE(found.size() == 2);
+  CHECK(found[0].text == "test: an odd node");
+  CHECK(found[0].nodes == std::vector<NodeRef>{{{}, lone}});
+  CHECK(found[1].text == "test: two nodes");
+  CHECK(found[1].nodes == std::vector<NodeRef>{{{group}, deep}, {{}, lone}});
+
+  // A project that keeps every rule has no violations.
+  project.removeAnnotation(lone, "test.kind");
+  CHECK(checkConstraints(project, std::vector<Constraint>{first, none}).empty());
+  CHECK(checkConstraints(project, {}).empty());
+}
+
+TEST_CASE("a violation naming a node the project does not hold is a fault of its check") {
+  Workspace project;
+  const auto lone = project.graph().addNode<GainNode>(1u);
+  const std::vector<Constraint> checks{[&](const Workspace&) {
+    return std::vector<Violation>{{"test: a ghost", {{{}, lone + 100}}}};
+  }};
+  CHECK_THROWS_AS(checkConstraints(project, checks), std::logic_error);
+  const std::vector<Constraint> deep{[&](const Workspace&) {
+    return std::vector<Violation>{{"test: inside a gain", {{{lone}, lone}}}};
+  }};
+  CHECK_THROWS_AS(checkConstraints(project, deep), std::logic_error);
 }

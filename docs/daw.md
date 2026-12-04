@@ -8,9 +8,8 @@ tracks is kept anywhere beside it. It is the walking skeleton of
 decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
-Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 10 (Play
-and Stop) and 11 (the remaining commands and scripts). The rules and problems are
-ticket 09.
+Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 09 (rules
+and problems), 10 (Play and Stop) and 11 (the remaining commands and scripts).
 
 ## Layers
 
@@ -86,6 +85,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track add <name> <soundfont file> [preset]` | Adds a track playing the soundfont; the preset is `program` or `bank:program`, 0:0 by default |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
+| `problems` | Lists every violation and node warning, or says there are none |
 | `arrangement` | Lists the tempo, the tracks and their clips |
 | `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
@@ -160,7 +160,8 @@ the user is, not what they authored, and is not saved. `ProjectFile.h` holds
   project never holds a soundfont whole.
 - **A missing soundfont.** Open reads each linked file once. A project whose file is
   missing or unreadable still opens; Open prints one `warning:` line per such node,
-  naming its track (`warning: Bass: soundfont: cannot find .../sounds/bass.sf2`).
+  naming its track and the file relative to the project file
+  (`warning: Bass: soundfont: cannot find sounds/bass.sf2`).
   That track bounces as silence and the others sound. The node keeps its link and
   preset, so Save writes them back unchanged and the track sounds again once the file
   is back.
@@ -180,6 +181,66 @@ the user is, not what they authored, and is not saved. `ProjectFile.h` holds
 The Windows graph editor refuses a DAW project as it refuses a soundfont graph: it has
 no presentation for the timer, the main output or supernodes, so Open names the first
 kind it cannot show and keeps the editor's graph.
+
+## Rules and problems
+
+The DAW has four rules. They are app code in `apps/daw/Rules.h`, handed to the
+workspace's `checkConstraints()` (`modular/Constraints.h`), which runs them over the
+whole project and returns violations naming the nodes concerned; the workspace learns
+no DAW word (ADR-0005). A broken rule is only reported: nothing is refused and
+nothing is repaired, so a project another tool edited into a broken shape still opens,
+shows and plays what its graph plays.
+
+1. **Track shape.** A supernode declaring the Track role has exactly one transport
+   event input and exactly one audio output. It is a track only while it has them.
+2. **Instrument shape.** A supernode declaring the Instrument role, at any depth, has
+   exactly one MIDI event input and exactly one audio output.
+3. **One timer, one main output.** The top level holds exactly one of each.
+4. **Every clip is in the arrangement and can be heard.** A clip node sits directly
+   inside a track, is driven by the timer through the track's transport input, and its
+   output leads through the track's output to the main output. One check reports a
+   track not driven by the timer or whose output does not reach the main output, a
+   clip not wired from its track's transport input or not reaching the track's output,
+   and a clip outside any track. Where rule 3 is broken, what would be wired to the
+   missing or doubled node is not checked.
+
+Rules 1 and 2 check no other port, so a later input such as automation breaks no role.
+Not violations: an empty project, a track with no clips, equal names, equal or missing
+order numbers, an unknown `daw.role` value, and a role on a primitive node.
+
+**Three kinds of trouble** stay apart (ADR-0008): a **violation** breaks one of these
+rules; a **node warning** is a node saying something about itself while everything
+still plays, such as a missing soundfont; a **failure** is a node that cannot go on
+while running, which stops a bounce with an `error:` line.
+
+Violations print as `violation:` lines and node warnings as `warning:` lines, each
+naming the track concerned by its `daw.name` where there is one:
+
+```
+daw> problems
+violation: Keys: track: not driven by the timer
+violation: clip stray: outside any track
+warning: Lead: soundfont: cannot find sounds/lead.sf2
+```
+
+They print after Open, after each command that changes the project, and before
+Play and bounce; `problems` prints them on request and says `no problems` when there
+are none.
+A command changes the project when a save would hold something different, so a view,
+a failed command or a tempo set to the tempo it was prints none. With violations of
+rules 1, 2 and 4, Play and bounce run and play what the graph plays. Without exactly
+one timer and one main output they do not run and say why, in their one `error:` line.
+
+The remaining violation texts:
+
+| Rule | Text |
+| --- | --- |
+| 1 | `track: needs exactly one transport input, has 2` (or `audio output`) |
+| 2 | `instrument: needs exactly one MIDI input, has 0` (or `audio output`) |
+| 3 | `project: needs exactly one timer, has 2` (or `main output`) |
+| 4 | `track: cannot be heard: its output does not reach the main output` |
+| 4 | `clip riff: not driven by the track's transport input` |
+| 4 | `clip riff: cannot be heard: its output does not reach the track's output` |
 
 ## Views
 
@@ -203,7 +264,17 @@ tempo 128
 ```
 
 A soundfont instrument prints its file's name and its preset; any other instrument
-prints `instrument`, and a track with none `no instrument`. A clip's start prints as
+prints `instrument`, and a track with none `no instrument`. Views are total: after the
+tracks, both print one generic line for each top-level node they do not know, so
+nothing in the project goes unseen. The timer, the main output and the mix node
+feeding it are known; a supernode declaring Track without the track's shape, a clip
+outside any track or any other node is not:
+
+```
+other: node 7, a supernode named Bass
+other: node 12, a clip named stray
+other: node 15
+``` A clip's start prints as
 its bar and beat and the seconds it falls at under the current tempo, to the
 millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. `daw_tests` holds this layout character
@@ -257,8 +328,8 @@ bar 10:2.375, tempo 140, stopped
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement`, `save` and `quit` run, and so will `problems` and `help` once tickets
-  09 and 11 add them, since none changes the project. `quit` stops the sound before
+  `arrangement`, `problems`, `help`, `save` and `quit` run, since none changes the
+  project. `quit` stops the sound before
   the program ends. Every other command, `new` and `open` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
   place, in the session. Editing while playing is the live editing that roadmap map
@@ -304,3 +375,14 @@ names each soundfont by a relative path and holds no bytes of it; `save` alone; 
 failed Open; the unsaved-changes notice; a missing soundfont; and, on Windows, a
 soundfont with no relative path. `daw_cli_open` (`tests/test_daw_cli_open.cmake`) runs
 the real program with a project file as its argument and checks that `quit` ends it.
+
+`daw_rules_tests` (`tests/test_daw_rules.cpp`) breaks each rule in turn through the
+plain graph calls, as another tool would, and checks the violation text; checks what
+is not a violation; that bounce runs with rules 1, 2 and 4 broken and refuses without
+one timer and one main output; when the problems print; the generic view lines; that a
+broken project saved to a file opens and lists its violations; the falsifier's second
+check, a track deleted through the plain graph calls leaving no trace in any view, also
+after save and reopen; and a missing soundfont named relative to the project file. The
+workspace's constraint runner is covered in `authoring_tests`. `daw_cli_tests` runs a script on a
+project with a violation and a missing soundfont and checks that the problems print
+after Open, after a change, on request and before bounce, and that it exits with 0.

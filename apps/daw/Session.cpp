@@ -17,6 +17,7 @@
 #include "Edits.h"
 #include "Project.h"
 #include "ProjectFile.h"
+#include "Rules.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -107,6 +108,7 @@ constexpr HelpLine kHelp[] = {
     {kClipRemoveUsage, "removes the clip"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
+    {"problems", "lists every violation and node warning"},
     {"bounce <WAV file>", "writes the song to a WAV file"},
     {"help", "lists the commands"},
 };
@@ -368,7 +370,14 @@ Session::Session(Options options)
 std::string Session::run(const std::string& line) {
   auto said = playback_.reap();
   if (!said.empty()) said = "playback stopped: " + said + '\n';
-  said += command(line);
+  // The project's snapshot tells whether the command changed it.
+  const auto before = projectSnapshot(project_);
+  report_ = false;
+  auto reply = command(line);
+  if (reply.rfind("error: ", 0) != 0 &&
+      (std::exchange(report_, false) || projectSnapshot(project_) != before))
+    reply += problemLines(project_, pathOf(file_));
+  said += reply;
   // quit while playing: the sound stops before the prompt ends.
   if (quitting_) playback_.stop();
   return said;
@@ -377,7 +386,9 @@ std::string Session::run(const std::string& line) {
 std::string Session::play(const Words& words) {
   expect(words, 1, 1, "play");
   if (playback_.playing()) return "already playing\n";
-  return "playing from bar " + formatPosition(playback_.start(project_)) + '\n';
+  // What is wrong comes first, so a silent track cannot be missed.
+  auto said = problemLines(project_, pathOf(file_));
+  return said + "playing from bar " + formatPosition(playback_.start(project_)) + '\n';
 }
 
 std::string Session::stop(const Words& words) {
@@ -425,11 +436,17 @@ std::string Session::command(const std::string& line) {
       expect(words, 1, 1, "arrangement");
       return arrangementView(project_);
     }
+    if (command == "problems") {
+      expect(words, 1, 1, "problems");
+      return problemsView(project_, pathOf(file_));
+    }
     if (command == "play") return play(words);
     if (command == "stop") return stop(words);
     if (command == "seek") return seek(project_, words);
     if (command == "status") return status(project_, words, playback_.playing());
-    if (command == "bounce") return bounce(project_, words, options_.blockFrames);
+    if (command == "bounce")
+      return problemLines(project_, pathOf(file_)) +
+             bounce(project_, words, options_.blockFrames);
     if (command == "help") return help(words);
     throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {
