@@ -27,3 +27,21 @@ The version-1 Save (`saveGraphFile`) wrote it at commit
 from a throwaway test case that was not kept. Opening the file and saving it again
 with the same code reproduced it byte for byte. It is committed exactly as Save
 wrote it, and `.gitattributes` exempts it from line-ending conversion.
+
+`graph-version-2.modular` is a 1,126-byte saved graph in container
+`MODULAR_GRAPH 2`, built from primitive nodes available on every platform: start
+and stop manual triggers, a MIDI block, a sine synth, a constant, a mono gain and a
+two-input mono mixer. Its six wires are two trigger events, a MIDI event, mono
+audio, a float value and mono audio into the mixer's second input, so the first
+stays unwired. Positions include negative and fractional coordinates. One further node
+was added and deleted, so `NEXT` is above every surviving id. It contains node
+kinds, ids, port names, settings, layout coordinates and two MIDI note messages; it
+has no paths, names or other personal data. The authoring test "a graph saved by
+version 2 opens with its nodes ports wires and positions" checks every node, port,
+wire and position against literal values; every later container version must still open it.
+
+The version-2 Save (`saveGraphFile`) wrote it at commit
+`d5185267d683bc095e39c68f69c2fc3b9e4cf367`, before any version-3 writer existed,
+from a throwaway test case that was not kept. Opening the file and saving it again
+with the same code reproduced it byte for byte. It is committed exactly as Save
+wrote it, and `.gitattributes` exempts it from line-ending conversion.
