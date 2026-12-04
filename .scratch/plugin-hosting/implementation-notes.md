@@ -141,3 +141,34 @@ the prototype before most tests were written, so those checks stand in for red-f
   message delivery, through a param or its state rather than `getTailSamples()`.
 - **Poly pressure, channel pressure and pitch bend**: translated, but the fixture maps
   only CC 7, so only an unmapped bend is tested.
+
+## Ticket 5, provisional slice: a plugin on a DAW track
+
+Built on this branch's node, before the user ruled on D1 to D7, so it is provisional
+throughout: `track plugin <track> <VST3 plugin>` in `daw_cli`, `pluginInstrument` and
+`replaceInstrument` in `apps/daw/`, `daw_plugin_tests`, a thread probe in the fixture,
+[docs/daw.md, Plugin tracks](../../docs/daw.md#plugin-tracks) and the hand check
+[try-it.md](try-it.md). Decided here, each the user's to overturn:
+
+- **The command replaces an instrument**; a track still starts from `track add` with a
+  soundfont, and `track sound` puts a soundfont back on a plugin track (preset 0:0).
+- **The plugin's path lives in a `daw.plugin` annotation** on the instrument's
+  supernode, as a whole path. Nothing saves it: it is only what the views and the
+  unsaved-changes snapshot read. This does not settle D1.
+- **Save refuses any project with a plugin track** and names the tracks; no codec was
+  added. The snapshot describes a plugin node by its class name only, so `quit`, `new`
+  and `open` still notice unsaved changes.
+- **Latency is not compensated**, in play or bounce.
+- **Threads (the D4 question, for the DAW only).** `Playback::start` already builds the
+  play loop's Engine on the command thread and `stop` destroys it there, so
+  `prepare()`/`release()` (setupProcessing, setActive) run on the command thread and
+  only `process()` on the play thread. The fixture's probe shows it, and shows the
+  processor's activation message reaching the controller on the command thread. The
+  Q4 loss does not happen here, and nothing in `kernel/` or `workspace/` changed.
+  `GraphExecution`, which the GUI uses, is unchanged and still has the problem.
+- **The fixture gained a thread probe** (an exported `ModularFixtureThreads`), and
+  sends its controller one text message on activation. Its sound is unchanged.
+
+Not tested: any third-party plugin (none may be fetched), whether the sound is right on
+a real device (no one listened), a plugin that needs a window message loop on the
+command thread, and a plugin whose load or processing takes long enough to matter.

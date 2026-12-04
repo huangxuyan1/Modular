@@ -54,7 +54,8 @@ std::string pluginClassOf(const Workspace& project, NodeId track) {
   const auto& inner =
       static_cast<const Supernode&>(trackNode->inner().node(*instrument)).inner();
   for (const auto id : inner.nodeIds())
-    if (const auto* node = dynamic_cast<const nodes::Vst3InstrumentNode*>(&inner.node(id)))
+    if (const auto* node =
+            dynamic_cast<const nodes::Vst3InstrumentNode*>(&inner.node(id)))
       return node->className();
   return {};
 }

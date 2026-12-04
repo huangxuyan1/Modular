@@ -9,10 +9,10 @@
 
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
-// `track plugin`, `clip move` and `clip remove`. Each checks what can fail before it changes
-// anything, so a refused edit leaves the project as it was. The steps after
-// the checks cannot be refused: removing a free merge or mix input, and a node
-// with no wires left, is always allowed.
+// `track plugin`, `clip move` and `clip remove`. Each checks what can fail
+// before it changes anything, so a refused edit leaves the project as it was.
+// The steps after the checks cannot be refused: removing a free merge or mix
+// input, and a node with no wires left, is always allowed.
 namespace modular::daw {
 
 // Puts the track at `place`, counted from 1, among tracks() by rewriting every

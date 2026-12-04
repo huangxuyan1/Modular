@@ -277,8 +277,8 @@ struct ModularFixtureThreadReport {
   int messages;
 };
 
-extern "C" __declspec(dllexport) void ModularFixtureThreads(ModularFixtureThreadReport* out,
-                                                            int reset) {
+extern "C" __declspec(dllexport) void ModularFixtureThreads(
+    ModularFixtureThreadReport* out, int reset) {
   *out = {seen.setup, seen.activate, seen.process, seen.deactivate, seen.notified,
           seen.messages};
   if (!reset) return;

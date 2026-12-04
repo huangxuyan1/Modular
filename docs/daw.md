@@ -10,7 +10,8 @@ to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
 Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 10 (Play
 and Stop) and 11 (the remaining commands and scripts). The rules and problems are
-ticket 09.
+ticket 09. [Plugin tracks](#plugin-tracks) are a provisional slice on the draft VST3
+branch, not on `main`.
 
 ## Layers
 
@@ -47,7 +48,8 @@ inside the instrument: MIDI in ──► soundfont node ──► audio out
   `makeTrack`: a template that builds it in the track's graph and returns its
   supernode and ports; `makeTrack` declares the role. The skeleton has one,
   `soundFontInstrument`: one soundfont node linked to its file (ADR-0007) at a chosen
-  preset.
+  preset. Builds with plugin hosting add a second, `pluginInstrument`
+  ([Plugin tracks](#plugin-tracks)).
 - **A clip** is one clip node directly inside its track, wired from the transport
   input to a new input of the merge node, and named by its `daw.name` annotation.
   `importClip` takes a parsed MIDI file and a start in beats; the clip holds the
@@ -90,7 +92,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
 | `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
-| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays |
+| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays. On a plugin track it puts a soundfont instrument back, at 0:0 by default |
+| `track plugin <track> <VST3 plugin>` | Replaces the track's instrument with the VST3 instrument at that path, a bundle folder or a `.vst3` file. Provisional; see [Plugin tracks](#plugin-tracks) |
 | `clip move <track> <clip> <position>` | Sets the clip's start; nothing else changes |
 | `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
 | `bounce <WAV file>` | Writes the song to a WAV file |
@@ -202,7 +205,8 @@ tempo 128
    1. chorus: bar 5:3 at 8.438 s, 1.5 bars
 ```
 
-A soundfont instrument prints its file's name and its preset; any other instrument
+A soundfont instrument prints its file's name and its preset; a plugin instrument
+`plugin` and its file's name (`1. Lead: plugin Synth.vst3, 2 clips`); any other instrument
 prints `instrument`, and a track with none `no instrument`. A clip's start prints as
 its bar and beat and the seconds it falls at under the current tempo, to the
 millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
@@ -272,6 +276,56 @@ bar 10:2.375, tempo 140, stopped
   `error: play: there is no sound device`, and everything else works.
 - Bounce is refused while playing, and leaves the playhead where it was.
 
+## Plugin tracks
+
+Provisional: a slice of ticket 5 in `.scratch/plugin-hosting/research.md`, built on the
+draft `Vst3InstrumentNode` branch before the user has ruled on its decisions. Only in
+builds with `MODULAR_VST3` on (the `windows` preset); elsewhere `track plugin` answers
+`error: track: this build has no plugin hosting`. Nobody has tried a third-party
+plugin with it yet: `.scratch/plugin-hosting/try-it.md` is the hand check.
+
+```
+daw> track add Lead piano.sf2
+added track Lead
+daw> track plugin Lead "C:\Program Files\Common Files\VST3\Synth.vst3"
+Lead plays plugin Synth.vst3 (Synth)
+daw> tracks
+1. Lead: plugin Synth.vst3, 0 clips
+```
+
+- **What it builds.** `pluginInstrument(file)` (`PluginInstrument.cpp`, the one file
+  in `apps/daw/` that names the node) is an Instrument template like the soundfont
+  one: a supernode around one `Vst3InstrumentNode`, MIDI in to audio out
+  ([node-io.md](node-io.md#vst3instrumentnode)), with the plugin file's whole path in
+  a `daw.plugin` annotation on the supernode. `replaceInstrument` (`Edits.h`) swaps a
+  track's instrument for what any template builds, wired where the old one was. A
+  track still starts from `track add` with a soundfont; `track plugin` then replaces
+  its instrument, and `track sound` can put a soundfont back.
+- **Failures.** The plugin is loaded before the track changes, so a file that is
+  missing, is no library, is no plugin or holds no instrument class prints the node's
+  one `error: vst3: ...` line, naming the file by its name alone, and leaves the track
+  as it was. Like every edit it is refused while playing.
+- **Play and bounce** run the plugin like any node. A plugin's reported latency is
+  **not compensated**: its sound arrives that many frames late, in play and bounce
+  alike. Block-size invariance holds exactly when the plugin's own output is
+  invariant (provisional decision D3).
+- **Threads.** Every call to the plugin but `process()` is made on the command
+  thread, the one `daw_cli` reads commands on: `track plugin` loads it there, `play`
+  builds its Engine (which prepares and activates the plugin) there before starting
+  the play thread, and `stop` destroys it there, deactivating the plugin. Only
+  `process()` runs on the play thread. A message the processor sends its controller
+  when activated arrives, on the command thread. So the DAW does not hit the problem
+  the prototype found under `GraphExecution` (`prototype-notes.md`, Q4) and needs no
+  change to it. The command thread runs no window message loop, so a plugin that
+  relies on one (a timer, an editor) is untested; the DAW opens no editor.
+- **Save is refused.** How a saved project names a plugin is the user's open decision
+  D1, so `save` on a project with any plugin track prints `error: save: plugin tracks
+  cannot be saved yet: Lead` (every such track, by name) and writes nothing. Unsaved
+  changes are still noticed: `quit`, `new` and `open` ask first as usual.
+- **Not built:** saving and opening plugin tracks, a plugin as a new track's first
+  instrument, a plugin's own params, presets or editor, effects, latency compensation,
+  and scanning the installed plugins.
+
 ## Verification
 
 `daw_tests` (`tests/test_daw_session.cpp`) drives the session with command text and
@@ -288,6 +342,14 @@ each refusal changing nothing, the naming rules, `help` and scripts.
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does.
 `main_output_tests` covers the main output node and its codec.
+
+`daw_plugin_tests` (`tests/test_daw_plugin.cpp`, `MODULAR_VST3` builds only) puts
+Modular's own fixture instruments on a track: the views; each kind of failed load
+changing nothing; a bounce equal to the fixture's formula sample for sample at three
+block sizes, and the latent fixture's 37 frames uncompensated; Play matching it while
+`track plugin` waits for Stop; Save refused with the file untouched; `track sound`
+putting a soundfont back; and, through a thread probe in the fixture, which thread
+each plugin call runs on under a real play thread.
 
 Play is tested without a sound card: the tests give the session a device of their own
 and step the play loop by hand, one block at a time. Play, Stop and Play again match a

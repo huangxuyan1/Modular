@@ -45,7 +45,9 @@ std::filesystem::path bundle(const char* name) {
   return std::filesystem::path(MODULAR_PLUGIN_FIXTURES) / name;
 }
 
-std::string quoted(const std::filesystem::path& path) { return '"' + path.string() + '"'; }
+std::string quoted(const std::filesystem::path& path) {
+  return '"' + path.string() + '"';
+}
 
 struct Folder {
   std::filesystem::path path = std::filesystem::temp_directory_path() /
