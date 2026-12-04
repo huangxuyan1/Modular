@@ -38,9 +38,8 @@ project's problems and opens their list.
       both.
       **Done without the test engine,** which is not approved: `daw_gui_window_tests`
       runs the real `Window` on Dear ImGui's null backend, as tickets 04 and 08 do.
-      **Open:** the clip rename is checked by its line only. `clip rename` comes with
-      ticket 11 (PR 74), not yet on `main`; until it is, the session refuses it, and
-      the test's view-data check for it waits for that merge.
+      The clip rename's view-data check was added once ticket 11 (PR 74), which
+      brings `clip rename`, merged into this branch.
 - [x] The `daw_gui` doc lists the gestures.
 
 ## Delivery record
@@ -105,6 +104,7 @@ drag finished while a line runs sends nothing, the existing rule for every gestu
 (ticket 08); the `(view, data, x, y)` parameters and the names `Found`/`was`.
 
 *Spec.* No wrong implementations. Documented: changing only a preset needs the file
-chosen again; `clip rename` waits for ticket 11. Accepted as small additions, recorded
+chosen again. The clip rename checked by its line only was completed after ticket 11
+merged. Accepted as small additions, recorded
 above: several files per drop, Rename in the menus, the form's Choose..., marking any
 problem on a track, header selection.

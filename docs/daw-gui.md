@@ -129,9 +129,7 @@ the finished gesture's line reaches the session.
 - **Renaming.** Double-clicking a header or a clip opens its name in place; Enter, or
   a click elsewhere, sends the rename when the name changed, and Escape leaves the
   old name. A double quote cannot be typed into a name, since a command's word cannot
-  hold one. **Rename** in the right-click menus does the same. `clip rename` is the
-  clip commands' ticket's (daw-gui ticket 11); until it is in the session, a clip's
-  rename is refused like any unknown command.
+  hold one. **Rename** in the right-click menus does the same.
 - **Removing.** Delete removes the selected clip, or the selected track with
   everything on it, unless something is being typed (the console's prompt has the
   keyboard until a click elsewhere), a form is open or a drag is under way; Space

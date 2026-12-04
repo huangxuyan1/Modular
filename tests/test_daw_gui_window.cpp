@@ -924,6 +924,9 @@ TEST_CASE("names are edited in place; Escape keeps the old one") {
   song.finish();
   CHECK(song.sent().back() == "clip rename " + modular::daw::idText(bass) + ' ' +
                                   modular::daw::idText(clip.id) + " \"verse 1\"");
+  CHECK_FALSE(song.console.entries().back().failed);
+  CHECK(song.track(0).clips.at(0).id == clip.id);
+  CHECK(song.track(0).clips.at(0).name == "verse 1");
 }
 
 TEST_CASE("Delete and the menus remove clips and tracks by id") {
