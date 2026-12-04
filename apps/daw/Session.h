@@ -36,6 +36,9 @@ public:
   // A play loop that stopped by itself on a failure prints its message first.
   std::string run(const std::string& line);
 
+  // Whether `quit` has ended the session.
+  bool quitting() const { return quitting_; }
+
   // For a session made with stepByHand: runs one turn of the play loop, one
   // block. Returns whether it still plays.
   bool step() { return playback_.step(); }
@@ -45,13 +48,20 @@ public:
   const Workspace& workspace() const { return project_; }
 
 private:
+  // new, open, save and quit: the project as a whole (ProjectFile.h).
+  std::string projectCommand(const std::vector<std::string>& words,
+                             const std::string& armed);
   std::string command(const std::string& line);
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
 
   Options options_;
   Workspace project_;
-  Playback playback_; // after the project: it stops before the project goes
+  std::string file_;     // where save alone writes, as typed; empty for none
+  std::string saved_;    // the project's snapshot at its last new, open or save
+  std::string pending_;  // the command a notice asked to have repeated
+  bool quitting_ = false;
+  Playback playback_; // last: it stops before the project goes
 };
 
 } // namespace modular::daw

@@ -507,6 +507,8 @@ TEST_CASE("tempo prints the tempo and sets it") {
 
 TEST_CASE("new replaces the project with an empty one") {
   Song song;
+  // The song is unsaved, so the first new only says so (test_daw_project_file).
+  CHECK(song.run("new").rfind("notice:", 0) == 0);
   CHECK(song.run("new") == "new project\n");
   CHECK(song.run("tracks") == "no tracks\n");
   CHECK(song.run("tempo") == "tempo 120\n");
@@ -940,4 +942,40 @@ TEST_CASE("play gives the prompt back at once and runs on a worker until stop") 
   CHECK(heard->blocks == blocks);
   CHECK(heard->left.size() == 256 * blocks);
   CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
+}
+
+TEST_CASE("while playing, save runs and new and open, even repeated, are refused") {
+  Player player;
+  player.song(notes(4));
+  const auto file = player.folder.quoted("song.modular");
+  player.run("save " + file);
+  player.run("tempo 100"); // unsaved again, so new and open would first say so
+  player.run("play");
+  player.steps(3);
+  const auto before = fingerprint(player.session);
+  for (const auto& edit : std::vector<std::string>{"new", "new", "open " + file,
+                                                   "open " + file}) {
+    CAPTURE(edit);
+    CHECK(player.session.run(edit) == "error: stop before editing\n");
+    CHECK(fingerprint(player.session) == before);
+  }
+  CHECK(player.run("save " + file).rfind("saved ", 0) == 0);
+  CHECK(player.run("status") == "bar 1:1.052, tempo 100, playing\n");
+  player.steps(1);
+  player.run("stop");
+  CHECK(player.run("open " + file).rfind("opened ", 0) == 0);
+}
+
+TEST_CASE("quit while playing stops the sound before the program ends") {
+  Player player;
+  player.song(notes(4));
+  player.run("play");
+  player.steps(3);
+  // The song is unsaved: the first quit only says so, and the music plays on.
+  CHECK(player.run("quit").rfind("notice: ", 0) == 0);
+  CHECK(player.session.step());
+  CHECK(player.run("quit").empty());
+  CHECK(player.session.quitting());
+  CHECK_FALSE(player.session.step());
+  CHECK(player.heard->finished == 1);
 }

@@ -121,3 +121,13 @@ a second thread while the worker runs beyond the worker case's `status`.
 Debug and in Release, desktop editor tests included, 16 of 16 each; `daw_tests` has 32
 cases. `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
 `git diff --check` pass over `origin/main...HEAD`.
+
+**2026-12-04 — merged with ticket 08.** `origin/main` at `0cc8ea0` (ticket 08, Save and
+Open) merged into the branch, both sides kept: `run()` reaps a stopped play loop and
+then runs `command()`, which holds ticket 08's armed-notice logic and the one guard
+before `projectCommand`. `save` and `quit` now exist and run while playing; `new` and
+`open` replace the project and are refused, repeated or not ("while playing, save runs
+and new and open, even repeated, are refused"; it passed at once, since the guard
+already refused them). `quit` while playing stops the play loop, letting the device
+play out, before the program ends ("quit while playing stops the sound before the
+program ends"; with that line removed the case fails). `daw_tests` has 34 cases.

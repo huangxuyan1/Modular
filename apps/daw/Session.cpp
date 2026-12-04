@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Project.h"
+#include "ProjectFile.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -169,8 +170,8 @@ std::string tempo(Workspace& project, const Words& words) {
 // What may run while Play runs: the timeline and the views, nothing that
 // edits. Every other command, a mistyped one included, answers "stop before
 // editing". Live editing, roadmap map ticket 10 (prepare on recompile), is
-// what would lift this. problems, save, help and quit are listed for the
-// tickets that add them.
+// what would lift this. problems and help are listed for the tickets that
+// add them; new and open replace the project, so they are refused.
 bool runsWhilePlaying(const std::string& command) {
   for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
                               "arrangement", "problems", "save", "help", "quit"})
@@ -215,13 +216,16 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
 Session::Session() : Session(Options{}) {}
 
 Session::Session(Options options)
-    : options_(options), project_(newProject()),
+    : options_(options), project_(newProject()), saved_(projectSnapshot(project_)),
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
 std::string Session::run(const std::string& line) {
   auto said = playback_.reap();
   if (!said.empty()) said = "playback stopped: " + said + '\n';
-  return said + command(line);
+  said += command(line);
+  // quit while playing: the sound stops before the prompt ends.
+  if (quitting_) playback_.stop();
+  return said;
 }
 
 std::string Session::play(const Words& words) {
@@ -237,18 +241,20 @@ std::string Session::stop(const Words& words) {
 }
 
 std::string Session::command(const std::string& line) {
+  // A notice arms its command for the very next line that is not blank only.
+  const auto armed = std::exchange(pending_, {});
   try {
     const auto words = split(line);
-    if (words.empty()) return {};
+    if (words.empty()) {
+      pending_ = armed;
+      return {};
+    }
     const auto& command = words[0];
     const auto sub = words.size() > 1 ? words[1] : std::string();
     if (playback_.playing() && !runsWhilePlaying(command))
       throw std::invalid_argument("stop before editing");
-    if (command == "new") {
-      expect(words, 1, 1, "new");
-      project_ = newProject();
-      return "new project\n";
-    }
+    if (command == "new" || command == "open" || command == "save" || command == "quit")
+      return projectCommand(words, armed);
     if (command == "tempo") return tempo(project_, words);
     if (command == "track") {
       if (sub == "add") return trackAdd(project_, words);
