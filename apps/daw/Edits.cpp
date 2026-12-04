@@ -27,14 +27,6 @@ Graph& innerOf(Workspace& project, NodeId track) {
   return found->inner();
 }
 
-template <class T>
-std::vector<NodeId> nodesOf(const Graph& graph) {
-  std::vector<NodeId> found;
-  for (const auto id : graph.nodeIds())
-    if (typeid(graph.node(id)) == typeid(T)) found.push_back(id);
-  return found;
-}
-
 ClipNode& requireClip(Graph& inner, NodeId clip) {
   auto* found = dynamic_cast<ClipNode*>(&inner.node(clip));
   if (!found) throw std::invalid_argument("clip: not a clip node");
@@ -75,17 +67,18 @@ void removeTrack(Workspace& project, NodeId track) {
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    std::span<const std::uint8_t> bytes, std::uint16_t bank,
                    std::uint16_t program) {
-  const auto instrument = instrumentOf(project, track);
-  const GraphPath path{track, instrument.value_or(kNoNode)};
-  const auto* font = soundFontOf(project, track);
-  if (!instrument || !font)
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
+  const auto& path = place->path;
+  const auto old = place->node;
   auto& graph = project.graphAt(path);
-  const auto old = nodesOf<SoundFontNode>(graph).front(); // the one soundFontOf found
+  const auto& font = static_cast<const SoundFontNode&>(graph.node(old));
   // What the new node takes over, read before the old one goes.
   const auto wires = graph.connectionsOf(old);
-  const auto oldMidi = font->midiIn();
-  const auto voices = font->voiceLimit();
+  const auto oldMidi = font.midiIn();
+  const auto oldOut = font.out();
+  const auto voices = font.voiceLimit();
 
   for (const auto& wire : wires) project.disconnect(path, wire.dstNode, wire.dstPort);
   project.removeNode(path, old); // kept by the journal, with what it had loaded
@@ -99,13 +92,16 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
     node.setPreset(bank, program);
     return id;
   });
+  // A soundfont node has one input and one output; the new node's ports are
+  // its own, so each wire end is mapped to its counterpart.
   const auto& node = static_cast<const SoundFontNode&>(graph.node(fresh));
   for (const auto& wire : wires) {
-    if (wire.dstNode == old)
-      project.connect(path, wire.srcNode, wire.srcPort, fresh,
-                      wire.dstPort == oldMidi ? node.midiIn() : wire.dstPort);
-    else
+    if (wire.dstNode == old && wire.dstPort == oldMidi)
+      project.connect(path, wire.srcNode, wire.srcPort, fresh, node.midiIn());
+    else if (wire.srcNode == old && wire.srcPort == oldOut)
       project.connect(path, fresh, node.out(), wire.dstNode, wire.dstPort);
+    else
+      throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }
 }
 

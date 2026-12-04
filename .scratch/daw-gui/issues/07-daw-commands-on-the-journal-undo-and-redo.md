@@ -83,7 +83,31 @@ No kernel, workspace or node code changed.
 - Red then green: the undo tests and the `help` line ran failing first (`unknown command:
   undo`) before the session code. A deliberate breakage afterwards (the rollback replaced
   by a commit) failed the halfway test and the existing `track sound` refusal test.
-- Full Windows suite, `scripts/build_windows.ps1`: see the PR for Debug and Release
-  results.
+- Full Windows suite, `scripts/build_windows.ps1`: Debug 25 of 25, Release 25 of 25,
+  the `desktop` tests included.
 - `python scripts/check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check`: clean.
+
+**Review** (`/code-review` over `git diff origin/main...HEAD`, two separate reviewers)
+
+- Standards: no hard violation; every DAW edit now goes through the edit calls. Fixed:
+  `track sound` mapped any input but the MIDI one to the old node's port id (dead today,
+  wrong under graph-scoped ids; each end is now mapped explicitly and an unknown one
+  refused); it found the soundfont node twice by two lookups that had to agree (now one,
+  `soundFontPlaceOf` in `Project.h`), which also removed a copied `nodesOf`; the test
+  fixture that edits around the journal says so. Left as they are: the commit when a
+  rollback is refused (see above), two small setting-step factories, and the names
+  `walk` and `batched`, which their header comments explain.
+- Spec: every Behaviour and Proof item is met; the nine commands that change the project
+  are each checked both ways. Fixed: redo of `track add` and `track sound` is now proved
+  to give back the same node with its file gone from disk, and undoing back to the state
+  Open gave is proved to read as saved. Raised, not changed: `track sound` replacing its
+  node and the no-op edits recording nothing (both above); only `track sound` is tested
+  failing halfway, since no other command can fail after its first edit; an undo that
+  itself adds or clears a violation is not tested separately.
+
+**Left open**
+
+- A rollback refused part-way keeps the half-made change as a step of undo rather than
+  leaving the batch open; only an edit made around the journal can cause it.
+- `undo` and `redo` while playing: ticket 09. Merge keys for gestures: ticket 13.

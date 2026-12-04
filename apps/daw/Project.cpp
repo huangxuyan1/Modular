@@ -265,14 +265,21 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track) {
   return std::nullopt;
 }
 
-const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
+std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId track) {
   const auto instrument = instrumentOf(project, track);
-  if (!instrument) return nullptr;
+  if (!instrument) return std::nullopt;
   const auto& inner =
       supernode(supernode(project.graph(), track).inner(), *instrument).inner();
   const auto fonts = nodesOf<SoundFontNode>(inner);
-  if (fonts.empty()) return nullptr;
-  return &static_cast<const SoundFontNode&>(inner.node(fonts[0]));
+  if (fonts.empty()) return std::nullopt;
+  return SoundFontPlace{{track, *instrument}, fonts[0]};
+}
+
+const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place) return nullptr;
+  return &static_cast<const SoundFontNode&>(
+      project.graphAt(place->path).node(place->node));
 }
 
 SoundFontNode* soundFontOf(Workspace& project, NodeId track) {

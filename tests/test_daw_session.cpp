@@ -1328,6 +1328,26 @@ TEST_CASE("an undone track remove gives the track back with the same ids, and it
   CHECK(song.run("problems") == "no problems\n");
 }
 
+TEST_CASE("a redone track add or track sound gives back the same soundfont node, and "
+          "its file is not read again") {
+  Song song;
+  const auto other = song.folder.write("other.sf2", steadyFont(8000, 0));
+  song.run("track add Pad " + other);
+  song.run("track sound Keys " + other);
+  const auto after = stateOf(song);
+  const auto* pad = &fontOf(song.session, 2);
+  const auto* keys = &fontOf(song.session, 1);
+  song.run("undo");
+  song.run("undo");
+  std::filesystem::remove(song.folder.path / "other.sf2");
+  CHECK(song.run("redo") == "redid track add Pad " + other + '\n');
+  CHECK(song.run("redo") == "redid track sound Keys " + other + '\n');
+  CHECK(&fontOf(song.session, 2) == pad);
+  CHECK(&fontOf(song.session, 1) == keys);
+  CHECK(stateOf(song) == after);
+  CHECK(song.run("problems") == "no problems\n");
+}
+
 TEST_CASE("undo and redo say what they undid and redid, or that there is nothing") {
   Session session;
   CHECK(session.run("undo") == "nothing to undo\n");
@@ -1413,10 +1433,20 @@ TEST_CASE("undoing back to the saved state reads as saved") {
   CHECK(past.run("new").rfind("notice: unsaved changes", 0) == 0);
   past.run("redo");
   CHECK(past.run("new") == "new project\n");
+
+  // The same from the state Open gave.
+  Song opened;
+  opened.run("save " + opened.folder.quoted("song.modular"));
+  opened.run("open " + opened.folder.quoted("song.modular"));
+  opened.run("track remove Keys");
+  opened.run("undo");
+  CHECK(opened.run("new") == "new project\n");
 }
 
 TEST_CASE("the violations and warnings print after undo and redo") {
   Song song;
+  // A stray clip added around the journal, as another tool would; the edit
+  // outside a batch empties the journal, so the steps below start after it.
   auto& workspace = song.session.workspace();
   const auto stray =
       workspace.graph().addNode<ClipNode>(0.0, 4.0, std::vector<ClipNode::Entry>{});

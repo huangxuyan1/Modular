@@ -102,7 +102,16 @@ std::vector<NodeId> clipsOf(const Workspace& project, NodeId track);
 // The supernode inside the track that declares the Instrument role, if any.
 std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
 
-// The soundfont node inside the track's instrument, if it has one.
+// Where the soundfont node inside the track's instrument is: the path of the
+// instrument's graph and the node's id there. The first such node, if any.
+struct SoundFontPlace {
+  GraphPath path;
+  NodeId node = kNoNode;
+};
+std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId track);
+
+// The soundfont node inside the track's instrument, if it has one: the node
+// soundFontPlaceOf finds.
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
 
