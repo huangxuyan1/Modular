@@ -1,5 +1,6 @@
 #include "Session.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "Edits.h"
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Views.h"
@@ -71,6 +73,43 @@ std::vector<std::uint8_t> readFile(const std::string& word) {
 // How each command is used, said when it is not.
 constexpr char kTrackAddUsage[] = "track add <name> <soundfont file> [preset]";
 constexpr char kClipImportUsage[] = "clip import <track> <MIDI file> [position] [name]";
+constexpr char kTrackRenameUsage[] = "track rename <track> <name>";
+constexpr char kTrackMoveUsage[] = "track move <track> <place>";
+constexpr char kTrackRemoveUsage[] = "track remove <track>";
+constexpr char kTrackSoundUsage[] = "track sound <track> <soundfont file> [preset]";
+constexpr char kClipMoveUsage[] = "clip move <track> <clip> <position>";
+constexpr char kClipRemoveUsage[] = "clip remove <track> <clip>";
+constexpr char kTrackUsage[] = "track add|rename|move|remove|sound ...";
+constexpr char kClipUsage[] = "clip import|move|remove ...";
+
+// What `help` prints: every command's usage and what it does, one line each.
+struct HelpLine {
+  const char* usage;
+  const char* does;
+};
+constexpr HelpLine kHelp[] = {
+    {"new", "replaces the project with a new one"},
+    {"open <file>", "replaces the project with the one saved in the file"},
+    {"save [file]", "writes the project to the file, or to its own"},
+    {"quit", "ends the program"},
+    {"play", "plays from the playhead and gives the prompt back"},
+    {"stop", "stops playing; the playhead stays where it stopped"},
+    {"seek <position>", "moves the playhead, stopped or playing"},
+    {"status", "prints the playhead, the tempo, and playing or stopped"},
+    {"tempo [beats per minute]", "prints the tempo, or sets it"},
+    {kTrackAddUsage, "adds a track playing the soundfont"},
+    {kTrackRenameUsage, "renames the track"},
+    {kTrackMoveUsage, "puts the track at that place in the list"},
+    {kTrackRemoveUsage, "removes the track and its clips"},
+    {kTrackSoundUsage, "points the track at another soundfont or preset"},
+    {kClipImportUsage, "puts the MIDI file's notes on the track"},
+    {kClipMoveUsage, "starts the clip at the position"},
+    {kClipRemoveUsage, "removes the clip"},
+    {"tracks", "lists the tracks"},
+    {"arrangement", "lists the tempo, the tracks and their clips"},
+    {"bounce <WAV file>", "writes the song to a WAV file"},
+    {"help", "lists the commands"},
+};
 
 // "33" is program 33 of bank 0; "5:9" is bank 5, program 9.
 std::pair<std::uint16_t, std::uint16_t> parsePreset(const std::string& text) {
@@ -103,26 +142,55 @@ TimerNode& timer(Workspace& project, const std::string& command = "tempo") {
   return static_cast<TimerNode&>(project.graph().node(*id));
 }
 
+// How a lookup by name or number words its refusals: "track: no track 4",
+// "clip: 2 clips on Bass are named riff: 1, 2".
+struct Naming {
+  std::string context;   // "track: "
+  std::string shared;    // "tracks are named "
+  std::string none;      // "no track "
+  std::string noneNamed; // "no track named "
+};
+
+// The one of `ids` that `word` names: by its name, or else by its number,
+// counted from 1. A name that more than one has is refused with their numbers.
+NodeId pick(const std::vector<NodeId>& ids, const std::vector<std::string>& names,
+            const std::string& word, const Naming& naming) {
+  std::string numbers;
+  std::size_t count = 0, found = 0;
+  for (std::size_t i = 0; i < names.size(); ++i)
+    if (names[i] == word) {
+      numbers += (count++ == 0 ? "" : ", ") + std::to_string(i + 1);
+      found = i;
+    }
+  if (count == 1) return ids[found];
+  if (count > 1)
+    throw std::invalid_argument(naming.context + std::to_string(count) + ' ' +
+                                naming.shared + word + ": " + numbers);
+  if (const auto number = wholeNumber<std::size_t>(word)) {
+    if (*number >= 1 && *number <= ids.size()) return ids[*number - 1];
+    throw std::invalid_argument(naming.context + naming.none + word);
+  }
+  throw std::invalid_argument(naming.context + naming.noneNamed + word);
+}
+
 // A track by its name, or by the number the views print.
 NodeId findTrack(const Workspace& project, const std::string& word) {
   const auto all = tracks(project);
-  std::vector<std::size_t> named;
-  for (std::size_t i = 0; i < all.size(); ++i)
-    if (nameOf(project, {}, all[i]) == word) named.push_back(i + 1);
-  if (named.size() == 1) return all[named[0] - 1];
-  if (named.size() > 1) {
-    std::string numbers;
-    for (const auto number : named)
-      numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
-    throw std::invalid_argument("track: " + std::to_string(named.size()) +
-                                " tracks are named " +
-                                word + ": " + numbers);
-  }
-  if (const auto number = wholeNumber<std::size_t>(word)) {
-    if (*number >= 1 && *number <= all.size()) return all[*number - 1];
-    throw std::invalid_argument("track: no track " + word);
-  }
-  throw std::invalid_argument("track: no track named " + word);
+  std::vector<std::string> names;
+  for (const auto track : all) names.push_back(nameOf(project, {}, track));
+  return pick(all, names, word,
+              {"track: ", "tracks are named ", "no track ", "no track named "});
+}
+
+// A clip of the track by its name, or by the number the arrangement prints.
+NodeId findClip(const Workspace& project, NodeId track, const std::string& word) {
+  const auto all = clipsOf(project, track);
+  std::vector<std::string> names;
+  for (const auto clip : all) names.push_back(nameOf(project, {track}, clip));
+  const auto trackName = nameOf(project, {}, track);
+  return pick(all, names, word,
+              {"clip: ", "clips on " + trackName + " are named ",
+               trackName + " has no clip ", trackName + " has no clip named "});
 }
 
 void expect(const Words& words, std::size_t least, std::size_t most, const char* usage) {
@@ -156,6 +224,84 @@ std::string clipImport(Workspace& project, const Words& words) {
   importClip(project, track, start, file, name);
   return "imported " + name + " onto " + nameOf(project, {}, track) + " at " +
          formatPosition(start) + '\n';
+}
+
+std::string trackRename(Workspace& project, const Words& words) {
+  expect(words, 4, 4, kTrackRenameUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto old = nameOf(project, {}, track);
+  project.setAnnotation(track, kNameKey, words[3]);
+  return "renamed track " + old + " to " + words[3] + '\n';
+}
+
+std::string trackMove(Workspace& project, const Words& words) {
+  expect(words, 4, 4, kTrackMoveUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto count = tracks(project).size();
+  const auto place = wholeNumber<std::size_t>(words[3]);
+  if (!place || *place < 1 || *place > count)
+    throw std::invalid_argument("track: a place must be from 1 to " +
+                                std::to_string(count) + ": " + words[3]);
+  moveTrack(project, track, *place);
+  return "moved track " + nameOf(project, {}, track) + " to " + words[3] + '\n';
+}
+
+std::string trackRemove(Workspace& project, const Words& words) {
+  expect(words, 3, 3, kTrackRemoveUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto name = nameOf(project, {}, track);
+  removeTrack(project, track);
+  return "removed track " + name + '\n';
+}
+
+std::string trackSound(Workspace& project, const Words& words) {
+  expect(words, 4, 5, kTrackSoundUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto* font = soundFontOf(project, track);
+  if (!font) throw std::invalid_argument("track: its instrument holds no soundfont node");
+  // With no preset given, the track keeps the one it plays, or wanted.
+  const auto preset = words.size() == 5
+                          ? parsePreset(words[4])
+                          : std::pair<std::uint16_t, std::uint16_t>{font->bank(),
+                                                                    font->program()};
+  const auto bytes = readFile(words[3]);
+  const auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
+  setTrackSound(project, track, file, bytes, preset.first, preset.second);
+  const auto fileName = file.filename().u8string();
+  return nameOf(project, {}, track) + " plays soundfont " +
+         std::string(fileName.begin(), fileName.end()) + ", preset " +
+         std::to_string(preset.first) + ':' + std::to_string(preset.second) + '\n';
+}
+
+std::string clipMove(Workspace& project, const Words& words) {
+  expect(words, 5, 5, kClipMoveUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  const auto start = parsePosition(words[4]);
+  moveClip(project, track, clip, start);
+  return "moved clip " + nameOf(project, {track}, clip) + " on " +
+         nameOf(project, {}, track) + " to " + formatPosition(start) + '\n';
+}
+
+std::string clipRemove(Workspace& project, const Words& words) {
+  expect(words, 4, 4, kClipRemoveUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  const auto name = nameOf(project, {track}, clip);
+  removeClip(project, track, clip);
+  return "removed clip " + name + " from " + nameOf(project, {}, track) + '\n';
+}
+
+std::string help(const Words& words) {
+  expect(words, 1, 1, "help");
+  std::size_t width = 0;
+  for (const auto& line : kHelp) width = std::max(width, std::string(line.usage).size());
+  std::string text;
+  for (const auto& line : kHelp) {
+    const std::string usage = line.usage;
+    text += usage + std::string(width + 2 - usage.size(), ' ') + line.does + '\n';
+  }
+  return text;
 }
 
 std::string tempo(Workspace& project, const Words& words) {
@@ -241,6 +387,7 @@ std::string Session::stop(const Words& words) {
 }
 
 std::string Session::command(const std::string& line) {
+  failed_ = false;
   // A notice arms its command for the very next line that is not blank only.
   const auto armed = std::exchange(pending_, {});
   try {
@@ -258,11 +405,17 @@ std::string Session::command(const std::string& line) {
     if (command == "tempo") return tempo(project_, words);
     if (command == "track") {
       if (sub == "add") return trackAdd(project_, words);
-      throw std::invalid_argument(std::string("usage: ") + kTrackAddUsage);
+      if (sub == "rename") return trackRename(project_, words);
+      if (sub == "move") return trackMove(project_, words);
+      if (sub == "remove") return trackRemove(project_, words);
+      if (sub == "sound") return trackSound(project_, words);
+      throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
     }
     if (command == "clip") {
       if (sub == "import") return clipImport(project_, words);
-      throw std::invalid_argument(std::string("usage: ") + kClipImportUsage);
+      if (sub == "move") return clipMove(project_, words);
+      if (sub == "remove") return clipRemove(project_, words);
+      throw std::invalid_argument(std::string("usage: ") + kClipUsage);
     }
     if (command == "tracks") {
       expect(words, 1, 1, "tracks");
@@ -277,8 +430,10 @@ std::string Session::command(const std::string& line) {
     if (command == "seek") return seek(project_, words);
     if (command == "status") return status(project_, words, playback_.playing());
     if (command == "bounce") return bounce(project_, words, options_.blockFrames);
+    if (command == "help") return help(words);
     throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {
+    failed_ = true;
     return std::string("error: ") + error.what() + '\n';
   }
 }
