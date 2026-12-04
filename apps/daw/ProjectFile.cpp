@@ -13,7 +13,6 @@
 #include "PluginInstrument.h"
 #include "Project.h"
 #include "modular/GraphPersistence.h"
-#include "modular/NodeWarnings.h"
 #include "modular/nodes/PrimitivePersistence.h"
 #include "modular/nodes/SoundFontNode.h"
 
@@ -83,19 +82,6 @@ std::string projectSnapshot(const Workspace& project) {
   std::ostringstream out;
   saveGraph(project, out, codecsWith(snapshotKinds));
   return out.str();
-}
-
-std::string warningLines(const Workspace& project) {
-  std::string text;
-  for (const auto& warning : nodeWarnings(project.graph())) {
-    // The top-level node holding the one that warns: its track, if it is one.
-    const auto top = warning.path.empty() ? warning.node : warning.path.front();
-    const auto name = project.annotation(top, kRoleKey) == kTrackRole
-                          ? nameOf(project, {}, top)
-                          : std::string();
-    text += "warning: " + (name.empty() ? "" : name + ": ") + warning.text + '\n';
-  }
-  return text;
 }
 
 } // namespace modular::daw

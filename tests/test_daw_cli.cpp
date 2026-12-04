@@ -13,8 +13,10 @@
 #include <string>
 #include <vector>
 
+#include "Project.h"
 #include "Script.h"
 #include "Session.h"
+#include "modular/Supernode.h"
 
 #include "MidiTestFiles.h"
 #include "SoundFontTestFiles.h"
@@ -176,6 +178,44 @@ TEST_CASE("a failed command does not stop the script, and the exit status is not
   CHECK(runCli(folder, "--script " + folder.quoted("song.txt")) != 0);
   CHECK(folder.text("out.txt").rfind("error: unknown command: dance\ntempo 90\nbounced ",
                                      0) == 0);
+  CHECK(std::filesystem::exists(folder.path / "song.wav"));
+}
+
+TEST_CASE("a script whose only trouble is violations and warnings exits with zero") {
+  Folder folder;
+  folder.write("lost.sf2", toneFont());
+  folder.write("tone.sf2", toneFont());
+  folder.write("riff.mid", notes(4, 60));
+  {
+    daw::Session session;
+    for (const auto& command :
+         {"track add Lead " + folder.quoted("lost.sf2"),
+          "track add Keys " + folder.quoted("tone.sf2"),
+          "clip import Keys " + folder.quoted("riff.mid")})
+      REQUIRE(session.run(command).rfind("error:", 0) != 0);
+    // Another tool unwires Keys from the timer: a violation of rule 4.
+    auto& graph = session.workspace().graph();
+    const auto keys = daw::tracks(session.workspace()).at(1);
+    graph.disconnect(keys, static_cast<Supernode&>(graph.node(keys)).inputs()[0].id);
+    REQUIRE(session.run("save " + folder.quoted("song.modular")).rfind("saved ", 0) == 0);
+  }
+  // And Lead's soundfont goes missing: a node warning.
+  std::filesystem::remove(folder.path / "lost.sf2");
+  folder.write("song.txt",
+               "tempo 100\nproblems\nbounce " + folder.quoted("song.wav") + "\n");
+  CHECK(runCli(folder, "--script " + folder.quoted("song.txt") + ' ' +
+                           folder.quoted("song.modular")) == 0);
+  const auto out = folder.text("out.txt");
+  CAPTURE(out);
+  // After Open, after the tempo changes, on request and before bounce.
+  const std::string problems = "violation: Keys: track: not driven by the timer\n"
+                               "warning: Lead: soundfont: cannot find lost.sf2\n";
+  const auto bounced = out.find("bounced ");
+  REQUIRE(bounced != std::string::npos);
+  CHECK(out.substr(0, bounced) == "opened " + (folder.path / "song.modular").string() +
+                                      '\n' + problems + "tempo 100\n" + problems +
+                                      problems + problems);
+  CHECK(out.find("error:") == std::string::npos);
   CHECK(std::filesystem::exists(folder.path / "song.wav"));
 }
 

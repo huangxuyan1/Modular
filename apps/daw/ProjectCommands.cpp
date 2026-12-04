@@ -56,7 +56,8 @@ std::string Session::projectCommand(const std::vector<std::string>& words,
     project_ = std::move(opened);
     file_ = words[1];
     saved_ = projectSnapshot(project_);
-    return "opened " + file_ + '\n' + warningLines(project_);
+    report_ = true;
+    return "opened " + file_ + '\n';
   }
   quitting_ = true;
   return {};

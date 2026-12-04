@@ -1050,8 +1050,8 @@ TEST_CASE("help lists every command with one line each") {
        {"new", "open", "save", "quit", "play", "stop", "seek", "status", "tempo",
         "track add", "track rename",
         "track move", "track remove", "track sound", "track plugin", "clip import",
-        "clip move",
-        "clip remove", "tracks", "arrangement", "bounce", "help"}) {
+        "clip move", "clip remove", "tracks", "arrangement", "problems", "bounce",
+        "help"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
   }

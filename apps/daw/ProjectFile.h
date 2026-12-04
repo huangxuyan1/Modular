@@ -27,9 +27,4 @@ Workspace openProject(const std::filesystem::path& file);
 // names each soundfont by its whole path, so it needs no project file.
 std::string projectSnapshot(const Workspace& project);
 
-// One "warning: " line per node warning in the project, at any depth, naming
-// the track concerned by its name where there is one:
-// "warning: Bass: soundfont: cannot find sounds/bass.sf2".
-std::string warningLines(const Workspace& project);
-
 } // namespace modular::daw

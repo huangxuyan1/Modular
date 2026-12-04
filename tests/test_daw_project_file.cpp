@@ -195,7 +195,10 @@ TEST_CASE("stripping every annotation leaves the bounce identical byte for byte"
   REQUIRE(annotationCount(workspace, workspace.graph(), {}) > 0);
   stripAnnotations(workspace, workspace.graph(), {});
   REQUIRE(annotationCount(workspace, workspace.graph(), {}) == 0);
-  CHECK(run(stripped, "tracks") == "no tracks\n"); // no track declares its role
+  // No track declares its role, so each shows as a generic line.
+  const auto listed = run(stripped, "tracks");
+  CHECK(listed.rfind("no tracks\nother: node ", 0) == 0);
+  CHECK(count(listed, ", a supernode\n") == count(listed, "\n") - 1);
 
   const auto with = bounce(annotated, song.folder, "with.wav");
   const auto without = bounce(stripped, song.folder, "without.wav");
