@@ -63,6 +63,8 @@ void runLoop(Workspace& project, const std::vector<std::string>& words, bool pla
   }
 
   if (!on && !range) return;
+  // The range and the switch are plain settings, set between blocks; the play
+  // loop runs beside the prompt, so nothing is set while it plays.
   if (playing) throw std::invalid_argument("stop before editing");
   const auto place = upgradeTransport(project);
   const auto& loop = *loopAt(project, place);

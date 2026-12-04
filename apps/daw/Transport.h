@@ -67,7 +67,7 @@ const nodes::LoopNode* loopAt(const Workspace& project, const TransportPlace& pl
 nodes::LoopNode* loopAt(Workspace& project, const TransportPlace& place);
 
 // The timer that Play and bounce run, and the loop node beside it, found by
-// node kind alone, so that no annotation changes what is heard (ADR-0005):
+// node type alone, so that no annotation changes what is heard (ADR-0005):
 // the one timer at the top level or directly inside a top-level supernode,
 // and the one loop node in that supernode, if it holds exactly one. Nothing
 // without exactly one such timer. For a project that keeps the third rule

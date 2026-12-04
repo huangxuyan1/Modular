@@ -222,15 +222,18 @@ struct Player {
   static constexpr std::size_t kBeat = 23040;
   Folder folder;
   std::shared_ptr<std::vector<float>> heard = std::make_shared<std::vector<float>>();
-  Session session{Session::Options{
-      500,
-      [heard = heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
-        return std::make_unique<TestDevice>(heard);
-      },
-      true}};
-  // One track on the steady font playing the MIDI file as one clip at bar 1.
-  explicit Player(const std::vector<std::uint8_t>& midi) {
-    run(session, "tempo 125");
+  Session session;
+  // One track on the steady font playing the MIDI file as one clip at bar 1,
+  // stepped in blocks of `block` frames.
+  explicit Player(const std::vector<std::uint8_t>& midi, std::uint32_t block = 500,
+                  const std::string& tempo = "125")
+      : session(Session::Options{
+            block,
+            [heard = heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+              return std::make_unique<TestDevice>(heard);
+            },
+            true}) {
+    run(session, "tempo " + tempo);
     run(session, "track add Steady " + folder.write("steady.sf2", steadyFont()));
     run(session, "clip import Steady " + folder.write("song.mid", midi));
   }
@@ -468,6 +471,25 @@ TEST_CASE("playing round the loop sounds as the bounce's passages laid end to en
   run(session, "stop");
 }
 
+TEST_CASE("playing round the loop is the same at several block sizes and tempos") {
+  // A tempo whose beat is not a whole number of frames, and one whose is.
+  for (const std::string tempo : {"97", "125"}) {
+    CAPTURE(tempo);
+    std::vector<float> first;
+    for (const std::uint32_t block : {500u, 7u, 441u, 4096u}) {
+      CAPTURE(block);
+      Player player(notes(12, 60, 127), block, tempo);
+      run(player.session, "loop 2 3:2.5 on");
+      run(player.session, "play");
+      while (player.heard->size() < 400000) player.steps(1);
+      player.heard->resize(400000);
+      if (first.empty()) first = *player.heard;
+      else CHECK(*player.heard == first);
+      run(player.session, "stop");
+    }
+  }
+}
+
 TEST_CASE("a note held at the loop's end is released at the wrap") {
   // A note held from beat 0 to beat 6, across the loop's end at beat 4.
   Player player(miditest::midiFile(
@@ -657,4 +679,29 @@ TEST_CASE("a loop that only prints does not upgrade, and every loop that sets so
     CHECK(run(session, "undo") == "undid " + line + "\n");
     CHECK(nodesOf<TimerNode>(session.workspace().graph()).size() == 1);
   }
+}
+
+TEST_CASE("a project saved by the walking skeleton, upgraded with the loop on, plays "
+          "round it as the bounce's passages laid end to end") {
+  Folder folder;
+  const auto file = oldProject(folder);
+  const auto heard = std::make_shared<std::vector<float>>();
+  Session player{Session::Options{
+      500,
+      [heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<TestDevice>(heard);
+      },
+      true}};
+  run(player, "open " + file);
+  CHECK(run(player, "loop 2 3 on") == "loop bar 2:1 to bar 3:1, on\n");
+  const auto bounce = bounced(player, 0);
+  // At tempo 128 a beat is 22500 frames: bar 1 and 2, then bar 2 three times.
+  constexpr std::size_t beat = 22500;
+  run(player, "play");
+  for (int i = 0; i < 900; ++i) REQUIRE(player.step());
+  REQUIRE(heard->size() == 450000);
+  CHECK(same(*heard, 0, bounce, 0, 8 * beat));
+  for (std::size_t pass = 0; pass < 3; ++pass)
+    CHECK(same(*heard, 8 * beat + pass * 4 * beat, bounce, 4 * beat, 4 * beat));
+  run(player, "stop");
 }

@@ -305,7 +305,7 @@ are none.
 A command changes the project when a save would hold something different, so a view,
 a failed command or a tempo set to the tempo it was prints none. With violations of
 rules 1, 2 and 4, Play and bounce run and play what the graph plays. They find the
-timer by its kind, at the top level or directly inside a top-level supernode, and the
+timer by its type, at the top level or directly inside a top-level supernode, and the
 loop node beside it, so that no annotation changes what is heard: without exactly one
 such timer and one main output they do not run and say why, in their one `error:`
 line.
@@ -518,7 +518,7 @@ loop bar 2:3 to bar 3:1, off
   supernode's output, and then sets what it was asked, all in one batch: one `undo`
   gives back the bare timer, the same node, and the file saves as it was. The old
   timer's annotations, which the DAW never writes, leave with it.
-- **Play and bounce** find the timer and its loop node by kind, not by the transport
+- **Play and bounce** find the timer and its loop node by type, not by the transport
   role, because no annotation may change what is heard
   ([ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)): a
   project with every annotation stripped still bounces the same bytes.

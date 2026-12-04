@@ -10,12 +10,12 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
-#include "Transport.h"
 
 namespace modular::daw {
 namespace {

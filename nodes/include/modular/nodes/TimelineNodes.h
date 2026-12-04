@@ -382,7 +382,9 @@ private:
 //   jump replaces it.
 //
 // The range and the switch are authored, and set between blocks, as every
-// edit is. A new Engine is a new stream, as for the timer.
+// edit is. position() and setPosition() are atomic and safe beside process();
+// a block that ends after a setPosition() overwrites it with the beat heard.
+// A new Engine is a new stream, as for the timer.
 class LoopNode : public Node {
 public:
   // A 64th note. A pass is at least one frame whatever the tempo, so the node

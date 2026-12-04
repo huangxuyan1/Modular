@@ -385,7 +385,9 @@ bool runsWhilePlaying(const std::string& command) {
 }
 
 // While playing, the loop node is told the beat too, so the views read it at
-// once, as they read a seek while stopped from the timer.
+// once, as they read a seek while stopped from the timer. A block already
+// running may still end on the beat heard before the seek; the next one, which
+// takes the seek, publishes the new beat.
 std::string seek(Workspace& project, const Words& words, bool playing) {
   expect(words, 2, 2, "seek <position>");
   const auto beat = parsePosition(words[1]);
