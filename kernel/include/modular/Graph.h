@@ -28,6 +28,15 @@ struct Connection {
 // Fan-out (one output feeding many inputs) is allowed. Fan-in to a single
 // input is not — merging is a node's job (e.g. an event mux), not the graph's.
 //
+// An Engine shares each node it runs with the graph that owns it, so a node
+// removed between two blocks lives until the recompile has released it
+// (ADR-0011). A journal above the kernel shares a node too, once the graph
+// has given it up: removeNode() hands the node back, and whoever keeps it may
+// put that same object back with reinsertNode() (ADR-0010). An Engine that
+// ran the node meanwhile has either carried it, if no recompile came between,
+// or released it, and the next recompile then prepares it afresh. Otherwise
+// the graph is a node's one owner while authoring.
+//
 // Deleting a node, a port or a boundary node is RESTRICT: anything that still
 // carries a wire cannot be removed. The kernel would otherwise have to decide
 // what the author meant, which is the argument that rejected fan-in. Clients
@@ -105,7 +114,7 @@ public:
   // end — unwire first, per the RESTRICT rule above. Its id is not recycled.
   // Returns the removed node, which most callers let go; a journal above the
   // kernel keeps it, so that undoing the removal is reinsertNode() below.
-  std::unique_ptr<Node> removeNode(NodeId id);
+  std::shared_ptr<Node> removeNode(NodeId id);
 
   // Puts back a node removeNode() returned, under the id it had, at its old
   // place in nodeIds(). An id names something again, and it is the object
@@ -114,7 +123,7 @@ public:
   // the id now.
   // The caller answers for it being that node's own id: the graph kept no
   // record of the pair. A refusal leaves `node` with the caller.
-  void reinsertNode(NodeId id, std::unique_ptr<Node>&& node);
+  void reinsertNode(NodeId id, std::shared_ptr<Node>&& node);
 
   // Removes one port from a node, under the same RESTRICT rule: a port a wire
   // still names cannot go. No other port's id changes, so the members the node
@@ -171,10 +180,12 @@ public:
 
 private:
   friend class Node; // takes the id source at construction
+  // Kernel-internal (Flatten.h): how the compile shares a node with the Engine.
+  friend std::shared_ptr<Node> sharedNode(Graph& graph, NodeId id);
 
   struct Entry {
     NodeId id;
-    std::unique_ptr<Node> node;
+    std::shared_ptr<Node> node; // shared with an Engine that runs it
   };
 
   // Takes ownership of a node built by addNode() above and gives it its id.

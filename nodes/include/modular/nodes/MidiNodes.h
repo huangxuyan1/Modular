@@ -211,13 +211,32 @@ public:
 
 private:
   static constexpr int kFree = -1;
-  void portRemoved(PortId port) override { std::erase(voices_, port); }
-  // Every output is a voice, in list order. prepare() sizes the rest.
+  // The removed voice's slot goes with its port, so the voices that stay keep
+  // what they hold when the node runs on through the edit (ADR-0011).
+  // setVoiceCount() has already cut the slots of the trailing voices it removes.
+  void portRemoved(PortId port) override {
+    const auto at = std::find(voices_.begin(), voices_.end(), port);
+    if (at == voices_.end()) return;
+    const auto v = at - voices_.begin();
+    voices_.erase(at);
+    if (static_cast<std::size_t>(v) < held_.size()) {
+      held_.erase(held_.begin() + v);
+      age_.erase(age_.begin() + v);
+    }
+  }
+  // Every output is a voice, in list order. The voice comes back free, in its
+  // place, so the voices around it keep what they hold.
   void portRestored(PortId port) override {
     const auto ports = outputs();
-    for (std::size_t i = 0; i < ports.size(); ++i)
-      if (ports[i].id == port)
-        voices_.insert(voices_.begin() + static_cast<std::ptrdiff_t>(i), port);
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+      if (ports[i].id != port) continue;
+      const auto at = static_cast<std::ptrdiff_t>(i);
+      voices_.insert(voices_.begin() + at, port);
+      if (i <= held_.size()) {
+        held_.insert(held_.begin() + at, kFree);
+        age_.insert(age_.begin() + at, 0);
+      }
+    }
   }
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 

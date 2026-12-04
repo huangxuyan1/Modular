@@ -19,6 +19,7 @@
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
+#include "modular/nodes/MixerNodes.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -651,6 +652,31 @@ std::span<const NodeCodec> timelineCodecs() {
        input.end();
        return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries));
      }},
+    // CONTENT is "start end on": the range in beats with 17 significant digits
+    // and 1 or 0. The position is what was heard, not what was authored.
+    {"modular.loop/1",
+     [](const Node& n) { return typeid(n) == typeid(LoopNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LoopNode&>(n);
+       const std::array transport{PortType::event(subtype::Transport)};
+       requirePorts(node, transport, transport);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.start() << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
+       return storedText("", text.str());
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty())
+         throw std::invalid_argument("open: unexpected loop settings");
+       ContentReader input(content);
+       const auto start = input.number<double>();
+       const auto end = input.number<double>();
+       const auto on = input.number<unsigned>();
+       input.end();
+       if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
+       return g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+     }},
   };
   return codecs;
 }
@@ -669,6 +695,68 @@ std::span<const NodeCodec> mainOutputCodecs() {
        if (!content.settings.empty() || !content.stored.empty())
          throw std::invalid_argument("open: unexpected main output content");
        return g.restoreNode<MainOutputNode>(id, ports);
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> mixerCodecs() {
+  // Only the meter has a setting, its channel count. The pan node and the gate
+  // are their ports; the any-set node's saved input list supplies its arity,
+  // order, ids and names, as the event merge's does. Ramps and peaks are
+  // execution state and are not saved.
+  static const NodeCodec codecs[]{
+    {"modular.pan/1",
+     [](const Node& n) { return typeid(n) == typeid(PanNode); },
+     [](const Node& node) {
+       const std::array inputs{PortType::audio(2), PortType::value(subtype::Float)};
+       const std::array outputs{PortType::audio(2)};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<PanNode>(id, ports);
+     }},
+    {"modular.any-set/1",
+     [](const Node& n) { return typeid(n) == typeid(AnySetNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const AnySetNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::vector inputs(node.inputCount(), value);
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<AnySetNode>(id, ports,
+           static_cast<std::uint32_t>(ports.inputs.size()));
+     }},
+    {"modular.mute-solo-gate/1",
+     [](const Node& n) { return typeid(n) == typeid(MuteSoloGateNode); },
+     [](const Node& node) {
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{value, value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<MuteSoloGateNode>(id, ports);
+     }},
+    {"modular.level-meter/1",
+     [](const Node& n) { return typeid(n) == typeid(LevelMeterNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LevelMeterNode&>(n);
+       const std::array inputs{PortType::audio(node.channels())};
+       const std::array outputs{PortType::audio(node.channels())};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{std::to_string(node.channels()), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return g.restoreNode<LevelMeterNode>(id, ports, setting<std::uint32_t>(content));
      }},
   };
   return codecs;

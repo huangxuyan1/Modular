@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "ViewData.h"
 #include "modular/Constraints.h"
 #include "modular/Workspace.h"
 
@@ -32,19 +33,16 @@ std::span<const Constraint> rules();
 // Every violation of the four rules in the project.
 std::vector<Violation> violations(const Workspace& project);
 
-// One line per violation, then one per node warning, each naming the track
-// concerned by its name where there is one:
+// Every violation of the four rules, then every node warning, each naming
+// the track concerned by its name where there is one (ViewData.h). The views
+// print them as lines:
 //
 //   violation: Bass: track: not driven by the timer
 //   warning: Lead: soundfont: cannot find sounds/lead.sf2
 //
 // A linked file in a warning is named relative to `projectFile`'s folder
-// where the project has a file. Empty when nothing is wrong.
-std::string problemLines(const Workspace& project,
-                         const std::filesystem::path& projectFile = {});
-
-// What `problems` prints: problemLines, or "no problems".
-std::string problemsView(const Workspace& project,
-                         const std::filesystem::path& projectFile = {});
+// where the project has a file.
+std::vector<ProblemView> problemsOf(const Workspace& project,
+                                    const std::filesystem::path& projectFile = {});
 
 } // namespace modular::daw

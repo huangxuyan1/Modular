@@ -74,7 +74,7 @@ void Graph::validateRestoration(NodeId id, const NodePorts& ports) const {
     for (const auto& port : *list) claim(port.id);
 }
 
-std::unique_ptr<Node> Graph::removeNode(NodeId id) {
+std::shared_ptr<Node> Graph::removeNode(NodeId id) {
   const Entry& entry = require(id, "removeNode: no such node id");
   // RESTRICT, stated as exactly what connectionsOf() reports, so a caller that
   // unwires everything that query returns can always then delete.
@@ -97,7 +97,7 @@ bool Graph::holds(std::uint32_t identity) const {
   return false;
 }
 
-void Graph::reinsertNode(NodeId id, std::unique_ptr<Node>&& node) {
+void Graph::reinsertNode(NodeId id, std::shared_ptr<Node>&& node) {
   if (!node) throw std::invalid_argument("reinsertNode: null node");
   if (node->ids_ != ids_.get())
     throw std::invalid_argument("reinsertNode: node was not built in this graph");
@@ -223,6 +223,10 @@ std::vector<Connection> Graph::connectionsOf(NodeId node, PortId port) const {
 
 const Node& Graph::node(NodeId id) const {
   return *require(id, "node: no such node id").node;
+}
+
+std::shared_ptr<Node> sharedNode(Graph& graph, NodeId id) {
+  return graph.require(id, "node: no such node id").node;
 }
 
 Node& Graph::node(NodeId id) {

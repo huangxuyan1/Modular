@@ -49,16 +49,31 @@ not settled by the feature spec.
   event subtypes, not domains. A hardware boundary node marshals device data;
   device-ness is not part of a port type.
 - Every event is `(intra-block sample offset, payload)`. The stream clock is a
-  monotonic, engine-owned frame counter and never jumps. Timeline position, seeking,
+  monotonic, engine-owned frame counter and never jumps: a recompile carries it on.
+  Timeline position, seeking,
   looping and the draggable playhead are user-space projections, never kernel time.
   Hardware callback buffer sizes vary; neither block number nor per-sample graph
   evaluation is the time model. A compiled per-sample supernode domain remains a
   possible future escape hatch for sub-block feedback.
 - The kernel owns latency/delay compensation: nodes report latency, and cycle breaking
   and compensation are the same mechanism. Compilation is necessary because the
-  executed graph differs from the authored graph. Mid-playback, dropout-free
-  recompilation remains open. Latency is structural rather than signal-dependent;
-  runtime switching chooses between statically aligned paths.
+  executed graph differs from the authored graph. Latency is structural rather than
+  signal-dependent; runtime switching chooses between statically aligned paths.
+- A recompile carries running nodes over (ADR-0011). A node is prepared once when it
+  starts running and released once when it stops: its running life. To edit a graph
+  while it runs, whoever runs the block loop edits it between two blocks and builds
+  the next `Engine` from the edited graph and the running one. A node in both is
+  carried over: not prepared again, not released, its state kept. A node only in the
+  edited graph is prepared once before its first block. A node only in the running
+  Engine is released once, and lives until then even though the graph has dropped it.
+  The stream clock goes on counting, and the sample rate and largest block stay as
+  they were. A carried node whose own ports changed gets `Node::portsChanged()` before
+  its next block. A recompile that throws leaves the running Engine holding its nodes.
+  Storage an Engine owns (wire buffers, held values, events) starts empty in the next
+  one, so a node driving a value wire writes it every block. An Engine built with no
+  running Engine prepares every node and starts the clock at zero. Still open:
+  allocations on a new Engine's first blocks, the quadratic cost of flattening, and a
+  swap made under a device callback.
 - A graph runs at one global sample rate: every node is prepared with it and processes
   the same block. Oversampling happens inside nodes, as polyphase channels between an
   upsampling and a downsampling node or in a node that owns a faster `Engine`; it is

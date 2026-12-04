@@ -287,6 +287,8 @@ The SoundFontNode codec lives in the same library behind its own accessor,
 `soundFontCodecs()`; see [Owned soundfont representation](#owned-soundfont-representation).
 So does the EventMergeNode codec, behind `eventMergeCodecs()`; see
 [Owned event-merge representation](#owned-event-merge-representation).
+The mixer nodes' codecs are behind `mixerCodecs()`; see
+[Mixer representation](#mixer-representation).
 
 ### Recorder settings
 
@@ -477,36 +479,41 @@ editor has no presentation for the node, so its Open refuses such a graph with
 
 ### Timeline representation
 
-`timelineCodecs()` holds the codecs of the two nodes in `TimelineNodes.h` (see
-[TimerNode and ClipNode](node-io.md#timernode-and-clipnode)). Numbers are
-classic-locale decimal, and every beat and tempo is a `double` written with 17
-significant digits, so it reopens exactly:
+`timelineCodecs()` holds the codecs of the three nodes in `TimelineNodes.h` (see
+[TimerNode and ClipNode](node-io.md#timernode-and-clipnode) and
+[LoopNode](node-io.md#loopnode)). Numbers are classic-locale decimal, and every beat
+and tempo is a `double` written with 17 significant digits, so it reopens exactly:
 
 | Kind | Settings | Decoded CONTENT |
 | --- | --- | --- |
 | `modular.timer/1` | The tempo in beats per minute | Empty |
 | `modular.clip/1` | Empty | `start length count`, then `beat status data1 data2` per entry |
+| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
 
 A clip's start, length and entry beats are in beats, each entry's beat counted from
 the clip's start; nothing saved is in seconds or bars. The timer's position is where
 the user is and not what they authored, so it is not saved, and a reopened timer
-starts at beat zero, stopped. Anchors, held notes and cursors are execution state, so
-saving during Run writes the same bytes as saving idle. A clip imported from a MIDI
-file is saved as its entries; the file is not named or needed again.
+starts at beat zero, stopped. Nor is a loop node's heard position. Anchors, held notes
+and cursors are execution state, so saving during Run writes the same bytes as saving
+idle. A clip imported from a MIDI file is saved as its entries; the file is not named
+or needed again.
 
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length or
-a beat that is not finite or is below zero; entries out of beat order; and a message
-that is not a MIDI channel message. Malformed or missing numbers, a count the content
-cannot hold, settings on a clip, content on a timer and trailing content also fail. Each
-is an explicit error, and the caller's graph stays as it was. Save matches the exact
-concrete type and refuses a node whose ports are not its own: the timer's `transport`
-output and the clip's `transport` input and `midi` output.
+a beat that is not finite or is below zero; entries out of beat order; a message that
+is not a MIDI channel message; and a loop range that does not start at a finite beat
+from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
+or missing numbers, a count the content cannot hold, settings on a clip or a loop,
+content on a timer and trailing content also fail. Each is an explicit error, and the
+caller's graph stays as it was. Save matches the exact concrete type and refuses a node
+whose ports are not its own: the timer's `transport` output, the clip's `transport`
+input and `midi` output, and the loop's `transport` input and output.
 
 The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
-Windows editor has no presentation for either node, so its Open refuses such a graph
-with `open: unsupported node kind modular.timer/1` or `modular.clip/1`. A client that
-saves timelines passes `timelineCodecs()` beside the others.
+Windows editor has no presentation for these nodes, so its Open refuses such a graph
+with `open: unsupported node kind modular.timer/1`, `modular.clip/1` or
+`modular.loop/1`. A client that saves timelines passes `timelineCodecs()` beside the
+others.
 
 ### Main output representation
 
@@ -519,6 +526,35 @@ refuses a node whose ports are not its own, and the codec matches the exact conc
 type. The last block it holds is execution state and is not saved. The codec is
 outside `primitiveCodecs()` for the soundfont codec's reason; a client that saves a
 main output passes `mainOutputCodecs()` beside the others.
+
+### Mixer representation
+
+`mixerCodecs()` holds the codecs of the nodes in `MixerNodes.h` (see
+[Mixer nodes](node-io.md#mixer-nodes)). The value source and the gain a strip also
+uses are `modular.const-float/1` and `modular.gain/1` in `primitiveCodecs()`, which the
+gain's smoothing leaves unchanged.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.pan/1` | Empty | Empty |
+| `modular.any-set/1` | Empty | Empty |
+| `modular.mute-solo-gate/1` | Empty | Empty |
+| `modular.level-meter/1` | The channel count, classic-locale decimal | Empty |
+
+The pan node and the gate are their ports. The any-set node's saved input list
+supplies its arity, order, ids and names, as the event merge's does, so a node whose
+middle input was removed reopens with the same gap in its ids, and zero inputs reopens
+writing 0. Ramps and the meter's peak are execution state and are not saved. Open
+fails, and the caller's graph stays as it was, on settings or stored content where the
+kind has none; on a meter channel count that is missing, malformed, zero, trailing or
+other than its ports'; and on any saved port whose type is not the node's. Save
+refuses a node whose ports are not its own, and each codec matches the exact concrete
+type.
+
+The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
+Windows editor has no presentation for them, so its Open refuses such a graph with
+`open: unsupported node kind`, naming the kind. A client that saves a mixer passes
+`mixerCodecs()` beside the others.
 
 ## Edit calls and the journal
 
@@ -583,8 +619,12 @@ the top graph and `graphAt(path)` returns the graph a path leads to.
   it had played, leaves the project as it stood and throws.
 - **Lifetime.** The journal is never saved. `clearJournal()` empties it, a
   workspace that Open built has none, and assigning a workspace over another
-  replaces the journal with the rest. Undo, redo and a rollback are structural
-  edits: release any Engine borrowing the graph first.
+  replaces the journal with the rest.
+- **While running.** Undo, redo and a rollback are structural edits like any other
+  (ADR-0011): made between two blocks and followed by a recompile. A node the
+  journal keeps is shared with it, not copied. If no recompile came while the node
+  was out, the Engine carries it on; if one did, the Engine released it, and the
+  same object starts a new running life when it returns.
 
 The kernel gives the journal four small things on `Graph`, none of which names a
 medium: `removeNode` returns the node, and `reinsertNode` puts that object back
@@ -601,8 +641,8 @@ its redo, for each kind of change and for several in one batch. It also checks a
 rollback after an edit call threw, that a removed node and a removed supernode
 return as the same objects with their ids, content and annotations, merge keys,
 redo dropped by a new batch, an edit call outside a batch, a workspace replaced by
-Open, an undo refused part-way, and a render that is the same before a batch and
-after its undo at three block sizes.
+Open, an undo refused part-way, a render that is the same before a batch and
+after its undo at three block sizes, and a removal undone across a recompile.
 
 Real-graph tests exercise settings, layout, topology, all surviving IDs and names,
 middle-port deletion, later growth, trailing deleted IDs and exhausted allocation.

@@ -109,6 +109,7 @@ constexpr HelpLine kHelp[] = {
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
     {"problems", "lists every violation and node warning"},
+    {"view", "prints every view's data in one stable form"},
     {"bounce <WAV file>", "writes the song to a WAV file"},
     {"help", "lists the commands"},
 };
@@ -153,10 +154,32 @@ struct Naming {
   std::string noneNamed; // "no track named "
 };
 
-// The one of `ids` that `word` names: by its name, or else by its number,
-// counted from 1. A name that more than one has is refused with their numbers.
+// Whether the word is in the id form, # and digits: "#12".
+bool isIdForm(const std::string& word) {
+  return word.size() > 1 && word[0] == '#' &&
+         word.find_first_not_of("0123456789", 1) == std::string::npos;
+}
+
+// A name a user gives: one in the id form is refused, so an id always means an
+// id. `what` is "track" or "clip".
+const std::string& checkedName(const std::string& name, const char* what) {
+  if (isIdForm(name))
+    throw std::invalid_argument(std::string(what) + ": " + name +
+                                " is an id, not a name");
+  return name;
+}
+
+// The one of `ids` that `word` names: by its id written "#12", by its name,
+// or else by its number, counted from 1. Only a word of the id form is read
+// as an id. A name that more than one has is refused with their numbers.
 NodeId pick(const std::vector<NodeId>& ids, const std::vector<std::string>& names,
             const std::string& word, const Naming& naming) {
+  if (isIdForm(word)) {
+    const auto id = wholeNumber<NodeId>(word.substr(1));
+    if (id && std::find(ids.begin(), ids.end(), *id) != ids.end())
+      return *id;
+    throw std::invalid_argument(naming.context + naming.none + word);
+  }
   std::string numbers;
   std::size_t count = 0, found = 0;
   for (std::size_t i = 0; i < names.size(); ++i)
@@ -175,7 +198,7 @@ NodeId pick(const std::vector<NodeId>& ids, const std::vector<std::string>& name
   throw std::invalid_argument(naming.context + naming.noneNamed + word);
 }
 
-// A track by its name, or by the number the views print.
+// A track by its id, its name, or the number the views print.
 NodeId findTrack(const Workspace& project, const std::string& word) {
   const auto all = tracks(project);
   std::vector<std::string> names;
@@ -184,7 +207,7 @@ NodeId findTrack(const Workspace& project, const std::string& word) {
               {"track: ", "tracks are named ", "no track ", "no track named "});
 }
 
-// A clip of the track by its name, or by the number the arrangement prints.
+// A clip of the track by its id, its name, or the number the arrangement prints.
 NodeId findClip(const Workspace& project, NodeId track, const std::string& word) {
   const auto all = clipsOf(project, track);
   std::vector<std::string> names;
@@ -202,7 +225,7 @@ void expect(const Words& words, std::size_t least, std::size_t most, const char*
 
 std::string trackAdd(Workspace& project, const Words& words) {
   expect(words, 4, 5, kTrackAddUsage);
-  const auto& name = words[2];
+  const auto& name = checkedName(words[2], "track");
   const auto preset = words.size() == 5 ? parsePreset(words[4])
                                         : std::pair<std::uint16_t, std::uint16_t>{0, 0};
   const auto bytes = readFile(words[3]);
@@ -223,6 +246,7 @@ std::string clipImport(Workspace& project, const Words& words) {
     const auto stem = pathOf(words[3]).stem().u8string();
     name.assign(stem.begin(), stem.end());
   }
+  checkedName(name, "clip");
   importClip(project, track, start, file, name);
   return "imported " + name + " onto " + nameOf(project, {}, track) + " at " +
          formatPosition(start) + '\n';
@@ -231,6 +255,7 @@ std::string clipImport(Workspace& project, const Words& words) {
 std::string trackRename(Workspace& project, const Words& words) {
   expect(words, 4, 4, kTrackRenameUsage);
   const auto track = findTrack(project, words[2]);
+  checkedName(words[3], "track");
   const auto old = nameOf(project, {}, track);
   project.setAnnotation(track, kNameKey, words[3]);
   return "renamed track " + old + " to " + words[3] + '\n';
@@ -322,7 +347,7 @@ std::string tempo(Workspace& project, const Words& words) {
 // add them; new and open replace the project, so they are refused.
 bool runsWhilePlaying(const std::string& command) {
   for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
-                              "arrangement", "problems", "save", "help", "quit"})
+                              "arrangement", "problems", "view", "save", "help", "quit"})
     if (command == allowed) return true;
   return false;
 }
@@ -332,13 +357,6 @@ std::string seek(Workspace& project, const Words& words) {
   const auto beat = parsePosition(words[1]);
   timer(project, "seek").setPosition(beat);
   return "at bar " + formatPosition(beat) + '\n';
-}
-
-std::string status(Workspace& project, const Words& words, bool playing) {
-  expect(words, 1, 1, "status");
-  const auto& node = timer(project, "status");
-  return "bar " + formatPosition(node.position()) + ", tempo " +
-         formatNumber(node.tempo()) + (playing ? ", playing\n" : ", stopped\n");
 }
 
 std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFrames) {
@@ -367,6 +385,10 @@ Session::Session(Options options)
     : options_(options), project_(newProject()), saved_(projectSnapshot(project_)),
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
+ViewData Session::view() const {
+  return readView(project_, playback_.playing(), pathOf(file_));
+}
+
 std::string Session::run(const std::string& line) {
   auto said = playback_.reap();
   if (!said.empty()) said = "playback stopped: " + said + '\n';
@@ -376,7 +398,7 @@ std::string Session::run(const std::string& line) {
   auto reply = command(line);
   if (reply.rfind("error: ", 0) != 0 &&
       (std::exchange(report_, false) || projectSnapshot(project_) != before))
-    reply += problemLines(project_, pathOf(file_));
+    reply += problemLines(view());
   said += reply;
   // quit while playing: the sound stops before the prompt ends.
   if (quitting_) playback_.stop();
@@ -387,7 +409,7 @@ std::string Session::play(const Words& words) {
   expect(words, 1, 1, "play");
   if (playback_.playing()) return "already playing\n";
   // What is wrong comes first, so a silent track cannot be missed.
-  auto said = problemLines(project_, pathOf(file_));
+  auto said = problemLines(view());
   return said + "playing from bar " + formatPosition(playback_.start(project_)) + '\n';
 }
 
@@ -430,23 +452,29 @@ std::string Session::command(const std::string& line) {
     }
     if (command == "tracks") {
       expect(words, 1, 1, "tracks");
-      return tracksView(project_);
+      return tracksView(view());
     }
     if (command == "arrangement") {
       expect(words, 1, 1, "arrangement");
-      return arrangementView(project_);
+      return arrangementView(view());
     }
     if (command == "problems") {
       expect(words, 1, 1, "problems");
-      return problemsView(project_, pathOf(file_));
+      return problemsView(view());
+    }
+    if (command == "view") {
+      expect(words, 1, 1, "view");
+      return serializeView(view());
     }
     if (command == "play") return play(words);
     if (command == "stop") return stop(words);
     if (command == "seek") return seek(project_, words);
-    if (command == "status") return status(project_, words, playback_.playing());
+    if (command == "status") {
+      expect(words, 1, 1, "status");
+      return statusView(view());
+    }
     if (command == "bounce")
-      return problemLines(project_, pathOf(file_)) +
-             bounce(project_, words, options_.blockFrames);
+      return problemLines(view()) + bounce(project_, words, options_.blockFrames);
     if (command == "help") return help(words);
     throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {

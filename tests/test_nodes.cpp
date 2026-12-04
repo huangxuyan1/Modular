@@ -2,7 +2,9 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -766,6 +768,79 @@ TEST_CASE("removing a middle allocator output preserves sound through the surviv
   CHECK(renderAfterEdit(true, 331) == reference);
 }
 
+// --- nodes carried over a recompile whose own ports changed (ADR-0011) ---
+
+namespace {
+// The swap made between two blocks: the next Engine takes over from the running one.
+void recompile(std::unique_ptr<Engine>& engine, Graph& graph) {
+  auto next = std::make_unique<Engine>(graph, std::move(*engine));
+  engine = std::move(next);
+}
+} // namespace
+
+TEST_CASE("a merge that gains an input while it runs merges it from the next block") {
+  for (const std::uint32_t block : {64u, 127u}) {
+    CAPTURE(block);
+    Graph g;
+    const auto a =
+        place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
+    const auto late =
+        place<TaggedEvents>(g, std::vector<Tagged>{{11, 20}, {300, 21}, {450, 22}});
+    const auto merge = place<EventMergeNode>(g, kTagged, 1);
+    const auto log = place<TaggedLog>(g);
+    g.connect(a.id, a->out, merge.id, merge->in(0));
+    g.connect(merge.id, merge->out(), log.id, log->in);
+
+    auto engine = std::make_unique<Engine>(g, 48000.0, block);
+    render(*engine, 257, block);
+    g.connect(late.id, late->out, merge.id, merge->appendInput());
+    recompile(engine, g);
+    render(*engine, 512, block);
+    CHECK(log->seen ==
+          std::vector<Tagged>{{3, 1}, {101, 2}, {300, 21}, {389, 3}, {450, 22}});
+
+    g.disconnect(merge.id, merge->in(0));
+    g.removePort(merge.id, merge->in(0));
+    recompile(engine, g);
+    render(*engine, 1024, block); // one input left, and one cursor
+    CHECK(log->seen.size() == 5);
+  }
+}
+
+TEST_CASE("an allocator that loses an output while it runs keeps the notes it holds") {
+  Graph g;
+  const auto trig = place<TriggerAtNode>(g, 0);
+  const auto blk = place<MidiBlockNode>(
+      g, std::vector<MidiBlockNode::Entry>{{100, MidiMsg{0x90, 60, 100}},
+                                           {200, MidiMsg{0x90, 63, 100}},
+                                           {300, MidiMsg{0x90, 67, 100}},
+                                           {2000, MidiMsg{0x80, 67, 0}},
+                                           {2100, MidiMsg{0x80, 60, 0}},
+                                           {2203, MidiMsg{0x90, 72, 100}},
+                                           {2903, MidiMsg{0x80, 72, 0}}});
+  const auto alloc = place<VoiceAllocatorNode>(g, 3);
+  const auto log = place<EventLogNode>(g, 2);
+  g.connect(trig.id, trig->trigger(), blk.id, blk->trigger());
+  g.connect(blk.id, blk->midi(), alloc.id, alloc->midiIn());
+  g.connect(alloc.id, alloc->voice(0), log.id, log->in(0));
+  g.connect(alloc.id, alloc->voice(2), log.id, log->in(1));
+
+  auto engine = std::make_unique<Engine>(g, 48000.0, 127);
+  render(*engine, 1009, 127);
+  g.removePort(alloc.id, alloc->voice(1)); // the middle voice, heard by nobody
+  recompile(engine, g);
+  render(*engine, 3001, 127);
+
+  // Each note-off found the voice its note went to, and the freed first voice
+  // took the next note.
+  CHECK(log->sorted() == std::vector<EventLogNode::Rec>{{100, 0, 0x90, 60},
+                                                        {300, 1, 0x90, 67},
+                                                        {2000, 1, 0x80, 67},
+                                                        {2100, 0, 0x80, 60},
+                                                        {2203, 0, 0x90, 72},
+                                                        {2903, 0, 0x80, 72}});
+}
+
 // --- the timeline: a timer node and clip nodes -----------------------------
 
 namespace {
@@ -1226,5 +1301,372 @@ TEST_CASE("the variable-port nodes take a removed port back in its place") {
     CHECK(mix->in(i) == mixIns[i]);
     CHECK(merge->in(i) == mergeIns[i]);
     CHECK(allocator->voice(i) == voices[i]);
+  }
+}
+
+// --- the loop node ----------------------------------------------------------
+
+namespace {
+
+constexpr double kLoopStart = 1.0 / 3.0;
+constexpr double kLoopEnd = 2.5;
+
+// Key 60 is struck at the loop's start and held past its end; key 62 sounds
+// inside it. Frames a beat at tempo 133 are 21654.135..., so every frame below
+// needs rounding.
+std::vector<ClipNode::Entry> loopNotes() {
+  return {{kLoopStart, on(60)}, {1.0, on(62)}, {2.0, off(62)}, {3.0, off(60)}};
+}
+
+// A timer, a loop node and a clip, each wire logged.
+struct LoopRig {
+  explicit LoopRig(double tempo, double start = kLoopStart, double end = kLoopEnd,
+                   bool on = true)
+      : timer(place<TimerNode>(graph, tempo)),
+        loop(place<LoopNode>(graph, start, end, on)),
+        clip(place<ClipNode>(graph, 0.0, 4.0, loopNotes())),
+        anchors(place<AnchorLog>(graph)), midi(place<EventLogNode>(graph, 1)) {
+    graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), clip.id, clip->transport());
+    graph.connect(loop.id, loop->transportOut(), anchors.id, anchors->in);
+    graph.connect(clip.id, clip->midi(), midi.id, midi->in(0));
+  }
+  Graph graph;
+  Placed<TimerNode> timer;
+  Placed<LoopNode> loop;
+  Placed<ClipNode> clip;
+  Placed<AnchorLog> anchors;
+  Placed<EventLogNode> midi;
+};
+
+} // namespace
+
+TEST_CASE("a loop node has one transport input and output, a range and an on flag") {
+  Graph graph;
+  const auto loop = place<LoopNode>(graph, 4.0, 12.0);
+  REQUIRE(loop->inputs().size() == 1);
+  REQUIRE(loop->outputs().size() == 1);
+  CHECK(loop->inputs()[0].id == loop->transportIn());
+  CHECK(loop->inputs()[0].type == PortType::event(subtype::Transport));
+  CHECK(loop->outputs()[0].id == loop->transportOut());
+  CHECK(loop->outputs()[0].type == PortType::event(subtype::Transport));
+  CHECK(loop->start() == 4.0);
+  CHECK(loop->end() == 12.0);
+  CHECK_FALSE(loop->on()); // off unless asked
+  loop->setOn(true);
+  CHECK(loop->on());
+  loop->setRange(0.0, LoopNode::kShortestRange);
+  CHECK(loop->start() == 0.0);
+  CHECK(loop->end() == LoopNode::kShortestRange);
+  CHECK(LoopNode::kShortestRange == 1.0 / 16);
+  CHECK(place<LoopNode>(graph, 1.0, 2.0, true)->on());
+}
+
+TEST_CASE("a loop node refuses a range it cannot loop") {
+  Graph graph;
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double shortest = LoopNode::kShortestRange;
+  const std::pair<double, double> bad[]{
+      {-1.0, 4.0}, {nan, 4.0}, {0.0, nan}, {0.0, inf}, {inf, inf}, {4.0, 4.0},
+      {4.0, 2.0},  {0.0, std::nextafter(shortest, 0.0)}};
+  for (const auto& [start, end] : bad) {
+    CAPTURE(start);
+    CAPTURE(end);
+    CHECK_THROWS_AS(graph.addNode<LoopNode>(start, end), std::invalid_argument);
+  }
+  const auto loop = place<LoopNode>(graph, 1.0, 2.0);
+  for (const auto& [start, end] : bad)
+    CHECK_THROWS_AS(loop->setRange(start, end), std::invalid_argument);
+  CHECK(loop->start() == 1.0);
+  CHECK(loop->end() == 2.0);
+}
+
+TEST_CASE("off, a loop node passes every anchor through unchanged") {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  // Anchors inside blocks, beyond the range and through it, and one that
+  // names no usable tempo.
+  const std::vector<AnchorRec> sent{
+      {101, Kind::PlayFrom, 0.0, 133.0},  {30011, Kind::Tempo, 1.38, 90.0},
+      {60013, Kind::PlayFrom, 2.25, 90.0}, {60013, Kind::Tempo, 2.25, 61.0},
+      {90001, Kind::Stop, 3.7, 61.0},      {90007, Kind::PlayFrom, 9.0, nan},
+      {100003, Kind::PlayFrom, 0.5, 120.0}, {200003, Kind::Stop, 4.66, 120.0}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto source = place<AnchorsAt>(graph, sent);
+    const auto loop = place<LoopNode>(graph, 0.5, 1.0);
+    const auto log = place<AnchorLog>(graph);
+    graph.connect(source.id, source->out, loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    render(engine, 250000, block);
+    REQUIRE(log->seen.size() == sent.size());
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+      CAPTURE(i);
+      CHECK(std::get<0>(log->seen[i]) == std::get<0>(sent[i]));
+      CHECK(std::get<1>(log->seen[i]) == std::get<1>(sent[i]));
+      const double beat = std::get<2>(log->seen[i]), tempo = std::get<3>(log->seen[i]);
+      CHECK(beat == std::get<2>(sent[i]));
+      CHECK((tempo == std::get<3>(sent[i]) || (std::isnan(tempo) && i == 5)));
+    }
+  }
+}
+
+TEST_CASE("on, the loop jumps to its start on the frame the position reaches its end") {
+  struct Case {
+    double tempo;
+    std::vector<AnchorRec> anchors;
+    std::vector<MidiRec> midi;
+  };
+  // Played from beat 0 at frame 101, so the clip plays into the range first.
+  // A pass is 46917 frames at tempo 133 and 64330 at tempo 97. Key 60 is
+  // released at each wrap and struck again on the same frame; key 62 sounds
+  // once a pass; the note-off of key 60 at beat 3 is never reached.
+  const Case cases[]{
+      {133.0,
+       {{101, Kind::PlayFrom, 0.0, 133.0},
+        {54236, Kind::PlayFrom, kLoopStart, 133.0},
+        {101153, Kind::PlayFrom, kLoopStart, 133.0},
+        {148070, Kind::PlayFrom, kLoopStart, 133.0}},
+       {{7319, 0x90, 60},   {21755, 0x90, 62},  {43409, 0x80, 62},  {54236, 0x80, 60},
+        {54236, 0x90, 60},  {68672, 0x90, 62},  {90326, 0x80, 62},  {101153, 0x80, 60},
+        {101153, 0x90, 60}, {115589, 0x90, 62}, {137243, 0x80, 62}, {148070, 0x80, 60},
+        {148070, 0x90, 60}, {162506, 0x90, 62}, {184160, 0x80, 62}}},
+      {97.0,
+       {{101, Kind::PlayFrom, 0.0, 97.0},
+        {74328, Kind::PlayFrom, kLoopStart, 97.0},
+        {138658, Kind::PlayFrom, kLoopStart, 97.0},
+        {202988, Kind::PlayFrom, kLoopStart, 97.0}},
+       {{9998, 0x90, 60},   {29792, 0x90, 62},  {59482, 0x80, 62},  {74328, 0x80, 60},
+        {74328, 0x90, 60},  {94122, 0x90, 62},  {123813, 0x80, 62}, {138658, 0x80, 60},
+        {138658, 0x90, 60}, {158452, 0x90, 62}, {188143, 0x80, 62}, {202988, 0x80, 60},
+        {202988, 0x90, 60}, {222782, 0x90, 62}, {252473, 0x80, 62}}},
+  };
+  for (const Case& c : cases) {
+    CAPTURE(c.tempo);
+    // One frame before the fourth wrap.
+    const std::uint64_t until = c.tempo == 133.0 ? 194986 : 267317;
+    for (const std::uint32_t block : kBlocks) {
+      CAPTURE(block);
+      LoopRig rig(c.tempo);
+      Engine engine(rig.graph, 48000, block);
+      render(engine, 101, block);
+      rig.timer->play();
+      render(engine, until, block);
+      CHECK(rig.anchors->seen == c.anchors);
+      CHECK(arrivals(*rig.midi.node) == c.midi);
+    }
+  }
+}
+
+TEST_CASE("the loop follows a tempo change and a seek, and stops where it is heard") {
+  const std::vector<AnchorRec> anchors{
+      {101, Kind::PlayFrom, 0.0, 133.0},
+      {54236, Kind::PlayFrom, kLoopStart, 133.0},
+      {101153, Kind::PlayFrom, kLoopStart, 133.0},
+      // The timer is at beat 5.5543... but the clip hears 1.2037...
+      {120001, Kind::Tempo, kLoopStart + (120001 - 101153) / framesPerBeat(48000, 133.0),
+       97.0},
+      {158488, Kind::PlayFrom, kLoopStart, 97.0},
+      {200003, Kind::PlayFrom, 1.5, 97.0}, // a seek inside the range
+      {229694, Kind::PlayFrom, kLoopStart, 97.0},
+      {250007, Kind::Stop, kLoopStart + (250007 - 229694) / framesPerBeat(48000, 97.0),
+       97.0}};
+  // Key 62's note-off at beat 2 moves with the tempo; the seek releases both
+  // keys, and the note-off it skips is not sent.
+  const std::vector<MidiRec> midi{
+      {7319, 0x90, 60},   {21755, 0x90, 62},  {43409, 0x80, 62},  {54236, 0x80, 60},
+      {54236, 0x90, 60},  {68672, 0x90, 62},  {90326, 0x80, 62},  {101153, 0x80, 60},
+      {101153, 0x90, 60}, {115589, 0x90, 62}, {143642, 0x80, 62}, {158488, 0x80, 60},
+      {158488, 0x90, 60}, {178282, 0x90, 62}, {200003, 0x80, 60}, {200003, 0x80, 62},
+      {229694, 0x90, 60}, {249488, 0x90, 62}, {250007, 0x80, 60}, {250007, 0x80, 62}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 120001, block);
+    rig.timer->setTempo(97.0);
+    render(engine, 200003, block);
+    rig.timer->setPosition(1.5);
+    render(engine, 250007, block);
+    rig.timer->stop();
+    render(engine, 260003, block);
+    CHECK(rig.anchors->seen == anchors);
+    CHECK(arrivals(*rig.midi.node) == midi);
+    // The timer counted straight on; the loop node knows what was heard.
+    CHECK(rig.loop->position() == std::get<2>(anchors.back()));
+    CHECK(rig.timer->position() > 2.0);
+  }
+}
+
+TEST_CASE("a loop node publishes the beat heard at the end of each block") {
+  LoopRig rig(120.0, 1.0, 2.0); // 24000 frames a beat
+  Engine engine(rig.graph, 48000, 331);
+  rig.timer->play();
+  render(engine, 36000, 331);
+  CHECK(rig.loop->position() == 1.5);
+  render(engine, 60000, 331); // wrapped at frame 48000
+  CHECK(rig.loop->position() == 1.5);
+  CHECK(rig.timer->position() == 2.5);
+  render(engine, 72000, 331);
+  CHECK(rig.loop->position() == 1.0); // wrapped again on the block's last frame
+}
+
+TEST_CASE("a position that starts at or beyond the end plays on without looping") {
+  for (const double from : {2.0, 5.0}) {
+    CAPTURE(from);
+    LoopRig rig(120.0, 1.0, 2.0);
+    rig.timer->setPosition(from);
+    Engine engine(rig.graph, 48000, 331);
+    render(engine, 101, 331);
+    rig.timer->play();
+    render(engine, 100000, 331);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, from, 120.0}});
+    CHECK(rig.loop->position() == from + (100000 - 101) / 24000.0);
+  }
+}
+
+TEST_CASE("switching the loop between blocks never jumps what is heard") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(120.0, 1.0, 2.0, false);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 30011, block);
+    rig.loop->setOn(true); // at beat 1.246, inside the range
+    render(engine, 60013, block);
+    rig.loop->setOn(false); // no more wraps, and no jump back to the timer
+    render(engine, 100003, block);
+    rig.timer->setTempo(90.0); // the tempo anchor carries the beat heard
+    render(engine, 120001, block);
+    rig.loop->setOn(true); // beyond the end: plays on
+    render(engine, 150000, block);
+    rig.timer->setPosition(0.5); // a seek before the range plays into it
+    render(engine, 200003, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                 {48101, Kind::PlayFrom, 1.0, 120.0},
+                                 {100003, Kind::Tempo, 3.1625833333333335, 90.0},
+                                 {150000, Kind::PlayFrom, 0.5, 90.0},
+                                 {198000, Kind::PlayFrom, 1.0, 90.0}});
+    CHECK(rig.loop->position() == 1.06259375);
+  }
+}
+
+TEST_CASE("the shortest range wraps several times in one block, exactly") {
+  // A pass of 1/16 beat at tempo 133 is 1353 frames: three wraps in a block
+  // of 4096.
+  std::vector<AnchorRec> expected{{101, Kind::PlayFrom, 0.0, 133.0}};
+  for (std::uint64_t frame = 23109; frame < 40009; frame += 1353)
+    expected.push_back({frame, Kind::PlayFrom, 1.0, 133.0});
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, 1.0, 1.0 + LoopNode::kShortestRange);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 40009, block);
+    CHECK(rig.anchors->seen == expected);
+  }
+}
+
+TEST_CASE("with the loop off, a render is identical to the same graph with no loop") {
+  const auto renderSong = [](bool withLoop, std::uint32_t block) {
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 133.0);
+    const auto clip = place<ClipNode>(graph, 0.5, 8.0, roundedNotes());
+    const auto synth = place<SineSynthNode>(graph);
+    const auto sink = place<CaptureSinkNode>(graph, 1);
+    if (withLoop) {
+      const auto loop = place<LoopNode>(graph, 1.0, 1.5); // off
+      graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+      graph.connect(loop.id, loop->transportOut(), clip.id, clip->transport());
+    } else {
+      graph.connect(timer.id, timer->transport(), clip.id, clip->transport());
+    }
+    graph.connect(clip.id, clip->midi(), synth.id, synth->midiIn());
+    graph.connect(synth.id, synth->out(), sink.id, sink->in());
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->play();
+    render(engine, 40009, block);
+    timer->setTempo(120.0);
+    render(engine, 70001, block);
+    timer->setPosition(0.75);
+    render(engine, 90001, block);
+    timer->stop();
+    render(engine, 120000, block);
+    return sink->samples();
+  };
+  for (const std::uint32_t block : {7u, 331u, 4096u}) {
+    CAPTURE(block);
+    const auto plain = renderSong(false, block);
+    REQUIRE(std::any_of(plain.begin(), plain.end(), [](float s) { return s != 0; }));
+    CHECK(renderSong(true, block) == plain);
+  }
+}
+
+TEST_CASE("no note sticks or sounds twice when a change lands beside a wrap") {
+  // The first wrap at tempo 133 is at frame 54236. Each change lands on a
+  // frame around it; the song then plays on, stops, and every key struck has
+  // been released exactly once, the same at every block size.
+  enum class Change { Tempo, SeekBeforeEnd, SeekToEnd, LoopOff, RangeBehind };
+  for (const Change change : {Change::Tempo, Change::SeekBeforeEnd, Change::SeekToEnd,
+                              Change::LoopOff, Change::RangeBehind}) {
+    for (std::uint64_t at = 54233; at <= 54239; ++at) {
+      CAPTURE(static_cast<int>(change));
+      CAPTURE(at);
+      std::vector<MidiRec> first;
+      for (const std::uint32_t block : {7u, 64u, 331u, 4096u}) {
+        CAPTURE(block);
+        LoopRig rig(133.0);
+        Engine engine(rig.graph, 48000, block);
+        rig.timer->play();
+        render(engine, at, block);
+        switch (change) {
+        case Change::Tempo: rig.timer->setTempo(400.0); break;
+        case Change::SeekBeforeEnd:
+          rig.timer->setPosition(std::nextafter(kLoopEnd, 0.0));
+          break;
+        case Change::SeekToEnd: rig.timer->setPosition(kLoopEnd); break;
+        case Change::LoopOff: rig.loop->setOn(false); break;
+        case Change::RangeBehind: rig.loop->setRange(0.0, 1.0); break;
+        }
+        render(engine, 160003, block);
+        rig.timer->stop();
+        render(engine, 170000, block);
+        const auto midi = arrivals(*rig.midi.node);
+        int held[128]{};
+        for (const auto& [frame, status, key] : midi) {
+          held[key] += status == 0x90 ? 1 : -1;
+          CHECK(held[key] >= 0);
+          CHECK(held[key] <= 1);
+        }
+        for (const int count : held) CHECK(count == 0);
+        if (first.empty()) first = midi;
+        CHECK(midi == first);
+      }
+    }
+  }
+}
+
+TEST_CASE("a seek on a wrap's own frame is sent alone") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 54236, block); // the first wrap is due on this frame
+    rig.timer->setPosition(1.5);
+    render(engine, 60000, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 133.0},
+                                 {54236, Kind::PlayFrom, 1.5, 133.0}});
   }
 }

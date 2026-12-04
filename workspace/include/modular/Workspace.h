@@ -35,9 +35,9 @@ using SettingStep = std::function<void(Graph& graph, NodeId node)>;
 // Owns an authored graph and, beside it, the annotations apps keep on its nodes
 // and ports (ADR-0005), and the journal of what each batch of edits changed
 // (ADR-0010). Topology is always read from Graph; an annotation is tied to its
-// node or port by identity only, and never changes what an Engine does. Clients
-// must release any Engine borrowing graph() before structural edits, and undo,
-// redo and a rollback are structural edits.
+// node or port by identity only, and never changes what an Engine does. Undo,
+// redo and a rollback are structural edits like any other: an Engine built
+// before one never processes again (see Engine.h).
 //
 // Every call below names a node, or a node and one of its ports, and throws
 // std::invalid_argument when the graph holds no such node or port. A node

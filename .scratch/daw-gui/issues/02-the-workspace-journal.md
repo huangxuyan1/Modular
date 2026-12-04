@@ -128,3 +128,17 @@ Everything above is built and proved. The calls are in
 - A caller's step that breaks its rule (`std::logic_error`) is not undone.
 - No scoped batch guard: a command wraps its batch in its own try and rollback.
 - The label and merge key are fixed at `beginBatch`.
+
+**After `main` moved (tickets 01, 03, 05 and 06 merged)**
+
+- Ticket 03 made a graph share each node with the Engine that runs it. The journal now
+  shares a removed node the same way (`std::shared_ptr`) instead of owning it alone.
+  A node put back before any recompile is carried on; one put back after a recompile
+  was released meanwhile and starts a new running life as the same object. A kernel
+  test and an authoring test cover both.
+- `VoiceAllocatorNode::portRestored` also puts back the voice's slot, free, beside
+  ticket 03's `portRemoved`.
+- The user accepted the kernel change and the counter set back by undo (relayed by the
+  planning hub, quoted: "Yes, merge all six").
+- Full suite again after the merge: Debug 21 of 21, Release 21 of 21; the four repo
+  checks clean.

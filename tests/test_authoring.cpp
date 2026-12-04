@@ -3675,3 +3675,39 @@ TEST_CASE("an undo that cannot finish leaves the project as it stood") {
   CHECK(workspace.annotation(gain, "app.label") == "level");
   CHECK(workspace.canUndo());
 }
+
+TEST_CASE("undoing a removal across a recompile brings back the same object, heard "
+          "again") {
+  Journaled project(true);
+  auto& workspace = project.workspace;
+  auto& top = workspace.graph();
+  auto& capture = static_cast<CaptureSinkNode&>(top.node(project.sink));
+  const Node* const source = &project.bottom().node(project.source);
+  const auto run = [&](Engine& engine) {
+    const auto already = capture.samples().size();
+    for (int block = 0; block < 5; ++block) engine.process(7);
+    return std::vector<float>(
+        capture.samples().begin() + static_cast<std::ptrdiff_t>(already),
+        capture.samples().end());
+  };
+  const auto sounding = [](const std::vector<float>& samples) {
+    return std::any_of(samples.begin(), samples.end(), [](float s) { return s != 0; });
+  };
+  auto engine = std::make_unique<Engine>(top, 48000, 7);
+  const auto first = run(*engine);
+  REQUIRE(sounding(first));
+
+  // Edits fall between two blocks; the next Engine is built from the last.
+  workspace.beginBatch("remove the source");
+  workspace.deleteNodeWithConnections(project.path, project.source);
+  workspace.commitBatch();
+  engine = std::make_unique<Engine>(top, std::move(*engine));
+  CHECK_FALSE(sounding(run(*engine)));
+
+  // The Engine released the node; the journal kept it. It returns as the same
+  // object and starts a new running life, so it plays from its start again.
+  CHECK(workspace.undo() == "remove the source");
+  CHECK(&project.bottom().node(project.source) == source);
+  engine = std::make_unique<Engine>(top, std::move(*engine));
+  CHECK(run(*engine) == first);
+}

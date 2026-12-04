@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -1733,7 +1734,7 @@ TEST_CASE("a removed node is handed back and returns as the same object under it
   const auto order = g.nodeIds();
   const auto next = g.nextIdentity();
 
-  std::unique_ptr<Node> taken = g.removeNode(gain.id);
+  std::shared_ptr<Node> taken = g.removeNode(gain.id);
   CHECK(taken.get() == gain.node);
   auto without = order;
   std::erase(without, gain.id);
@@ -1844,4 +1845,447 @@ TEST_CASE("the id counter can be set back to just above the ids a graph holds") 
   outer.addNode<GainNode>(1);
   (void)outer.removeNode(outer.nodeIds().back());
   CHECK_NOTHROW(outer.setNextIdentity(low));
+}
+
+// --- a recompile carries running nodes over (ADR-0011) ---
+
+namespace {
+
+// What the Engine has asked of one node, kept outside the node so it can
+// still be read after the graph has dropped the node.
+struct Life {
+  int prepared = 0;
+  int released = 0;
+  int portsChanged = 0;
+  PrepareInfo told{};
+  bool failPrepare = false;
+  bool failPortsChanged = false;
+};
+
+// Writes a count that goes on from block to block and starts again at
+// prepare(), so what it has written says whether it was carried or restarted.
+class CountingNode : public Node {
+public:
+  CountingNode(Graph& graph, Life& life) : Node(graph), life_(life) {
+    out_ = addOutput(PortType::audio(1), "out");
+  }
+
+  PortId out() const { return out_; }
+  PortId addIn() { return addInput(PortType::audio(1), "in"); }
+
+  void prepare(const PrepareInfo&) override {
+    ++life_.prepared;
+    next_ = 0;
+    if (life_.failPrepare) throw std::invalid_argument("counting: unavailable");
+  }
+  void release() noexcept override { ++life_.released; }
+  void portsChanged(const PrepareInfo& info) override {
+    if (life_.failPortsChanged) throw std::invalid_argument("counting: no room");
+    ++life_.portsChanged;
+    life_.told = info;
+  }
+  void process(ProcessContext& ctx) override {
+    const auto out = ctx.audioOut(out_);
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+      out.channels[0][i] = static_cast<float>(next_++);
+  }
+
+private:
+  Life& life_;
+  PortId out_ = kNoPort;
+  std::uint32_t next_ = 0;
+};
+
+class EventCountNode : public Node {
+public:
+  explicit EventCountNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::event(subtype::Trigger), "in");
+  }
+  PortId in() const { return in_; }
+  int seen() const { return seen_; }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in_)) {
+      (void)e;
+      ++seen_;
+    }
+  }
+
+private:
+  PortId in_ = kNoPort;
+  int seen_ = 0;
+};
+
+// The swap an app makes between two blocks: the next Engine is built from the
+// edited graph and the running one, which is spent by it.
+void recompile(std::unique_ptr<Engine>& engine, Graph& graph) {
+  auto next = std::make_unique<Engine>(graph, std::move(*engine));
+  engine = std::move(next);
+}
+
+struct Counted {
+  Life life;
+  Placed<CountingNode> node;
+  Placed<CaptureSinkNode> sink;
+};
+
+void addCounted(Graph& g, Counted& c) {
+  c.node = place<CountingNode>(g, c.life);
+  c.sink = place<CaptureSinkNode>(g, 1);
+  g.connect(c.node.id, c.node->out(), c.sink.id, c.sink->in());
+}
+
+void removeCounted(Graph& g, const Counted& c) {
+  g.disconnect(c.sink.id, c.sink->in());
+  g.removeNode(c.sink.id);
+  g.removeNode(c.node.id);
+}
+
+} // namespace
+
+TEST_CASE("a recompile carries a kept node, prepares a new one, releases a removed one") {
+  Graph g;
+  Counted kept, removed, added;
+  addCounted(g, kept);
+  addCounted(g, removed);
+
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+  engine->process(61);
+
+  removeCounted(g, removed);
+  addCounted(g, added);
+  recompile(engine, g);
+
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 0);
+  CHECK(removed.life.prepared == 1);
+  CHECK(removed.life.released == 1);
+  CHECK(added.life.prepared == 1);
+  CHECK(added.life.released == 0);
+
+  engine->process(37);
+  // The carried node went on counting; the new one started at its first block.
+  REQUIRE(kept.sink->samples().size() == 98);
+  for (std::size_t i = 0; i < 98; ++i)
+    CHECK(kept.sink->samples()[i] == static_cast<float>(i));
+  REQUIRE(added.sink->samples().size() == 37);
+  CHECK(added.sink->samples().front() == 0.0f);
+
+  engine.reset();
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 1);
+  CHECK(removed.life.released == 1);
+  CHECK(added.life.prepared == 1);
+  CHECK(added.life.released == 1);
+}
+
+TEST_CASE("the stream clock goes on counting across a recompile") {
+  Graph g;
+  Counted kept;
+  addCounted(g, kept);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 127);
+  engine->process(127);
+  engine->process(53);
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  CHECK(engine->streamTime() == 180);
+  engine->process(7);
+  CHECK(engine->streamTime() == 187);
+}
+
+TEST_CASE("a node that fires at stream frame zero does not fire again after the swap") {
+  Graph g;
+  const auto trigger = place<TriggerAtNode>(g, 0);
+  const auto count = place<EventCountNode>(g);
+  g.connect(trigger.id, trigger->trigger(), count.id, count->in());
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+  engine->process(64);
+  REQUIRE(count->seen() == 1);
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  engine->process(64);
+  engine->process(64);
+  CHECK(count->seen() == 1);
+}
+
+namespace {
+// Writes its value output once, in the first block of its running life, and
+// reports what a value input reads each block.
+class WriteOnceNode : public Node {
+public:
+  explicit WriteOnceNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Float), "in");
+    out_ = addOutput(PortType::value(subtype::Float), "out");
+  }
+  PortId in() const { return in_; }
+  PortId out() const { return out_; }
+  float read() const { return read_; }
+  void prepare(const PrepareInfo&) override { written_ = false; }
+  void process(ProcessContext& ctx) override {
+    read_ = ctx.valueIn(in_).valueAt<float>(0);
+    if (!std::exchange(written_, true)) ctx.valueOut(out_).set(0.75f);
+  }
+
+private:
+  PortId in_ = kNoPort, out_ = kNoPort;
+  float read_ = 0.0f;
+  bool written_ = false;
+};
+} // namespace
+
+TEST_CASE("a value held on a wire starts empty in the next Engine") {
+  Graph g;
+  const auto writer = place<WriteOnceNode>(g);
+  const auto reader = place<WriteOnceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  auto engine = std::make_unique<Engine>(g, 48000.0, 61);
+  engine->process(61);
+  engine->process(61);
+  REQUIRE(reader->read() == 0.75f); // held from the first block
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  engine->process(61);
+  // The wire's storage is the Engine's, so a carried node that drives a value
+  // wire writes it every block.
+  CHECK(reader->read() == 0.0f);
+}
+
+TEST_CASE("a render with recompiles in the middle equals an uninterrupted render") {
+  // Each edit lands between two blocks, at a prime frame no block size below
+  // divides: a node is added and wired elsewhere in the graph, then removed.
+  constexpr std::uint64_t kTotal = 20000, kAddAt = 3001, kRemoveAt = 7919;
+  for (const std::uint64_t triggerFrame : {std::uint64_t{0}, std::uint64_t{1234}}) {
+    Graph plain;
+    const auto plainSink = buildMilestoneGraph(plain, triggerFrame, Grouping::Clip);
+    Engine uninterrupted(plain, 48000.0, 512);
+    render(uninterrupted, kTotal, 512);
+    REQUIRE(isSounding(plainSink->samples()));
+
+    for (const std::uint32_t block : {1u, 61u, 127u, 480u, 4096u}) {
+      CAPTURE(triggerFrame);
+      CAPTURE(block);
+      Graph g;
+      const auto sink = buildMilestoneGraph(g, triggerFrame, Grouping::Clip);
+      auto engine = std::make_unique<Engine>(g, 48000.0, block);
+      render(*engine, kAddAt, block);
+
+      Counted elsewhere;
+      addCounted(g, elsewhere);
+      recompile(engine, g);
+      render(*engine, kRemoveAt, block);
+
+      removeCounted(g, elsewhere);
+      recompile(engine, g);
+      render(*engine, kTotal, block);
+
+      CHECK(elsewhere.life.prepared == 1);
+      CHECK(elsewhere.life.released == 1);
+      CHECK(sink->samples() == plainSink->samples());
+    }
+  }
+}
+
+TEST_CASE("a carried node whose own ports changed is told so before its next block") {
+  Graph g;
+  Counted changed, untouched;
+  addCounted(g, changed);
+  addCounted(g, untouched);
+  auto engine = std::make_unique<Engine>(g, 44100.0, 96);
+  engine->process(96);
+  CHECK(changed.life.portsChanged == 0); // a first prepare is not a port change
+
+  const PortId extra = changed.node->addIn();
+  recompile(engine, g);
+  CHECK(changed.life.portsChanged == 1);
+  CHECK(changed.life.told.sampleRate == 44100.0);
+  CHECK(changed.life.told.maxBlockFrames == 96);
+  CHECK(changed.life.prepared == 1);
+  CHECK(untouched.life.portsChanged == 0);
+
+  // An edit elsewhere says nothing to a node whose ports stayed as they were.
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  CHECK(changed.life.portsChanged == 1);
+
+  g.removePort(changed.node.id, extra);
+  recompile(engine, g);
+  CHECK(changed.life.portsChanged == 2);
+  CHECK(untouched.life.portsChanged == 0);
+
+  engine->process(96);
+  CHECK(changed.sink->samples().back() == 191.0f);
+}
+
+TEST_CASE("a recompile that fails leaves the running Engine holding its nodes") {
+  Graph g;
+  Counted kept;
+  addCounted(g, kept);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+  engine->process(64);
+
+  Counted broken;
+  broken.life.failPrepare = true;
+  addCounted(g, broken);
+  CHECK_THROWS_AS(Engine(g, std::move(*engine)), std::invalid_argument);
+  // Every attempted prepare is paired with a release; the carried node saw neither.
+  CHECK(broken.life.prepared == 1);
+  CHECK(broken.life.released == 1);
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 0);
+  CHECK(engine->streamTime() == 64);
+
+  // The edit is taken back and the next recompile carries on from the same Engine.
+  removeCounted(g, broken);
+  recompile(engine, g);
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 0);
+  CHECK(broken.life.released == 1);
+  engine->process(64);
+  CHECK(kept.sink->samples().back() == 127.0f);
+
+  engine.reset();
+  CHECK(kept.life.released == 1);
+}
+
+TEST_CASE("a recompile refused for a cycle releases nothing and prepares nothing") {
+  std::vector<int> log;
+  Graph g;
+  Counted kept;
+  addCounted(g, kept);
+  const auto a = place<OrderProbeNode>(g, 1, log);
+  const auto b = place<OrderProbeNode>(g, 2, log);
+  g.connect(a.id, a->out(), b.id, b->in());
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+
+  Counted added;
+  addCounted(g, added);
+  g.connect(b.id, b->out(), a.id, a->in());
+  CHECK_THROWS_AS(Engine(g, std::move(*engine)), std::invalid_argument);
+  CHECK(added.life.prepared == 0);
+  CHECK(kept.life.released == 0);
+
+  g.disconnect(a.id, a->in());
+  recompile(engine, g);
+  CHECK(added.life.prepared == 1);
+  CHECK(kept.life.prepared == 1);
+}
+
+TEST_CASE("a recompile refuses a spent Engine and one built on another graph") {
+  Graph g, other;
+  Counted kept, elsewhere;
+  addCounted(g, kept);
+  addCounted(other, elsewhere);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 61);
+  Engine foreign(other, 48000.0, 61);
+  CHECK_THROWS_WITH_AS(Engine(g, std::move(foreign)),
+                       "engine: recompile from an Engine built on another graph",
+                       std::invalid_argument);
+
+  auto next = std::make_unique<Engine>(g, std::move(*engine));
+  CHECK_THROWS_WITH_AS(Engine(g, std::move(*engine)),
+                       "engine: recompile from an Engine that was already taken over",
+                       std::invalid_argument);
+  // Neither refusal prepared or released anything.
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 0);
+  CHECK(elsewhere.life.prepared == 1);
+  CHECK(elsewhere.life.released == 0);
+}
+
+TEST_CASE("a node whose port call failed is told again once the edit is taken back") {
+  Graph g;
+  Counted first, second;
+  addCounted(g, first);
+  addCounted(g, second);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+
+  const PortId firstExtra = first.node->addIn();
+  const PortId secondExtra = second.node->addIn();
+  second.life.failPortsChanged = true;
+  CHECK_THROWS_AS(Engine(g, std::move(*engine)), std::invalid_argument);
+  REQUIRE(first.life.portsChanged == 1); // sized for a port it is about to lose
+
+  second.life.failPortsChanged = false;
+  g.removePort(first.node.id, firstExtra);
+  g.removePort(second.node.id, secondExtra);
+  recompile(engine, g);
+  CHECK(first.life.portsChanged == 2);
+  CHECK(second.life.portsChanged == 0); // back to the ports it was prepared with
+  CHECK(first.life.released == 0);
+  CHECK(second.life.released == 0);
+}
+
+TEST_CASE("nodes inside a removed supernode are released once by the recompile") {
+  Graph g;
+  Counted kept, inside;
+  addCounted(g, kept);
+  const auto super = place<Supernode>(g);
+  addCounted(super->inner(), inside);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+  engine->process(64);
+  REQUIRE(inside.life.prepared == 1);
+
+  g.removeNode(super.id); // the inner graph and its nodes go with it
+  recompile(engine, g);
+  CHECK(inside.life.released == 1);
+  CHECK(kept.life.released == 0);
+  engine.reset();
+  CHECK(inside.life.released == 1);
+  CHECK(kept.life.released == 1);
+}
+
+TEST_CASE("an Engine built with no running Engine prepares and releases every node") {
+  Graph g;
+  Counted a, b;
+  addCounted(g, a);
+  addCounted(g, b);
+  for (int run = 1; run <= 2; ++run) {
+    {
+      Engine engine(g, 48000.0, 64);
+      CHECK(engine.streamTime() == 0);
+      CHECK(a.life.prepared == run);
+      CHECK(b.life.prepared == run);
+      CHECK(a.life.released == run - 1);
+    }
+    CHECK(a.life.released == run);
+    CHECK(b.life.released == run);
+    CHECK(a.life.portsChanged == 0);
+  }
+}
+
+TEST_CASE("a removed node put back is carried if no recompile came between, and "
+          "starts a new running life if one did") {
+  Graph g;
+  Counted counted;
+  addCounted(g, counted);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 64);
+  engine->process(61);
+  const auto unwireAndTake = [&] {
+    g.disconnect(counted.sink.id, counted.sink->in());
+    return g.removeNode(counted.node.id);
+  };
+  const auto putBack = [&](std::shared_ptr<Node>&& node) {
+    g.reinsertNode(counted.node.id, std::move(node));
+    g.connect(counted.node.id, counted.node->out(), counted.sink.id, counted.sink->in());
+  };
+
+  // Out and back between two blocks: the Engine never saw it leave.
+  putBack(unwireAndTake());
+  recompile(engine, g);
+  engine->process(61);
+  CHECK(&g.node(counted.node.id) == counted.node.node);
+  CHECK(counted.life.prepared == 1);
+  CHECK(counted.life.released == 0);
+
+  // Out across a recompile: released while whoever took it keeps it alive,
+  // then the same object is prepared again when it returns.
+  auto kept = unwireAndTake();
+  recompile(engine, g);
+  CHECK(counted.life.released == 1);
+  engine->process(61);
+  putBack(std::move(kept));
+  recompile(engine, g);
+  engine->process(61);
+  CHECK(&g.node(counted.node.id) == counted.node.node);
+  CHECK(counted.life.prepared == 2);
+  CHECK(counted.life.released == 1);
 }

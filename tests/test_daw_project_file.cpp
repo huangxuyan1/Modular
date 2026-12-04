@@ -355,7 +355,7 @@ TEST_CASE("a project whose soundfont file is missing opens, warns by track, play
   CHECK(count(opened, "warning: ") == 1);
   CHECK(opened.find("warning: Lead: soundfont: cannot find ") != std::string::npos);
   CHECK(opened.find("sounds/lost.sf2\n") != std::string::npos);
-  CHECK(run(session, "tracks").find("1. Lead: soundfont lost.sf2") != std::string::npos);
+  CHECK(run(session, "tracks").find(" Lead: soundfont lost.sf2") != std::string::npos);
   // The lost track is silent and the other sounds as it does alone.
   CHECK(bounce(session, folder, "missing.wav") == bassAlone);
 

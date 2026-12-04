@@ -186,7 +186,7 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
   apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
-  apps/daw/Rules.cpp)
+  apps/daw/Rules.cpp apps/daw/ViewData.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -273,6 +273,13 @@ target_include_directories(timeline_persistence_tests PRIVATE third_party/doctes
 target_link_libraries(timeline_persistence_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME timeline_persistence_tests COMMAND timeline_persistence_tests)
+
+# The mixer's nodes and their codecs, behind mixerCodecs(), and the gain's smoothing.
+add_executable(mixer_node_tests tests/test_mixer_nodes.cpp)
+target_include_directories(mixer_node_tests PRIVATE third_party/doctest)
+target_link_libraries(mixer_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME mixer_node_tests COMMAND mixer_node_tests)
 
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)

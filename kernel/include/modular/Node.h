@@ -95,8 +95,9 @@ private:
 // switch in and out with their own params), so a node wrapping one has to be
 // able to follow it. What is immutable is the *compiled form* — the Engine
 // takes a snapshot at compile and the authored graph stays editable
-// underneath it. (Engine's own contract still stands: don't edit a graph
-// while an Engine on it lives; editing means building a new Engine.)
+// underneath it. (Engine's own contract still stands: an edit is made between
+// two blocks, and the Engine it was made under never processes again; the
+// next Engine is built from the edited graph and that one. See Engine.h.)
 class Node {
 public:
   virtual ~Node() = default;
@@ -119,12 +120,35 @@ public:
   // will use this for delay compensation (not implemented in v1).
   virtual std::uint32_t latencySamples() const { return 0; }
 
-  // Called once by the engine at compile time, before any process() call.
+  // A running life is the stretch from a node's prepare() to its release():
+  // it begins when the first Engine to run the node is built, goes on through
+  // every recompile that carries the node over, and ends when a recompile
+  // finds the node gone from the graph or the last Engine is torn down
+  // (ADR-0011). Between the two calls the node's state is its own: no Engine
+  // resets it, and none calls prepare() to announce an edit. A node whose
+  // authored settings change while it runs reads them at its next block.
+  //
+  // Called once per running life, before the life's first process() call.
+  // The rate and the largest block stay as given here for the whole life.
   virtual void prepare(const PrepareInfo&) {}
 
-  // Paired with every attempted prepare, including one that throws. Called by
-  // Engine teardown after processing ends; never emits a signal into the graph.
+  // Called once per running life, after its last process() call. Paired with
+  // every attempted prepare, including one that throws. Never emits a signal
+  // into the graph. A node the graph dropped while it ran is still released
+  // here before it is destroyed; by then the graph that minted its ids may be
+  // gone, so release() declares no port.
   virtual void release() noexcept {}
+
+  // Called on a carried node whose own port lists differ from the ones it
+  // last ran with (a port added, removed, moved or retyped), after the edit
+  // and before the node's next block, so it can size what it keeps per port
+  // and keep everything else. It is passed the PrepareInfo of this running
+  // life. Called between two blocks by whoever builds the next Engine, never
+  // beside process(); it may allocate and may throw. A throw refuses the
+  // recompile: the node stays prepared, and it is called again by the next
+  // recompile unless its ports are by then back as they were. Never called
+  // for a first prepare, nor for an edit to another node or to a wire.
+  virtual void portsChanged(const PrepareInfo&) {}
 
   // Read by the execution client on the processing thread BETWEEN blocks.
   // Formatting may allocate. An empty string means no reported failure.

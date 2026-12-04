@@ -63,7 +63,7 @@ struct Workspace::Journal {
     // a step that minted, and those set the counter when they are replayed.
     std::uint64_t nextBefore = 0;
     std::uint64_t nextAfter = 0;
-    std::unique_ptr<Node> held; // the node, while it is out of the graph
+    std::shared_ptr<Node> held; // the node, while it is out of the graph
     std::vector<Entry> entries; // the annotations out with a node or a port
     Connection wire{};
     std::size_t position = 0; // the wire's place among the graph's wires

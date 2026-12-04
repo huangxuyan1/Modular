@@ -85,7 +85,7 @@ private:
       }
       if (dynamic_cast<BoundaryNode*>(&n) != nullptr) continue;
       slotOf_[&n] = nodes_.size();
-      nodes_.push_back(ResolvedNode{&n, {}});
+      nodes_.push_back(ResolvedNode{sharedNode(*f.graph, id), {}});
       placements_.push_back(Placement{&f, id});
     }
   }
