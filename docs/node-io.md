@@ -260,8 +260,9 @@ reads a payload, so it is medium-neutral and merges any event subtype.
   sum of its inputs', all fit. Its growth is the block loop's documented exception,
   `EventBuffer::push`; the engine clears each buffer before a block and keeps its
   storage, so it grows only in a block busier than any before. The node allocates
-  nothing else in `process()`: `prepare()` sizes one cursor per input, and arity cannot
-  change while an Engine borrows the graph. The merge reads each input with its cursor
+  nothing else in `process()`: one cursor per input is sized between blocks, in
+  `prepare()` and, when an input is added or removed while the node runs, in
+  `portsChanged()` (ADR-0011). The merge reads each input with its cursor
   and appends in final order, so `push` never inserts in the middle. A bounded,
   preallocated event buffer for a realtime engine would be the kernel's decision; the
   merge pushes as every producer does.

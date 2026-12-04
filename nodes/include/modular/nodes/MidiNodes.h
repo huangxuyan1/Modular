@@ -211,7 +211,19 @@ public:
 
 private:
   static constexpr int kFree = -1;
-  void portRemoved(PortId port) override { std::erase(voices_, port); }
+  // The removed voice's slot goes with its port, so the voices that stay keep
+  // what they hold when the node runs on through the edit (ADR-0011).
+  // setVoiceCount() has already cut the slots of the trailing voices it removes.
+  void portRemoved(PortId port) override {
+    const auto at = std::find(voices_.begin(), voices_.end(), port);
+    if (at == voices_.end()) return;
+    const auto v = at - voices_.begin();
+    voices_.erase(at);
+    if (static_cast<std::size_t>(v) < held_.size()) {
+      held_.erase(held_.begin() + v);
+      age_.erase(age_.begin() + v);
+    }
+  }
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
   std::size_t assign(std::uint8_t note) {
