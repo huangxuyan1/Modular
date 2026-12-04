@@ -652,6 +652,31 @@ std::span<const NodeCodec> timelineCodecs() {
        input.end();
        return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries));
      }},
+    // CONTENT is "start end on": the range in beats with 17 significant digits
+    // and 1 or 0. The position is what was heard, not what was authored.
+    {"modular.loop/1",
+     [](const Node& n) { return typeid(n) == typeid(LoopNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LoopNode&>(n);
+       const std::array transport{PortType::event(subtype::Transport)};
+       requirePorts(node, transport, transport);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.start() << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
+       return storedText("", text.str());
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty())
+         throw std::invalid_argument("open: unexpected loop settings");
+       ContentReader input(content);
+       const auto start = input.number<double>();
+       const auto end = input.number<double>();
+       const auto on = input.number<unsigned>();
+       input.end();
+       if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
+       return g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+     }},
   };
   return codecs;
 }
