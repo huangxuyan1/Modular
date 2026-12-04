@@ -86,9 +86,16 @@ public:
     if (ctx.numFrames() == 0) return;
     const std::uint64_t now = ctx.blockStartFrame();
     const double tempo = tempo_.load();
-    const double seek = seek_.exchange(kNoSeek);
     const bool wanted = playing_.load();
+    // Take a waiting seek. The position is stored before the seek is cleared,
+    // so position() never reads the beat from before it. A seek that arrives
+    // in between stays for the next block.
+    double seek = seek_.load();
     const bool sought = !std::isnan(seek);
+    if (sought) {
+      position_.store(seek);
+      seek_.compare_exchange_strong(seek, kNoSeek);
+    }
 
     double beat = running_ ? beatAt(now) : position_.load();
     EventBuffer& out = ctx.eventsOut(transport_);
@@ -103,7 +110,7 @@ public:
       send(TransportAnchor::Kind::Stop); // at the beat reached, before any seek
       running_ = false;
     }
-    if (sought) beat = seek;
+    if (sought) beat = position_.load();
     if (wanted && (!running_ || sought)) {
       send(TransportAnchor::Kind::PlayFrom);
       running_ = true;
@@ -172,9 +179,9 @@ public:
     double last = 0.0;
     for (const Entry& entry : entries_) {
       if (!std::isfinite(entry.beat) || entry.beat < 0)
-        throw std::invalid_argument("clip: a note's beat must be finite, zero or later");
+        throw std::invalid_argument("clip: an entry's beat must be finite, zero or later");
       if (entry.beat < last)
-        throw std::invalid_argument("clip: notes must be in beat order");
+        throw std::invalid_argument("clip: entries must be in beat order");
       if (!entry.message.isValidChannelMessage())
         throw std::invalid_argument("clip: not a MIDI channel message");
       last = entry.beat;
@@ -190,7 +197,8 @@ public:
   double length() const { return length_; }
   const std::vector<Entry>& entries() const { return entries_; }
 
-  // Edit-only: where on the timeline the clip sits.
+  // Where on the timeline the clip sits. Edit-only, as every graph edit is:
+  // no Engine may borrow the graph, and the next prepare() starts it afresh.
   void setStart(double beat) { start_ = checkedStart(beat); }
 
   void prepare(const PrepareInfo& info) override {
@@ -267,24 +275,25 @@ private:
     while (cursor_ < entries_.size()) {
       const double after = framesAfterAnchor(entries_[cursor_]);
       if (!(after < limit)) break; // not yet due, or no frame at all
-      send(out, entries_[cursor_], after, end);
+      emit(out, entries_[cursor_], after, end);
       ++cursor_;
     }
   }
 
   // Sends every entry before `beat` under the current anchor, none later than
-  // `end`: what a tempo anchor at that beat and frame leaves to the old speed.
+  // `end`: what a tempo anchor at that beat and frame leaves to the old tempo.
   void emitBeatsBefore(EventBuffer& out, double beat, std::uint64_t end) {
     while (cursor_ < entries_.size() && start_ + entries_[cursor_].beat < beat) {
-      send(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_]), end);
+      emit(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_]), end);
       ++cursor_;
     }
   }
 
   // An offset must lie in this block, so a frame is held between its start
-  // and `last`. A timer's anchors never need that; an inconsistent source might.
-  void send(EventBuffer& out, const Entry& entry, double framesAfter,
-            std::uint64_t last) {
+  // and `latest`. A timer's anchors never need that; an inconsistent source
+  // might.
+  void emit(EventBuffer& out, const Entry& entry, double framesAfter,
+            std::uint64_t latest) {
     const MidiMsg message = entry.message;
     if (message.isNoteOn() || message.isNoteOff()) {
       auto& count = held_[message.status & 15][message.data1];
@@ -296,8 +305,8 @@ private:
         --count;
       }
     }
-    std::uint64_t frame = last;
-    if (framesAfter < static_cast<double>(last - anchor_frame_))
+    std::uint64_t frame = latest;
+    if (framesAfter < static_cast<double>(latest - anchor_frame_))
       frame = anchor_frame_ +
               (framesAfter > 0 ? static_cast<std::uint64_t>(framesAfter) : 0);
     frame = std::max(frame, block_start_);

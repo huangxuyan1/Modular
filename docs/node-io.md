@@ -104,7 +104,7 @@ An anchor says "at this event's frame the timeline is at beat B and moves at tem
 | Kind | Meaning for a follower |
 | --- | --- |
 | `PlayFrom` | The timeline jumped, by Play or a seek: release held notes, go on from B |
-| `Tempo` | The speed changed and the timeline did not jump: keep held notes and your place |
+| `Tempo` | The tempo changed and the timeline did not jump: keep held notes and your place |
 | `Stop` | Release held notes; B is the beat that was reached |
 
 Nothing is sent between anchors. A follower works out the frame of beat b from the last
@@ -143,7 +143,8 @@ Nothing is added up block by block, so timing does not depend on block size.
   new tempo. A Stop made with a seek stops at the beat reached and then moves.
 - **Position.** After Stop it is the anchor's beat plus the frames since it divided by
   frames per beat, and the next Play starts there. While playing, `position()` is the
-  beat at the end of the last block; after `setPosition()` it is the beat just set. Reset
+  beat at the end of the last block; after `setPosition()` it is the beat just set, until
+  a block plays on from it. Reset
   is `setPosition(0)`.
 - **Across Engines.** The position, the tempo and a wanted Play are the node's own and
   outlast an Engine. A new Engine is a new stream, so its first block sends `PlayFrom`
@@ -165,6 +166,8 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `length()` | For views; nothing heard depends on it |
 | `entries()` | `(beat from the clip's start, MidiMsg)`, in beat order |
 
+- **Edits.** `setStart()` is a graph edit: no Engine may borrow the graph, and the next
+  `prepare()` starts the clip afresh without sending note-offs, as `MidiBlockNode` does.
 - **Content.** Construction refuses a start, a length or an entry beat that is not
   finite or is below zero, entries out of beat order, and a message that is not a valid
   MIDI channel message. The clip never knows a tempo.
@@ -172,7 +175,9 @@ Nothing is added up block by block, so timing does not depend on block size.
   the clip's start plus the entry's beat, is at or after the anchor's beat. A message due
   on the anchor's own frame under the old anchor is not sent.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
-  sounded, and its note-off is not sent.
+  sounded, and its note-off is not sent. The count below decides that, so where two notes
+  of one key overlap and only the second is sounded, the first note-off to come releases
+  it.
 - **Tempo.** Messages before the anchor's beat leave under the old anchor and the rest
   under the new one. The choice is made by beat, not by frame, so no message is sent
   twice or lost at the change, and held notes stay held. A tempo anchor before any

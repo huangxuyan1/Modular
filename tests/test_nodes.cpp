@@ -826,10 +826,10 @@ std::vector<MidiRec> arrivals(const EventLogNode& log) {
 // What one clip sends when the listed anchors drive it.
 std::vector<MidiRec> playClip(double start, std::vector<ClipNode::Entry> entries,
                               std::vector<AnchorRec> anchors, std::uint64_t frames,
-                              std::uint32_t block) {
+                              std::uint32_t block, double length = 8.0) {
   Graph graph;
   const auto transport = place<AnchorsAt>(graph, std::move(anchors));
-  const auto clip = place<ClipNode>(graph, start, 8.0, std::move(entries));
+  const auto clip = place<ClipNode>(graph, start, length, std::move(entries));
   const auto log = place<EventLogNode>(graph, 1);
   graph.connect(transport.id, transport->out, clip.id, clip->transport());
   graph.connect(clip.id, clip->midi(), log.id, log->in(0));
@@ -904,6 +904,14 @@ TEST_CASE("a clip sends nothing before its first play-from anchor") {
   CHECK(playClip(0.0, {{0.0, on(60)}, {1.0, off(60)}}, {{101, Kind::Tempo, 0.0, 120.0}},
                  60000, 331)
             .empty());
+}
+
+TEST_CASE("nothing heard depends on a clip's length") {
+  const std::vector<AnchorRec> play{{101, Kind::PlayFrom, 0.0, 133.0}};
+  const auto whole = playClip(0.0, roundedNotes(), play, 170000, 331);
+  REQUIRE(whole.size() == 4);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 0.0) == whole);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 2.0) == whole);
 }
 
 TEST_CASE("a tempo anchor moves later notes, holds held notes and repeats none") {
@@ -1068,11 +1076,16 @@ TEST_CASE("changes made together before a block become one anchor") {
   engine.process(64);
   REQUIRE(log->seen.size() == 1);
   CHECK(log->seen[0] == AnchorRec{64, Kind::PlayFrom, 3.0, 90.0});
+  timer->stop(); // stop then play before one block: it keeps playing
+  timer->play();
+  engine.process(64);
+  CHECK(log->seen.size() == 1);
+  CHECK(timer->position() == 3.0 + 128 / 32000.0);
   timer->setTempo(100.0); // a seek carries the new tempo with it
   timer->setPosition(1.0);
   engine.process(64);
   REQUIRE(log->seen.size() == 2);
-  CHECK(log->seen[1] == AnchorRec{128, Kind::PlayFrom, 1.0, 100.0});
+  CHECK(log->seen[1] == AnchorRec{192, Kind::PlayFrom, 1.0, 100.0});
   timer->stop(); // a stop with a seek: stop where it was, then move
   timer->setPosition(7.0);
   engine.process(64);

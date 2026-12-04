@@ -57,7 +57,7 @@ struct MidiMsg {
 struct TransportAnchor {
   enum class Kind : std::uint8_t {
     PlayFrom, // the timeline jumped: release held notes, go on from `beat`
-    Tempo,    // the speed changed, the timeline did not jump
+    Tempo,    // the tempo changed, the timeline did not jump
     Stop,     // release held notes
   };
 
