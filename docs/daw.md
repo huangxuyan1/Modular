@@ -540,7 +540,8 @@ and stop. Real sound is checked by hand (walking-skeleton ticket 12).
 Editing while playing is tested the same way: a clip removed mid-song is silent from the
 next block and its held note released, and `undo` brings it back; a removed track comes
 back sounding on `undo`; a track added mid-song sounds from the current place and no
-note that began earlier; a track that is not touched plays through fourteen edits
+note that began earlier, also when a tempo change falls between the same two blocks; a
+track that is not touched plays through fourteen edits
 elsewhere, undo and redo among them, sample for sample as an uninterrupted run; a clip
 moved while it holds a note releases it and plays on as the bounce of the moved song
 does; a value change builds no Engine and a structural edit builds one; a timer replaced

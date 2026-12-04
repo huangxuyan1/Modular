@@ -78,8 +78,8 @@ changed, and nothing goes beyond ADR-0011.
   A tempo anchor would have re-anchored every follower, and the frames computed from the
   new anchor can differ from the old ones in the last bit, which would break "identical
   to an uninterrupted run". A clip that follows ignores `Place` altogether; one that
-  follows nothing starts from it. `TimerNode::announce()` asks for one, and the timer's
-  own anchor does not move. The existing rule that a tempo anchor before any play-from is
+  follows nothing starts from it. `TimerNode::announce()` asks for one, sent after a
+  tempo anchor when the same block has one, and the timer's own anchor does not move. The existing rule that a tempo anchor before any play-from is
   ignored stands.
 - **A removed clip's held notes are released through the merge it fed.** A removed node
   gets no more blocks, so the clip cannot send its own note-offs, and a looping sample
@@ -120,11 +120,43 @@ changed, and nothing goes beyond ADR-0011.
 
 **Checks**
 
-EVIDENCE
+- *Red, then green.* The session tests were written first and run against stubs: eleven
+  cases failed, each on `error: stop before editing` or on a missing rebuild, and passed
+  with the code in. The node tests were written before the node code but first ran with
+  it, so they were then checked by breaking the code on purpose: with the merge's
+  `sendNext`, the timer's `announce` and the clip's re-placing each switched off, the
+  removed-clip, removed-track, added-track and moved-clip cases failed. The tempo case
+  below was written failing after review.
+- *Full Windows suite*, `scripts/build_windows.ps1`, on the final code: Debug 25 of 25
+  and Release 25 of 25, the two `desktop` tests included. One earlier Debug run had
+  `graph_editor_app` time out at 30 seconds while three other sessions were building; it
+  passed in each of the next two full runs, and this ticket does not touch the editor.
+- `python scripts/check_docs.py` (0 problems), `check_line_length.py`,
+  `check_public_content.py` and `git diff --check`: clean.
+- The `web` preset was not run locally; CI runs it.
 
 **Review**
 
-REVIEW
+`/code-review` over `git diff origin/main...HEAD`, two separate reviewers.
+
+- Spec: every Behaviour and Proof item is met and each Proof item has a test that proves
+  it. One real fault, fixed: a tempo change and a structural edit between the same two
+  blocks left the new clip silent, because the timer dropped its place anchor when it
+  sent a tempo anchor, which starts nobody. The place anchor now follows the tempo
+  anchor, with a session test that failed first. Raised and kept: no test proves that
+  files are read before the lock is taken (the order is plain in `Session::command`, and
+  a test would need a hook inside the lock); the timer replacement and `enginesBuilt()`
+  go beyond the ticket's letter (both explained above).
+- Standards: no hard violation; the kernel and the workspace are untouched and the new
+  process paths neither throw nor allocate. Fixed: the worker noted a failure after
+  letting go of the lock, which could race with `settle`; the comment on `hold()` now
+  excepts `step()`; an `Edit` says it runs once. Kept, as judgement calls: command names
+  are tested in several places in `Session.cpp` (a table would gather them, and three
+  sibling tickets are adding commands there now); `Playback` knows that a clip feeds a
+  MIDI merge; `ClipNode::releases()` repeats the loop of `releaseHeld()`;
+  `sendNext` takes any payload type; the names `Ends`, `planned` and `walks`.
+  Noted: `GraphShape` reads a supernode's ports and its inner graph, boundary nodes
+  included, which is where a port's mapping lives.
 
 **Left open**
 
