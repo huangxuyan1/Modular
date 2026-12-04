@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -209,7 +210,7 @@ TEST_CASE("the saved file names each soundfont by a relative path and holds no b
   const auto saved = song.folder.text("song.modular");
   CHECK(saved.rfind("MODULAR_GRAPH 3\n", 0) == 0);
   // Three tracks on one file name it three times.
-  CHECK(count(saved, "\\\"sounds/tone.sf2\\\"") + count(saved, "\"sounds/tone.sf2\"") == 3);
+  CHECK(count(saved, "sounds/tone.sf2") == 3);
   CHECK(count(saved, "modular.soundfont-link/1") == 3);
   CHECK(count(saved, "modular.soundfont/1") == 0);
   // No absolute path: neither the folder's own spelling nor its generic one.
@@ -245,7 +246,7 @@ TEST_CASE("a failed open prints one error line and keeps the project") {
   const auto arrangement = run(song.session, "arrangement");
   song.folder.write("broken.modular", {'M', 'O', 'D', 'U', 'L', 'A', 'R', '_', 'G', 'R',
                                        'A', 'P', 'H', ' ', '9', '9', '\n'});
-  for (const auto& file : {std::string("broken.modular"), std::string("missing.modular")}) {
+  for (const std::string file : {"broken.modular", "missing.modular"}) {
     CAPTURE(file);
     song.session.run("open " + song.folder.quoted(file)); // the notice, or nothing
     const auto reply = song.session.run("open " + song.folder.quoted(file));
@@ -278,6 +279,10 @@ TEST_CASE("new, open and quit with unsaved changes answer once with a notice and
   // Another command between the two disarms the notice.
   CHECK(run(song.session, "new") ==
         "notice: unsaved changes; repeat new to discard them\n");
+  // So does a line that fails before it is understood; a blank line does not.
+  CHECK(failed(song.session.run("tempo \"90")));
+  CHECK(run(song.session, "new").rfind("notice:", 0) == 0);
+  CHECK(run(song.session, "") == "");
   CHECK(run(song.session, "new") == "new project\n");
   CHECK(run(song.session, "tracks") == "no tracks\n");
 

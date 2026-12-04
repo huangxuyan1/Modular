@@ -17,7 +17,7 @@ file(WRITE "${work_dir}/read.txt" "tempo\nquit\ntempo 50\ntempo\n")
 execute_process(COMMAND "${CLI}" "${project}" INPUT_FILE "${work_dir}/read.txt"
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
-  message(FATAL_ERROR "daw_cli failed to open its argument (${result}): ${output}${error}")
+  message(FATAL_ERROR "daw_cli failed with its argument (${result}): ${output}${error}")
 endif()
 if(NOT output MATCHES "opened [^\n]*song.modular\n" OR NOT output MATCHES "tempo 93\n")
   message(FATAL_ERROR "daw_cli did not open its argument: ${output}")

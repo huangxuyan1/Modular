@@ -34,7 +34,8 @@ std::string Session::projectCommand(const std::vector<std::string>& words,
 
   if (command == "new") expect(1, 1, "new");
   else if (command == "open") expect(2, 2, "open <file>");
-  else expect(1, 1, "quit");
+  else if (command == "quit") expect(1, 1, "quit");
+  else throw std::logic_error("daw: not a project command: " + command);
   // Unsaved changes: say so once, and act when the same command comes next.
   if (armed != command && projectSnapshot(project_) != saved_) {
     pending_ = command;

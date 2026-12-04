@@ -92,3 +92,41 @@ command), then green with `ProjectFile` and the commands, the Windows relative-p
 case included. `daw_cli_open` ran red against the old prompt (the argument ignored,
 lines after `quit` run), then green. The editor's refusal test was green at once, as
 said above. Ticket 07's `new` case went red with the notice and was updated.
+
+**Checks.** On `9bd5c47`: `scripts/build_windows.ps1` in Debug and in Release, desktop
+editor tests included, 18 of 18 each (`daw_project_tests` 9 cases, `daw_cli_open`,
+`daw_tests` 20). `check_docs.py`, `check_line_length.py` and `git diff --check`
+clean. After the review fixes, the same again; see the PR for the final head.
+
+## Review
+
+**2026-12-04, `/code-review`** over `git diff origin/main...HEAD` at `9bd5c47`, on its
+two axes.
+
+*Standards.* No hard violations. Fixed: the test file lacked `<stdexcept>`;
+`main` and `wmain` repeated the argument check (one template now serves both);
+`projectCommand` treated any unknown word as `quit` (it now throws a logic error,
+since `run` passes only the four project commands); the snapshot codec's comment
+now says why it need not follow the link codec's text and which codec
+`soundFontCodecs()[0]` is. Declined: the usage-check lambda in
+`ProjectCommands.cpp` and the test helpers repeat ones in the shared files, kept
+apart on purpose while tickets 10 and 11 edit those files; a later tidy can share
+them. `daw_cli` passes its argument through the command parser, so a file name
+holding a double quote cannot open from the command line; no Windows name can.
+
+*Spec.* Every checklist item implemented and tested. Fixed: a line whose quote is
+not closed failed before the notice was disarmed, so a following `new` acted at
+once; the notice is now disarmed before the line is read, and kept only across a
+blank line (red, then green). Noted and kept: the editor's refusal test uses a new
+project, not a song with tracks; the timer is the first kind it meets either way.
+The relative-path refusal is tested on Windows only, where another drive or a share
+gives a file no relative path. Repeating `open` with another file acts on that file
+without a second notice, as recorded above.
+
+**Left open.**
+
+- A UTF-8 byte order mark at the start of piped input reaches the first command
+  (`unknown command: ﻿save` from PowerShell's pipe). That is the prompt's input
+  handling, ticket 11's `--script` territory, not Save and Open.
+- `open` and `new` replace the project; ticket 10 must refuse them while playing, as
+  its "stop before editing" check does for other shape-changing commands.

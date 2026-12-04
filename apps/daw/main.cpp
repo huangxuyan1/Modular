@@ -10,7 +10,7 @@
 // argument is opened first. docs/daw.md lists the commands.
 namespace {
 
-// `file` is UTF-8, as the session reads every path.
+// `file` is UTF-8, as the session reads every path; null for none.
 int prompt(const std::string* file) {
   modular::daw::Session session;
   if (file) std::cout << session.run("open \"" + *file + '"');
@@ -25,11 +25,8 @@ int prompt(const std::string* file) {
   return 0;
 }
 
-} // namespace
-
-#ifdef _WIN32
-// Wide arguments, so a file name outside the ANSI code page arrives whole.
-int wmain(int argc, wchar_t** argv) {
+template <class Char>
+int start(int argc, Char** argv) {
   if (argc > 2) {
     std::cerr << "usage: daw_cli [project file]\n";
     return 2;
@@ -39,14 +36,12 @@ int wmain(int argc, wchar_t** argv) {
   const std::string file(spelled.begin(), spelled.end());
   return prompt(&file);
 }
+
+} // namespace
+
+#ifdef _WIN32
+// Wide arguments, so a file name outside the ANSI code page arrives whole.
+int wmain(int argc, wchar_t** argv) { return start(argc, argv); }
 #else
-int main(int argc, char** argv) {
-  if (argc > 2) {
-    std::cerr << "usage: daw_cli [project file]\n";
-    return 2;
-  }
-  if (argc < 2) return prompt(nullptr);
-  const std::string file(argv[1]);
-  return prompt(&file);
-}
+int main(int argc, char** argv) { return start(argc, argv); }
 #endif
