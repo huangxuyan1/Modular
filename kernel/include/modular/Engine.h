@@ -15,11 +15,41 @@ namespace modular {
 //
 // The engine's only clock is stream time: a monotonic count of frames
 // dispatched. It knows nothing about timelines, transport, or tempo.
+//
+// A graph is edited while it runs by recompiling (ADR-0011). Between two
+// blocks, whoever runs the block loop edits the graph and builds the next
+// Engine from it and the running one; nothing here depends on which thread
+// that is. The running Engine never processes again after the edit: it is
+// handed to the next Engine or destroyed.
 class Engine {
 public:
-  // Compiles the graph. The graph must outlive the engine and must not be
-  // edited while the engine exists (editing = build a new Engine).
+  // Compiles the graph with no running Engine: prepares every node, and the
+  // stream clock starts at zero. The graph must outlive the engine. Teardown
+  // releases every node this Engine still runs.
   Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames);
+
+  // Recompiles: compiles the edited graph and takes over from `running`,
+  // which must have been built on the same graph.
+  //
+  //   in both           carried over: no prepare, no release, state kept
+  //   only in the graph prepared once, before its first block
+  //   only in `running` released once; its last block is behind it
+  //   the stream clock  goes on from running.streamTime()
+  //
+  // A carried node whose own ports changed gets Node::portsChanged(). The
+  // sample rate and the largest block are the running Engine's: a node is
+  // told them once per running life, so changing either means stopping and
+  // building afresh. Storage an Engine owns (wire buffers, held values,
+  // events) starts empty here, so a node driving a value wire writes it
+  // every block.
+  //
+  // On success `running` is spent: it runs no node, releases none at
+  // teardown, and only waits to be destroyed. If this throws (a cycle, a
+  // wire to a vanished port, a prepare() or portsChanged() that fails),
+  // every node it prepared has been released and `running` still holds its
+  // nodes exactly as before: take the edit back and recompile again, or
+  // destroy it, which releases them.
+  Engine(Graph& graph, Engine&& running);
   ~Engine();
 
   Engine(const Engine&) = delete;
