@@ -260,12 +260,12 @@ TEST_CASE("a track with other than one transport input or one audio output break
   // It is not a track, so the views print it as a generic line.
   const auto id = std::to_string(bass.track);
   CHECK(run(song.session, "tracks") ==
-        "1. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "1. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
         "other: node " + id + ", a supernode named Bass\n");
   CHECK(run(song.session, "arrangement") ==
         "tempo 120\n"
-        "1. #10 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #10 chorus: bar 3:1 at 4.000 s, 2 bars\n"
+        "1. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #42 chorus: bar 3:1 at 4.000 s, 2 bars\n"
         "other: node " + id + ", a supernode named Bass\n");
 
   // Nothing heard changed, and bounce renders it.
@@ -384,7 +384,7 @@ TEST_CASE("every clip is in the arrangement and can be heard") {
     // Nothing sounds without a view showing it.
     CHECK(run(song.session, "tracks") ==
           "1. #8 Bass: soundfont tone.sf2, preset 0:33, 1 clip\n"
-          "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+          "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
           "other: node " + std::to_string(stray) + ", a clip named stray\n"
           "other: node " + std::to_string(group) + ", a supernode\n");
   }
