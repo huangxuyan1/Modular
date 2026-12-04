@@ -15,6 +15,7 @@
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
+#include "modular/nodes/TimelineNodes.h"
 #include "modular/nodes/WavRecorderNode.h"
 #ifdef _WIN32
 #include "modular/nodes/AudioOutputNode.h"
@@ -415,6 +416,64 @@ std::span<const NodeCodec> eventMergeCodecs() {
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        return g.restoreNode<EventMergeNode>(id, ports, setting<std::uint32_t>(content),
            static_cast<std::uint32_t>(ports.inputs.size()));
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> timelineCodecs() {
+  static const NodeCodec codecs[]{
+    // SETTINGS is the tempo in beats per minute with 17 significant digits;
+    // the position is where the user is, not what they authored.
+    {"modular.timer/1",
+     [](const Node& n) { return typeid(n) == typeid(TimerNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const TimerNode&>(n);
+       const std::array outputs{PortType::event(subtype::Transport)};
+       requirePorts(node, {}, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.tempo();
+       return NodeContent{text.str(), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
+     }},
+    // CONTENT is "start length count", then "beat status data1 data2" per
+    // entry, beats with 17 significant digits. The clip's constructor checks
+    // what it would refuse from any caller: beats and order, and messages.
+    {"modular.clip/1",
+     [](const Node& n) { return typeid(n) == typeid(ClipNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const ClipNode&>(n);
+       const std::array inputs{PortType::event(subtype::Transport)};
+       const std::array outputs{PortType::event(subtype::Midi)};
+       requirePorts(node, inputs, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.start() << ' ' << node.length() << ' ' << node.entries().size()
+            << '\n';
+       for (const auto& entry : node.entries()) {
+         text << entry.beat;
+         writeMessage(text, entry.message);
+       }
+       return storedText("", text.str());
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty())
+         throw std::invalid_argument("open: unexpected clip settings");
+       ContentReader input(content);
+       const auto start = input.number<double>();
+       const auto length = input.number<double>();
+       const auto count = input.count();
+       std::vector<ClipNode::Entry> entries;
+       for (std::size_t i = 0; i < count; ++i) {
+         const auto beat = input.number<double>();
+         entries.push_back({beat, input.message()});
+       }
+       input.end();
+       return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries));
      }},
   };
   return codecs;

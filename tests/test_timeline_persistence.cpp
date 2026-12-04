@@ -1,0 +1,374 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <typeinfo>
+#include <vector>
+
+#include "modular/Engine.h"
+#include "modular/GraphPersistence.h"
+#include "modular/Workspace.h"
+#include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/PrimitivePersistence.h"
+#include "modular/nodes/TimelineNodes.h"
+
+// The timer's and the clip's codecs, behind timelineCodecs(): what they save,
+// what a reopened graph plays, and every refusal.
+
+using namespace modular;
+using namespace modular::nodes;
+
+namespace {
+
+// What a client that saves timelines passes: the primitives' codecs and,
+// beside them, the timeline's.
+std::vector<NodeCodec> timelineClientCodecs() {
+  std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
+  codecs.insert(codecs.end(), timelineCodecs().begin(), timelineCodecs().end());
+  return codecs;
+}
+
+// (stream frame, status, data1, data2), in the order the events arrived.
+using Arrival = std::tuple<std::uint64_t, int, int, int>;
+
+class MidiArrivals : public Node {
+public:
+  explicit MidiArrivals(Graph& graph) : Node(graph) {
+    in = addInput(PortType::event(subtype::Midi), "in");
+  }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in)) {
+      const auto m = e.as<MidiMsg>();
+      seen.push_back({ctx.blockStartFrame() + e.offset, m.status, m.data1, m.data2});
+    }
+  }
+  PortId in;
+  std::vector<Arrival> seen;
+};
+
+// Beats that only all 17 significant digits recover.
+const double kThird = 1.0 / 3;
+const double kTenthsSum = 0.1 + 0.2; // 0.30000000000000004
+const double kTempo = 100.0 / 3;   // 33.333333333333336
+
+// A timer at an awkward tempo, two clips on its wire and a merge of their MIDI.
+// The second clip holds two of one key, overlapping, and a program change.
+struct TimelineGraph {
+  Workspace workspace;
+  NodeId timer = kNoNode, first = kNoNode, second = kNoNode, merge = kNoNode;
+  TimelineGraph() {
+    auto& graph = workspace.graph();
+    timer = graph.addNode<TimerNode>(kTempo);
+    first = graph.addNode<ClipNode>(kThird, 4.0 + kTenthsSum, std::vector<ClipNode::Entry>{
+        {0.0, {0x90, 60, 100}}, {kThird, {0x90, 64, 90}},
+        {1.0 + kTenthsSum, {0x80, 60, 0}}, {2.0 + kThird, {0x80, 64, 0}}});
+    second = graph.addNode<ClipNode>(1.5, 2.0, std::vector<ClipNode::Entry>{
+        {0.0, {0xc1, 9, 0}}, {0.0, {0x91, 67, 80}}, {0.25, {0x91, 67, 70}},
+        {0.5 + kTenthsSum, {0x81, 67, 0}}, {1.75, {0x81, 67, 0}}});
+    merge = graph.addNode<EventMergeNode>(subtype::Midi, 2);
+    const auto transport = timerNode().transport();
+    auto& mergeNode = static_cast<EventMergeNode&>(graph.node(merge));
+    for (const auto [clip, input] : {std::pair{first, 0u}, std::pair{second, 1u}}) {
+      auto& node = static_cast<ClipNode&>(graph.node(clip));
+      graph.connect(timer, transport, clip, node.transport());
+      graph.connect(clip, node.midi(), merge, mergeNode.in(input));
+    }
+  }
+  TimerNode& timerNode() { return static_cast<TimerNode&>(workspace.graph().node(timer)); }
+};
+
+std::vector<NodeCodec> savingCodecs() {
+  auto codecs = timelineClientCodecs();
+  codecs.insert(codecs.end(), eventMergeCodecs().begin(), eventMergeCodecs().end());
+  return codecs;
+}
+
+std::string saved(const Workspace& workspace) {
+  std::ostringstream text;
+  saveGraph(workspace, text, savingCodecs());
+  return text.str();
+}
+
+Workspace reopen(const std::string& text) {
+  std::istringstream input(text);
+  return openGraph(input, savingCodecs());
+}
+
+// Plays from beat zero, changes the tempo at frame 30011 and logs the merge's
+// output to frame 250000, at 48 kHz: every note of both clips.
+std::vector<Arrival> render(Workspace& workspace, const TimelineGraph& ids,
+                            std::uint32_t block) {
+  auto& graph = workspace.graph();
+  const auto logId = graph.addNode<MidiArrivals>();
+  auto& log = static_cast<MidiArrivals&>(graph.node(logId));
+  graph.connect(ids.merge, static_cast<EventMergeNode&>(graph.node(ids.merge)).out(),
+                logId, log.in);
+  auto& timer = static_cast<TimerNode&>(graph.node(ids.timer));
+  Engine engine(graph, 48000, block);
+  const auto runTo = [&](std::uint64_t end) {
+    while (engine.streamTime() < end)
+      engine.process(static_cast<std::uint32_t>(
+          std::min<std::uint64_t>(block, end - engine.streamTime())));
+  };
+  timer.play();
+  runTo(30011);
+  timer.setTempo(timer.tempo() * 1.5);
+  runTo(250000);
+  return log.seen;
+}
+
+std::string hex(const std::string& text) {
+  constexpr char kDigits[] = "0123456789abcdef";
+  std::string result;
+  for (const unsigned char c : text) {
+    result += kDigits[c >> 4];
+    result += kDigits[c & 15];
+  }
+  return result;
+}
+
+std::string unhex(const std::string& text) {
+  std::string result;
+  for (std::size_t i = 0; i + 1 < text.size(); i += 2)
+    result += static_cast<char>(std::stoi(text.substr(i, 2), nullptr, 16));
+  return result;
+}
+
+// The SETTINGS and decoded CONTENT saved for node `id`.
+std::pair<std::string, std::string> contentOf(const std::string& text, NodeId id) {
+  const auto node = text.find("NODE " + std::to_string(id) + " ");
+  REQUIRE(node != std::string::npos);
+  const auto settings = text.find("SETTINGS \"", node) + 10;
+  const auto content = text.find("CONTENT \"", node) + 9;
+  return {text.substr(settings, text.find('"', settings) - settings),
+          unhex(text.substr(content, text.find('"', content) - content))};
+}
+
+// `text` with node `id`'s SETTINGS and CONTENT replaced.
+std::string withContent(std::string text, NodeId id, const std::string& settings,
+                        const std::string& content) {
+  const auto node = text.find("NODE " + std::to_string(id) + " ");
+  REQUIRE(node != std::string::npos);
+  const auto replace = [&](const std::string& field, const std::string& value) {
+    const auto start = text.find(field + " \"", node) + field.size() + 2;
+    text.replace(start, text.find('"', start) - start, value);
+  };
+  replace("SETTINGS", settings);
+  replace("CONTENT", hex(content));
+  return text;
+}
+
+} // namespace
+
+TEST_CASE("the timer saves its tempo and not its position, with all 17 digits") {
+  TimelineGraph authored;
+  authored.timerNode().setPosition(7.25);
+  const auto text = saved(authored.workspace);
+  CHECK(text.find("NODE " + std::to_string(authored.timer) +
+                  " \"modular.timer/1\"\nSETTINGS \"33.333333333333336\"\nCONTENT \"\"\n") !=
+        std::string::npos);
+  auto reopened = reopen(text);
+  auto& timer = static_cast<TimerNode&>(reopened.graph().node(authored.timer));
+  REQUIRE(typeid(timer) == typeid(TimerNode));
+  CHECK(timer.tempo() == kTempo);
+  CHECK(timer.position() == 0);
+  CHECK_FALSE(timer.playing());
+  CHECK(timer.transport() == authored.timerNode().transport());
+}
+
+TEST_CASE("the clip saves its start, its length and its notes, and they reopen exactly") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  const auto [settings, content] = contentOf(text, authored.first);
+  CHECK(settings.empty());
+  CHECK(content == "0.33333333333333331 4.2999999999999998 4\n"
+                   "0 144 60 100\n"
+                   "0.33333333333333331 144 64 90\n"
+                   "1.3 128 60 0\n"
+                   "2.3333333333333335 128 64 0\n");
+  auto reopened = reopen(text);
+  for (const auto id : {authored.first, authored.second}) {
+    CAPTURE(id);
+    const auto& before = static_cast<const ClipNode&>(authored.workspace.graph().node(id));
+    const auto& after = static_cast<const ClipNode&>(reopened.graph().node(id));
+    REQUIRE(typeid(after) == typeid(ClipNode));
+    CHECK(after.start() == before.start());
+    CHECK(after.length() == before.length());
+    REQUIRE(after.entries().size() == before.entries().size());
+    for (std::size_t i = 0; i < after.entries().size(); ++i) {
+      CAPTURE(i);
+      CHECK(after.entries()[i].beat == before.entries()[i].beat);
+      CHECK(after.entries()[i].message.status == before.entries()[i].message.status);
+      CHECK(after.entries()[i].message.data1 == before.entries()[i].message.data1);
+      CHECK(after.entries()[i].message.data2 == before.entries()[i].message.data2);
+    }
+    CHECK(after.transport() == before.transport());
+    CHECK(after.midi() == before.midi());
+  }
+  // An empty clip is a valid clip.
+  Workspace empty;
+  const auto id = empty.graph().addNode<ClipNode>(0.0, 0.0, std::vector<ClipNode::Entry>{});
+  const auto emptyText = saved(empty);
+  CHECK(contentOf(emptyText, id).second == "0 0 0\n");
+  auto reopenedEmpty = reopen(emptyText);
+  CHECK(static_cast<const ClipNode&>(reopenedEmpty.graph().node(id)).entries().empty());
+}
+
+TEST_CASE("a reopened timer and clips render the same events as the originals at any block size") {
+  const auto text = saved(TimelineGraph{}.workspace);
+  for (const std::uint32_t block : {17u, 64u, 509u}) {
+    CAPTURE(block);
+    TimelineGraph original;
+    const auto expected = render(original.workspace, original, block);
+    REQUIRE(expected.size() == 9);
+    auto reopened = reopen(text);
+    CHECK(render(reopened, original, block) == expected);
+  }
+}
+
+TEST_CASE("saving a timeline during a run writes the same bytes as saving idle") {
+  TimelineGraph authored;
+  const auto idle = saved(authored.workspace);
+  auto& graph = authored.workspace.graph();
+  Engine engine(graph, 48000, 127);
+  authored.timerNode().play();
+  for (int i = 0; i < 400; ++i) engine.process(127); // notes held, the position moved
+  CHECK(authored.timerNode().position() > 0.5);
+  CHECK(saved(authored.workspace) == idle);
+}
+
+TEST_CASE("the primitive codecs alone refuse a graph holding a timer or a clip") {
+  Workspace timerOnly;
+  timerOnly.graph().addNode<TimerNode>();
+  Workspace clipOnly;
+  clipOnly.graph().addNode<ClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
+  for (auto* authored : {&timerOnly, &clipOnly}) {
+    const auto text = saved(*authored);
+    const auto kind = authored == &timerOnly ? "modular.timer/1" : "modular.clip/1";
+    Workspace current;
+    const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+    std::istringstream input(text);
+    CHECK_THROWS_WITH_AS(current = openGraph(input, primitiveCodecs()),
+                         (std::string("open: unsupported node kind ") + kind).c_str(),
+                         std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    std::ostringstream unsaved;
+    CHECK_THROWS_WITH_AS(saveGraph(*authored, unsaved, primitiveCodecs()),
+                         "save: unsupported node kind; graph was not saved",
+                         std::invalid_argument);
+    CHECK(unsaved.str().empty());
+  }
+}
+
+TEST_CASE("malformed saved timer content fails open and keeps the current graph") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  {
+    std::istringstream input(withContent(text, authored.timer, "120", ""));
+    const auto reopened = openGraph(input, savingCodecs());
+    CHECK(static_cast<const TimerNode&>(reopened.graph().node(authored.timer)).tempo() == 120);
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       {"", ""}, {"x", ""}, {"120 junk", ""}, {" 120", ""}, {"120 ", ""}, {"+120", ""},
+       {"0", ""}, {"-120", ""}, {"nan", ""}, {"inf", ""}, {"1e999", ""}, {"120", "0"}}) {
+    CAPTURE(settings);
+    CAPTURE(content);
+    std::istringstream input(withContent(text, authored.timer, settings, content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+}
+
+TEST_CASE("malformed saved clip content fails open and keeps the current graph") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  {
+    std::istringstream input(withContent(text, authored.first, "", "0 1 1\n0.5 144 60 100\n"));
+    CHECK_NOTHROW(openGraph(input, savingCodecs()));
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       // Settings, and missing or malformed start, length and count.
+       {"x", "0 1 0"}, {"", ""}, {"", "0"}, {"", "0 1"}, {"", "x 1 0"}, {"", "0 x 0"},
+       {"", "-1 1 0"}, {"", "nan 1 0"}, {"", "inf 1 0"}, {"", "0 -1 0"}, {"", "0 inf 0"},
+       {"", "0 1 -1"}, {"", "0 1 x"}, {"", "0 1 99999999999"},
+       {"", "0 1 18446744073709551616"},
+       // Counts that the entries do not fill.
+       {"", "0 1 1"}, {"", "0 1 2 0 144 60 100"}, {"", "0 1 1 0 144 60"},
+       // Malformed beats and numbers.
+       {"", "0 1 1 x 144 60 100"}, {"", "0 1 1 -0.5 144 60 100"},
+       {"", "0 1 1 nan 144 60 100"}, {"", "0 1 1 inf 144 60 100"},
+       {"", "0 1 1 0 x 60 100"}, {"", "0 1 1 0 144 60 1e2"},
+       // Messages that are not MIDI channel messages.
+       {"", "0 1 1 0 256 60 100"}, {"", "0 1 1 0 240 60 100"}, {"", "0 1 1 0 127 60 100"},
+       {"", "0 1 1 0 144 128 100"}, {"", "0 1 1 0 144 60 128"}, {"", "0 1 1 0 192 9 1"},
+       // Unordered beats, and trailing content.
+       {"", "0 1 2 0.5 144 60 100 0.25 128 60 0"},
+       {"", "0 1 0 junk"}, {"", "0 1 1 0 144 60 100 0"}}) {
+    CAPTURE(settings);
+    CAPTURE(content);
+    std::istringstream input(withContent(text, authored.first, settings, content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+}
+
+TEST_CASE("a saved timeline port of another type fails open and keeps the current graph") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  const auto transport = std::to_string(authored.timerNode().transport());
+  // The timer's transport output saved as a trigger output instead.
+  const auto port = "PORT " + transport + " 2 5 ";
+  const auto at = text.find(port);
+  REQUIRE(at != std::string::npos);
+  auto changed = text;
+  changed.replace(at, port.size(), "PORT " + transport + " 2 1 ");
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  std::istringstream input(changed);
+  CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+  CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+}
+
+namespace {
+// A derived node may own more than its base's codec would save.
+class DerivedTimerNode : public TimerNode {
+public:
+  using TimerNode::TimerNode;
+};
+class DerivedClipNode : public ClipNode {
+public:
+  using ClipNode::ClipNode;
+};
+} // namespace
+
+TEST_CASE("the timeline codecs save only an exact timer or clip with its own ports") {
+  const auto codecs = timelineClientCodecs();
+  std::ostringstream output;
+  Workspace derivedTimer;
+  derivedTimer.graph().addNode<DerivedTimerNode>(120.0);
+  CHECK_THROWS_WITH_AS(saveGraph(derivedTimer, output, codecs),
+                       "save: unsupported node kind; graph was not saved",
+                       std::invalid_argument);
+  Workspace derivedClip;
+  derivedClip.graph().addNode<DerivedClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
+  CHECK_THROWS_WITH_AS(saveGraph(derivedClip, output, codecs),
+                       "save: unsupported node kind; graph was not saved",
+                       std::invalid_argument);
+  Workspace mute;
+  const auto id = mute.graph().addNode<ClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
+  mute.graph().removePort(id, static_cast<ClipNode&>(mute.graph().node(id)).midi());
+  CHECK_THROWS_WITH_AS(saveGraph(mute, output, codecs),
+                       "save: unsupported primitive port configuration",
+                       std::invalid_argument);
+  CHECK(output.str().empty());
+}

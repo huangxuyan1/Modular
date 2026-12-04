@@ -248,6 +248,13 @@ endif()
 modular_web_exclusion_arguments(authoring_arguments ${authoring_excluded_cases})
 add_test(NAME authoring_tests COMMAND authoring_tests ${authoring_arguments})
 
+# The timeline nodes' codecs, behind timelineCodecs().
+add_executable(timeline_persistence_tests tests/test_timeline_persistence.cpp)
+target_include_directories(timeline_persistence_tests PRIVATE third_party/doctest)
+target_link_libraries(timeline_persistence_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME timeline_persistence_tests COMMAND timeline_persistence_tests)
+
 if(WIN32)
   add_executable(graph_editor_ui_tests tests/test_graph_editor_app.cpp)
   target_link_libraries(graph_editor_ui_tests PRIVATE user32 gdi32 ole32)
