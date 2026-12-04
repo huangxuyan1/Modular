@@ -124,4 +124,6 @@ version 3 files say `open: expected a node record` where versions 1 and 2 keep
 construction, since Open builds a separate workspace, as in earlier tickets.
 
 *Checks.* Full Windows suite with the `desktop` label: 13 of 13 in Debug and 13 of 13 in
-Release, before the review fixes; rerun after them as recorded below.
+Release, before the review fixes; 13 of 13 in each again after them. After merging
+`origin/main` at `9fb9246` (ticket 05), 14 of 14 in Debug and 14 of 14 in Release.
+`check_docs.py`, `git diff --check` and `check_public_content.py` pass.
