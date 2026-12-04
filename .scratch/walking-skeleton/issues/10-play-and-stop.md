@@ -131,3 +131,10 @@ and new and open, even repeated, are refused"; it passed at once, since the guar
 already refused them). `quit` while playing stops the play loop, letting the device
 play out, before the program ends ("quit while playing stops the sound before the
 program ends"; with that line removed the case fails). `daw_tests` has 34 cases.
+
+**2026-12-04 — CI `web` fix.** The first CI run failed in the `web` job: under Node the
+build has no threads, so the worker case's `play` got "thread constructor failed", and
+the timer was left wanting Play. `Playback::start` now catches a failed thread start,
+stops the timer and answers `error: play: cannot start a thread to play on`; the worker
+case checks that under Emscripten instead. In the product nothing changes on the web,
+where the default device is already none. Checked by CI only: no emsdk here.

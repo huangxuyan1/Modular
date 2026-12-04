@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -75,14 +76,20 @@ double Playback::start(Workspace& project) {
   timer.play();
   if (!stepByHand_) {
     auto* running = loop.get();
-    loop->worker = std::thread([running] {
-      try {
-        while (!running->quit.load(std::memory_order_acquire) && running->turn()) {
+    try {
+      loop->worker = std::thread([running] {
+        try {
+          while (!running->quit.load(std::memory_order_acquire) && running->turn()) {
+          }
+        } catch (const std::exception& error) {
+          running->fail(error.what());
         }
-      } catch (const std::exception& error) {
-        running->fail(error.what());
-      }
-    });
+      });
+    } catch (const std::system_error&) {
+      // A build without threads, such as the web one: nothing has played.
+      timer.stop();
+      throw std::invalid_argument("play: cannot start a thread to play on");
+    }
   }
   loop_ = std::move(loop);
   return from;

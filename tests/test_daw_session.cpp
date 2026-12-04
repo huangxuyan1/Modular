@@ -925,6 +925,13 @@ TEST_CASE("bounce leaves the playhead where Stop left it") {
 }
 
 TEST_CASE("play gives the prompt back at once and runs on a worker until stop") {
+#ifdef __EMSCRIPTEN__
+  // The web build has no threads: Play refuses and nothing is left playing.
+  Session web(Session::Options{256, testDevice(std::make_shared<Heard>())});
+  CHECK(web.run("play") == "error: play: cannot start a thread to play on\n");
+  CHECK(web.run("status") == "bar 1:1, tempo 120, stopped\n");
+  return;
+#endif
   Folder folder;
   const auto heard = std::make_shared<Heard>();
   Session session(Session::Options{256, testDevice(heard)});

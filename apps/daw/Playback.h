@@ -56,8 +56,9 @@ public:
 
   // Starts Play from the timer's position and returns that beat. Throws,
   // starting nothing, without exactly one timer and one main output, without
-  // a sound device, or when the device or the Engine cannot be made. The
-  // graph must not change shape until stop().
+  // a sound device, when the device or the Engine cannot be made, or when
+  // no thread can be started to play on. The graph must not change shape
+  // until stop().
   double start(Workspace& project);
   // Ends Play: the device plays out what it queued and closes, and the timer
   // stops at the beat its last block reached, so the next Play continues
