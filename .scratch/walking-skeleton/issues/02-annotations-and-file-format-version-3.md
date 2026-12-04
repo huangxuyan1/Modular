@@ -133,5 +133,7 @@ where they describe the audio-subtype claim; they are planning text and were not
 CTest entries in Debug and in Release at `2fdc58d`, `desktop` tests included
 (`graph_editor_app`, `graph_editor_gesture`), with `kernel_purity` among them.
 `python scripts/check_docs.py`: 0 problems. `python scripts/check_line_length.py` and
-`git diff --check`: clean. The web preset was not built locally; the PR's `web` CI job
+`git diff --check`: clean. One earlier Debug run at the same commit failed `soundfont_extract`,
+a Python tool test this change does not touch; its output was not kept, it then passed
+four times alone and in the full Debug run counted above. The web preset was not built locally; the PR's `web` CI job
 builds the workspace and runs the authoring tests.
