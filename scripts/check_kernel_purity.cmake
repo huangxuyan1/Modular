@@ -1,14 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Match the original shell check: case-insensitive substrings in code, with
-# comments removed. CMake makes the check available wherever the project builds.
-if(NOT DEFINED KERNEL_DIR)
-  set(KERNEL_DIR "${CMAKE_CURRENT_LIST_DIR}/../kernel")
+# The layering rule: kernel and workspace code name no media concept. Comments
+# are removed first, then each line is split into lowercase words at
+# punctuation, digits and camelCase boundaries, so MidiBlock is "midi block" and
+# "temporary" is not "tempo". A listed word or its plural fails the check.
+if(NOT DEFINED PURITY_ROOT)
+  set(PURITY_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 endif()
-file(GLOB_RECURSE sources "${KERNEL_DIR}/*.h" "${KERNEL_DIR}/*.cpp")
-if(NOT sources)
-  message(FATAL_ERROR "kernel purity: no kernel sources found in ${KERNEL_DIR}")
-endif()
+set(sources "")
+foreach(layer kernel workspace)
+  file(GLOB_RECURSE layer_sources
+       "${PURITY_ROOT}/${layer}/*.h" "${PURITY_ROOT}/${layer}/*.cpp")
+  if(NOT layer_sources)
+    message(FATAL_ERROR "purity: no ${layer} sources found in ${PURITY_ROOT}/${layer}")
+  endif()
+  list(APPEND sources ${layer_sources})
+endforeach()
 set(words "midi|sysex|velocity|tempo|note|clip|track|synth|chord|pitch|transcript")
 set(hits "")
 foreach(source IN LISTS sources)
@@ -55,15 +62,19 @@ foreach(source IN LISTS sources)
         endif()
       endif()
     endwhile()
-    string(TOLOWER "${code}" lower)
-    if(lower MATCHES "${words}")
-      file(RELATIVE_PATH relative "${KERNEL_DIR}/.." "${source}")
+    string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1 \\2" split "${code}")
+    string(REGEX REPLACE "([A-Z])([A-Z][a-z])" "\\1 \\2" split "${split}")
+    string(TOLOWER "${split}" split)
+    string(REGEX REPLACE "[^a-z]+" " " split " ${split} ")
+    if(split MATCHES " (${words})(s|es)? ")
+      file(RELATIVE_PATH relative "${PURITY_ROOT}" "${source}")
       string(APPEND hits "${relative}:${line_number}:${code}\n")
     endif()
   endwhile()
 endforeach()
 if(NOT hits STREQUAL "")
   message(FATAL_ERROR
-    "kernel purity: media vocabulary in kernel code (comments are exempt):\n${hits}")
+    "purity: media vocabulary in kernel or workspace code (comments are exempt):\n"
+    "${hits}")
 endif()
-message(STATUS "kernel purity: clean")
+message(STATUS "purity: kernel and workspace clean")

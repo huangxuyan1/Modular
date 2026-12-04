@@ -1583,6 +1583,78 @@ TEST_CASE("zero-width or mistyped saved ports fail to open and keep the graph") 
   CHECK(static_cast<ConstFloatNode&>(current.graph().node(2)).constant() == 0.5f);
 }
 
+TEST_CASE("a graph saved by the version 2 writer opens with its positions") {
+  // Saved once by the version-2 Save and never edited; tests/fixtures/README.md
+  // records how. Expected values are literal, not recomputed: an audio port by
+  // its channel count, a value or event port by its subtype (event 1 trigger,
+  // event 2 MIDI, value 3 float).
+  const auto path =
+      std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-2.modular";
+  {
+    std::ifstream header(path, std::ios::binary);
+    std::string version;
+    std::getline(header, version);
+    REQUIRE(version == "MODULAR_GRAPH 2");
+  }
+  const auto loaded = openGraphFile(path, primitiveCodecs());
+  const auto& graph = loaded.graph();
+  CHECK(graph.nextIdentity() == 24); // 9 and 10 belonged to a deleted node
+  REQUIRE(graph.nodeIds() == std::vector<NodeId>{2, 4, 8, 13, 15, 19, 23});
+  CHECK(dynamic_cast<const ManualTriggerNode*>(&graph.node(2)));
+  CHECK(dynamic_cast<const ManualTriggerNode*>(&graph.node(4)));
+  CHECK(dynamic_cast<const MidiBlockNode*>(&graph.node(8)));
+  CHECK(dynamic_cast<const SineSynthNode*>(&graph.node(13)));
+  CHECK(dynamic_cast<const ConstFloatNode*>(&graph.node(15)));
+  CHECK(dynamic_cast<const GainNode*>(&graph.node(19)));
+  CHECK(dynamic_cast<const MixNode*>(&graph.node(23)));
+
+  using Ports = std::vector<std::tuple<PortId, std::string, PortType>>;
+  const std::vector<std::tuple<NodeId, Ports, Ports>> expected{
+      {2, {}, {{1, "trigger", PortType::event(1)}}},
+      {4, {}, {{3, "trigger", PortType::event(1)}}},
+      {8, {{5, "start", PortType::event(1)}, {6, "stop", PortType::event(1)}},
+          {{7, "midi", PortType::event(2)}}},
+      {13, {{11, "midi", PortType::event(2)}}, {{12, "out", PortType::audio(1)}}},
+      {15, {}, {{14, "value", PortType::value(3)}}},
+      {19, {{16, "in", PortType::audio(1)}, {17, "gain", PortType::value(3)}},
+           {{18, "out", PortType::audio(1)}}},
+      {23, {{20, "in0", PortType::audio(1)}, {21, "in1", PortType::audio(1)}},
+           {{22, "out", PortType::audio(1)}}}};
+  for (const auto& [id, inputs, outputs] : expected) {
+    for (const auto input : {true, false}) {
+      const auto& want = input ? inputs : outputs;
+      const auto got = input ? graph.node(id).inputs() : graph.node(id).outputs();
+      INFO("node ", id, input ? " inputs" : " outputs");
+      REQUIRE(got.size() == want.size());
+      for (std::size_t i = 0; i < want.size(); ++i) {
+        const auto& [port, name, type] = want[i];
+        CHECK(got[i].id == port);
+        CHECK(got[i].name == name);
+        CHECK(got[i].type == type);
+      }
+    }
+  }
+
+  std::vector<std::tuple<NodeId, PortId, NodeId, PortId>> wires;
+  for (const auto& wire : graph.connections())
+    wires.emplace_back(wire.srcNode, wire.srcPort, wire.dstNode, wire.dstPort);
+  CHECK(wires == decltype(wires){
+      {2, 1, 8, 5},       // event 1: start trigger to MIDI block start
+      {4, 3, 8, 6},       // event 1: stop trigger to MIDI block stop
+      {8, 7, 13, 11},     // event 2: MIDI block to synth
+      {13, 12, 19, 16},   // mono audio: synth to gain
+      {15, 14, 19, 17},   // value 3: constant to gain level
+      {19, 18, 23, 21}}); // mono audio: gain to the mixer's second input
+
+  const std::vector<std::pair<NodeId, NodePosition>> positions{
+      {2, {40, 60}}, {4, {40, 180}}, {8, {220.5, 120}}, {13, {400, 120}},
+      {15, {-37.25, 300}}, {19, {580, 200}}, {23, {760, 180.75}}};
+  for (const auto& [id, position] : positions) {
+    INFO("node ", id);
+    CHECK(loaded.position(id) == position);
+  }
+}
+
 TEST_CASE("a reopened version 1 graph saves as version 2 and reopens unchanged") {
   const auto path =
       std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-1.modular";

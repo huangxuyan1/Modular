@@ -103,15 +103,16 @@ Every other record and every validation rule above apply to both versions, so a
 version 1 graph opens with every port's channel count and subtype as it was
 saved. Opening it never rewrites the file; it becomes version 2 at the user's
 next ordinary Save. `tests/fixtures/graph-version-1.modular` is a real file that
-version 1's Save wrote, and the authoring tests open it.
+version 1's Save wrote, and `tests/fixtures/graph-version-2.modular` one that
+version 2's Save wrote; the authoring tests open both.
 
 ### Versions
 
 A change to the container format bumps `MODULAR_GRAPH`'s version, and every
 older version keeps opening; there is no save-as-older and no downgrade. Each
 version gets a fixture written by its own Save, committed before Save moves past
-it, as version 1's was before version 2's writer landed. A version Open does not
-know fails with `open: unsupported graph version`, and the caller's graph stays
+it, as version 1's was before version 2's writer landed and version 2's is before
+version 3's lands. A version Open does not know fails with `open: unsupported graph version`, and the caller's graph stays
 as it was. Node kind versions are separate: every codec keeps its own `/1` kind
 and encoding when the container version changes.
 
@@ -282,8 +283,9 @@ through Engine and verify actual samples. Corrupt-content tests retain the calle
 original graph. File tests cover Unicode paths, replacement and failure preservation.
 
 Version coverage opens the version 1 fixture and checks every port and wire against
-literal values. Saving that graph writes version 2, which reopens with the same
-ids, names, types and wires and leaves the fixture's bytes unchanged. A test-only
+literal values, and opens the version 2 fixture and checks every node, port, wire
+and position the same way. Saving the version 1 graph writes version 2, which
+reopens with the same ids, names, types and wires and leaves the fixture's bytes unchanged. A test-only
 node with an `audio(80, kMel)` output round-trips with its subtype and still
 refuses an `audio(80)` input. Audio ports saved with zero channels, in either
 version, and version 2 ports with a lost or gained subtype or a channel count on a
@@ -294,7 +296,7 @@ Edit after Open from Run, unchanged saved content during processing, unsaved cho
 for New/Open/Close, cancelled Save, real Windows sharing-violation failures,
 unsupported Save, invalid Open, no autosave, Discard and Save while closing a running
 graph. The normal Debug/Release CTest suites include identity/supernode regressions
-and kernel purity.
+and the kernel and workspace purity check.
 
 Owned-content coverage adds source-file removal, parsed tempo/channel-message
 round trips, MIDI times that need all 17 digits checked against the bytes an

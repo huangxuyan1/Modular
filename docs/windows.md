@@ -12,13 +12,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 This configures the `windows` preset, builds Debug, and runs the full CTest suite.
 The headless tests cover the kernel, nodes, authoring, MIDI files, soundfonts and
 web render core with its golden clips (`web_core_tests`), plus the CLI smoke test,
-the soundfont extract tool (`soundfont_extract`), kernel purity and the soundfont
+the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
+the workspace (`kernel_purity`, with its self-test `purity_check`) and the soundfont
 node's portable-maths check (`soundfont_portable_maths`). The `desktop` label
 covers the graph-editor app check (`graph_editor_app`) and the focused gesture
 regression (`graph_editor_gesture`). The extract tool's test runs
 `scripts/soundfont_extract.py` with the Python 3 (3.8 or later) that CMake finds
 when it configures; with none found, that test fails and says so. The portable-maths
-check, like kernel purity, reads the source: it fails when a soundfont node source other than
+check, like the purity check, reads the source: it fails when a soundfont node source other than
 `nodes/src/SoundFontMaths.h` calls a maths-library transcendental such as `std::sin`
 or `exp2` (see [node-io.md](node-io.md#soundfontnode)).
 Any failed step stops the script. The execution-policy option applies only to
