@@ -274,9 +274,10 @@ outside any track or any other node is not:
 other: node 7, a supernode named Bass
 other: node 12, a clip named stray
 other: node 15
-``` A clip's start prints as
-its bar and beat and the seconds it falls at under the current tempo, to the
-millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
+```
+
+A clip's start prints as its bar and beat and the seconds it falls at under the
+current tempo, to the millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. `daw_tests` holds this layout character
 by character.
 
