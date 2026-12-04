@@ -12,6 +12,7 @@
 
 #include "modular/Graph.h"
 #include "modular/Node.h"
+#include "MidiFile.h"
 #include "Payloads.h"
 
 // Nodes that know musical time: a timeline measured in beats and a tempo. A
@@ -191,6 +192,14 @@ public:
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
   }
 
+  // A clip of a parsed MIDI file: each message at its beat, simultaneous ones
+  // in the file's order, and the file's end as the length. The file's own
+  // tempo is ignored; the clip plays at its timer's. The messages are copied,
+  // so the file is not needed afterwards. Building a clip needs only the
+  // header: MidiFile's accessors are inline.
+  ClipNode(Graph& graph, double start, const MidiFile& file)
+      : ClipNode(graph, start, file.durationBeats(), entriesOf(file)) {}
+
   PortId transport() const { return transport_; }
   PortId midi() const { return midi_; }
 
@@ -250,6 +259,16 @@ public:
   }
 
 private:
+  static std::vector<Entry> entriesOf(const MidiFile& file) {
+    if (!file.hasBeats())
+      throw std::invalid_argument("clip: the MIDI file has no beat positions");
+    std::vector<Entry> entries;
+    entries.reserve(file.entries().size());
+    for (std::size_t i = 0; i < file.entries().size(); ++i)
+      entries.push_back({file.beats()[i], file.entries()[i].message});
+    return entries;
+  }
+
   static double checkedStart(double beat) {
     if (!std::isfinite(beat) || beat < 0)
       throw std::invalid_argument("clip: start must be a finite beat, zero or later");

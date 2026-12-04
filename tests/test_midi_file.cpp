@@ -12,6 +12,7 @@
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/ManualTriggerNode.h"
+#include "modular/nodes/TimelineNodes.h"
 
 using namespace modular;
 using namespace modular::nodes;
@@ -495,4 +496,115 @@ TEST_CASE("a failed import from bytes throws the parser's message and keeps the 
   file.import(tempoChange());
   CHECK(file.importError().empty());
   CHECK(file.file().durationSeconds() == doctest::Approx(1.5));
+}
+
+TEST_CASE("a MIDI file hands out each message's beat and its end in beats beside unchanged seconds") {
+  // Tempo changes move the seconds and not the beats: a beat is a tick over the division.
+  const auto file = MidiFile::parse(tempoChange());
+  REQUIRE(file.hasBeats());
+  REQUIRE(file.beats().size() == file.entries().size());
+  const double beats[] = {0, 0, 1, 2};
+  const double times[] = {0, 0, 0.5, 1.5};
+  for (std::size_t i = 0; i < 4; ++i) {
+    CAPTURE(i);
+    CHECK(file.beats()[i] == beats[i]);
+    CHECK(file.entries()[i].seconds == doctest::Approx(times[i]));
+  }
+  CHECK(file.durationBeats() == 2);
+  CHECK(file.durationSeconds() == doctest::Approx(1.5));
+
+  // A division of 7 puts beats where only all 17 digits recover them.
+  const auto sevenths = MidiFile::parse(smf(0, 7, {{
+      1, 0x90, 60, 100,
+      2, 0x80, 60, 0,
+      10, 0xff, 0x2f, 0}}));
+  REQUIRE(sevenths.beats().size() == 2);
+  CHECK(sevenths.beats()[0] == 1.0 / 7);
+  CHECK(sevenths.beats()[1] == 3.0 / 7);
+  CHECK(sevenths.durationBeats() == 13.0 / 7);
+  CHECK(sevenths.entries()[1].seconds == 3 * 500000.0 / (7 * 1000000.0));
+
+  // A file rebuilt from saved seconds keeps no ticks, so it has no beats.
+  const auto rebuilt = MidiFile::fromEntries(file.entries(), file.durationSeconds());
+  CHECK_FALSE(rebuilt.hasBeats());
+  CHECK(rebuilt.beats().empty());
+}
+
+TEST_CASE("a clip built from a MIDI file holds its messages at their beats and its end as length") {
+  Graph graph;
+  const auto file = MidiFile::parse(tempoChange());
+  const auto id = graph.addNode<ClipNode>(3.5, file);
+  const auto& clip = static_cast<const ClipNode&>(graph.node(id));
+  CHECK(clip.start() == 3.5);
+  CHECK(clip.length() == 2);
+  REQUIRE(clip.entries().size() == 4);
+  // Simultaneous messages keep the file's order: the first track's, then the second's.
+  const int statuses[] = {0x90, 0x91, 0x81, 0x80};
+  const double beats[] = {0, 0, 1, 2};
+  for (std::size_t i = 0; i < 4; ++i) {
+    CAPTURE(i);
+    CHECK(clip.entries()[i].beat == beats[i]);
+    CHECK(clip.entries()[i].message.status == statuses[i]);
+    CHECK(clip.entries()[i].message.data1 == file.entries()[i].message.data1);
+    CHECK(clip.entries()[i].message.data2 == file.entries()[i].message.data2);
+  }
+  // A file rebuilt from seconds has no beats to give, and SMPTE files never parse.
+  const auto rebuilt = MidiFile::fromEntries(file.entries(), file.durationSeconds());
+  const auto before = graph.nodeIds();
+  CHECK_THROWS_WITH_AS(graph.addNode<ClipNode>(0.0, rebuilt),
+                       "clip: the MIDI file has no beat positions", std::invalid_argument);
+  CHECK(graph.nodeIds() == before);
+  CHECK_THROWS_WITH_AS(MidiFile::parse(smf(0, 0xe728, {{0, 0xff, 0x2f, 0}})),
+                       "midi file: SMPTE timing is not supported", std::invalid_argument);
+}
+
+namespace {
+// Notes every few ticks at 480 a quarter, with tempo events the clip must ignore.
+Bytes clipSource() {
+  return smf(0, 480, {{
+      0, 0xff, 0x51, 3, 0x0f, 0x42, 0x40,   // tick 0: 1,000,000 us a quarter
+      0, 0x90, 60, 100,                     // tick 0
+      0x81, 0x70, 0x90, 64, 90,             // tick 240
+      0x81, 0x70, 0xff, 0x51, 3, 0x03, 0x0d, 0x40, // tick 480: 200,000 us
+      0, 0x80, 60, 0,                       // tick 480
+      0x83, 0x2d, 0x80, 64, 0,              // tick 909
+      0x81, 0x53, 0xff, 0x2f, 0}});         // end at tick 1120
+}
+
+// Plays a clip of clipSource() from beat zero at `tempo` and logs it, at 48 kHz.
+std::vector<EventLog::Record> playClip(double tempo, std::uint32_t block) {
+  Graph graph;
+  const auto timerId = graph.addNode<TimerNode>(tempo);
+  const auto clipId = graph.addNode<ClipNode>(0.0, MidiFile::parse(clipSource()));
+  const auto logId = graph.addNode<EventLog>();
+  auto& timer = static_cast<TimerNode&>(graph.node(timerId));
+  auto& clip = static_cast<ClipNode&>(graph.node(clipId));
+  graph.connect(timerId, timer.transport(), clipId, clip.transport());
+  graph.connect(clipId, clip.midi(), logId, static_cast<EventLog&>(graph.node(logId)).in);
+  timer.play();
+  Engine engine(graph, 48000, block);
+  while (engine.streamTime() < 70000) engine.process(block);
+  return static_cast<EventLog&>(graph.node(logId)).records;
+}
+} // namespace
+
+TEST_CASE("clips from one file at two tempos play the same notes at speeds in that ratio") {
+  // 120 and 90 beats a minute: 24,000 and 32,000 frames a beat, a ratio of 4 to 3.
+  for (const std::uint32_t block : {17u, 128u, 509u}) {
+    CAPTURE(block);
+    const auto fast = playClip(120, block);
+    const auto slow = playClip(90, block);
+    REQUIRE(fast.size() == 4);
+    REQUIRE(slow.size() == 4);
+    const std::uint64_t ticks[] = {0, 240, 480, 909};
+    for (std::size_t i = 0; i < 4; ++i) {
+      CAPTURE(i);
+      // The file's own tempo is ignored: each frame is its tick's beat at the timer's.
+      CHECK(std::get<0>(fast[i]) == ticks[i] * 50);
+      CHECK(std::get<0>(slow[i]) * 3 == std::get<0>(fast[i]) * 4);
+      CHECK(std::get<1>(slow[i]) == std::get<1>(fast[i]));
+      CHECK(std::get<2>(slow[i]) == std::get<2>(fast[i]));
+      CHECK(std::get<3>(slow[i]) == std::get<3>(fast[i]));
+    }
+  }
 }

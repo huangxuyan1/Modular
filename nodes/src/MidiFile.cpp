@@ -172,11 +172,17 @@ MidiFile MidiFile::parse(std::span<const std::uint8_t> bytes) {
     seconds += static_cast<double>(event.tick - previous) * tempo /
                (static_cast<double>(division) * 1000000);
     previous = event.tick;
-    if (event.tempo != 0) tempo = event.tempo;
-    else result.entries_.push_back({seconds, event.message});
+    if (event.tempo != 0) {
+      tempo = event.tempo;
+    } else {
+      result.entries_.push_back({seconds, event.message});
+      result.beats_.push_back(static_cast<double>(event.tick) / division);
+    }
   }
   result.duration_seconds_ = seconds + static_cast<double>(endTick - previous) *
       tempo / (static_cast<double>(division) * 1000000);
+  result.duration_beats_ = static_cast<double>(endTick) / division;
+  result.has_beats_ = true;
   return result;
 }
 
