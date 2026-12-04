@@ -13,10 +13,14 @@ This configures the `windows` preset, builds Debug, and runs the full CTest suit
 The headless tests cover the kernel, nodes, authoring, MIDI files, soundfonts and
 web render core with its golden clips (`web_core_tests`), the main output node
 (`main_output_tests`) and the command-line DAW's session (`daw_tests`), project file
-(`daw_project_tests`) and program (`daw_cli_tests`), plus the CLI smoke tests
+(`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
+(`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
+window (`daw_gui_window_tests`), plus the CLI smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
-the workspace (`kernel_purity`, with its self-test `purity_check`) and the soundfont
+the workspace (`kernel_purity`, with its self-test `purity_check`), the check that the
+DAW window's sources use only the session (`daw_gui_sources`, with its self-test
+`daw_gui_check`) and the soundfont
 node's portable-maths check (`soundfont_portable_maths`). The `desktop` label
 covers the graph-editor app check (`graph_editor_app`) and the focused gesture
 regression (`graph_editor_gesture`). The extract tool's test runs
@@ -41,6 +45,10 @@ For an optimized build, append `-Configuration Release`. Executables are under
 For a MIDI-file-to-speakers/WAV example, see [node-io.md](node-io.md).
 For the flat graph editor, launch `build/windows/Debug/graph_editor.exe` and see
 [graph-editor.md](graph-editor.md) for gestures, settings and verification.
+
+The DAW's window, `build/windows/Debug/daw_gui.exe`, is drawn with Dear ImGui, which
+the `windows` preset fetches at configure time at a pinned commit, so the first
+configure needs the network ([daw-gui.md](daw-gui.md)). Its tests need no screen.
 
 For a focused build/check, the script accepts `-Target` and `-TestRegex`; for
 example, `-Target authoring_tests -TestRegex '^authoring_tests$'`. With neither
@@ -89,8 +97,8 @@ makes it fail rather than pass.
   generator), Debug and Release each configure the `windows` preset, build every
   target and run CTest with `--label-exclude desktop`: the kernel, node, authoring,
   MIDI-file, soundfont and web render core tests, the golden clips among them, the
-  CLI smoke test, the soundfont extract tool's test, kernel purity and the soundfont
-  portable-maths check. The golden clips pass with the same values here and in the
+  CLI smoke test, the soundfont extract tool's test, the DAW window's tests and its
+  source check, kernel purity and the soundfont portable-maths check. The golden clips pass with the same values here and in the
   `web` job ([web.md](web.md#golden-clips)).
 - **Build path, web:** on `ubuntu-24.04`, a `web` job installs the pinned Emscripten,
   builds with the `web` presets, runs the web build's tests under Node and
