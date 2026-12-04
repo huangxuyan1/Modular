@@ -214,20 +214,30 @@ void Playback::follow(Workspace& project) {
       for (const MidiMsg& message : feed.clip->releases())
         releases.emplace_back(feed.merge, message);
 
+  // A timer the edit replaced hands over now, while the Engine still keeps
+  // it alive: the recompile releases it, and the journal may not hold it.
+  const bool replaced = ends.timer != loop.timer;
+  const double place = loop.timer->position();
+  if (replaced) loop.timer->stop();
+
   // If this throws, the running Engine is whole but may not run the edited
   // graph, and carried nodes may have been told of ports the caller now takes
   // back: whatever the shape then is, the next follow() recompiles.
   loop.shape.reset();
-  auto next = std::make_unique<Engine>(project.graph(), std::move(*loop.engine));
-  loop.engine = std::move(next);
+  try {
+    auto next = std::make_unique<Engine>(project.graph(), std::move(*loop.engine));
+    loop.engine = std::move(next);
+  } catch (...) {
+    if (replaced) loop.timer->play();
+    throw;
+  }
   ++built_;
   loop.compiledFor(project);
 
   for (const auto& [merge, message] : releases) merge->sendNext(message);
-  if (ends.timer != loop.timer) {
-    ends.timer->setPosition(loop.timer->position());
+  if (replaced) {
+    ends.timer->setPosition(place);
     ends.timer->play();
-    loop.timer->stop();
   }
   loop.timer = ends.timer;
   loop.output = ends.output;
