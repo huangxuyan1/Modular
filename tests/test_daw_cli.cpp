@@ -112,8 +112,9 @@ int runCli(const Folder& folder, const std::string& arguments) {
   return std::system(command.c_str());
 }
 
-// A song of three tracks, written as a script for this folder.
-std::string songScript(const Folder& folder) {
+// A song of three tracks, written as a script for this folder. edits run
+// before the song is listed and saved.
+std::string songScript(const Folder& folder, const std::string& edits = {}) {
   folder.write("tone.sf2", toneFont());
   folder.write("riff.mid", notes(8, 40));
   folder.write("hook.mid", notes(4, 67));
@@ -129,7 +130,8 @@ std::string songScript(const Folder& folder) {
          "clip import Bass " + folder.quoted("riff.mid") + " 3\n"
          "clip import Keys " + folder.quoted("hook.mid") + " 2:3 chorus\n"
          "clip import Lead " + folder.quoted("hook.mid") + " 4\n"
-         "track move Lead 1\n"
+         "track move Lead 1\n" +
+         edits +
          "tracks\n"
          "save " + folder.quoted("song.modular") + "\n"
          "bounce " + folder.quoted("song.wav") + "\n";
@@ -270,8 +272,17 @@ TEST_CASE("daw_cli --script with a project file opens the project, then runs the
 TEST_CASE("the view data a script prints is printed again, byte for byte, by a fresh "
           "daw_cli that opens the saved project") {
   Folder folder;
-  // The song is built, saved and bounced, and its view data printed last.
-  folder.write("song.txt", songScript(folder) + "view\n");
+  // The song is built, its notes written and edited, saved and bounced, and its
+  // view data printed last.
+  const std::string notes = "clip new Lead 6 1 written\n"
+                            "note add Lead written 6 1 64 90\n"
+                            "note add Lead written 6:2 0.5 67 80 2\n"
+                            "note add Lead written 6:4 2 72\n"
+                            "note move Lead written 1,2 6:1.5 62\n"
+                            "note resize Lead written 3 +0.5\n"
+                            "note velocity Lead written 1 33\n"
+                            "note remove Bass 1 2\n";
+  folder.write("song.txt", songScript(folder, notes) + "view\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
   const auto at = built.find("tempo 132\ntransport ");
@@ -279,6 +290,9 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   const auto printed = built.substr(at);
   CHECK(printed.find("track #12 number 1 name \"Lead\"") != std::string::npos);
   CHECK(printed.find("  clip ") != std::string::npos);
+  CHECK(printed.find(" name \"written\" start 20 length 5.5 offset 0 others 0\n"
+                     "    note number 1 start 0.5 length 1 key 62 velocity 33 "
+                     "channel 1\n") != std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));
   REQUIRE(runCli(folder, "--script " + folder.quoted("view.txt") + ' ' +

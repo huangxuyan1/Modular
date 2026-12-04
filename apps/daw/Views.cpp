@@ -59,6 +59,27 @@ std::string arrangementView(const ViewData& view) {
   return text + otherLines(view);
 }
 
+std::string notesView(const ClipView& clip) {
+  std::string text = clip.notes.empty() ? "no notes\n" : "";
+  const double origin = clip.start - clip.offset; // where the content begins
+  for (const auto& note : clip.notes) {
+    const double at = origin + note.start;
+    text += std::to_string(note.number) + ". " +
+            (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at)) +
+            ", " + formatNumber(note.length) +
+            (formatNumber(note.length) == "1" ? " beat" : " beats") + ", key " +
+            std::to_string(note.key) + ", velocity " + std::to_string(note.velocity) +
+            ", channel " + std::to_string(note.channel);
+    // What the clip node sends: a note-on inside the window, not at its end.
+    if (!(note.start >= clip.offset && note.start < clip.offset + clip.length))
+      text += ", not heard";
+    text += '\n';
+  }
+  return text + (clip.others == 0
+                     ? std::string("no other messages\n")
+                     : counted(clip.others, "other message", "other messages") + '\n');
+}
+
 std::string statusView(const ViewData& view) {
   if (!view.tempo || !view.transport.position)
     throw std::invalid_argument("status: the project needs exactly one timer");
