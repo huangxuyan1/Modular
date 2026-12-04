@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Bounce.h"
+#include "Playback.h"
 #include "modular/Workspace.h"
 
 // The DAW session: it owns the project and runs commands given as text,
@@ -17,6 +18,11 @@ public:
   struct Options {
     // The Engine's block size for a bounce. Nothing heard depends on it.
     std::uint32_t blockFrames = kBounceBlockFrames;
+    // Where Play sends its sound: the default device unless a test brings
+    // its own. Empty means there is no sound device.
+    OpenDevice device = defaultDevice();
+    // Play runs on a worker thread; a test may step it by hand instead.
+    bool stepByHand = false;
   };
 
   // Starts with a new project, as `new` makes.
@@ -27,10 +33,15 @@ public:
   // newline, or nothing for a blank line. A command that fails returns one
   // line starting "error: " and has changed nothing. Words are separated by
   // spaces; double quotes keep spaces in one word, such as a path.
+  // A play loop that stopped by itself on a failure prints its message first.
   std::string run(const std::string& line);
 
   // Whether `quit` has ended the session.
   bool quitting() const { return quitting_; }
+
+  // For a session made with stepByHand: runs one turn of the play loop, one
+  // block. Returns whether it still plays.
+  bool step() { return playback_.step(); }
 
   // The project, for tests and later commands: a graph and its annotations.
   Workspace& workspace() { return project_; }
@@ -40,6 +51,9 @@ private:
   // new, open, save and quit: the project as a whole (ProjectFile.h).
   std::string projectCommand(const std::vector<std::string>& words,
                              const std::string& armed);
+  std::string command(const std::string& line);
+  std::string play(const std::vector<std::string>& words);
+  std::string stop(const std::vector<std::string>& words);
 
   Options options_;
   Workspace project_;
@@ -47,6 +61,7 @@ private:
   std::string saved_;    // the project's snapshot at its last new, open or save
   std::string pending_;  // the command a notice asked to have repeated
   bool quitting_ = false;
+  Playback playback_; // last: it stops before the project goes
 };
 
 } // namespace modular::daw
