@@ -2,9 +2,9 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <span>
 
 #include "modular/Workspace.h"
+#include "modular/nodes/SoundFont.h"
 
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
@@ -26,16 +26,16 @@ void moveTrack(Workspace& project, NodeId track, std::size_t place);
 // are removed, down to the one input a new project has.
 void removeTrack(Workspace& project, NodeId track);
 
-// Puts a new soundfont node, linked to `file`, whose bytes these are, at the
+// Puts a new soundfont node, linked to `file`, which `font` is, parsed, at the
 // preset given, in the place of the one in the track's instrument: on its
 // wires, with its voice limit. The old node leaves with what it had loaded
 // and its annotations, so an undo puts it back without reading its file. A
 // node whose file was missing is so repaired and its warning goes. A file that
-// does not parse or lacks the preset throws once the old node is out. Throws
-// for a track whose instrument holds no soundfont node.
+// lacks the preset throws once the old node is out. Throws for a track whose
+// instrument holds no soundfont node. The file is parsed by the caller, so
+// that while the song plays only this exchange falls between two blocks.
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
-                   std::span<const std::uint8_t> bytes, std::uint16_t bank,
-                   std::uint16_t program);
+                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program);
 
 // Sets the clip's start in beats as a setting change; nothing else changes.
 // The start it already has changes nothing and records nothing.

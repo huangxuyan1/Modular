@@ -75,6 +75,9 @@ public:
   // Edit-only. As load(bytes), with the node then linked to `file`. A failed
   // load throws and keeps the previous content and link.
   void loadLinked(std::filesystem::path file, std::span<const std::uint8_t> bytes);
+  // The same with the file already parsed, so the slow part can be done apart
+  // from the node, and before a graph that is running is touched.
+  void loadLinked(std::filesystem::path file, SoundFont soundFont);
   // Edit-only; what Open uses. Links the node to `file` and to the preset that
   // was wanted, whatever has become of the file. `bytes` are the file's, or
   // nothing when it could not be read. With bytes that parse and hold the

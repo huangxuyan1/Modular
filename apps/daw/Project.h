@@ -71,6 +71,25 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument);
 
+// makeTrack in its two parts, for a caller that must keep the second short:
+// while the song plays, only insertTrack falls between two blocks (ADR-0011).
+// buildTrack checks the project, runs the template and builds the track's
+// contents apart from the project, changing nothing. insertTrack puts the
+// result in, on a project unchanged since it was built.
+struct BuiltTrack {
+  std::string name;
+  Graph inner;                  // the track's contents
+  NodeId instrument = kNoNode;  // in `inner`
+  PortId transportIn = kNoPort; // the ports the track will show
+  PortId audioOut = kNoPort;
+  NodeId timer = kNoNode; // in the project
+  NodeId mix = kNoNode;
+  long long order = 0;
+};
+BuiltTrack buildTrack(const Workspace& project, const std::string& name,
+                      const InstrumentTemplate& instrument);
+NodeId insertTrack(Workspace& project, BuiltTrack built);
+
 // Adds a clip of the file's notes at `start` beats inside the track, wired
 // from the track's transport input to a new input of its merge node, and
 // names it. Throws, changing nothing, on a track without exactly one
