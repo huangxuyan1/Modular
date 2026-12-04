@@ -500,6 +500,8 @@ TEST_CASE("tempo prints the tempo and sets it") {
 
 TEST_CASE("new replaces the project with an empty one") {
   Song song;
+  // The song is unsaved, so the first new only says so (test_daw_project_file).
+  CHECK(song.run("new").rfind("notice:", 0) == 0);
   CHECK(song.run("new") == "new project\n");
   CHECK(song.run("tracks") == "no tracks\n");
   CHECK(song.run("tempo") == "tempo 120\n");

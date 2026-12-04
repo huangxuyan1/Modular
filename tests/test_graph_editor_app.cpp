@@ -413,6 +413,26 @@ void persistenceChecks(const RunningApp& app) {
   waitContains(window, kStatus, L"open: the graph editor cannot show supernodes");
   contains(window, kValue, L"0.875");
   dirty(window, true);
+  // A DAW project, as daw_cli saves a new one: the editor has no presentation
+  // for its timer or its main output, so it refuses the file and keeps its graph.
+  const auto project = directory / L"daw-project.modular";
+  {
+    std::ofstream output(project, std::ios::binary);
+    output << "MODULAR_GRAPH 3\nNEXT 8\nNODES 3\n"
+        "NODE 2 \"modular.timer/1\"\nSETTINGS \"120\"\nCONTENT \"\"\n"
+        "INPUTS 0\nOUTPUTS 1\nPORT 1 2 5 0 \"transport\"\n"
+        "NODE 5 \"modular.mix/1\"\nSETTINGS \"2\"\nCONTENT \"\"\n"
+        "INPUTS 1\nPORT 3 0 0 2 \"in0\"\nOUTPUTS 1\nPORT 4 0 0 2 \"out\"\n"
+        "NODE 7 \"modular.main-output/1\"\nSETTINGS \"\"\nCONTENT \"\"\n"
+        "INPUTS 1\nPORT 6 0 0 2 \"in\"\nOUTPUTS 0\n"
+        "WIRES 1\nWIRE 5 4 7 6\nANNOTATIONS 0\nEND\n";
+  }
+  requestTransition(window, kOpen);
+  chooseUnsaved(app, IDNO);
+  chooseFile(app, L"Open graph", project);
+  waitContains(window, kStatus, L"open: unsupported node kind modular.timer/1");
+  contains(window, kValue, L"0.875");
+  dirty(window, true);
   requestTransition(window, kOpen);
   chooseUnsaved(app, IDNO);
   PostMessageW(waitDialog(app, L"Open graph"), WM_COMMAND, IDCANCEL, 0);
