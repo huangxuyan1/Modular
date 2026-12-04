@@ -100,6 +100,7 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
 
 // The soundfont node inside the track's instrument, if it has one.
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
+nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
 
 // The top level's one node of each kind, or nothing when there is none or
 // more than one.

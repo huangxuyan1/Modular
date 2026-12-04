@@ -39,6 +39,9 @@ public:
   // message first.
   std::string run(const std::string& line);
 
+  // Whether the last command run failed: its reply was an "error: " line.
+  // False before any command and after a blank line.
+  bool failed() const { return failed_; }
   // Whether `quit` has ended the session.
   bool quitting() const { return quitting_; }
 
@@ -62,6 +65,7 @@ private:
 
   Options options_;
   Workspace project_;
+  bool failed_ = false;
   std::string file_;     // where save alone writes, as typed; empty for none
   std::string saved_;    // the project's snapshot at its last new, open or save
   std::string pending_;  // the command a notice asked to have repeated

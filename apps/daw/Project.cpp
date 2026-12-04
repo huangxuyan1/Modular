@@ -289,6 +289,12 @@ const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
   return &static_cast<const SoundFontNode&>(inner.node(fonts[0]));
 }
 
+SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
+  // The same node the const query finds; the project it is in is not const.
+  return const_cast<SoundFontNode*>(
+      soundFontOf(static_cast<const Workspace&>(project), track));
+}
+
 std::optional<NodeId> timerOf(const Workspace& project) {
   return onlyOne<TimerNode>(project.graph());
 }

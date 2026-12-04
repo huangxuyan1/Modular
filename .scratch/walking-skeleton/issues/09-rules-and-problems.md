@@ -125,6 +125,14 @@ no generic lines), then all green with Rules and the session hook. The Play case
 added when ticket 10 merged, was checked red by taking out the problem lines before
 Play, then green.
 
+*Merging tickets 10 and 11.* Ticket 10's `run` wrapper and this ticket's became
+one: the reaped playback message, then the reply, then the problems after a change.
+Ticket 11's `help` lists `problems`, and its help test expects it. A new case in
+`daw_cli_tests` runs a script on a project with a rule 4 violation and a missing
+soundfont: the problems print after Open, after `tempo`, on request and before
+bounce, and the exit status is 0. It passed on first run: both behaviours already
+existed when it was written, so it pins them.
+
 **Checks.** See the PR for the final runs. Before merging ticket 10, Release 19/19;
 after merging it, Debug 19/19 (desktop editor tests included).
 
