@@ -78,9 +78,10 @@ public:
 
   // Says where the timeline is again, for a follower that joined late: a node
   // added while this one plays (ADR-0011). While playing, the next block sends
-  // a place anchor at the beat reached, unless it sends another anchor, which
-  // says as much. The timer's own anchor does not move, so every follower
-  // already running keeps its frames to the last bit.
+  // a place anchor at the beat reached, after a tempo anchor if it sends one;
+  // a play-from or a stop says as much and no place is sent. The timer's own
+  // anchor does not move, so every follower already running keeps its frames
+  // to the last bit.
   void announce() noexcept { announce_.store(true); }
 
   void prepare(const PrepareInfo& info) override {
@@ -109,10 +110,8 @@ public:
 
     double beat = running_ ? beatAt(now) : position_.load();
     EventBuffer& out = ctx.eventsOut(transport_);
-    bool sent = false;
     const auto send = [&](TransportAnchor::Kind kind) {
       out.push(Event::make(0, TransportAnchor{kind, beat, tempo}));
-      sent = true;
       anchor_frame_ = now;
       anchor_beat_ = beat;
       anchor_tempo_ = tempo;
@@ -126,12 +125,14 @@ public:
     if (wanted && (!running_ || sought)) {
       send(TransportAnchor::Kind::PlayFrom);
       running_ = true;
-    } else if (wanted && tempo != anchor_tempo_) {
-      send(TransportAnchor::Kind::Tempo);
+    } else {
+      if (wanted && tempo != anchor_tempo_) send(TransportAnchor::Kind::Tempo);
+      // A tempo anchor starts nobody, so the place follows it. The timer's
+      // own anchor stays where it is.
+      if (announce && running_)
+        out.push(
+            Event::make(0, TransportAnchor{TransportAnchor::Kind::Place, beat, tempo}));
     }
-    if (announce && running_ && !sent) // its own anchor stays where it is
-      out.push(
-          Event::make(0, TransportAnchor{TransportAnchor::Kind::Place, beat, tempo}));
     position_.store(running_ ? beatAt(now + ctx.numFrames()) : beat);
   }
 

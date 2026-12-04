@@ -1293,20 +1293,22 @@ TEST_CASE("a timer says its place again when asked, and its own anchor does not 
       if (announce) timer->announce();
       render(engine, 20011, block);
       timer->setTempo(97.0);
-      if (announce) timer->announce(); // and so does a tempo anchor
+      if (announce) timer->announce(); // after the tempo anchor, which starts nobody
       render(engine, 30011, block);
       timer->stop();
-      if (announce) timer->announce(); // and a stop
+      if (announce) timer->announce(); // a stop says there is no place
       render(engine, 40009, block);
       return log->seen;
     };
     const auto plain = run(false);
     auto told = run(true);
     REQUIRE(plain.size() == 3);
-    REQUIRE(told.size() == 4);
+    REQUIRE(told.size() == 5);
     CHECK(told[1] ==
           AnchorRec{12101, Kind::Place, 12000 / framesPerBeat(48000, 133.0), 133.0});
+    CHECK(told[3] == AnchorRec{20011, Kind::Place, std::get<2>(plain[1]), 97.0});
     // Every other anchor is the same to the last bit.
+    told.erase(told.begin() + 3);
     told.erase(told.begin() + 1);
     CHECK(told == plain);
   }

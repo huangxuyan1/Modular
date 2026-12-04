@@ -150,19 +150,21 @@ double Playback::start(Workspace& project) {
 // The worker's loop. It never waits for the lock: it tries, and looks at
 // `quit` again, so stop() can end it while its caller holds the lock.
 void Playback::work(Loop& loop) {
-  try {
-    // `done` is also set by settle(), from the thread that edits.
-    while (!loop.quit.load(std::memory_order_acquire) &&
-           !loop.done.load(std::memory_order_acquire)) {
-      std::unique_lock<std::mutex> block(block_, std::defer_lock);
-      if (waiting_.load(std::memory_order_acquire) > 0 || !block.try_lock()) {
-        std::this_thread::yield();
-        continue;
-      }
-      if (!loop.turn()) return;
+  // `done` is also set by settle(), from the thread that edits.
+  while (!loop.quit.load(std::memory_order_acquire) &&
+         !loop.done.load(std::memory_order_acquire)) {
+    std::unique_lock<std::mutex> block(block_, std::defer_lock);
+    if (waiting_.load(std::memory_order_acquire) > 0 || !block.try_lock()) {
+      std::this_thread::yield();
+      continue;
     }
-  } catch (const std::exception& error) {
-    loop.fail(error.what());
+    // A failure is noted under the lock, as settle() notes one.
+    try {
+      if (!loop.turn()) return;
+    } catch (const std::exception& error) {
+      loop.fail(error.what());
+      return;
+    }
   }
 }
 

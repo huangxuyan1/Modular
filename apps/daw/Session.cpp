@@ -234,6 +234,7 @@ void expect(const Words& words, std::size_t least, std::size_t most, const char*
 // from the project, changing nothing. The Edit it returns makes the change
 // and returns the reply; the session runs it inside the command's batch, and
 // between two blocks while playing. The project does not change in between.
+// An Edit is run once: it gives away what it built.
 using Edit = std::function<std::string()>;
 
 Edit trackAdd(Workspace& project, const Words& words) {

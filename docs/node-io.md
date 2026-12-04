@@ -143,12 +143,13 @@ Nothing is added up block by block, so timing does not depend on block size.
   | A new tempo, while playing | `Tempo` at the beat reached |
   | Stop, while playing | `Stop` at the beat reached |
   | A new position or tempo, while stopped | nothing; the next Play uses them |
-  | `announce()`, while playing and nothing else is sent | `Place` at the beat reached |
+  | `announce()`, while playing with no `PlayFrom` or `Stop` | `Place` at the beat reached, after a `Tempo` if one is sent |
 
   Calls made together before one block coalesce: Play then Stop sends nothing, Stop then
   Play keeps playing, and a seek made with a tempo change is one `PlayFrom` carrying the
   new tempo. A Stop made with a seek stops at the beat reached and then moves. An
-  `announce()` made with any of them sends nothing more: the other anchor says as much.
+  `announce()` made with a `PlayFrom` or a `Stop` sends nothing more: that anchor says
+  as much. A `Tempo` starts nobody following, so the `Place` is sent after it.
   The timer's own anchor does not move for a `Place`, so its later anchors and its
   position are the same to the last bit whether or not it was asked.
 - **Position.** After Stop it is the anchor's beat plus the frames since it divided by

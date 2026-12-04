@@ -84,7 +84,8 @@ public:
   // the lock the loop holds for each block. Whoever changes the project, or
   // a node in it, while it may be playing does so under this. The loop yields
   // to a waiting caller after the block it is in, so the wait is one block at
-  // most. Every other call here may be made while holding it, stop() included.
+  // most. Every other call here but step(), which takes the lock itself, may
+  // be made while holding it, stop() included.
   [[nodiscard]] std::unique_lock<std::mutex> hold();
 
   // Makes the play loop follow a change to the project, made under hold().

@@ -1898,6 +1898,24 @@ TEST_CASE("a track added while playing sounds from the current place and no note
   CHECK(player.run("status") == "bar 2:1.167, tempo 120, playing\n");
 }
 
+TEST_CASE("a clip added between the same two blocks as a tempo change still plays") {
+  Player player;
+  const auto font = player.folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto midi = player.folder.write("song.mid", notes(8, 60, 127));
+  player.run("track add Late " + font);
+  player.run("play");
+  player.steps(50); // beat 1.0417 at frame 25000
+  player.run("clip import Late " + midi);
+  player.run("tempo 60"); // no block between: the timer has two things to say
+  player.steps(150);
+  // From the anchor a beat is 48000 frames: the note at beat 2 starts at
+  // 25000 + 0.9583 * 48000 = 71000 and ends half a beat later.
+  const auto& heard = player.heard->left;
+  CHECK(silent(heard, 0, 71000));
+  CHECK(sounding(heard, 71000 + 100, 95000));
+  CHECK(silent(heard, 95000 + 500, 100000));
+}
+
 TEST_CASE("a track that is not touched plays through edits elsewhere exactly as an "
           "uninterrupted run") {
   const auto play = [](bool edited) {
