@@ -8,10 +8,11 @@
 
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
-// `clip move`, `clip remove` and the clip window's edits. Each makes its changes through the
-// workspace's edit calls, so inside a batch, as the session runs every
-// command, it is one step of undo, and an edit that throws part-way leaves
-// what it had changed for the batch's rollback to take back (ADR-0010).
+// `clip move`, `clip remove` and the clip window's edits. Each makes its
+// changes through the workspace's edit calls, so inside a batch, as the
+// session runs every command, it is one step of undo, and an edit that throws
+// part-way leaves what it had changed for the batch's rollback to take back
+// (ADR-0010).
 // Called with no batch open, they are applied and not recorded.
 namespace modular::daw {
 

@@ -1032,7 +1032,8 @@ TEST_CASE("a clip plays only its window: nothing begun before it, and what is he
     moved[4] = {286928, 0xb0, 64};
     moved[5] = {286928, 0x80, 64};
     CHECK(playClip(8.0, windowNotes(),
-                   {{101, Kind::PlayFrom, 0.0, 120.0}, {276101, Kind::Tempo, 11.5, 133.0}},
+                   {{101, Kind::PlayFrom, 0.0, 120.0},
+                    {276101, Kind::Tempo, 11.5, 133.0}},
                    340000, block, 4.0, 2.0) == moved);
     // Played from inside the window, after key 64 began: it is not sounded.
     CHECK(playClip(8.0, windowNotes(), {{977, Kind::PlayFrom, 9.75, 120.0}}, 100000,

@@ -1192,7 +1192,8 @@ TEST_CASE("view prints the view data in one stable form") {
         "  clip " + ids.late + " number 2 name \"riff\" start 32 length 16 offset 0\n"
         "track " + ids.keys + " number 2 name \"Keys\" instrument \"soundfont tone.sf2, "
         "preset 0:0\"\n"
-        "  clip " + ids.chorus + " number 1 name \"chorus\" start 18 length 6 offset 0\n");
+        "  clip " + ids.chorus +
+            " number 1 name \"chorus\" start 18 length 6 offset 0\n");
   song.run("seek 2:2.5");
   auto& workspace = song.session.workspace();
   const auto stray =
@@ -1963,7 +1964,8 @@ TEST_CASE("clip copy puts an independent copy at a position on the same or anoth
   Song song;
   CHECK(song.run("clip copy Keys chorus 13") ==
         "copied clip chorus on Keys to Keys at 13:1\n");
-  CHECK(song.run("clip copy Bass 1 3 Keys") == "copied clip riff on Bass to Keys at 3:1\n");
+  CHECK(song.run("clip copy Bass 1 3 Keys") ==
+        "copied clip riff on Bass to Keys at 3:1\n");
   // It sounds and reads as the same files imported there.
   Song made;
   made.run("clip import Keys " + made.hook + " 13 chorus");
@@ -2052,7 +2054,8 @@ TEST_CASE("clip split cuts a clip in two that sound as the one, but for a note "
   CHECK(reopenedView(song) == song.run("view"));
 
   Song crossing;
-  CHECK(crossing.run("clip split Bass 1 2:1.25") == "split clip riff on Bass at 2:1.25\n");
+  CHECK(crossing.run("clip split Bass 1 2:1.25") ==
+        "split clip riff on Bass at 2:1.25\n");
   Song made;
   made.run("clip remove Bass 1");
   made.run("clip import Bass " + made.folder.write("cut.mid", riffCutAtSplit()) + " 1");
