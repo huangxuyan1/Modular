@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 
@@ -41,8 +42,13 @@ std::optional<NodeId> onlyOne(const Graph& graph) {
   return found[0];
 }
 
-const Supernode& supernode(const Graph& graph, NodeId id) {
-  return dynamic_cast<const Supernode&>(graph.node(id));
+// The track's supernode; a node of any other kind is refused.
+template <class G>
+auto& supernode(G& graph, NodeId id) {
+  using Found = std::conditional_t<std::is_const_v<G>, const Supernode, Supernode>;
+  auto* found = dynamic_cast<Found*>(&graph.node(id));
+  if (!found) throw std::invalid_argument("track: not a supernode");
+  return *found;
 }
 
 // The boundary nodes of a graph that expose a port of this type this way.
@@ -78,19 +84,6 @@ std::optional<long long> orderOf(const Workspace& project, NodeId track) {
   const auto result = std::from_chars(text->data(), end, order);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
   return order;
-}
-
-// A number made only of digits, with nothing else in the text.
-template <class T>
-std::optional<T> wholeNumber(const std::string& text) {
-  if (text.empty() || !std::all_of(text.begin(), text.end(),
-                                   [](char c) { return c >= '0' && c <= '9'; }))
-    return std::nullopt;
-  T value{};
-  const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
-  return value;
 }
 
 } // namespace
@@ -139,8 +132,8 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   if (!timer) throw std::invalid_argument("track: the project needs exactly one timer");
   const auto mix = mixOf(project);
 
-  // The track's contents, built apart from the project: nothing above can
-  // throw once the project starts to change.
+  // The track's contents, built apart from the project, so a template that
+  // throws leaves the project as it was.
   Graph inner;
   const auto transport = inner.addNode<BoundaryNode>(
       BoundaryDirection::Input, PortType::event(subtype::Transport), "transport");
@@ -156,35 +149,45 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   inner.connect(ports.node, ports.audioOut, audio, audioPort);
   const auto transportPort = static_cast<BoundaryNode&>(inner.node(transport)).port();
 
-  // A free mix input, or a new one.
-  auto& mixNode = static_cast<MixNode&>(graph.node(mix));
-  std::optional<PortId> free;
-  for (std::uint32_t i = 0; i < mixNode.inputCount() && !free; ++i)
-    if (graph.connectionsOf(mix, mixNode.in(i)).empty()) free = mixNode.in(i);
-  if (!free) {
-    mixNode.configure(graph, mix, mixNode.inputCount() + 1, mixNode.channels());
-    free = mixNode.in(mixNode.inputCount() - 1);
-  }
-
   long long order = 0;
   for (const auto other : tracks(project))
     if (const auto number = orderOf(project, other)) order = std::max(order, *number);
 
-  const auto track = graph.addNode<Supernode>();
-  static_cast<Supernode&>(graph.node(track)).inner() = std::move(inner);
-  graph.connect(*timer, static_cast<TimerNode&>(graph.node(*timer)).transport(), track,
-                transportPort);
-  graph.connect(track, audioPort, mix, *free);
-  project.setAnnotation(track, kRoleKey, kTrackRole);
-  project.setAnnotation(track, kNameKey, name);
-  project.setAnnotation(track, kOrderKey, std::to_string(order + 1));
-  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
-  return track;
+  // A free mix input, or a new one.
+  auto& mixNode = static_cast<MixNode&>(graph.node(mix));
+  const auto inputs = mixNode.inputCount();
+  std::optional<PortId> free;
+  for (std::uint32_t i = 0; i < inputs && !free; ++i)
+    if (graph.connectionsOf(mix, mixNode.in(i)).empty()) free = mixNode.in(i);
+  if (!free) {
+    mixNode.configure(graph, mix, inputs + 1, mixNode.channels());
+    free = mixNode.in(inputs);
+  }
+
+  // From here the project changes; a failure takes back every step.
+  std::optional<NodeId> track;
+  try {
+    track = graph.addNode<Supernode>();
+    static_cast<Supernode&>(graph.node(*track)).inner() = std::move(inner);
+    graph.connect(*timer, static_cast<TimerNode&>(graph.node(*timer)).transport(),
+                  *track, transportPort);
+    graph.connect(*track, audioPort, mix, *free);
+    project.setAnnotation(*track, kRoleKey, kTrackRole);
+    project.setAnnotation(*track, kNameKey, name);
+    project.setAnnotation(*track, kOrderKey, std::to_string(order + 1));
+    project.setAnnotation({*track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  } catch (...) {
+    if (track) project.deleteNodeWithConnections(*track);
+    if (mixNode.inputCount() != inputs)
+      mixNode.configure(graph, mix, inputs, mixNode.channels());
+    throw;
+  }
+  return *track;
 }
 
 NodeId importClip(Workspace& project, NodeId track, double start,
                   const nodes::MidiFile& file, const std::string& name) {
-  auto& inner = dynamic_cast<Supernode&>(project.graph().node(track)).inner();
+  auto& inner = supernode(project.graph(), track).inner();
   const auto transports = boundaries(inner, BoundaryDirection::Input,
                                      PortType::event(subtype::Transport));
   std::vector<NodeId> merges;
@@ -200,11 +203,21 @@ NodeId importClip(Workspace& project, NodeId track, double start,
   const auto clip = inner.addNode<ClipNode>(start, file);
   auto& clipNode = static_cast<ClipNode&>(inner.node(clip));
   auto& merge = static_cast<EventMergeNode&>(inner.node(merges[0]));
-  const auto input = merge.appendInput();
-  const auto transport = static_cast<BoundaryNode&>(inner.node(transports[0])).port();
-  inner.connect(transports[0], transport, clip, clipNode.transport());
-  inner.connect(clip, clipNode.midi(), merges[0], input);
-  project.setAnnotation({track}, clip, kNoPort, kNameKey, name);
+  std::optional<PortId> input;
+  try {
+    input = merge.appendInput();
+    const auto transport = static_cast<BoundaryNode&>(inner.node(transports[0])).port();
+    inner.connect(transports[0], transport, clip, clipNode.transport());
+    inner.connect(clip, clipNode.midi(), merges[0], *input);
+    project.setAnnotation({track}, clip, kNoPort, kNameKey, name);
+  } catch (...) {
+    // Takes back every step; the annotation is the last, so none was written.
+    for (const auto& wire : inner.connectionsOf(clip))
+      inner.disconnect(wire.dstNode, wire.dstPort);
+    if (input) inner.removePort(merges[0], *input);
+    inner.removeNode(clip);
+    throw;
+  }
   return clip;
 }
 
@@ -248,6 +261,16 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track) {
   return std::nullopt;
 }
 
+const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
+  const auto instrument = instrumentOf(project, track);
+  if (!instrument) return nullptr;
+  const auto& inner =
+      supernode(supernode(project.graph(), track).inner(), *instrument).inner();
+  const auto fonts = nodesOf<SoundFontNode>(inner);
+  if (fonts.empty()) return nullptr;
+  return &static_cast<const SoundFontNode&>(inner.node(fonts[0]));
+}
+
 std::optional<NodeId> timerOf(const Workspace& project) {
   return onlyOne<TimerNode>(project.graph());
 }
@@ -259,7 +282,7 @@ std::optional<NodeId> mainOutputOf(const Workspace& project) {
 double parsePosition(const std::string& text) {
   const auto refuse = [&]() -> double {
     throw std::invalid_argument(
-        "position must be a bar, or bar:beat, counted from 1: " + text);
+        "position: must be a bar, or bar:beat, counted from 1: " + text);
   };
   const auto colon = text.find(':');
   const auto barText = text.substr(0, colon);
@@ -297,7 +320,7 @@ std::string formatNumber(double value) {
          (fraction.empty() ? "" : '.' + fraction);
 }
 
-std::string formatMillis(double value) {
+std::string formatThousandths(double value) {
   const auto thousandths = std::llround(value * 1000.0);
   const auto size = std::llabs(thousandths);
   return (thousandths < 0 ? "-" : "") + std::to_string(size / 1000) + '.' +

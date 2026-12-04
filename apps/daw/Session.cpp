@@ -49,7 +49,7 @@ Words split(const std::string& line) {
       inWord = true;
     }
   }
-  if (quoted) throw std::invalid_argument("a quote is not closed");
+  if (quoted) throw std::invalid_argument("command: a quote is not closed");
   if (inWord) words.push_back(word);
   return words;
 }
@@ -61,33 +61,26 @@ std::filesystem::path pathOf(const std::string& word) {
 std::vector<std::uint8_t> readFile(const std::string& word) {
   std::ifstream in(pathOf(word), std::ios::binary);
   if (!in || std::filesystem::is_directory(pathOf(word)))
-    throw std::invalid_argument("cannot read " + word);
+    throw std::invalid_argument("file: cannot read " + word);
   std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
-  if (in.bad()) throw std::invalid_argument("cannot read " + word);
+  if (in.bad()) throw std::invalid_argument("file: cannot read " + word);
   return bytes;
 }
 
-template <class T>
-std::optional<T> digits(const std::string& text) {
-  if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
-    return std::nullopt;
-  T value{};
-  const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
-  return value;
-}
+// How each command is used, said when it is not.
+constexpr char kTrackAddUsage[] = "track add <name> <soundfont file> [preset]";
+constexpr char kClipImportUsage[] = "clip import <track> <MIDI file> [position] [name]";
 
 // "33" is program 33 of bank 0; "5:9" is bank 5, program 9.
 std::pair<std::uint16_t, std::uint16_t> parsePreset(const std::string& text) {
   const auto colon = text.find(':');
   const auto bank = colon == std::string::npos
                         ? std::optional<std::uint16_t>(0)
-                        : digits<std::uint16_t>(text.substr(0, colon));
+                        : wholeNumber<std::uint16_t>(text.substr(0, colon));
   const auto program =
-      digits<std::uint16_t>(colon == std::string::npos ? text : text.substr(colon + 1));
+      wholeNumber<std::uint16_t>(colon == std::string::npos ? text : text.substr(colon + 1));
   if (!bank || !program)
-    throw std::invalid_argument("preset must be a program, or bank:program: " + text);
+    throw std::invalid_argument("preset: must be a program, or bank:program: " + text);
   return {*bank, *program};
 }
 
@@ -97,7 +90,7 @@ double parseTempo(const std::string& text) {
   const bool number = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
                       std::from_chars(text.data(), end, tempo).ptr == end;
   if (!number || !(tempo >= kSlowestTempo && tempo <= kFastestTempo))
-    throw std::invalid_argument("tempo must be from " + formatNumber(kSlowestTempo) +
+    throw std::invalid_argument("tempo: must be from " + formatNumber(kSlowestTempo) +
                                 " to " + formatNumber(kFastestTempo) +
                                 " beats per minute: " + text);
   return tempo;
@@ -105,7 +98,7 @@ double parseTempo(const std::string& text) {
 
 TimerNode& timer(Workspace& project) {
   const auto id = timerOf(project);
-  if (!id) throw std::invalid_argument("the project needs exactly one timer");
+  if (!id) throw std::invalid_argument("tempo: the project needs exactly one timer");
   return static_cast<TimerNode&>(project.graph().node(*id));
 }
 
@@ -120,14 +113,15 @@ NodeId findTrack(const Workspace& project, const std::string& word) {
     std::string numbers;
     for (const auto number : named)
       numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
-    throw std::invalid_argument(std::to_string(named.size()) + " tracks are named " +
+    throw std::invalid_argument("track: " + std::to_string(named.size()) +
+                                " tracks are named " +
                                 word + ": " + numbers);
   }
-  if (const auto number = digits<std::size_t>(word)) {
+  if (const auto number = wholeNumber<std::size_t>(word)) {
     if (*number >= 1 && *number <= all.size()) return all[*number - 1];
-    throw std::invalid_argument("no track " + word);
+    throw std::invalid_argument("track: no track " + word);
   }
-  throw std::invalid_argument("no track named " + word);
+  throw std::invalid_argument("track: no track named " + word);
 }
 
 void expect(const Words& words, std::size_t least, std::size_t most, const char* usage) {
@@ -136,7 +130,7 @@ void expect(const Words& words, std::size_t least, std::size_t most, const char*
 }
 
 std::string trackAdd(Workspace& project, const Words& words) {
-  expect(words, 4, 5, "track add <name> <soundfont file> [preset]");
+  expect(words, 4, 5, kTrackAddUsage);
   const auto& name = words[2];
   const auto preset = words.size() == 5 ? parsePreset(words[4])
                                         : std::pair<std::uint16_t, std::uint16_t>{0, 0};
@@ -147,7 +141,7 @@ std::string trackAdd(Workspace& project, const Words& words) {
 }
 
 std::string clipImport(Workspace& project, const Words& words) {
-  expect(words, 4, 6, "clip import <track> <MIDI file> [position] [name]");
+  expect(words, 4, 6, kClipImportUsage);
   const auto track = findTrack(project, words[2]);
   const double start = words.size() >= 5 ? parsePosition(words[4]) : 0.0;
   const auto file = nodes::MidiFile::parse(readFile(words[3]));
@@ -181,7 +175,7 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
   }
   const auto seconds = static_cast<double>(rendering.frames) / kBounceRate;
   auto text = "bounced " + std::to_string(rendering.frames) + " frames (" +
-              formatMillis(seconds) + " s) to " + words[1] + '\n';
+              formatThousandths(seconds) + " s) to " + words[1] + '\n';
   if (rendering.clipped > 0)
     text += "clipped " + std::to_string(rendering.clipped) +
             (rendering.clipped == 1 ? " sample\n" : " samples\n");
@@ -208,12 +202,11 @@ std::string Session::run(const std::string& line) {
     if (command == "tempo") return tempo(project_, words);
     if (command == "track") {
       if (sub == "add") return trackAdd(project_, words);
-      throw std::invalid_argument("usage: track add <name> <soundfont file> [preset]");
+      throw std::invalid_argument(std::string("usage: ") + kTrackAddUsage);
     }
     if (command == "clip") {
       if (sub == "import") return clipImport(project_, words);
-      throw std::invalid_argument(
-          "usage: clip import <track> <MIDI file> [position] [name]");
+      throw std::invalid_argument(std::string("usage: ") + kClipImportUsage);
     }
     if (command == "tracks") {
       expect(words, 1, 1, "tracks");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -10,6 +11,7 @@
 
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
+#include "modular/nodes/SoundFontNode.h"
 
 // The DAW's project policy: what a project, a track, an instrument and a clip
 // are in graph terms, the templates that build them, and the queries the views
@@ -79,7 +81,7 @@ NodeId importClip(Workspace& project, NodeId track, double start,
 // every call.
 std::vector<NodeId> tracks(const Workspace& project);
 
-// The track's name annotation, or empty.
+// The name annotation of the node at `path` and `node`, or empty.
 std::string nameOf(const Workspace& project, const GraphPath& path, NodeId node);
 
 // The clip nodes directly inside the track, by start and then by the order
@@ -88,6 +90,9 @@ std::vector<NodeId> clipsOf(const Workspace& project, NodeId track);
 
 // The supernode inside the track that declares the Instrument role, if any.
 std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
+
+// The soundfont node inside the track's instrument, if it has one.
+const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 
 // The top level's one node of each kind, or nothing when there is none or
 // more than one.
@@ -108,6 +113,18 @@ std::string formatPosition(double beat);
 // A number to a thousandth with trailing zeros dropped: "128", "1.5".
 std::string formatNumber(double value);
 // A number with exactly three decimals: "15.000".
-std::string formatMillis(double value);
+std::string formatThousandths(double value);
+
+// A number made only of digits, with nothing else in the text, that fits T.
+template <class T>
+std::optional<T> wholeNumber(const std::string& text) {
+  if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+    return std::nullopt;
+  T value{};
+  const auto end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  return value;
+}
 
 } // namespace modular::daw

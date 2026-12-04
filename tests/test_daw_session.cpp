@@ -407,10 +407,10 @@ TEST_CASE("a track is named by its name or its number") {
   song.run("track add Keys " + song.font);
   const auto before = fingerprint(song.session);
   CHECK(song.session.run("clip import Keys " + song.riff) ==
-        "error: 2 tracks are named Keys: 2, 3\n");
-  CHECK(song.session.run("clip import 4 " + song.riff) == "error: no track 4\n");
+        "error: track: 2 tracks are named Keys: 2, 3\n");
+  CHECK(song.session.run("clip import 4 " + song.riff) == "error: track: no track 4\n");
   CHECK(song.session.run("clip import Drums " + song.riff) ==
-        "error: no track named Drums\n");
+        "error: track: no track named Drums\n");
   CHECK(fingerprint(song.session) == before);
   song.run("clip import 3 " + song.riff);
   CHECK(song.run("tracks").ends_with(
@@ -435,7 +435,7 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
        {"0", "-1", "2:0", "2:5", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
     CAPTURE(bad);
     CHECK(song.session.run("clip import Keys " + song.hook + ' ' + bad) ==
-          "error: position must be a bar, or bar:beat, counted from 1: " +
+          "error: position: must be a bar, or bar:beat, counted from 1: " +
               std::string(bad) + '\n');
   }
   CHECK(fingerprint(song.session) == before);
@@ -467,6 +467,7 @@ TEST_CASE("a failed command prints one error line and changes nothing") {
       "tempo fast",
       "tempo 120 130",
       "bounce",
+      "bounce " + song.folder.quoted(""),
       "dance",
       "track add \"Lead",
   };
@@ -478,6 +479,9 @@ TEST_CASE("a failed command prints one error line and changes nothing") {
   }
   CHECK(fingerprint(song.session) == before);
   CHECK(song.session.run("dance") == "error: unknown command: dance\n");
+  // A folder where the WAV file should be.
+  CHECK(song.session.run("bounce " + song.folder.quoted("")) ==
+        "error: bounce: cannot write " + (song.folder.path / "").string() + '\n');
   CHECK(song.session.run("track add Lead " + song.font + " 5:9") ==
         "error: soundfont: no preset at bank 5 program 9\n");
   CHECK(song.session.run("") == "");

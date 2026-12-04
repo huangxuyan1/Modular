@@ -1,7 +1,5 @@
 #include "Views.h"
 
-#include <typeinfo>
-
 #include "Project.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -11,7 +9,6 @@ namespace modular::daw {
 namespace {
 
 using nodes::ClipNode;
-using nodes::SoundFontNode;
 using nodes::TimerNode;
 
 std::string counted(std::size_t count, const char* one, const char* many) {
@@ -21,22 +18,14 @@ std::string counted(std::size_t count, const char* one, const char* many) {
 // What the track's instrument is. A soundfont instrument names its file, by
 // its file name alone, and its preset; any other instrument is generic.
 std::string instrumentLine(const Workspace& project, NodeId track) {
-  const auto instrument = instrumentOf(project, track);
-  if (!instrument) return "no instrument";
-  const auto& trackInner =
-      static_cast<const Supernode&>(project.graph().node(track)).inner();
-  const auto& inner = static_cast<const Supernode&>(trackInner.node(*instrument)).inner();
-  for (const auto id : inner.nodeIds()) {
-    const auto& node = inner.node(id);
-    if (typeid(node) != typeid(SoundFontNode)) continue;
-    const auto& font = static_cast<const SoundFontNode&>(node);
-    const auto preset =
-        "preset " + std::to_string(font.bank()) + ':' + std::to_string(font.program());
-    if (!font.linked()) return "soundfont, " + preset;
-    const auto file = font.linkedFile().filename().u8string();
-    return "soundfont " + std::string(file.begin(), file.end()) + ", " + preset;
-  }
-  return "instrument";
+  if (!instrumentOf(project, track)) return "no instrument";
+  const auto* font = soundFontOf(project, track);
+  if (!font) return "instrument";
+  const auto preset =
+      "preset " + std::to_string(font->bank()) + ':' + std::to_string(font->program());
+  if (!font->linked()) return "soundfont, " + preset;
+  const auto file = font->linkedFile().filename().u8string();
+  return "soundfont " + std::string(file.begin(), file.end()) + ", " + preset;
 }
 
 std::string trackLine(const Workspace& project, NodeId track, std::size_t number) {
@@ -79,7 +68,7 @@ std::string arrangementView(const Workspace& project) {
       const double bars = clip.length() / kBeatsPerBar;
       text += "   " + std::to_string(c + 1) + ". " + nameOf(project, {track}, clips[c]) +
               ": bar " + formatPosition(clip.start());
-      if (tempo > 0) text += " at " + formatMillis(clip.start() * 60.0 / tempo) + " s";
+      if (tempo > 0) text += " at " + formatThousandths(clip.start() * 60.0 / tempo) + " s";
       text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars") +
               '\n';
     }
