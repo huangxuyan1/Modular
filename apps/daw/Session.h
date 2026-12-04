@@ -28,6 +28,10 @@ public:
   // spaces; double quotes keep spaces in one word, such as a path.
   std::string run(const std::string& line);
 
+  // Whether the last command run failed: its reply was an "error: " line.
+  // False before any command and after a blank line.
+  bool failed() const { return failed_; }
+
   // The project, for tests and later commands: a graph and its annotations.
   Workspace& workspace() { return project_; }
   const Workspace& workspace() const { return project_; }
@@ -35,6 +39,7 @@ public:
 private:
   Options options_;
   Workspace project_;
+  bool failed_ = false;
 };
 
 } // namespace modular::daw

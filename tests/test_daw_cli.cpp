@@ -1,0 +1,195 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "Script.h"
+#include "Session.h"
+
+#include "MidiTestFiles.h"
+#include "SoundFontTestFiles.h"
+#include "WavTestFiles.h"
+
+// The real daw_cli, run as a person or a build check runs it: a script of
+// commands, the exit status and the WAV it bounces. DAW_CLI is the program's
+// path, set by the build. Every soundfont and MIDI file is built here.
+
+using namespace modular;
+using sf2test::set;
+namespace gen = sf2test::gen;
+
+namespace {
+
+struct Folder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() /
+      ("modular-daw-cli-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  Folder() {
+    if (!std::filesystem::create_directory(path))
+      throw std::runtime_error("could not reserve test directory");
+  }
+  ~Folder() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+  void write(const std::string& name, const std::vector<std::uint8_t>& bytes) const {
+    std::ofstream out(path / name, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+  void write(const std::string& name, const std::string& text) const {
+    std::ofstream out(path / name, std::ios::binary);
+    out << text;
+  }
+  // The file's text, each line ending in a line feed however it was written.
+  std::string text(const std::string& name) const {
+    std::ifstream in(path / name, std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    std::erase(text, '\r');
+    return text;
+  }
+  std::vector<std::uint8_t> bytes(const std::string& name) const {
+    std::ifstream in(path / name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+  }
+  std::string quoted(const std::string& name) const {
+    return '"' + (path / name).string() + '"';
+  }
+};
+
+std::vector<std::int16_t> sine(double cyclesPerPoint, std::size_t points) {
+  std::vector<std::int16_t> result(points);
+  for (std::size_t i = 0; i < points; ++i)
+    result[i] = static_cast<std::int16_t>(
+        std::lround(12000 * std::sin(2 * 3.14159265358979 * cyclesPerPoint * i)));
+  return result;
+}
+
+// A looping sine under a short release, on presets 0:0 and 0:33.
+sf2test::Bytes toneFont() {
+  sf2test::File file;
+  sf2test::Sample tone{"tone", sine(0.01, 4410), 44100, 57};
+  tone.loop = sf2test::Loop{100, 4100};
+  file.samples = {tone};
+  file.instruments.push_back(
+      {"tone", {sf2test::Zone{{set(gen::kReleaseVolEnv, -1200), set(gen::kSampleModes, 1),
+                               set(gen::kSampleId, 0)}}}});
+  file.presets.push_back({"piano", 0, 0, {{{set(gen::kInstrument, 0)}}}});
+  file.presets.push_back({"bass", 33, 0, {{{set(gen::kInstrument, 0)}}}});
+  return sf2test::build(file);
+}
+
+sf2test::Bytes notes(int beats, int key) {
+  std::vector<miditest::Event> events;
+  for (int beat = 0; beat < beats; ++beat) {
+    events.push_back(miditest::noteOn(480 * beat, key, 100));
+    events.push_back(miditest::noteOff(480 * beat + 240, key));
+  }
+  return miditest::midiFile(events, 480 * beats);
+}
+
+// Runs daw_cli with these arguments, its output going to a file in the
+// folder. Returns the exit status: zero or not.
+int runCli(const Folder& folder, const std::string& arguments) {
+  auto command = std::string("\"") + DAW_CLI + "\" " + arguments + " > " +
+                 folder.quoted("out.txt") + " 2>&1";
+#ifdef _WIN32
+  // cmd.exe drops the first and last quote of a line that starts with one.
+  command = '"' + command + '"';
+#endif
+  return std::system(command.c_str());
+}
+
+// A song of three tracks, written as a script for this folder.
+std::string songScript(const Folder& folder) {
+  folder.write("tone.sf2", toneFont());
+  folder.write("riff.mid", notes(8, 40));
+  folder.write("hook.mid", notes(4, 67));
+  const auto font = folder.quoted("tone.sf2");
+  return "# three tracks\n"
+         "new\n"
+         "tempo 132\n"
+         "\n"
+         "track add Bass " + font + " 33\n"
+         "track add Keys " + font + "\n"
+         "track add Lead " + font + "\n"
+         "clip import Bass " + folder.quoted("riff.mid") + "\n"
+         "clip import Bass " + folder.quoted("riff.mid") + " 3\n"
+         "clip import Keys " + folder.quoted("hook.mid") + " 2:3 chorus\n"
+         "clip import Lead " + folder.quoted("hook.mid") + " 4\n"
+         "track move Lead 1\n"
+         "tracks\n"
+         "bounce " + folder.quoted("song.wav") + "\n";
+}
+
+} // namespace
+
+TEST_CASE("daw_cli --script builds a song of several tracks, bounces it and exits "
+          "with zero") {
+  Folder folder;
+  folder.write("song.txt", songScript(folder));
+  CHECK(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
+  const auto out = folder.text("out.txt");
+  CAPTURE(out);
+  CHECK(out.find("daw>") == std::string::npos);
+  CHECK(out.find("error:") == std::string::npos);
+  CHECK(out.find("1. Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+                 "2. Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+                 "3. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
+        std::string::npos);
+
+  const auto wav = readTestWav(folder.path / "song.wav");
+  CHECK(wav.channels == 2);
+  CHECK(wav.sampleRate == 48000);
+  // Four bars at 132 beats per minute, and a ring-out.
+  CHECK(wav.samples.size() / 2 > 16 * 48000 * 60 / 132);
+  bool sounds = false;
+  for (const auto sample : wav.samples) sounds = sounds || sample != 0;
+  CHECK(sounds);
+
+  // The program prints what the session prints, and bounces the same bytes.
+  daw::Session session;
+  std::istringstream script(songScript(folder));
+  std::ostringstream printed;
+  const auto wavBytes = folder.bytes("song.wav");
+  REQUIRE(daw::runScript(session, script, printed));
+  CHECK(printed.str() == out);
+  CHECK(folder.bytes("song.wav") == wavBytes);
+}
+
+TEST_CASE("a failed command does not stop the script, and the exit status is not zero") {
+  Folder folder;
+  folder.write("song.txt", "dance\ntempo 90\nbounce " + folder.quoted("song.wav") + "\n");
+  CHECK(runCli(folder, "--script " + folder.quoted("song.txt")) != 0);
+  CHECK(folder.text("out.txt").rfind("error: unknown command: dance\ntempo 90\nbounced ",
+                                     0) == 0);
+  CHECK(std::filesystem::exists(folder.path / "song.wav"));
+}
+
+TEST_CASE("daw_cli refuses a script it cannot read and arguments it does not know") {
+  Folder folder;
+  CHECK(runCli(folder, "--script " + folder.quoted("missing.txt")) != 0);
+  CHECK(folder.text("out.txt") ==
+        "error: file: cannot read " + (folder.path / "missing.txt").string() + '\n');
+  CHECK(runCli(folder, "--script") != 0);
+  CHECK(folder.text("out.txt") == "usage: daw_cli [--script <file>]\n");
+  CHECK(runCli(folder, "--loud") != 0);
+  CHECK(folder.text("out.txt") == "usage: daw_cli [--script <file>]\n");
+}
+
+TEST_CASE("daw_cli at the prompt still prints the prompt") {
+  Folder folder;
+  folder.write("in.txt", std::string("tempo 90\n"));
+  CHECK(runCli(folder, "< " + folder.quoted("in.txt")) == 0);
+  CHECK(folder.text("out.txt") == "daw> tempo 90\ndaw> \n");
+}

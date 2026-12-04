@@ -184,7 +184,7 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # Its policy, the templates, views, bounce and the session, is a library, so
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
-  apps/daw/Session.cpp)
+  apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont)
@@ -323,8 +323,18 @@ endif()
 # The DAW session, driven by command text with no sound card.
 add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
-target_link_libraries(daw_tests PRIVATE modular_daw)
+target_link_libraries(daw_tests PRIVATE modular_daw modular_primitive_persistence)
 add_test(NAME daw_tests COMMAND daw_tests)
+# The real daw_cli run with a script. Native only, as the CLI smoke test is: it runs
+# the program itself.
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(daw_cli_tests tests/test_daw_cli.cpp)
+  target_include_directories(daw_cli_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_cli_tests PRIVATE modular_daw)
+  target_compile_definitions(daw_cli_tests PRIVATE "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+  add_dependencies(daw_cli_tests daw_cli)
+  add_test(NAME daw_cli_tests COMMAND daw_cli_tests)
+endif()
 
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
