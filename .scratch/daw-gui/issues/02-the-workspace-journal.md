@@ -100,3 +100,31 @@ Everything above is built and proved. The calls are in
 
 **Checks**
 
+- Red then green: the kernel and node tests were run failing before their code. The
+  journal's authoring tests were written before the workspace code; their red was a
+  build that could not compile, which was not run. Two deliberate breakages afterwards
+  (wire place ignored, counter never set back) each failed the tests that should catch
+  them.
+- Full Windows suite, `scripts/build_windows.ps1`: Debug 20 of 20, Release 20 of 20,
+  the `desktop` tests included.
+- `python scripts/check_docs.py`, `check_line_length.py`, `check_public_content.py`
+  and `git diff --check`: clean.
+
+**Review** (`/code-review` over `git diff origin/main...HEAD`, two separate reviewers)
+
+- Standards: no hard violation. Fixed: a build step or a port step that threw part-way
+  left an unrecorded change that blocked rollback (it is now recorded, so rollback
+  removes it); `Graph::reinsertNode` did not check the node's port ids against the
+  counter; stale "never reused" comments. Left as they are: one step type holding every
+  kind's fields, and three near-identical `portRestored` bodies.
+- Spec: every Behaviour and Proof item is met. Fixed: writing an annotation's own value
+  made an empty undo step; the rollback, render and boundary tests now also cover a
+  removed node, a removed port and redo. Raised for the user, not changed: the kernel
+  change and the counter set back by undo (both above), and that an edit call outside a
+  batch empties the journal where the spec names only New and Open.
+
+**Left open**
+
+- A caller's step that breaks its rule (`std::logic_error`) is not undone.
+- No scoped batch guard: a command wraps its batch in its own try and rollback.
+- The label and merge key are fixed at `beginBatch`.

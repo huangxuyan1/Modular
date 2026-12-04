@@ -183,7 +183,8 @@ _Avoid_: port index, port number, slot
 The per-graph counter minting node and port ids. Owned by the graph but separately allocated,
 because `Graph` is movable and a supernode holds one by value — a node holding a `Graph*`
 would dangle. Its high-water mark is part of a saved project: reusing an id after a reload
-would resurrect a wire onto the wrong port.
+would resurrect a wire onto the wrong port. The journal's undo sets it back with the rest
+of the graph, so a project is the same bytes before a command and after its undo.
 _Avoid_: allocator, registry, id pool
 
 **Param**:

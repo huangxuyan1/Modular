@@ -8,7 +8,9 @@ namespace modular {
 
 // Identity for the things a graph edit can name. An id is minted once and is
 // never reused, so a reference to something deleted fails to resolve instead
-// of silently addressing whatever took its place. Position is display and
+// of silently addressing whatever took its place. The one departure is a
+// journal's undo, which takes the graph back to an earlier state, counter
+// included (Graph::setNextIdentity, ADR-0010). Position is display and
 // enumeration order; it is never identity.
 using NodeId = std::uint32_t;
 using PortId = std::uint32_t;

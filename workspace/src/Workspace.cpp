@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <stdexcept>
 #include <utility>
 
@@ -337,12 +338,23 @@ NodeId Workspace::addNode(const GraphPath& path,
   const auto before = graph.nextIdentity();
   const auto count = graph.nodeCount();
   NodeId id = kNoNode;
+  std::exception_ptr refused;
   try {
     id = build(graph);
   } catch (...) {
-    // A constructor that threw may have minted port ids on its way.
-    if (graph.nodeCount() == count) graph.setNextIdentity(before);
-    throw;
+    refused = std::current_exception();
+    if (graph.nodeCount() == count) {
+      // A constructor that threw may have minted port ids on its way.
+      try {
+        graph.setNextIdentity(before);
+      } catch (...) {
+        // The step left more behind than a node; its own throw is the report.
+      }
+      std::rethrow_exception(refused);
+    }
+    // The node is in, and the step threw later, filling a supernode perhaps.
+    // It is recorded like any other, so a rollback takes it out again.
+    id = graph.nodeIds().back();
   }
   if (graph.nodeCount() != count + 1 || graph.nodeIds().back() != id)
     throw std::logic_error("addNode: the build step must add one node and return its id");
@@ -350,6 +362,7 @@ NodeId Workspace::addNode(const GraphPath& path,
   step.nextBefore = before;
   step.nextAfter = graph.nextIdentity();
   Journal::record(*this, std::move(step));
+  if (refused) std::rethrow_exception(refused);
   return id;
 }
 
@@ -399,12 +412,13 @@ std::vector<PortId> Workspace::addPorts(const GraphPath& path, NodeId node,
         "addPorts: a supernode's ports are its boundary nodes; add one inside it");
   const auto before = graph.nextIdentity();
   const std::vector<PortId> had[] = {idsOf(target.inputs()), idsOf(target.outputs())};
+  // A step that throws part-way has still added the ports before the throw.
+  // They are recorded like any others, so a rollback takes them out again.
+  std::exception_ptr refused;
   try {
     add(graph, node);
   } catch (...) {
-    if (idsOf(target.inputs()) == had[0] && idsOf(target.outputs()) == had[1])
-      graph.setNextIdentity(before);
-    throw;
+    refused = std::current_exception();
   }
   std::vector<Journal::Step> steps;
   for (const bool input : {true, false}) {
@@ -428,10 +442,18 @@ std::vector<PortId> Workspace::addPorts(const GraphPath& path, NodeId node,
   // The first step carries the counter for them all: it is the last one undone
   // and the first one redone.
   if (!steps.empty()) steps.front().nextBefore = before;
+  else if (refused) {
+    try {
+      graph.setNextIdentity(before); // ids minted for nothing
+    } catch (...) {
+      // The step left more behind than ports; its own throw is the report.
+    }
+  }
   for (auto& step : steps) {
     added.push_back(step.port.spec.id);
     Journal::record(*this, std::move(step));
   }
+  if (refused) std::rethrow_exception(refused);
   return added;
 }
 
@@ -497,6 +519,7 @@ void Workspace::setAnnotation(const GraphPath& path, NodeId node, PortId port,
   step.target = Target{path, node, port, key};
   if (const auto at = annotations_.find(step.target); at != annotations_.end())
     step.before = at->second;
+  if (step.before == value) return; // nothing changes, so there is nothing to undo
   step.after = value;
   annotations_[step.target] = std::move(value);
   Journal::record(*this, std::move(step));

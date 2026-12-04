@@ -574,7 +574,8 @@ the top graph and `graphAt(path)` returns the graph a path leads to.
   undo brings back the port and those wires.
 - **Merge keys.** A batch committed with the same non-empty merge key as the batch
   committed just before it joins that batch: one undo step, under the later label.
-  Nothing joins a step that undo or redo has walked.
+  Nothing joins a step that undo or redo has walked, and nothing else ends a run,
+  so each gesture needs a key of its own.
 - **Outside a batch.** An edit call with no batch open is applied, is not recorded,
   and empties the journal, since the steps it held no longer describe the project.
 - **Around the calls.** An edit made on `graph()` or on a node directly is not

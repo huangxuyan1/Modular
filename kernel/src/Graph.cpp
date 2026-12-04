@@ -103,6 +103,11 @@ void Graph::reinsertNode(NodeId id, std::unique_ptr<Node>&& node) {
     throw std::invalid_argument("reinsertNode: node was not built in this graph");
   if (id == kNoNode || id >= ids_->next() || holds(id))
     throw std::invalid_argument("reinsertNode: id is held or was never minted here");
+  // Its ports as well: a counter set back below them would mint them again.
+  for (const auto* list : {&node->inputs_, &node->outputs_})
+    for (const PortSpec& port : *list)
+      if (port.id >= ids_->next())
+        throw std::invalid_argument("reinsertNode: a port id was never minted here");
   const auto at = std::lower_bound(nodes_.begin(), nodes_.end(), id,
                                    [](const Entry& e, NodeId v) { return e.id < v; });
   nodes_.insert(at, Entry{id, std::move(node)});

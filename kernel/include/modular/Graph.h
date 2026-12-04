@@ -108,9 +108,10 @@ public:
   std::unique_ptr<Node> removeNode(NodeId id);
 
   // Puts back a node removeNode() returned, under the id it had, at its old
-  // place in nodeIds(). This is the one way an id names something again, and
-  // it is the object that held it (ADR-0010). Throws unless the node was built
-  // in this graph, the id is one this graph minted and nothing holds it now.
+  // place in nodeIds(). An id names something again, and it is the object
+  // that held it (ADR-0010). Throws unless the node was built in this graph,
+  // the id and the node's port ids are below the counter, and nothing holds
+  // the id now.
   // The caller answers for it being that node's own id: the graph kept no
   // record of the pair. A refusal leaves `node` with the caller.
   void reinsertNode(NodeId id, std::unique_ptr<Node>&& node);

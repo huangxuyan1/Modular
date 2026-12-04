@@ -1751,6 +1751,13 @@ TEST_CASE("a removed node is handed back and returns as the same object under it
   CHECK(foreign);
   CHECK_THROWS_AS(g.reinsertNode(gain.id, nullptr), std::invalid_argument);
 
+  // Nor while the counter stands below a port the node holds.
+  const auto stood = g.nextIdentity();
+  auto sinkNode = g.removeNode(sink.id);
+  g.setNextIdentity(gain.id);
+  CHECK_THROWS_AS(g.reinsertNode(gain.id, std::move(taken)), std::invalid_argument);
+  g.setNextIdentity(stood);
+  g.reinsertNode(sink.id, std::move(sinkNode));
   g.reinsertNode(gain.id, std::move(taken));
   CHECK(&g.node(gain.id) == gain.node);
   CHECK(g.nodeIds() == order); // back in its place, not at the end

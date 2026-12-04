@@ -83,7 +83,8 @@ public:
   // back from undo() and redo(). Its merge key, when not empty, joins it to
   // the batch committed just before it if that one has the same key, as one
   // step under the later label: a run of batches from one gesture. Nothing
-  // joins a step once undo or redo has walked it.
+  // joins a step once undo or redo has walked it, and nothing else ends a
+  // run, so each gesture needs a key of its own.
   //
   // One batch at a time: beginBatch() with one open, commitBatch() and
   // rollbackBatch() with none, and undo(), redo() and clearJournal() with one
@@ -125,8 +126,10 @@ public:
   }
   // The same for a node built some other way: `build` adds exactly one node to
   // the graph it is given and returns its id, and changes nothing else in the
-  // project. A supernode may be filled inside it. Throws std::logic_error if
-  // it added no node, or more than one.
+  // project. A supernode may be filled inside it. If it throws after adding
+  // its node, the node is recorded all the same, so a rollback removes it, and
+  // the throw is passed on. Throws std::logic_error if it added no node and
+  // returned, or added more than one.
   NodeId addNode(const GraphPath& path, const std::function<NodeId(Graph&)>& build);
 
   // RESTRICT, as Graph::removeNode(): throws if a wire in the node's own graph
@@ -150,7 +153,9 @@ public:
   // so the caller supplies the step that does it; it must only add ports.
   // Returns the new ids, inputs first. Undo removes them and redo puts the
   // same ids back, each time telling the node (Node::portRemoved,
-  // Node::portRestored). Throws std::logic_error if the step removed a port.
+  // Node::portRestored). If the step throws, the ports it had added by then
+  // are recorded all the same, so a rollback removes them, and the throw is
+  // passed on. Throws std::logic_error if the step removed a port.
   std::vector<PortId> addPorts(const GraphPath& path, NodeId node,
                                const SettingStep& add);
 
@@ -177,6 +182,7 @@ public:
   // --- Edit calls: annotations ------------------------------------------------
 
   // Adds the entry, or replaces the value of the entry with the same key.
+  // Writing the value an entry already has changes nothing and records nothing.
   // Throws on a key without a prefix: "app.key" with both sides non-empty.
   void setAnnotation(NodeId node, const std::string& key, std::string value);
   void setAnnotation(NodeId node, PortId port, const std::string& key, std::string value);

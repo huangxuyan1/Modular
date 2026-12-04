@@ -3196,12 +3196,31 @@ TEST_CASE("a batch rolls back whole, also after an edit call inside it threw") {
   workspace.removeAnnotation(project.path, project.spare, kNoPort, "app.label");
   workspace.disconnect(project.path, project.lanes, project.mixer().lane(0));
   workspace.removePort(project.path, project.lanes, project.mixer().lane(0));
+  workspace.removeNode(project.path, project.spare);
   workspace.changeSetting(
-      project.path, project.spare,
+      project.path, added,
       [](Graph& g, NodeId n) { static_cast<ConstFloatNode&>(g.node(n)).setConstant(9); },
       [](Graph& g, NodeId n) {
-        static_cast<ConstFloatNode&>(g.node(n)).setConstant(0.125f);
+        static_cast<ConstFloatNode&>(g.node(n)).setConstant(0.75f);
       });
+  // A step that adds one port and then throws: the port is there, and recorded.
+  CHECK_THROWS_AS(workspace.addPorts(project.path, project.lanes,
+                                     [](Graph& g, NodeId n) {
+                                       lanesAt(g, n).addLane(5.0f);
+                                       throw std::invalid_argument("after one");
+                                     }),
+                  std::invalid_argument);
+  CHECK(project.bottom().node(project.lanes).inputs().size() == 2);
+  // A build step that adds its supernode and throws while filling it.
+  CHECK_THROWS_AS(workspace.addNode(project.path, [](Graph& g) -> NodeId {
+                    const auto id = g.addNode<Supernode>();
+                    innerOf(g, id).addNode<ConstFloatNode>(1.0f);
+                    throw std::invalid_argument("half filled");
+                  }),
+                  std::invalid_argument);
+  // Writing the value an entry has is no change.
+  workspace.setAnnotation(project.path, project.lanes, project.mixer().lane(0),
+                          "app.colour", "red");
   // A value into an audio input: the kernel refuses, the call throws and the
   // batch is still open with everything before it recorded.
   CHECK_THROWS_AS(workspace.connect(project.path, added,
@@ -3565,6 +3584,8 @@ TEST_CASE("a render is the same before a batch and after its undo") {
     workspace.connect(project.path, second,
                       static_cast<StoredAudio&>(project.bottom().node(second)).output,
                       project.lanes, extra);
+    workspace.deleteNodeWithConnections(project.path, project.source);
+    workspace.removePort(project.path, project.lanes, lane);
     workspace.commitBatch();
     const auto after = project.render(block);
     CHECK(after != before);
@@ -3606,8 +3627,11 @@ TEST_CASE("removing a boundary node cuts the wires on the port it exposed, in on
   workspace.beginBatch("drop the face");
   workspace.deleteNodeWithConnections(project.path, project.deepOut);
   workspace.commitBatch();
+  const auto dropped = project.saved();
   CHECK(workspace.undo() == "drop the face");
   CHECK(project.saved() == before);
+  CHECK(workspace.redo() == "drop the face");
+  CHECK(project.saved() == dropped);
 }
 
 TEST_CASE("batch calls out of turn throw and change nothing") {
