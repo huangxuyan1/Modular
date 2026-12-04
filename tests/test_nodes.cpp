@@ -781,7 +781,8 @@ TEST_CASE("a merge that gains an input while it runs merges it from the next blo
   for (const std::uint32_t block : {64u, 127u}) {
     CAPTURE(block);
     Graph g;
-    const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
+    const auto a =
+        place<TaggedEvents>(g, std::vector<Tagged>{{3, 1}, {101, 2}, {389, 3}});
     const auto late =
         place<TaggedEvents>(g, std::vector<Tagged>{{11, 20}, {300, 21}, {450, 22}});
     const auto merge = place<EventMergeNode>(g, kTagged, 1);

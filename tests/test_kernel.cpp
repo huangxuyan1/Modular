@@ -1795,7 +1795,7 @@ void removeCounted(Graph& g, const Counted& c) {
 
 } // namespace
 
-TEST_CASE("a recompile carries a kept node over, prepares a new one, releases a removed one") {
+TEST_CASE("a recompile carries a kept node, prepares a new one, releases a removed one") {
   Graph g;
   Counted kept, removed, added;
   addCounted(g, kept);
