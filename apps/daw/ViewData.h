@@ -73,6 +73,12 @@ struct ViewData {
   std::vector<ProblemView> problems;
 };
 
+// "#12": a node's id as the views print it and commands take it.
+std::string idText(NodeId node);
+
+// "violation" or "warning".
+const char* kindWord(ProblemView::Kind kind);
+
 // Reads the project. `playing` is the session's; a linked file in a warning
 // is named relative to `projectFile`'s folder where the project has a file.
 ViewData readView(const Workspace& project, bool playing,

@@ -164,18 +164,20 @@ bool isIdForm(const std::string& word) {
 // id. `what` is "track" or "clip".
 const std::string& checkedName(const std::string& name, const char* what) {
   if (isIdForm(name))
-    throw std::invalid_argument(std::string(what) + ": " + name + " is an id, not a name");
+    throw std::invalid_argument(std::string(what) + ": " + name +
+                                " is an id, not a name");
   return name;
 }
 
 // The one of `ids` that `word` names: by its id written "#12", by its name,
-// or else by its number, counted from 1. Any word starting with # is an id. A
-// name that more than one has is refused with their numbers.
+// or else by its number, counted from 1. Only a word of the id form is read
+// as an id. A name that more than one has is refused with their numbers.
 NodeId pick(const std::vector<NodeId>& ids, const std::vector<std::string>& names,
             const std::string& word, const Naming& naming) {
-  if (!word.empty() && word[0] == '#') {
+  if (isIdForm(word)) {
     const auto id = wholeNumber<NodeId>(word.substr(1));
-    if (id && std::find(ids.begin(), ids.end(), *id) != ids.end()) return *id;
+    if (id && std::find(ids.begin(), ids.end(), *id) != ids.end())
+      return *id;
     throw std::invalid_argument(naming.context + naming.none + word);
   }
   std::string numbers;
@@ -379,13 +381,13 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
 
 Session::Session() : Session(Options{}) {}
 
-ViewData Session::view() const {
-  return readView(project_, playback_.playing(), pathOf(file_));
-}
-
 Session::Session(Options options)
     : options_(options), project_(newProject()), saved_(projectSnapshot(project_)),
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
+
+ViewData Session::view() const {
+  return readView(project_, playback_.playing(), pathOf(file_));
+}
 
 std::string Session::run(const std::string& line) {
   auto said = playback_.reap();

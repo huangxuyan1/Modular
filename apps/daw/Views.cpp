@@ -11,11 +11,9 @@ std::string counted(std::size_t count, const char* one, const char* many) {
   return std::to_string(count) + ' ' + (count == 1 ? one : many);
 }
 
-std::string id(NodeId node) { return '#' + std::to_string(node); }
-
 std::string trackLine(const TrackView& track) {
-  return std::to_string(track.number) + ". " + id(track.id) + ' ' + track.name + ": " +
-         track.instrument;
+  return std::to_string(track.number) + ". " + idText(track.id) + ' ' + track.name +
+         ": " + track.instrument;
 }
 
 // "other: node 7, a supernode named Bass".
@@ -48,8 +46,8 @@ std::string arrangementView(const ViewData& view) {
     if (track.clips.empty()) text += "   no clips\n";
     for (const auto& clip : track.clips) {
       const double bars = clip.length / kBeatsPerBar;
-      text += "   " + std::to_string(clip.number) + ". " + id(clip.id) + ' ' + clip.name +
-              ": bar " + formatPosition(clip.start);
+      text += "   " + std::to_string(clip.number) + ". " + idText(clip.id) + ' ' +
+              clip.name + ": bar " + formatPosition(clip.start);
       if (tempo > 0)
         text += " at " + formatThousandths(clip.start * 60.0 / tempo) + " s";
       text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars") +
@@ -70,8 +68,7 @@ std::string statusView(const ViewData& view) {
 std::string problemLines(const ViewData& view) {
   std::string text;
   for (const auto& problem : view.problems)
-    text += (problem.kind == ProblemView::Kind::Violation ? "violation: " : "warning: ") +
-            problem.text + '\n';
+    text += std::string(kindWord(problem.kind)) + ": " + problem.text + '\n';
   return text;
 }
 

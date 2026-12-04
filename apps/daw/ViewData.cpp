@@ -72,9 +72,13 @@ std::string quoted(const std::string& text) {
   return out + '"';
 }
 
-std::string id(NodeId node) { return '#' + std::to_string(node); }
-
 } // namespace
+
+std::string idText(NodeId node) { return '#' + std::to_string(node); }
+
+const char* kindWord(ProblemView::Kind kind) {
+  return kind == ProblemView::Kind::Violation ? "violation" : "warning";
+}
 
 ViewData readView(const Workspace& project, bool playing,
                   const std::filesystem::path& projectFile) {
@@ -123,22 +127,22 @@ std::string serializeView(const ViewData& view) {
   text += std::string("transport ") + (view.transport.playing ? "playing" : "stopped") +
           " position " + number(view.transport.position) + '\n';
   for (const auto& track : view.tracks) {
-    text += "track " + id(track.id) + " number " + std::to_string(track.number) +
+    text += "track " + idText(track.id) + " number " + std::to_string(track.number) +
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
             '\n';
     for (const auto& clip : track.clips)
-      text += "  clip " + id(clip.id) + " number " + std::to_string(clip.number) +
+      text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +
               " length " + number(clip.length) + '\n';
   }
   for (const auto& other : view.others) {
-    text += "other " + id(other.id);
+    text += "other " + idText(other.id);
     if (!other.kind.empty()) text += " kind " + other.kind;
     text += " name " + quoted(other.name) + '\n';
   }
   for (const auto& problem : view.problems) {
-    text += problem.kind == ProblemView::Kind::Violation ? "violation" : "warning";
-    if (problem.track != kNoNode) text += " track " + id(problem.track);
+    text += kindWord(problem.kind);
+    if (problem.track != kNoNode) text += " track " + idText(problem.track);
     text += " text " + quoted(problem.text) + '\n';
   }
   return text;

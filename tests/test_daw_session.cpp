@@ -411,7 +411,8 @@ TEST_CASE("a track deleted through the plain graph calls is gone from the views"
 TEST_CASE("a track is named by its name or its number") {
   Song song;
   song.run("clip import 2 " + song.riff + " 3 by-number");
-  CHECK(song.run("tracks").find("2. #10 Keys: soundfont tone.sf2, preset 0:0, 2 clips\n") !=
+  CHECK(song.run("tracks").find(
+            "2. #10 Keys: soundfont tone.sf2, preset 0:0, 2 clips\n") !=
         std::string::npos);
   song.run("track add Keys " + song.font);
   const auto before = fingerprint(song.session);
@@ -1086,7 +1087,8 @@ TEST_CASE("an id never shifts when other tracks or clips are added, renamed, mov
   song.run("clip remove Low early");
   CHECK(song.run("clip move " + ids.keys + ' ' + ids.chorus + " 7") ==
         "moved clip chorus on Keys to 7:1\n");
-  CHECK(song.run("clip move Low " + ids.late + " 2") == "moved clip riff on Low to 2:1\n");
+  CHECK(song.run("clip move Low " + ids.late + " 2") ==
+        "moved clip riff on Low to 2:1\n");
   song.run("track remove Pad");
   CHECK(song.run("track rename " + ids.keys + " Lead") == "renamed track Keys to Lead\n");
   CHECK(song.run("arrangement") ==
@@ -1108,9 +1110,11 @@ TEST_CASE("an id that names nothing is an error that changes nothing") {
   checkRefused(song, {"track rename #99 X", "track rename " + timer + " X",
                       "track rename # X", "track rename #x X", "track rename #-1 X",
                       "clip remove Bass #99", "clip remove Bass " + merge,
-                      "clip move Keys " + ids.late + " 2", "clip import #99 " + song.riff});
+                      "clip move Keys " + ids.late + " 2",
+                      "clip import #99 " + song.riff});
   CHECK(song.session.run("track rename #99 X") == "error: track: no track #99\n");
-  CHECK(song.session.run("track rename #x X") == "error: track: no track #x\n");
+  // Only # and digits is an id; anything else is looked for as a name.
+  CHECK(song.session.run("track rename #x X") == "error: track: no track named #x\n");
   CHECK(song.session.run("clip remove Bass " + merge) ==
         "error: clip: Bass has no clip " + merge + '\n');
 }
@@ -1123,8 +1127,9 @@ TEST_CASE("a name of the id form is refused, so an id always means an id") {
         "error: track: #7 is an id, not a name\n");
   CHECK(song.session.run("clip import Bass " + song.riff + " 1 #3") ==
         "error: clip: #3 is an id, not a name\n");
-  // A # with more than digits after it is a name.
+  // A # with more than digits after it is a name, and names the track.
   CHECK(song.run("track rename Bass #1-bass") == "renamed track Bass to #1-bass\n");
+  CHECK(song.run("track rename #1-bass Bass") == "renamed track #1-bass to Bass\n");
 }
 
 TEST_CASE("the session's view data holds what every view shows") {
@@ -1282,7 +1287,8 @@ TEST_CASE("a script runs each line, skips blanks and comments, and goes on after
   std::istringstream good("tempo 100\ntracks");
   std::ostringstream quiet;
   CHECK(daw::runScript(session, good, quiet));
-  CHECK(quiet.str() == "tempo 100\n1. #8 Bass: soundfont tone.sf2, preset 0:0, 0 clips\n");
+  CHECK(quiet.str() ==
+        "tempo 100\n1. #8 Bass: soundfont tone.sf2, preset 0:0, 0 clips\n");
   std::istringstream empty("");
   CHECK(daw::runScript(session, empty, quiet));
 }

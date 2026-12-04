@@ -107,11 +107,11 @@ An **id** is the node id the graph minted, written with a leading `#`: `#8` is t
 whose supernode is node 8 at the top level, and a clip's id is its node's id inside its
 track's graph, so `clip move #8 #14 3` names clip 14 of track 8. The views print both.
 An id never shifts when other tracks or clips are added, renamed, moved or removed, and
-it survives save and open; a removed node's id is never minted again. A word starting
-with `#` is always read as an id, and one that names no track, or no clip of the track,
-is an error that changes nothing: `error: track: no track #99`. A name of the id form,
-`#` and digits only, is refused by `track add`, `track rename` and `clip import`, so an
-id always means an id; `#1-bass` is a name. Otherwise a name is looked for first, so a
+it survives save and open; a removed node's id is never minted again. A word of the id
+form, `#` and digits only, is always read as an id, and one that names no track, or no
+clip of the track, is an error that changes nothing: `error: track: no track #99`. A
+name of that form is refused by `track add`, `track rename` and `clip import`, so an id
+always means an id; `#1-bass` is a name. Otherwise a name is looked for first, so a
 number is used only when nothing has that name. A name that more than one track, or
 more than one clip of the track, has is an error that lists their numbers.
 
@@ -256,11 +256,11 @@ The remaining violation texts:
 
 ## Views
 
-Views are printings of one structured reading of the project, the [view data](#view-data),
-read again for every view. Tracks are found by asking the graph for top-level supernodes that declare the
-Track role, and sorted by each track's own `daw.order`: numbered tracks by number,
-then those with no readable number, and equal numbers in the order the nodes were
-added. A clip's number is its place in its track by start.
+Views are printings of one structured reading of the project, the
+[view data](#view-data), read again for every view. Tracks are found by asking the
+graph for top-level supernodes that declare the Track role, and sorted by each track's
+own `daw.order`: numbered tracks by number, then those with no readable number, and
+equal numbers in the order the nodes were added. A clip's number is its place in its track by start.
 
 ```
 daw> tracks
