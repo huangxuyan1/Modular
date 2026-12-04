@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 
 #include <filesystem>
 #include <optional>
@@ -10,6 +11,7 @@
 #include <system_error>
 
 #include "Console.h"
+#include "FileMenu.h"
 #include "Pacer.h"
 #include "Session.h"
 #include "Window.h"
@@ -27,6 +29,8 @@ namespace {
 
 constexpr wchar_t kUsage[] = L"usage: daw_gui [project file]";
 constexpr float kFontSize = 16.0f;
+// While live, the window waits at most this long for a message between frames.
+constexpr DWORD kLiveFrameMilliseconds = 10;
 
 // The Direct3D device, its swap chain and the view of its back buffer.
 struct Graphics {
@@ -91,6 +95,8 @@ struct Graphics {
 // A size the window was given, applied before the next frame.
 UINT pendingWidth = 0;
 UINT pendingHeight = 0;
+// The drawing code, told when the user closes the window.
+daw_gui::Window* drawing = nullptr;
 
 LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam,
                                  LPARAM lParam) {
@@ -102,6 +108,13 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam,
       pendingHeight = HIWORD(lParam);
     }
     return 0;
+  case WM_CLOSE:
+    // Closing asks about unsaved changes first; `quit` ends the program.
+    if (drawing) {
+      drawing->close();
+      return 0;
+    }
+    break;
   case WM_SYSCOMMAND:
     // Alt alone does not open the system menu; the window's own keys have it.
     if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
@@ -116,6 +129,54 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam,
 std::string utf8(const std::filesystem::path& path) {
   const auto spelled = path.u8string();
   return std::string(spelled.begin(), spelled.end());
+}
+
+std::wstring wide(const std::string& text) {
+  const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                       static_cast<int>(text.size()), nullptr, 0);
+  std::wstring result(static_cast<std::size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      result.data(), size);
+  return result;
+}
+
+// The system's file chooser: an Open dialog, or a Save dialog that asks before
+// replacing a file. Returns the chosen path, or nothing when cancelled.
+std::optional<std::string> chooseFile(HWND owner, bool saving, const wchar_t* kind,
+                                      const wchar_t* pattern, const wchar_t* extension) {
+  IFileDialog* dialog = nullptr;
+  if (FAILED(CoCreateInstance(saving ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
+                              nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+    return std::nullopt;
+  const COMDLG_FILTERSPEC types[] = {{kind, pattern}, {L"All files", L"*.*"}};
+  dialog->SetFileTypes(2, types);
+  dialog->SetDefaultExtension(extension);
+  DWORD options = 0;
+  dialog->GetOptions(&options);
+  dialog->SetOptions(options | FOS_FORCEFILESYSTEM |
+                     (saving ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST));
+  std::optional<std::string> chosen;
+  IShellItem* item = nullptr;
+  if (SUCCEEDED(dialog->Show(owner)) && SUCCEEDED(dialog->GetResult(&item))) {
+    PWSTR path = nullptr;
+    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+      chosen = utf8(std::filesystem::path(path));
+      CoTaskMemFree(path);
+    }
+    item->Release();
+  }
+  dialog->Release();
+  return chosen;
+}
+
+daw_gui::FileChoosers systemChoosers(HWND owner) {
+  static constexpr wchar_t kProject[] = L"Modular project (*.modular)";
+  return {
+      [owner] { return chooseFile(owner, false, kProject, L"*.modular", L"modular"); },
+      [owner] { return chooseFile(owner, true, kProject, L"*.modular", L"modular"); },
+      [owner] {
+        return chooseFile(owner, true, L"WAV file (*.wav)", L"*.wav", L"wav");
+      }};
 }
 
 // Text is drawn in the system's own interface font, read from the Windows fonts
@@ -164,9 +225,9 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
 
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
-  // Where the user was looking is not kept between runs.
+  // Where the user was looking is not kept between runs. Keyboard navigation
+  // stays off: Space would press the last button clicked as well as play.
   io.IniFilename = nullptr;
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   // A caret that blinks would need frames while the window rests.
   io.ConfigInputTextCursorBlink = false;
   ImGui::StyleColorsDark();
@@ -178,9 +239,12 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
   int result = 0;
   {
     modular::daw::Session session;
-    daw_gui::Console console(session);
-    daw_gui::Window drawing(console);
+    // Lines run on the console's worker, so a bounce does not freeze the window.
+    daw_gui::Console console(session, daw_gui::Console::Running::OnWorker);
+    daw_gui::Window gui(console, systemChoosers(window));
+    drawing = &gui;
     if (project) console.open(utf8(*project));
+    std::string title;
 
     ShowWindow(window, SW_SHOWDEFAULT);
     UpdateWindow(window);
@@ -188,8 +252,12 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
     daw_gui::Pacer pacer;
     bool done = false;
     while (!done) {
-      // Rest until a message comes when no frame is due.
+      // Rest until a message comes when no frame is due; while live, draw again
+      // soon whether or not one comes.
+      pacer.setLive(gui.live());
       if (!pacer.shouldDraw()) WaitMessage();
+      else if (pacer.live())
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, kLiveFrameMilliseconds, QS_ALLINPUT);
       MSG message;
       while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
         if (message.message == WM_QUIT) {
@@ -209,7 +277,7 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
       ImGui_ImplDX11_NewFrame();
       ImGui_ImplWin32_NewFrame();
       ImGui::NewFrame();
-      drawing.draw();
+      gui.draw();
       ImGui::Render();
       if (graphics.target) {
         const float clear[4] = {0.1f, 0.1f, 0.11f, 1.0f};
@@ -219,13 +287,19 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
         graphics.swapChain->Present(1, 0);
       }
       pacer.drew();
+      if (gui.title() != title) {
+        title = gui.title();
+        SetWindowTextW(window, wide(title).c_str());
+      }
 
-      // `quit` typed in the console ends the program as closing the window does.
+      // `quit`, typed or sent on closing, ends the program.
       if (console.quitting()) {
+        drawing = nullptr;
         DestroyWindow(window);
         done = true;
       }
     }
+    drawing = nullptr;
   }
 
   ImGui_ImplDX11_Shutdown();
@@ -249,5 +323,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     MessageBoxW(nullptr, kUsage, L"daw_gui", MB_ICONERROR);
     return 2;
   }
-  return run(instance, project);
+  // The system's file choosers are COM objects on this thread.
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED |
+                                                  COINIT_DISABLE_OLE1DDE);
+  const int result = run(instance, project);
+  if (SUCCEEDED(com)) CoUninitialize();
+  return result;
 }

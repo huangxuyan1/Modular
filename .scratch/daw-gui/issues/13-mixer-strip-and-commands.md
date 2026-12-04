@@ -103,8 +103,9 @@ using the mix through Save and Open and with every annotation stripped; undo of 
 command giving back the view, the saved bytes and the bounce; a value change leaving the
 graph's shape alone; a `gesture` run as one undo; a project saved before strips (held in
 the test as the bytes the pre-ticket `daw_cli` saved) bouncing the same bytes as the
-song made today, gaining strips at its first mixer command and saving its own bytes again
-after `undo`; a track that cannot take a strip; the refusal while playing; the meter
+song made today, gaining strips at its first mixer command and saving after `undo` the
+bytes it saved as opened (once ticket 11 moved Save to format version 3, not the old
+file's own bytes); a track that cannot take a strip; the refusal while playing; the meter
 levels while playing and none stopped; `help`. Red first: the suite ran failing
 (`unknown command: mixer`, usage errors) before the session code.
 

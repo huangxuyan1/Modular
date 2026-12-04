@@ -18,13 +18,16 @@
 namespace modular::daw {
 
 // A clip, by its place in its track. `id` is the clip node's id inside the
-// track's graph; `number` counts from 1 by start. Start and length in beats.
+// track's graph; `number` counts from 1 by start. The window it plays, in
+// beats: from `offset` into its content, `length` long, at `start` on the
+// timeline.
 struct ClipView {
   NodeId id = kNoNode;
   std::size_t number = 0;
   std::string name;
   double start = 0.0;
   double length = 0.0;
+  double offset = 0.0;
 };
 
 // A track, in the order the views list them. `id` is its supernode's id at
@@ -110,7 +113,7 @@ ViewData readView(const Workspace& project, bool playing,
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
-//     clip #9 number 1 name "riff" start 0 length 16
+//     clip #9 number 1 name "riff" start 0 length 16 offset 0
 //   other #7 kind supernode name "Bass"
 //   violation track #7 text "Bass: track: needs exactly one audio output, has 0"
 //   warning text "..."

@@ -727,6 +727,10 @@ TEST_CASE("a project saved before strips opens with no strip, plays as it did, s
   Session old;
   CHECK(runOk(old, "open " + file).find("violation") == std::string::npos);
   CHECK(nodesOf<AnySetNode>(old.workspace().graph()).empty());
+  // As opened: Save writes today's format version, so this, not the old file,
+  // is what an undone mixer command must save again.
+  runOk(old, "save " + folder.quoted("opened.modular"));
+  const auto opened = folder.read("opened.modular");
   const auto view = old.view();
   REQUIRE(view.tracks.size() == 2);
   CHECK(view.tracks[1].volume == 0.0);
@@ -774,7 +778,7 @@ TEST_CASE("a project saved before strips opens with no strip, plays as it did, s
   CHECK(shapeOf(old) == shape);
   runOk(old, "save " + folder.quoted("resaved.modular"));
   const auto resaved = folder.read("resaved.modular");
-  CHECK(std::string(resaved.begin(), resaved.end()) == kSavedBeforeStrips);
+  CHECK(resaved == opened);
 }
 
 // --- while playing --------------------------------------------------------------

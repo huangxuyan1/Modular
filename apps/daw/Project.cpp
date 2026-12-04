@@ -198,8 +198,13 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   return track;
 }
 
-NodeId importClip(Workspace& project, NodeId track, double start,
-                  const nodes::MidiFile& file, const std::string& name) {
+namespace {
+
+// Adds the clip node `build` makes inside the track, wired from the track's
+// transport input to a new input of its merge node, and names it: what
+// importClip and addClip share.
+NodeId placeClip(Workspace& project, NodeId track,
+                 const std::function<NodeId(Graph&)>& build, const std::string& name) {
   auto& inner = supernode(project.graph(), track).inner();
   const auto transports = boundaries(inner, BoundaryDirection::Input,
                                      PortType::event(subtype::Transport));
@@ -213,7 +218,7 @@ NodeId importClip(Workspace& project, NodeId track, double start,
         "clip: the track needs exactly one transport input and one MIDI merge");
 
   const GraphPath path{track};
-  const auto clip = project.addNode<ClipNode>(path, start, file);
+  const auto clip = project.addNode(path, build);
   const auto& clipNode = static_cast<const ClipNode&>(inner.node(clip));
   const auto input = project.addPorts(path, merges[0], [](Graph& graph, NodeId node) {
     static_cast<EventMergeNode&>(graph.node(node)).appendInput();
@@ -223,6 +228,26 @@ NodeId importClip(Workspace& project, NodeId track, double start,
   project.connect(path, clip, clipNode.midi(), merges[0], input);
   project.setAnnotation(path, clip, kNoPort, kNameKey, name);
   return clip;
+}
+
+} // namespace
+
+NodeId importClip(Workspace& project, NodeId track, double start,
+                  const nodes::MidiFile& file, const std::string& name) {
+  return placeClip(
+      project, track, [&](Graph& graph) { return graph.addNode<ClipNode>(start, file); },
+      name);
+}
+
+NodeId addClip(Workspace& project, NodeId track, double start, double length,
+               std::vector<nodes::ClipNode::Entry> entries, double offset,
+               const std::string& name) {
+  return placeClip(project, track,
+                   [&](Graph& graph) {
+                     return graph.addNode<ClipNode>(start, length, std::move(entries),
+                                                    offset);
+                   },
+                   name);
 }
 
 std::vector<NodeId> tracks(const Workspace& project) {

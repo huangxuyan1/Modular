@@ -13,6 +13,8 @@
 // a whole, and they alone ask about unsaved changes.
 namespace modular::daw {
 
+bool Session::unsaved() const { return projectSnapshot(project_) != saved_; }
+
 std::string Session::projectCommand(const std::vector<std::string>& words,
                                     const std::string& armed) {
   const auto& command = words[0];

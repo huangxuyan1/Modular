@@ -201,7 +201,8 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 # --- daw_gui: the DAW's window (docs/daw-gui.md) ---
 # Its plain C++ layer, with no toolkit type: the console onto the session, the frame's
 # layout and when the window draws. It builds on every platform, as its tests run.
-add_library(modular_daw_gui_core apps/daw_gui/Console.cpp apps/daw_gui/Layout.cpp)
+add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
+  apps/daw_gui/FileMenu.cpp apps/daw_gui/Layout.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -212,7 +213,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
-    shell32 ole32)
+    shell32 ole32 uuid)
   target_compile_definitions(daw_gui PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()

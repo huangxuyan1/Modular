@@ -21,9 +21,12 @@ std::string tracksView(const ViewData& view);
 //   tempo 128
 //   1. #4 Bass: soundfont bass.sf2, preset 0:33
 //      1. #9 riff: bar 9:1 at 15.000 s, 4 bars
+//      2. #12 riff: bar 13:1 at 22.500 s, 2 bars, content from 3:1
 //
 // A clip's start is its bar and beat, and the seconds it falls at under the
-// current tempo; its length is in bars.
+// current tempo; its length is in bars. A window that does not begin at the
+// start of the clip's content says where it does begin, as a bar and beat
+// counted in the content.
 std::string arrangementView(const ViewData& view);
 
 // One line per track's strip, by number and id, or "no tracks":

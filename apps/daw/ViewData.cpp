@@ -111,7 +111,7 @@ ViewData readView(const Workspace& project, bool playing,
     for (std::size_t c = 0; c < clips.size(); ++c) {
       const auto& clip = static_cast<const ClipNode&>(inner.node(clips[c]));
       shown.clips.push_back({clips[c], c + 1, nameOf(project, {track}, clips[c]),
-                             clip.start(), clip.length()});
+                             clip.start(), clip.length(), clip.offset()});
     }
     view.tracks.push_back(std::move(shown));
   }
@@ -149,7 +149,8 @@ std::string serializeView(const ViewData& view) {
     for (const auto& clip : track.clips)
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +
-              " length " + number(clip.length) + '\n';
+              " length " + number(clip.length) + " offset " + number(clip.offset) +
+              '\n';
   }
   for (const auto& other : view.others) {
     text += "other " + idText(other.id);

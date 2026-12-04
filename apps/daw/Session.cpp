@@ -81,6 +81,11 @@ constexpr char kTrackRemoveUsage[] = "track remove <track>";
 constexpr char kTrackSoundUsage[] = "track sound <track> <soundfont file> [preset]";
 constexpr char kClipMoveUsage[] = "clip move <track> <clip> <position>";
 constexpr char kClipRemoveUsage[] = "clip remove <track> <clip>";
+constexpr char kClipNewUsage[] = "clip new <track> <position> [bars] [name]";
+constexpr char kClipRenameUsage[] = "clip rename <track> <clip> <name>";
+constexpr char kClipCopyUsage[] = "clip copy <track> <clip> <position> [to track]";
+constexpr char kClipSplitUsage[] = "clip split <track> <clip> <position>";
+constexpr char kClipTrimUsage[] = "clip trim <track> <clip> start|end <position>";
 constexpr char kTrackVolumeUsage[] = "track volume <track> <decibels>";
 constexpr char kTrackPanUsage[] = "track pan <track> <pan>";
 constexpr char kTrackMuteUsage[] = "track mute <track> [on|off]";
@@ -88,7 +93,7 @@ constexpr char kTrackSoloUsage[] = "track solo <track> [on|off]";
 constexpr char kGestureUsage[] = "gesture <key> <command>";
 constexpr char kTrackUsage[] =
     "track add|rename|move|remove|sound|volume|pan|mute|solo ...";
-constexpr char kClipUsage[] = "clip import|move|remove ...";
+constexpr char kClipUsage[] = "clip import|new|move|rename|copy|split|trim|remove ...";
 
 // What `help` prints: every command's usage and what it does, one line each.
 struct HelpLine {
@@ -115,7 +120,12 @@ constexpr HelpLine kHelp[] = {
     {kTrackMuteUsage, "mutes the track, or unmutes it"},
     {kTrackSoloUsage, "solos the track, or takes its solo off"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
+    {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
+    {kClipRenameUsage, "renames the clip"},
+    {kClipCopyUsage, "copies the clip to the position, on its track or another"},
+    {kClipSplitUsage, "cuts the clip in two at the position"},
+    {kClipTrimUsage, "moves the clip's start or end edge and keeps its notes"},
     {kClipRemoveUsage, "removes the clip"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
@@ -414,6 +424,115 @@ bool isMixerCommand(const Words& words) {
   return sub == "volume" || sub == "pan" || sub == "mute" || sub == "solo";
 }
 
+// --- clip editing: new, rename, copy, split and trim ---------------------------
+
+// The longest clip `clip new` makes, in bars: as many as a position may name.
+constexpr double kMostBars = 1000000.0;
+
+// A clip's length in bars: a number more than zero, with a fraction if wanted.
+double parseBars(const std::string& text) {
+  double bars = 0;
+  const auto end = text.data() + text.size();
+  // Digits first: no sign, no "nan", no "inf".
+  const bool number = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
+                      std::from_chars(text.data(), end, bars).ptr == end;
+  if (!number || !(bars > 0 && bars <= kMostBars))
+    throw std::invalid_argument("bars: must be more than 0 and at most " +
+                                formatNumber(kMostBars) + ": " + text);
+  return bars;
+}
+
+// "4 bars", "1 bar", "2.5 bars".
+std::string barsText(double bars) {
+  const auto text = formatNumber(bars);
+  return text + (text == "1" ? " bar" : " bars");
+}
+
+const nodes::ClipNode& clipNode(const Workspace& project, NodeId track, NodeId clip) {
+  const auto& inner = static_cast<const Supernode&>(project.graph().node(track)).inner();
+  return static_cast<const nodes::ClipNode&>(inner.node(clip));
+}
+
+std::string clipNew(Workspace& project, const Words& words) {
+  expect(words, 4, 6, kClipNewUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto start = parsePosition(words[3]);
+  const auto bars = words.size() >= 5 ? parseBars(words[4]) : 4.0;
+  const std::string name = words.size() == 6 ? checkedName(words[5], "clip") : "clip";
+  addClip(project, track, start, bars * kBeatsPerBar, {}, 0.0, name);
+  return "added clip " + name + " to " + nameOf(project, {}, track) + " at " +
+         formatPosition(start) + ", " + barsText(bars) + '\n';
+}
+
+std::string clipRename(Workspace& project, const Words& words) {
+  expect(words, 5, 5, kClipRenameUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  checkedName(words[4], "clip");
+  const auto old = nameOf(project, {track}, clip);
+  project.setAnnotation({track}, clip, kNoPort, kNameKey, words[4]);
+  return "renamed clip " + old + " on " + nameOf(project, {}, track) + " to " +
+         words[4] + '\n';
+}
+
+std::string clipCopy(Workspace& project, const Words& words) {
+  expect(words, 5, 6, kClipCopyUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  const auto start = parsePosition(words[4]);
+  const auto to = words.size() == 6 ? findTrack(project, words[5]) : track;
+  copyClip(project, track, clip, to, start);
+  return "copied clip " + nameOf(project, {track}, clip) + " on " +
+         nameOf(project, {}, track) + " to " + nameOf(project, {}, to) + " at " +
+         formatPosition(start) + '\n';
+}
+
+std::string clipSplit(Workspace& project, const Words& words) {
+  expect(words, 5, 5, kClipSplitUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  const auto at = parsePosition(words[4]);
+  const auto& node = clipNode(project, track, clip);
+  const auto end = node.start() + node.length();
+  if (!(at > node.start() && at < end))
+    throw std::invalid_argument("clip: a split must fall inside the clip, after " +
+                                formatPosition(node.start()) + " and before " +
+                                formatPosition(end) + ": " + words[4]);
+  splitClip(project, track, clip, at);
+  return "split clip " + nameOf(project, {track}, clip) + " on " +
+         nameOf(project, {}, track) + " at " + formatPosition(at) + '\n';
+}
+
+std::string clipTrim(Workspace& project, const Words& words) {
+  expect(words, 6, 6, kClipTrimUsage);
+  const auto track = findTrack(project, words[2]);
+  const auto clip = findClip(project, track, words[3]);
+  const auto& edgeWord = words[4];
+  if (edgeWord != "start" && edgeWord != "end")
+    throw std::invalid_argument(std::string("usage: ") + kClipTrimUsage);
+  const auto at = parsePosition(words[5]);
+  const auto& node = clipNode(project, track, clip);
+  const auto end = node.start() + node.length();
+  if (edgeWord == "start") {
+    // Where the content begins: the earliest the start edge can go.
+    const auto origin = node.start() - node.offset();
+    if (!(at >= origin && at < end))
+      throw std::invalid_argument(
+          "clip: the start edge must be from " + formatPosition(std::max(origin, 0.0)) +
+          ", where its content begins, and before " + formatPosition(end) + ": " +
+          words[5]);
+    trimClip(project, track, clip, ClipEdge::Start, at);
+  } else {
+    if (!(at > node.start()))
+      throw std::invalid_argument("clip: the end edge must be after " +
+                                  formatPosition(node.start()) + ": " + words[5]);
+    trimClip(project, track, clip, ClipEdge::End, at);
+  }
+  return "trimmed clip " + nameOf(project, {track}, clip) + " on " +
+         nameOf(project, {}, track) + ": " + formatPosition(node.start()) + " to " +
+         formatPosition(node.start() + node.length()) + '\n';
+}
+
 std::string help(const Words& words) {
   expect(words, 1, 1, "help");
   std::size_t width = 0;
@@ -653,7 +772,12 @@ std::string Session::batched(const Words& words) {
   }
   if (command == "clip") {
     if (sub == "import") return clipImport(project_, words);
+    if (sub == "new") return clipNew(project_, words);
     if (sub == "move") return clipMove(project_, words);
+    if (sub == "rename") return clipRename(project_, words);
+    if (sub == "copy") return clipCopy(project_, words);
+    if (sub == "split") return clipSplit(project_, words);
+    if (sub == "trim") return clipTrim(project_, words);
     if (sub == "remove") return clipRemove(project_, words);
     throw std::invalid_argument(std::string("usage: ") + kClipUsage);
   }
