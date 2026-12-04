@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Notes.h"
+#include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
 #include "modular/Supernode.h"
@@ -36,10 +37,12 @@ std::string instrumentOfTrack(const Workspace& project, NodeId track) {
 }
 
 // Whether a top-level node is one the views know: a track, a timer, a main
-// output, or a mix node feeding a main output. Rule 3 reports more than one
-// timer or main output; the views still know them.
-bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown) {
+// output, a mix node feeding a main output, or the solo node. Rule 3 reports
+// more than one timer or main output; the views still know them.
+bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown,
+           std::optional<NodeId> solo) {
   const auto& node = graph.node(id);
+  if (solo == id) return true;
   if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
     return true;
   if (typeid(node) == typeid(MixNode)) {
@@ -63,6 +66,8 @@ std::string number(double value) {
 std::string number(std::optional<double> value) {
   return value ? number(*value) : "none";
 }
+
+const char* onOff(bool set) { return set ? "on" : "off"; }
 
 std::string quoted(const std::string& text) {
   std::string out = "\"";
@@ -98,6 +103,11 @@ ViewData readView(const Workspace& project, bool playing,
     const auto track = all[i];
     TrackView shown{track, i + 1, nameOf(project, {}, track),
                     instrumentOfTrack(project, track), {}};
+    const auto strip = stripValuesOf(project, track);
+    shown.volume = strip.volume;
+    shown.pan = strip.pan;
+    shown.mute = strip.mute;
+    shown.solo = strip.solo;
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
@@ -119,8 +129,9 @@ ViewData readView(const Workspace& project, bool playing,
   // A generic entry for each top-level node the views do not know, such as a
   // supernode declaring Track without the track's shape or a clip outside any
   // track, so nothing in the project goes unseen.
+  const auto solo = soloNodeOf(project);
   for (const auto node : graph.nodeIds()) {
-    if (known(graph, node, all)) continue;
+    if (known(graph, node, all, solo)) continue;
     const auto& held = graph.node(node);
     std::string kind;
     if (dynamic_cast<const Supernode*>(&held)) kind = "supernode";
@@ -135,11 +146,16 @@ ViewData readView(const Workspace& project, bool playing,
 std::string serializeView(const ViewData& view) {
   std::string text = "tempo " + number(view.tempo) + '\n';
   text += std::string("transport ") + (view.transport.playing ? "playing" : "stopped") +
-          " position " + number(view.transport.position) + '\n';
+          " position " + number(view.transport.position);
+  if (view.transport.level) text += " level " + number(*view.transport.level);
+  text += '\n';
+  for (const auto& meter : view.transport.levels)
+    text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {
     text += "track " + idText(track.id) + " number " + std::to_string(track.number) +
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
-            '\n';
+            " volume " + number(track.volume) + " pan " + number(track.pan) + " mute " +
+            onOff(track.mute) + " solo " + onOff(track.solo) + '\n';
     for (const auto& clip : track.clips) {
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +

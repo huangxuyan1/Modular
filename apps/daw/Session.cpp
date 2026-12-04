@@ -16,6 +16,7 @@
 
 #include "Edits.h"
 #include "Notes.h"
+#include "Mixer.h"
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Rules.h"
@@ -94,7 +95,13 @@ constexpr char kNoteResizeUsage[] = "note resize <track> <clip> <notes> [+|-]<be
 constexpr char kNoteVelocityUsage[] = "note velocity <track> <clip> <notes> <velocity>";
 constexpr char kNoteRemoveUsage[] = "note remove <track> <clip> <notes>";
 constexpr char kAuditionUsage[] = "audition <track> <key> [velocity]";
-constexpr char kTrackUsage[] = "track add|rename|move|remove|sound ...";
+constexpr char kTrackVolumeUsage[] = "track volume <track> <decibels>";
+constexpr char kTrackPanUsage[] = "track pan <track> <pan>";
+constexpr char kTrackMuteUsage[] = "track mute <track> [on|off]";
+constexpr char kTrackSoloUsage[] = "track solo <track> [on|off]";
+constexpr char kGestureUsage[] = "gesture <key> <command>";
+constexpr char kTrackUsage[] =
+    "track add|rename|move|remove|sound|volume|pan|mute|solo ...";
 constexpr char kClipUsage[] = "clip import|new|move|rename|copy|split|trim|remove ...";
 constexpr char kNoteUsage[] = "note add|move|resize|velocity|remove ...";
 
@@ -118,6 +125,10 @@ constexpr HelpLine kHelp[] = {
     {kTrackMoveUsage, "puts the track at that place in the list"},
     {kTrackRemoveUsage, "removes the track and its clips"},
     {kTrackSoundUsage, "points the track at another soundfont or preset"},
+    {kTrackVolumeUsage, "sets the track's volume, from -inf to 6 dB"},
+    {kTrackPanUsage, "sets the track's pan, from -1, full left, to 1, full right"},
+    {kTrackMuteUsage, "mutes the track, or unmutes it"},
+    {kTrackSoloUsage, "solos the track, or takes its solo off"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
@@ -135,11 +146,13 @@ constexpr HelpLine kHelp[] = {
     {kAuditionUsage, "sounds the key on the track; changes nothing"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
+    {"mixer", "lists every track's volume, pan, mute and solo"},
     {"problems", "lists every violation and node warning"},
     {"view", "prints every view's data in one stable form"},
     {"bounce <WAV file>", "writes the song to a WAV file"},
     {"undo", "takes back the last command that changed the project"},
     {"redo", "makes the last command undone again"},
+    {kGestureUsage, "runs the command as one undo step with the others of its key"},
     {"help", "lists the commands"},
 };
 
@@ -346,6 +359,86 @@ std::string clipRemove(Workspace& project, const Words& words) {
   const auto name = nameOf(project, {track}, clip);
   removeClip(project, track, clip);
   return "removed clip " + name + " from " + nameOf(project, {}, track) + '\n';
+}
+
+// --- the mixer (docs/daw.md, "The mixer") ----------------------------------
+
+// A number in the text and nothing else: digits first, or a minus and digits,
+// so no "nan", "inf" or "+1".
+std::optional<double> decimal(const std::string& text) {
+  const auto digits = text.size() > 1 && text[0] == '-' ? 1u : 0u;
+  if (text.size() <= digits || text[digits] < '0' || text[digits] > '9')
+    return std::nullopt;
+  double value = 0;
+  const auto end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  return value;
+}
+
+double parseVolume(const std::string& text) {
+  if (text == "-inf") return -std::numeric_limits<double>::infinity();
+  const auto volume = decimal(text);
+  if (!volume || !(*volume <= kLoudestVolume))
+    throw std::invalid_argument("volume: must be decibels up to " +
+                                formatNumber(kLoudestVolume) + ", or -inf: " + text);
+  return *volume;
+}
+
+double parsePan(const std::string& text) {
+  const auto pan = decimal(text);
+  if (!pan || !(*pan >= -1.0 && *pan <= 1.0))
+    throw std::invalid_argument("pan: must be from -1, full left, to 1, full right: " +
+                                text);
+  return *pan;
+}
+
+bool parseOnOff(const Words& words, const char* usage) {
+  expect(words, 3, 4, usage);
+  if (words.size() == 3 || words[3] == "on") return true;
+  if (words[3] == "off") return false;
+  throw std::invalid_argument(std::string("usage: ") + usage);
+}
+
+// track volume, pan, mute and solo. A track without a strip gains one, as
+// does every other such track, in the command's batch, so solo reaches every
+// track. The reply reads back what the strip now holds.
+std::string trackMixer(Workspace& project, const Words& words) {
+  const auto& sub = words[1];
+  const char* usage = sub == "volume" ? kTrackVolumeUsage
+                      : sub == "pan"  ? kTrackPanUsage
+                      : sub == "mute" ? kTrackMuteUsage
+                                      : kTrackSoloUsage;
+  if (sub == "volume" || sub == "pan") expect(words, 4, 4, usage);
+  else expect(words, 3, 4, usage);
+  const auto track = findTrack(project, words[2]);
+  const auto name = nameOf(project, {}, track);
+  std::string reply;
+  // Every value is read before the project changes.
+  std::optional<double> number;
+  std::optional<bool> set;
+  if (sub == "volume") number = parseVolume(words[3]);
+  else if (sub == "pan") number = parsePan(words[3]);
+  else set = parseOnOff(words, usage);
+  ensureStrips(project);
+  const auto now = [&] { return stripValuesOf(project, track); };
+  if (sub == "volume") {
+    setVolume(project, track, *number);
+    return name + " volume " + volumeText(now().volume) + '\n';
+  }
+  if (sub == "pan") {
+    setPan(project, track, *number);
+    return name + " pan " + formatNumber(now().pan) + '\n';
+  }
+  if (sub == "mute") setMute(project, track, *set);
+  else setSolo(project, track, *set);
+  return name + ' ' + sub + (*set ? " on\n" : " off\n");
+}
+
+bool isMixerCommand(const Words& words) {
+  if (words.size() < 2 || words[0] != "track") return false;
+  const auto& sub = words[1];
+  return sub == "volume" || sub == "pan" || sub == "mute" || sub == "solo";
 }
 
 // --- clip editing: new, rename, copy, split and trim ---------------------------
@@ -693,12 +786,37 @@ std::string labelOf(const std::string& line) {
 // editing". Live editing, roadmap map ticket 10 (prepare on recompile), is
 // what would lift this. problems and help are listed for the tickets that
 // add them; new and open replace the project, so they are refused.
-bool runsWhilePlaying(const std::string& command) {
+// A mixer command is a value change, but setting a node while the play loop
+// runs it needs the lock that ticket 09 (edits while playing) brings, so
+// until then it is refused like any edit.
+bool runsWhilePlaying(const Words& words) {
   for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
-                              "arrangement", "problems", "view", "save", "help", "quit",
-                              "notes", "audition"})
-    if (command == allowed) return true;
+                              "arrangement", "mixer", "problems", "view", "save", "help",
+                              "quit", "notes", "audition"})
+    if (words[0] == allowed) return true;
   return false;
+}
+
+// Whether the word may be a gesture's key: letters, digits, '.', '-', '_'.
+bool isKey(const std::string& word) {
+  return !word.empty() && std::all_of(word.begin(), word.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '.' || c == '-' || c == '_';
+  });
+}
+
+// The line from its third word on, for a line whose first two words are
+// "gesture" and its key as typed: what the gesture's batch is labelled.
+std::string afterGesture(const std::string& line, const Words& words) {
+  constexpr char kSpace[] = " \t\r\n";
+  std::size_t at = line.find_first_not_of(kSpace);
+  for (std::size_t i = 0; i < 2; ++i) {
+    const auto end = std::min(line.find_first_of(kSpace, at), line.size());
+    if (line.compare(at, end - at, words[i]) != 0)
+      throw std::invalid_argument(std::string("usage: ") + kGestureUsage);
+    at = line.find_first_not_of(kSpace, end);
+  }
+  return line.substr(at);
 }
 
 std::string seek(Workspace& project, const Words& words) {
@@ -736,7 +854,14 @@ Session::Session(Options options)
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
 ViewData Session::view() const {
-  return readView(project_, playback_.playing(), pathOf(file_));
+  auto view = readView(project_, playback_.playing(), pathOf(file_));
+  if (view.transport.playing) {
+    const auto levels = meters_.read();
+    view.transport.level = levels.song;
+    for (const auto& meter : levels.tracks)
+      view.transport.levels.push_back({meter.track, meter.level});
+  }
+  return view;
 }
 
 std::string Session::run(const std::string& line) {
@@ -760,7 +885,10 @@ std::string Session::play(const Words& words) {
   if (playback_.playing()) return "already playing\n";
   // What is wrong comes first, so a silent track cannot be missed.
   auto said = problemLines(view());
-  return said + "playing from bar " + formatPosition(playback_.start(project_)) + '\n';
+  meters_.clear();
+  // The meters are read on the play loop's own thread, between its blocks.
+  const auto from = playback_.start(project_, [this] { meters_.take(project_); });
+  return said + "playing from bar " + formatPosition(from) + '\n';
 }
 
 std::string Session::stop(const Words& words) {
@@ -790,13 +918,27 @@ std::string Session::command(const std::string& line) {
   // A notice arms its command for the very next line that is not blank only.
   const auto armed = std::exchange(pending_, {});
   try {
-    const auto words = split(line);
+    auto words = split(line);
     if (words.empty()) {
       pending_ = armed;
       return {};
     }
+    // "gesture <key> <command>": the command, whose batch carries the key, so a
+    // run of them from one gesture is one step of undo (Workspace.h).
+    auto label = labelOf(line);
+    std::string mergeKey;
+    if (words[0] == "gesture") {
+      if (words.size() < 3 || !isKey(words[1]))
+        throw std::invalid_argument(std::string("usage: ") + kGestureUsage);
+      label = labelOf(afterGesture(line, words));
+      mergeKey = words[1];
+      words.erase(words.begin(), words.begin() + 2);
+      for (const char* whole : {"new", "open", "save", "quit", "undo", "redo", "gesture"})
+        if (words[0] == whole)
+          throw std::invalid_argument("gesture: " + words[0] + " is not one step");
+    }
     const auto& command = words[0];
-    if (playback_.playing() && !runsWhilePlaying(command))
+    if (playback_.playing() && !runsWhilePlaying(words))
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
@@ -805,7 +947,7 @@ std::string Session::command(const std::string& line) {
     // Every other command is one batch of the journal: it commits whole, or
     // its rollback leaves the project as it was. One that changes nothing
     // makes no step of undo.
-    project_.beginBatch(labelOf(line));
+    project_.beginBatch(label, mergeKey);
     try {
       auto reply = batched(words);
       project_.commitBatch();
@@ -849,6 +991,7 @@ std::string Session::batched(const Words& words) {
     if (sub == "move") return trackMove(project_, words);
     if (sub == "remove") return trackRemove(project_, words);
     if (sub == "sound") return trackSound(project_, words);
+    if (isMixerCommand(words)) return trackMixer(project_, words);
     throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
   }
   if (command == "clip") {
@@ -878,6 +1021,10 @@ std::string Session::batched(const Words& words) {
   if (command == "arrangement") {
     expect(words, 1, 1, "arrangement");
     return arrangementView(view());
+  }
+  if (command == "mixer") {
+    expect(words, 1, 1, "mixer");
+    return mixerView(view());
   }
   if (command == "problems") {
     expect(words, 1, 1, "problems");

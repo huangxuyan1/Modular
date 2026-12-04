@@ -22,7 +22,8 @@
 //
 //   top level:   timer -+-> Bass -+-> mix --> main output
 //                       +-> Keys -+
-//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
+//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
+//                                                                  --> audio out
 //   inside an instrument: MIDI in --> soundfont node --> audio out
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
@@ -60,10 +61,11 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 
-// Adds a track named `name` holding the instrument the template builds, after
-// every numbered track in the order. Wires the timer into it and it into a
-// free input of the mix node feeding the main output, adding an input when
-// none is free. Throws, changing nothing, without exactly one timer, without
+// Adds a track named `name` holding the instrument the template builds and a
+// mixer strip after it (Mixer.h), after every numbered track in the order.
+// Wires the timer into it, it into a free input of the mix node feeding the
+// main output, adding an input when none is free, and its solo flag through
+// the solo node. Throws, changing nothing, without exactly one timer, without
 // such a mix node, or when the template throws.
 //
 // This and importClip change the project through the workspace's edit calls,

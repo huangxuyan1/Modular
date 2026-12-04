@@ -43,6 +43,12 @@ annotations, in order. Undo and redo walk it. It lasts as long as the project is
 is never saved.
 _Avoid_: history (a view of it), undo stack, log (the console's lines)
 
+**Gesture**:
+A run of commands from one continuous control, such as a fader drag, sent while it moves so
+it is heard. Each carries the gesture's merge key, so the journal keeps the run as one step
+of undo.
+_Avoid_: drag (one kind of gesture), transaction
+
 **Structural edit**:
 A command that changes which nodes, wires or ports the authored graph has, so the graph
 must be compiled again before it is heard.
@@ -274,6 +280,18 @@ length, placed at its start on the timeline. Trimming moves an edge of the windo
 keeps every message; a split is a copy and two trims. An imported clip's window is its
 whole file.
 _Avoid_: region, crop (the content is not cut); window alone (the DAW's window is the GUI)
+
+**Mixer strip**:
+The small nodes a track holds between its instrument and its audio output: a volume gain,
+a pan node and a mute-and-solo gate, each fed down a value wire from a value source in the
+track, and a level meter. Known by that chain of wires alone. A track made before strips
+existed has none and plays as it did.
+_Avoid_: channel (a MIDI word), fader (one control of it), bus
+
+**Solo node**:
+The one top-level node every mixer strip sends its solo flag to, which says whether any
+track is soloed and sends that back into every strip's gate.
+_Avoid_: solo bus, solo group
 
 **Note**:
 What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity

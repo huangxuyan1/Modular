@@ -219,8 +219,18 @@ TEST_CASE("the saved file names each soundfont by a relative path and holds no b
   // No absolute path: neither the folder's own spelling nor its generic one.
   CHECK(saved.find(song.folder.path.string()) == std::string::npos);
   CHECK(saved.find(song.folder.path.generic_string()) == std::string::npos);
-  // No soundfont bytes: the whole file is smaller than one copy of the font.
-  CHECK(saved.size() < song.folder.text("sounds/tone.sf2").size());
+  // No soundfont bytes: the font's header, "RIFF", its size and "sfbk", is in
+  // it neither as it is nor as hexadecimal content.
+  const auto header = song.folder.text("sounds/tone.sf2").substr(0, 12);
+  std::string hex;
+  for (const unsigned char c : header) {
+    constexpr char kDigits[] = "0123456789abcdef";
+    hex += kDigits[c >> 4];
+    hex += kDigits[c & 15];
+  }
+  CHECK(saved.find(header) == std::string::npos);
+  CHECK(saved.find(hex) == std::string::npos);
+  CHECK(saved.find("sfbk") == std::string::npos);
 }
 
 TEST_CASE("save alone writes to the file the project was opened from or last saved to") {

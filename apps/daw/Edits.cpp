@@ -6,6 +6,7 @@
 #include <typeinfo>
 #include <vector>
 
+#include "Mixer.h"
 #include "Project.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
@@ -53,7 +54,9 @@ void removeTrack(Workspace& project, NodeId track) {
   for (const auto& wire : graph.connectionsOf(track))
     if (wire.srcNode == track && typeid(graph.node(wire.dstNode)) == typeid(MixNode))
       mixes.push_back(wire.dstNode);
+  const auto solo = soloInputsOf(project, track);
   project.deleteNodeWithConnections(track);
+  leaveSolo(project, solo);
   for (const auto mix : mixes) {
     const auto& node = static_cast<const MixNode&>(graph.node(mix));
     while (node.inputCount() > 1) {

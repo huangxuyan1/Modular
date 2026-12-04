@@ -253,11 +253,15 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     CHECK(workspace.annotation(track, "daw.name") == (t == 0 ? "Bass" : "Keys"));
     CHECK(workspace.annotation(track, "daw.order") == std::to_string(t + 1));
 
+    // Its face: the transport in and the audio out, then the strip's any-solo
+    // flag in and solo flag out (test_daw_mixer.cpp).
     const auto& face = static_cast<const Supernode&>(graph.node(track));
-    REQUIRE(face.inputs().size() == 1);
-    REQUIRE(face.outputs().size() == 1);
+    REQUIRE(face.inputs().size() == 2);
+    REQUIRE(face.outputs().size() == 2);
     CHECK(face.inputs()[0].type == PortType::event(subtype::Transport));
     CHECK(face.outputs()[0].type == PortType::audio(2));
+    CHECK(face.inputs()[1].type == PortType::value(subtype::Float));
+    CHECK(face.outputs()[1].type == PortType::value(subtype::Float));
     const auto transport = static_cast<const TimerNode&>(graph.node(timer)).transport();
     CHECK(wired(graph, timer, transport, track, face.inputs()[0].id));
     CHECK(wired(graph, track, face.outputs()[0].id, mix, mixNode.in(std::uint32_t(t))));
@@ -267,8 +271,8 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     const auto instruments = nodesOf<Supernode>(inner);
     REQUIRE(merges.size() == 1);
     REQUIRE(instruments.size() == 1);
-    CHECK(boundaries(inner, BoundaryDirection::Input).size() == 1);
-    CHECK(boundaries(inner, BoundaryDirection::Output).size() == 1);
+    CHECK(boundaries(inner, BoundaryDirection::Input).size() == 2);
+    CHECK(boundaries(inner, BoundaryDirection::Output).size() == 2);
     const auto& merge = static_cast<const EventMergeNode&>(inner.node(merges[0]));
     CHECK(merge.eventSubtype() == subtype::Midi);
     CHECK(merge.inputCount() == nodesOf<ClipNode>(inner).size());
@@ -283,9 +287,11 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     CHECK(wrapper.inputs()[0].type == PortType::event(subtype::Midi));
     CHECK(wrapper.outputs()[0].type == PortType::audio(2));
     CHECK(wired(inner, merges[0], merge.out(), instrument, wrapper.inputs()[0].id));
-    const auto out = boundaries(inner, BoundaryDirection::Output)[0];
-    CHECK(wired(inner, instrument, wrapper.outputs()[0].id, out,
-                static_cast<const BoundaryNode&>(inner.node(out)).port()));
+    // The instrument feeds the strip's volume gain.
+    const auto gains = nodesOf<GainNode>(inner);
+    REQUIRE(gains.size() == 2);
+    CHECK(wired(inner, instrument, wrapper.outputs()[0].id, gains[0],
+                static_cast<const GainNode&>(inner.node(gains[0])).in()));
     const auto fonts = nodesOf<SoundFontNode>(wrapper.inner());
     REQUIRE(fonts.size() == 1);
     CHECK(wrapper.inner().nodeCount() == 3);
@@ -335,7 +341,7 @@ TEST_CASE("tracks lists each track's number, name, instrument and clip count") {
   Song song;
   CHECK(song.run("tracks") ==
         "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   Session empty;
   CHECK(empty.run("tracks") == "no tracks\n");
 }
@@ -346,12 +352,12 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #8 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #10 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #14 riff: bar 9:1 at 15.000 s, 4 bars\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #10 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #42 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #46 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   song.run("track add Empty " + song.font);
-  CHECK(song.run("arrangement").ends_with("3. #12 Empty: soundfont tone.sf2, preset 0:0\n"
+  CHECK(song.run("arrangement").ends_with("3. #16 Empty: soundfont tone.sf2, preset 0:0\n"
                                           "   no clips\n"));
   Session empty;
   CHECK(empty.run("arrangement") == "tempo 120\nno tracks\n");
@@ -360,11 +366,11 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
 TEST_CASE("a clip at bar 9 reads 15 seconds at tempo 128 and 30 at tempo 64, and no clip "
           "data changes") {
   Song song;
-  CHECK(song.run("arrangement").find("   2. #14 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #46 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
         std::string::npos);
   const auto before = fingerprint(song.session);
   CHECK(song.run("tempo 64") == "tempo 64\n");
-  CHECK(song.run("arrangement").find("   2. #14 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #46 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
         std::string::npos);
   CHECK(song.run("tempo 128") == "tempo 128\n");
   CHECK(fingerprint(song.session) == before);
@@ -381,17 +387,17 @@ TEST_CASE("tracks are read from the graph each time and sorted by their own orde
   workspace.setAnnotation(tracks[1], "daw.order", "-2");
   workspace.setAnnotation(tracks[2], "daw.order", "7");
   CHECK(song.run("tracks") ==
-        "1. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "1. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
         "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "3. #12 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n");
+        "3. #16 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n");
   // Equal numbers keep the order the nodes were added; missing or unreadable
   // ones go last, in that order too.
   workspace.removeAnnotation(tracks[1], "daw.order");
   workspace.setAnnotation(tracks[2], "daw.order", "first");
   CHECK(song.run("tracks") ==
         "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
-        "3. #12 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n");
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "3. #16 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n");
   // A new track goes after the highest number.
   workspace.setAnnotation(tracks[0], "daw.order", "41");
   song.run("track add Lead " + song.font);
@@ -403,7 +409,7 @@ TEST_CASE("a track deleted through the plain graph calls is gone from the views"
   Song song;
   auto& workspace = song.session.workspace();
   workspace.deleteNodeWithConnections(nodesOf<Supernode>(workspace.graph()).at(0));
-  CHECK(song.run("tracks") == "1. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+  CHECK(song.run("tracks") == "1. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
 }
 
 // --- naming and positions ------------------------------------------------
@@ -412,7 +418,7 @@ TEST_CASE("a track is named by its name or its number") {
   Song song;
   song.run("clip import 2 " + song.riff + " 3 by-number");
   CHECK(song.run("tracks").find(
-            "2. #10 Keys: soundfont tone.sf2, preset 0:0, 2 clips\n") !=
+            "2. #13 Keys: soundfont tone.sf2, preset 0:0, 2 clips\n") !=
         std::string::npos);
   song.run("track add Keys " + song.font);
   const auto before = fingerprint(song.session);
@@ -424,7 +430,7 @@ TEST_CASE("a track is named by its name or its number") {
   CHECK(fingerprint(song.session) == before);
   song.run("clip import 3 " + song.riff);
   CHECK(song.run("tracks").ends_with(
-      "3. #12 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"));
+      "3. #16 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"));
 }
 
 TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a fraction") {
@@ -434,12 +440,12 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
   song.run("clip import Keys " + song.hook + " 3:1.5");
   song.run("clip import Keys " + song.hook + " \"12:4.25\"");
   CHECK(song.run("arrangement").ends_with(
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #14 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
-        "   2. #18 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
-        "   3. #22 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
-        "   4. #10 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
-        "   5. #26 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #46 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
+        "   2. #50 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
+        "   3. #54 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
+        "   4. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
+        "   5. #58 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
   const auto before = fingerprint(song.session);
   for (const auto* bad :
        {"0", "-1", "2:0", "2:5", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
@@ -704,7 +710,7 @@ SoundFontNode& fontOf(Session& session, std::size_t track) {
 std::string saved(Song& song) {
   std::vector<NodeCodec> codecs;
   for (const auto list : {primitiveCodecs(), eventMergeCodecs(), timelineCodecs(),
-                          mainOutputCodecs()})
+                          mainOutputCodecs(), mixerCodecs()})
     codecs.insert(codecs.end(), list.begin(), list.end());
   const auto links = soundFontLinkCodecs(linkedFilesBeside(song.folder.path / "song.mg"));
   codecs.insert(codecs.end(), links.begin(), links.end());
@@ -818,7 +824,7 @@ TEST_CASE("track rename changes the name annotation and nothing heard") {
   CHECK_FALSE(song.session.failed());
   CHECK(song.run("tracks") ==
         "1. #8 Low: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   CHECK(bounced(song, "after.wav") == sound);
   CHECK(song.run("track rename 1 \"Bass\"") == "renamed track Low to Bass\n");
   CHECK(fingerprint(song.session) == before);
@@ -835,13 +841,13 @@ TEST_CASE("track move rewrites the order annotations, and the bounce is identica
   const auto sound = bounced(song, "before.wav");
   CHECK(song.run("track move Pad 1") == "moved track Pad to 1\n");
   CHECK(song.run("tracks") ==
-        "1. #12 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n"
+        "1. #16 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n"
         "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "3. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+        "3. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   CHECK(song.run("track move 2 3") == "moved track Bass to 3\n");
   CHECK(song.run("tracks") ==
-        "1. #12 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "1. #16 Pad: soundfont tone.sf2, preset 0:0, 0 clips\n"
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
         "3. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n");
   // No list is made: the same nodes, each track's own order annotation.
   auto& workspace = song.session.workspace();
@@ -870,12 +876,13 @@ TEST_CASE("track remove takes the track, its wires and annotations, and frees it
   const auto mix = nodesOf<MixNode>(graph).at(0);
   const auto& mixNode = static_cast<const MixNode&>(graph.node(mix));
   CHECK(song.run("track remove Bass") == "removed track Bass\n");
-  CHECK(song.run("tracks") == "1. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+  CHECK(song.run("tracks") == "1. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   CHECK(nodesOf<Supernode>(graph).size() == 1);
   // Bass held the first input: it is free, and the next track takes it.
   REQUIRE(mixNode.inputCount() == 2);
   CHECK(graph.connectionsOf(mix, mixNode.in(0)).empty());
-  CHECK(graph.connections().size() == 3); // timer, Keys to mix, mix to output
+  // timer, Keys to mix, mix to output, and Keys's solo to the solo node and back
+  CHECK(graph.connections().size() == 5);
   const auto text = saved(song);
   CHECK(text.find("Bass") == std::string::npos);
   CHECK(text.find("riff") == std::string::npos); // Bass's clips' names
@@ -914,7 +921,7 @@ TEST_CASE("track sound points the soundfont at another file or preset and repair
         "Keys plays soundfont other.sf2, preset 0:0\n");
   CHECK(song.run("tracks") ==
         "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "2. #10 Keys: soundfont other.sf2, preset 0:0, 1 clip\n");
+        "2. #13 Keys: soundfont other.sf2, preset 0:0, 1 clip\n");
   CHECK(fontOf(song.session, 1).linkedFile() == song.folder.path / "other.sf2");
 
   // A track whose file went missing: silent, with a warning, until repaired.
@@ -951,10 +958,10 @@ TEST_CASE("clip move changes the clip's start and nothing else") {
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #8 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #10 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #14 riff: bar 3:2 at 4.219 s, 4 bars\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #10 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #42 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #46 riff: bar 3:2 at 4.219 s, 4 bars\n"
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   CHECK(song.run("clip move Keys chorus 1") == "moved clip chorus on Keys to 1:1\n");
   CHECK(song.run("clip move Keys 1 5:3") == "moved clip chorus on Keys to 5:3\n");
   CHECK(song.run("clip move Bass 2 9") == "moved clip riff on Bass to 9:1\n");
@@ -974,15 +981,16 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   const auto mergeId = nodesOf<EventMergeNode>(inner).at(0);
   const auto& merge = static_cast<const EventMergeNode&>(inner.node(mergeId));
   CHECK(merge.inputCount() == 1);
-  // In to the clip, the clip to the merge, the merge to the instrument, out.
-  CHECK(inner.connections().size() == 4);
+  // In to the clip, the clip to the merge, the merge to the instrument, and
+  // the strip's twelve from the instrument to the outputs.
+  CHECK(inner.connections().size() == 15);
   CHECK(annotationsOf(song.session).size() == 10); // 5 a track, one clip each
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #8 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #14 riff: bar 9:1 at 15.000 s, 4 bars\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #10 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #46 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
 
   // It sounds as a song that never had the clip.
   Song without;
@@ -1196,13 +1204,13 @@ TEST_CASE("view prints the view data in one stable form") {
         "tempo 128\n"
         "transport stopped position 0\n"
         "track " + ids.bass + " number 1 name \"Bass\" instrument \"soundfont tone.sf2, "
-        "preset 0:33\"\n"
+        "preset 0:33\" volume 0 pan 0 mute off solo off\n"
         "  clip " + ids.riff + " number 1 name \"riff\" start 0 length 16 offset 0 "
         "others 0\n" + noteLines(16, 60) +
         "  clip " + ids.late + " number 2 name \"riff\" start 32 length 16 offset 0 "
         "others 0\n" + noteLines(16, 60) +
         "track " + ids.keys + " number 2 name \"Keys\" instrument \"soundfont tone.sf2, "
-        "preset 0:0\"\n"
+        "preset 0:0\" volume 0 pan 0 mute off solo off\n"
         "  clip " + ids.chorus +
             " number 1 name \"chorus\" start 18 length 6 offset 0 others 0\n" +
         noteLines(6, 67));
@@ -1263,10 +1271,11 @@ TEST_CASE("help lists every command with one line each") {
   for (const auto* expected :
        {"new", "open", "save", "quit", "play", "stop", "seek", "status", "tempo",
         "track add", "track rename",
-        "track move", "track remove", "track sound", "clip import", "clip move",
-        "clip remove", "clip new", "clip rename", "clip copy", "clip split",
-        "clip trim", "tracks", "arrangement", "problems", "view", "bounce", "help",
-        "undo", "redo", "notes", "note add", "note move", "note resize",
+        "track move", "track remove", "track sound", "track volume", "track pan",
+        "track mute", "track solo", "clip import", "clip move", "clip remove",
+        "clip new", "clip rename", "clip copy", "clip split", "clip trim", "tracks",
+        "arrangement", "mixer", "problems", "view", "bounce", "help", "undo", "redo",
+        "gesture", "notes", "note add", "note move", "note resize",
         "note velocity", "note remove", "audition"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
@@ -1277,7 +1286,7 @@ TEST_CASE("help lists every command with one line each") {
 TEST_CASE("track and clip list their commands when the second word is not one") {
   Session session;
   CHECK(session.run("track fly") ==
-        "error: usage: track add|rename|move|remove|sound ...\n");
+        "error: usage: track add|rename|move|remove|sound|volume|pan|mute|solo ...\n");
   CHECK(session.run("clip") ==
         "error: usage: clip import|new|move|rename|copy|split|trim|remove ...\n");
 }
@@ -1324,7 +1333,7 @@ TEST_CASE("undo gives back the views, the saved bytes and the bounce from before
   for (int i = 0; i < 12; ++i) song.run("undo");
   CHECK(song.run("tracks") ==
         "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+        "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   for (int i = 0; i < 12; ++i) song.run("redo");
   CHECK(song.run("tracks") == "no tracks\n");
 }
@@ -1668,7 +1677,7 @@ TEST_CASE("while playing, the timeline commands and views work and an edit answe
   CHECK(player.run("seek 2") == "at bar 2:1\n");
   CHECK(player.run("tempo 90") == "tempo 90\n");
   CHECK(player.run("status") == "bar 2:1, tempo 90, playing\n");
-  CHECK(player.run("view").find("tempo 90\ntransport playing position 4\n") == 0);
+  CHECK(player.run("view").find("tempo 90\ntransport playing position 4 level ") == 0);
   CHECK(player.session.view().transport.playing);
   player.steps(3);
   player.run("stop");
@@ -2060,10 +2069,10 @@ TEST_CASE("clip split cuts a clip in two that sound as the one, but for a note "
   REQUIRE(bass.clips.size() == 3);
   CHECK(trackLines(song, "1. ") ==
         "1. #8 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #10 riff: bar 1:1 at 0.000 s, 2 bars\n"
+        "   1. #42 riff: bar 1:1 at 0.000 s, 2 bars\n"
         "   2. " + daw::idText(bass.clips[1].id) +
             " riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1\n"
-        "   3. #14 riff: bar 9:1 at 15.000 s, 4 bars\n");
+        "   3. #46 riff: bar 9:1 at 15.000 s, 4 bars\n");
   CHECK(bounced(song, "split.wav") == whole);
   CHECK(reopenedView(song) == song.run("view"));
 
