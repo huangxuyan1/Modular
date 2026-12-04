@@ -1438,7 +1438,7 @@ TEST_CASE("a removed port takes its annotations and leaves the rest of its node'
   CHECK(workspace.annotation(mix, mixer.in(2), "app.group") == std::nullopt);
 }
 
-TEST_CASE("a node removed through the graph itself leaves no annotation to read or save") {
+TEST_CASE("a node removed through the graph itself leaves no annotation behind") {
   Workspace workspace;
   auto& graph = workspace.graph();
   const auto kept = graph.addNode<ConstFloatNode>(0.5f);
@@ -1478,7 +1478,8 @@ TEST_CASE("saved annotation ids ignore the global locale") {
   REQUIRE(constant == 5001);
   workspace.setAnnotation(constant, value, "app.group", "x");
   std::stringstream file;
-  const auto previous = std::locale::global(std::locale(std::locale::classic(), new Grouped));
+  const auto previous =
+      std::locale::global(std::locale(std::locale::classic(), new Grouped));
   try {
     saveGraph(workspace, file, primitiveCodecs());
   } catch (...) {
@@ -1486,10 +1487,12 @@ TEST_CASE("saved annotation ids ignore the global locale") {
     throw;
   }
   std::locale::global(previous);
-  CHECK(file.str().find("ANNOTATIONS 1\nANNOTATION 0 5001 5000 \"app.group\" \"x\"\nEND\n") !=
+  CHECK(file.str().find(
+      "ANNOTATIONS 1\nANNOTATION 0 5001 5000 \"app.group\" \"x\"\nEND\n") !=
         std::string::npos);
   CHECK(file.str().find(',') == std::string::npos);
-  CHECK(openGraph(file, primitiveCodecs()).annotation(constant, value, "app.group") == "x");
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.annotation(constant, value, "app.group") == "x");
 }
 
 TEST_CASE("save writes version 3 with the graph part then every annotation") {
