@@ -186,8 +186,9 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
     if (timer && !fedBy(graph, id, transport, *timer))
       found.push_back({"track: not driven by the timer", {{{}, id}}});
     if (output && !reaches(graph, id, audio, *output))
-      found.push_back({"track: cannot be heard: its output does not reach the main output",
-                       {{{}, id}}});
+      found.push_back(
+          {"track: cannot be heard: its output does not reach the main output",
+           {{{}, id}}});
     const auto transportIn = track.boundaryFor(transport);
     const auto audioOut = track.boundaryFor(audio);
     for (const auto clip : clipsOf(project, id)) {
