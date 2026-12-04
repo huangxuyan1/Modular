@@ -198,6 +198,25 @@ endif()
 add_executable(daw_cli apps/daw/main.cpp)
 target_link_libraries(daw_cli PRIVATE modular_daw)
 
+# --- daw_gui: the DAW's window (docs/daw-gui.md) ---
+# Its plain C++ layer, with no toolkit type: the console onto the session, the frame's
+# layout and when the window draws. It builds on every platform, as its tests run.
+add_library(modular_daw_gui_core apps/daw_gui/Console.cpp apps/daw_gui/Layout.cpp)
+target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
+target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
+# The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
+if(WIN32 AND NOT EMSCRIPTEN)
+  include(cmake/DearImGui.cmake)
+  # The drawing code, apart from the program, so a test runs it with no window.
+  add_library(modular_daw_gui_window apps/daw_gui/Window.cpp)
+  target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
+  add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
+  target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
+    shell32 ole32)
+  target_compile_definitions(daw_gui PRIVATE
+    UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 add_executable(midi_cli apps/midi_cli/main.cpp)
 target_link_libraries(midi_cli PRIVATE modular_midi)
 if(WIN32)
@@ -352,6 +371,22 @@ if(NOT CMAKE_CROSSCOMPILING)
   add_test(NAME daw_cli_tests COMMAND daw_cli_tests)
 endif()
 
+# The DAW window's plain C++ layer, on every platform.
+add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp)
+target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
+add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)
+# The real window's drawing code in process, with Dear ImGui's null backend performing
+# no output: keys typed into the console and the text it then draws. No window and no
+# graphics device, so hosted CI runs it.
+if(WIN32 AND NOT EMSCRIPTEN)
+  add_executable(daw_gui_window_tests tests/test_daw_gui_window.cpp)
+  target_include_directories(daw_gui_window_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_gui_window_tests PRIVATE modular_daw_gui_window
+    modular_imgui_null)
+  add_test(NAME daw_gui_window_tests COMMAND daw_gui_window_tests)
+endif()
+
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
 target_link_libraries(web_core_tests PRIVATE modular_web_core)
@@ -423,7 +458,8 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests daw_tests daw_project_tests daw_rules_tests)
+                 web_core_tests daw_tests daw_project_tests daw_rules_tests
+                 daw_gui_core_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
   foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
@@ -442,6 +478,17 @@ add_test(NAME purity_check COMMAND "${CMAKE_COMMAND}"
   "-DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_kernel_purity.cmake"
   "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/purity-check-tests"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_purity_check.cmake")
+
+# The rule of ADR-0009 on daw_gui's sources: they use the DAW session and the view data
+# only. Checked on the source like kernel purity; daw_gui_check runs the same script on
+# planted sources.
+add_test(NAME daw_gui_sources
+         COMMAND "${CMAKE_COMMAND}" -P
+                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_daw_gui_sources.cmake")
+add_test(NAME daw_gui_check COMMAND "${CMAKE_COMMAND}"
+  "-DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_daw_gui_sources.cmake"
+  "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/daw-gui-check-tests"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_daw_gui_check.cmake")
 
 # The soundfont node's portable maths: its sources call no maths-library
 # transcendental, only the portable ones in nodes/src/SoundFontMaths.h, so native
