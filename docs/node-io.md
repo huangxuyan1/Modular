@@ -172,36 +172,54 @@ Nothing is added up block by block, so timing does not depend on block size.
 
 | Surface | Behavior |
 | --- | --- |
-| Construction | `ClipNode(graph, start, length, entries)`, all in beats |
+| Construction | `ClipNode(graph, start, length, entries, offset = 0)`, all in beats |
 | `transport()` input | `transport`, `event<transport>`: the anchors it follows |
 | `midi()` output | `midi`, `event<midi>`: its messages at sample offsets |
-| `start()` / `setStart(beat)` | Where the clip sits on the timeline; set between blocks |
+| `start()` / `setStart(beat)` | Where the window sits on the timeline; set between blocks |
+| `length()` | How long the window is |
+| `offset()` | Where in the content the window begins |
+| `setWindow(start, length, offset)` | All three at once; set between blocks |
 | `releases()` | The note-offs that would release what it holds now; read between blocks |
-| `length()` | For views; nothing heard depends on it |
-| `entries()` | `(beat from the clip's start, MidiMsg)`, in beat order |
+| `entries()` | `(beat in the content, MidiMsg)`, in beat order |
 
-- **Edits.** `setStart()` is made between two blocks, as every edit is. A clip that is
-  following finds its place again at its next block: on that block's first frame it
-  releases what it holds, then goes on with the entries not yet due there under its
-  anchor. So no note that began earlier is sounded, and none is sent twice. A clip that
-  follows nothing is only moved. `prepare()` starts a clip afresh without sending
-  note-offs, as `MidiBlockNode` does.
+Status of the window: DAW GUI ticket 11
+(`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
+
+- **The window.** A clip plays a window of its content: from `offset()` into it, for
+  `length()`, placed at `start()`. A message at content beat b has the timeline beat
+  `start + b − offset`, which with no offset is `start + b` exactly. A message before
+  the offset is not sent, so a note begun before the window is not sounded. At the
+  window's end the messages there are sent, but not a note-on, which would end on its
+  own frame; then every note still held is released on the end's frame, after them.
+  Nothing past the end is sent. A clip made from a MIDI file has the whole file as
+  its window, so the file's last note-offs, at its end, are sent as before.
+- **Edits.** `setStart()` and `setWindow()` are made between two blocks, as every edit
+  is. A clip that is following finds its place again at its next block: on that
+  block's first frame it releases what it holds, then goes on with the entries of its
+  window not yet due there under its anchor; a window whose end is already behind
+  that frame has ended. So no note that began earlier is sounded, and none is sent
+  twice. A clip that follows nothing is only changed. A window moves without moving a
+  message, so trimming an edge keeps every message, and moving it back gives the clip
+  back. `prepare()` starts a clip afresh without sending note-offs, as `MidiBlockNode`
+  does.
 - **Taken away while it runs.** A clip removed from a running graph gets no more blocks,
   so it cannot release what it holds. Whoever removes it reads `releases()` first and
   sends those note-offs where the clip's output went; see `sendNext()` on
   [the merge](#eventmergenode).
-- **Content.** Construction refuses a start, a length or an entry beat that is not
-  finite or is below zero, entries out of beat order, and a message that is not a valid
-  MIDI channel message. The clip never knows a tempo.
-- **Play from.** It releases what it holds, then sends every message whose timeline beat,
-  the clip's start plus the entry's beat, is at or after the anchor's beat. A message due
-  on the anchor's own frame under the old anchor is not sent.
+- **Content.** Construction and `setWindow()` refuse a start, a length, an offset or an
+  entry beat that is not finite or is below zero, entries out of beat order, and a
+  message that is not a valid MIDI channel message, and change nothing. The clip never
+  knows a tempo.
+- **Play from.** It releases what it holds, then sends every message of the window
+  whose timeline beat is at or after the anchor's beat. A message due on the anchor's
+  own frame under the old anchor is not sent. From past the window's end it sends
+  nothing.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
   sounded, and its note-off is not sent. The count below decides that, so where two notes
   of one key overlap and only the second is sounded, the first note-off to come releases
   it.
 - **Tempo.** Messages before the anchor's beat leave under the old anchor and the rest
-  under the new one. The choice is made by beat, not by frame, so no message is sent
+  under the new one, and so does the window's end. The choice is made by beat, not by frame, so no message is sent
   twice or lost at the change, and held notes stay held. A tempo anchor before any
   `PlayFrom`, or after a `Stop`, is ignored.
 - **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
@@ -214,7 +232,8 @@ Nothing is added up block by block, so timing does not depend on block size.
   beat is not finite, or whose tempo is not finite and positive, is ignored.
 - **Several clips.** Each clip takes the timer's wire; an `EventMergeNode` of the MIDI
   subtype brings their outputs to one consumer, ties going by the merge's input order.
-- **Saving.** `modular.clip/1` saves the start, the length and every entry; see
+- **Saving.** `modular.clip/2` saves the window and every entry, and `modular.clip/1`,
+  saved before the offset, opens with none; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### A clip from a MIDI file
@@ -260,7 +279,8 @@ the timer, so there is no cycle and the kernel is unchanged.
 | `transportOut()` output | `transport`, `event<transport>`: the anchors the clips follow |
 | `start()` / `end()` / `setRange(start, end)` | The range, half-open: `end` is not inside |
 | `on()` / `setOn(on)` | Whether it loops; off by default |
-| `position()` | The beat heard at the end of the last block, or where the last stop left it |
+| `position()` | The beat heard at the end of the last block, or where the last stop left it, or the beat last set |
+| `setPosition(beat)` | Sets what `position()` reports until a block runs: the app's word for what is heard next, such as the timer's beat before Play or a seek while playing. Sends nothing |
 | `kShortestRange` | 1/16 beat, the shortest range |
 
 - **Off.** Every anchor passes through unchanged, so a graph with the loop off renders

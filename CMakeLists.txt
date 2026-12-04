@@ -186,7 +186,9 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
   apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
-  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/GraphShape.cpp)
+  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/GraphShape.cpp apps/daw/Mixer.cpp)
+# The transport supernode and the loop commands.
+target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -201,7 +203,8 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 # --- daw_gui: the DAW's window (docs/daw-gui.md) ---
 # Its plain C++ layer, with no toolkit type: the console onto the session, the frame's
 # layout and when the window draws. It builds on every platform, as its tests run.
-add_library(modular_daw_gui_core apps/daw_gui/Console.cpp apps/daw_gui/Layout.cpp)
+add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
+  apps/daw_gui/FileMenu.cpp apps/daw_gui/Layout.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -212,7 +215,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
-    shell32 ole32)
+    shell32 ole32 uuid)
   target_compile_definitions(daw_gui PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
@@ -357,6 +360,11 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+
+add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
+target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_mixer_tests PRIVATE modular_daw)
+add_test(NAME daw_mixer_tests COMMAND daw_mixer_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -367,6 +375,13 @@ add_executable(daw_rules_tests tests/test_daw_rules.cpp)
 target_include_directories(daw_rules_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_rules_tests PRIVATE modular_daw)
 add_test(NAME daw_rules_tests COMMAND daw_rules_tests)
+# The DAW's transport: its supernode, the loop commands and projects saved before them.
+add_executable(daw_transport_tests tests/test_daw_transport.cpp)
+target_include_directories(daw_transport_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_transport_tests PRIVATE modular_daw)
+target_compile_definitions(daw_transport_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_transport_tests COMMAND daw_transport_tests)
 # The real daw_cli run with a script. Native only, as the CLI smoke test is: it runs
 # the program itself.
 if(NOT CMAKE_CROSSCOMPILING)
@@ -466,11 +481,11 @@ endif()
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
                  web_core_tests daw_tests daw_project_tests daw_rules_tests
-                 daw_gui_core_tests)
+                 daw_transport_tests daw_gui_core_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
   foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
-                 daw_project_tests daw_rules_tests)
+                 daw_project_tests daw_rules_tests daw_transport_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()

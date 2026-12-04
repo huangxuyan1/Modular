@@ -65,14 +65,17 @@ public:
   bool playing() const { return loop_ != nullptr; }
 
   // Starts Play from the timer's position and returns that beat. Throws,
-  // starting nothing, without exactly one timer and one main output, without
-  // a sound device, when the device or the Engine cannot be made, or when
-  // no thread can be started to play on. From here until stop() the project
-  // changes only under hold(), each change followed by follow().
-  double start(Workspace& project);
+  // starting nothing, without exactly one timer (transportNodes, Transport.h)
+  // and one main output, without a sound device, when the device or the
+  // Engine cannot be made, or when no thread can be started to play on. From
+  // here until stop() the project changes only under hold(), each change
+  // followed by follow(). `afterBlock`, when given, runs after each block on
+  // the loop's thread, between blocks, as a meter is read.
+  double start(Workspace& project, std::function<void()> afterBlock = {});
   // Ends Play: the device plays out what it queued and closes, and the timer
-  // stops at the beat its last block reached, so the next Play continues
-  // from what was heard.
+  // stops at the beat its last block reached, or, where the transport has a
+  // loop node, is set to the beat the loop node last made heard, so the next
+  // Play continues from what was heard.
   void stop();
   // Ends a play loop that stopped by itself on a failure, as stop() does,
   // and returns its message once. Returns nothing otherwise.

@@ -487,11 +487,16 @@ and tempo is a `double` written with 17 significant digits, so it reopens exactl
 | Kind | Settings | Decoded CONTENT |
 | --- | --- | --- |
 | `modular.timer/1` | The tempo in beats per minute | Empty |
-| `modular.clip/1` | Empty | `start length count`, then `beat status data1 data2` per entry |
+| `modular.clip/2` | Empty | `start length offset count`, then `beat status data1 data2` per entry |
+| `modular.clip/1` | Empty | Opened only: `start length count`, then the entries; no offset |
 | `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
 
-A clip's start, length and entry beats are in beats, each entry's beat counted from
-the clip's start; nothing saved is in seconds or bars. The timer's position is where
+A clip's start, length, offset and entry beats are in beats, each entry's beat
+counted from the start of the clip's content, and the window it plays is its start,
+length and offset; nothing saved is in seconds or bars. Save writes `modular.clip/2`.
+`modular.clip/1` is what Save wrote before clips had an offset; Open still reads it,
+with no offset, so such a clip plays its whole content from its start as it did, and
+the next Save writes it as version 2. The timer's position is where
 the user is and not what they authored, so it is not saved, and a reopened timer
 starts at beat zero, stopped. Nor is a loop node's heard position. Anchors, held notes
 and cursors are execution state, so saving during Run writes the same bytes as saving
@@ -499,8 +504,8 @@ idle. A clip imported from a MIDI file is saved as its entries; the file is not 
 or needed again.
 
 Open builds each node through its constructor, so it refuses what the constructor
-refuses from any caller: a tempo that is not finite and positive; a start, a length or
-a beat that is not finite or is below zero; entries out of beat order; a message that
+refuses from any caller: a tempo that is not finite and positive; a start, a length,
+an offset or a beat that is not finite or is below zero; entries out of beat order; a message that
 is not a MIDI channel message; and a loop range that does not start at a finite beat
 from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
@@ -511,7 +516,7 @@ input and `midi` output, and the loop's `transport` input and output.
 
 The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
 Windows editor has no presentation for these nodes, so its Open refuses such a graph
-with `open: unsupported node kind modular.timer/1`, `modular.clip/1` or
+with `open: unsupported node kind modular.timer/1`, `modular.clip/2` or
 `modular.loop/1`. A client that saves timelines passes `timelineCodecs()` beside the
 others.
 

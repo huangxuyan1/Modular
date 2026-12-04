@@ -10,6 +10,7 @@
 
 #include "GraphShape.h"
 #include "Project.h"
+#include "Transport.h"
 #include "modular/Engine.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
@@ -20,27 +21,29 @@ namespace modular::daw {
 
 using nodes::ClipNode;
 using nodes::EventMergeNode;
+using nodes::LoopNode;
 using nodes::MainOutputNode;
 using nodes::MidiMsg;
 using nodes::TimerNode;
 
 namespace {
 
-// The timer and the main output a project plays through.
+// The timer and the main output a project plays through, and the loop node
+// beside the timer, or none for a bare timer.
 struct Ends {
   TimerNode* timer;
+  LoopNode* loop;
   const MainOutputNode* output;
 };
 
 Ends endsOf(Workspace& project) {
-  const auto timer = timerOf(project);
+  const auto transport = transportNodes(project);
   const auto output = mainOutputOf(project);
-  if (!timer || !output)
+  if (!transport || !output)
     throw std::invalid_argument(
         "play: the project needs exactly one timer and one main output");
-  auto& graph = project.graph();
-  return {&static_cast<TimerNode&>(graph.node(*timer)),
-          &static_cast<const MainOutputNode&>(graph.node(*output))};
+  return {transport->timer, transport->loop,
+          &static_cast<const MainOutputNode&>(project.graph().node(*output))};
 }
 
 // A clip and the MIDI merge it feeds. Should the clip leave the graph while
@@ -68,10 +71,11 @@ void feedsOf(Graph& graph, std::vector<Feed>& feeds) {
 
 struct Playback::Loop {
   Loop(Workspace& project, Ends ends, std::unique_ptr<SoundDevice> device,
-       std::uint32_t blockFrames)
-      : timer(ends.timer), output(ends.output), device(std::move(device)),
+       std::uint32_t blockFrames, std::function<void()> afterBlock)
+      : timer(ends.timer), loop(ends.loop), output(ends.output),
+        device(std::move(device)),
         engine(std::make_unique<Engine>(project.graph(), kPlayRate, blockFrames)),
-        blockFrames(blockFrames) {
+        blockFrames(blockFrames), afterBlock(std::move(afterBlock)) {
     compiledFor(project);
   }
 
@@ -81,6 +85,7 @@ struct Playback::Loop {
     engine->process(blockFrames);
     // A node reports a failure rather than throwing while it processes.
     auto message = engine->errorMessage();
+    if (message.empty() && afterBlock) afterBlock();
     if (message.empty()) message = device->write(output->left(), output->right());
     if (message.empty()) return true;
     fail(std::move(message));
@@ -99,8 +104,12 @@ struct Playback::Loop {
     feedsOf(project.graph(), feeds);
   }
 
+  // The beat that is heard: the loop node's where there is one.
+  double heard() const { return loop ? loop->position() : timer->position(); }
+
   // Set at start and by follow(), between blocks.
   TimerNode* timer;
+  LoopNode* loop; // the transport's, or none for a bare timer
   const MainOutputNode* output;
   std::unique_ptr<SoundDevice> device;
   std::unique_ptr<Engine> engine;
@@ -109,6 +118,7 @@ struct Playback::Loop {
   // failed, when the next follow() must recompile whatever the shape.
   std::optional<GraphShape> shape;
   std::vector<Feed> feeds;
+  std::function<void()> afterBlock;
   std::atomic<bool> quit{false};
   std::atomic<bool> done{false};
   std::string failure; // written by the loop before `done`
@@ -120,7 +130,7 @@ Playback::Playback(OpenDevice open, std::uint32_t blockFrames, bool stepByHand)
 
 Playback::~Playback() { stop(); }
 
-double Playback::start(Workspace& project) {
+double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (loop_) throw std::logic_error("play: already playing");
   const auto ends = endsOf(project);
   if (!open_) throw std::invalid_argument("play: there is no sound device");
@@ -128,9 +138,13 @@ double Playback::start(Workspace& project) {
 
   auto device = open_(kPlayRate, blockFrames_);
   if (!device) throw std::invalid_argument("play: there is no sound device");
-  auto loop = std::make_unique<Loop>(project, ends, std::move(device), blockFrames_);
+  auto loop = std::make_unique<Loop>(project, ends, std::move(device), blockFrames_,
+                                     std::move(afterBlock));
   auto& timer = *ends.timer;
+  auto* loopNode = ends.loop;
   const double from = timer.position();
+  // What is heard until the first block runs.
+  if (loopNode) loopNode->setPosition(from);
   timer.play();
   if (!stepByHand_) {
     auto* running = loop.get();
@@ -174,10 +188,13 @@ void Playback::stop() {
   if (loop_->worker.joinable()) loop_->worker.join();
   // After a failure the device has nothing worth playing out.
   if (!loop_->done.load(std::memory_order_acquire)) loop_->device->finish();
-  // The Engine and the device go first; then the timer keeps the beat reached.
+  // The Engine and the device go first; then the timer keeps the beat heard,
+  // which the loop node knows where there is one.
   auto& timer = *loop_->timer;
+  auto* loop = loop_->loop;
   loop_.reset();
   timer.stop();
+  if (loop) timer.setPosition(loop->position());
 }
 
 std::string Playback::reap() {
@@ -217,9 +234,11 @@ void Playback::follow(Workspace& project) {
         releases.emplace_back(feed.merge, message);
 
   // A timer the edit replaced hands over now, while the Engine still keeps
-  // it alive: the recompile releases it, and the journal may not hold it.
+  // it alive: the recompile releases it, and the journal may not hold it. The
+  // new one goes on from the beat that is heard, which a loop node that left
+  // with the old timer knew.
   const bool replaced = ends.timer != loop.timer;
-  const double place = loop.timer->position();
+  const double place = loop.heard();
   if (replaced) loop.timer->stop();
 
   // If this throws, the running Engine is whole but may not run the edited
@@ -239,9 +258,11 @@ void Playback::follow(Workspace& project) {
   for (const auto& [merge, message] : releases) merge->sendNext(message);
   if (replaced) {
     ends.timer->setPosition(place);
+    if (ends.loop) ends.loop->setPosition(place);
     ends.timer->play();
   }
   loop.timer = ends.timer;
+  loop.loop = ends.loop;
   loop.output = ends.output;
   // A new timer's first block sends a play-from, which says as much.
   loop.timer->announce();

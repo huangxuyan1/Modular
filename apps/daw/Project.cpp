@@ -10,6 +10,8 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Mixer.h"
+#include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -24,7 +26,6 @@ using nodes::EventMergeNode;
 using nodes::MainOutputNode;
 using nodes::MixNode;
 using nodes::SoundFontNode;
-using nodes::TimerNode;
 namespace subtype = nodes::subtype;
 
 template <class T>
@@ -107,7 +108,8 @@ bool hasTrackShape(const Supernode& supernode) {
 Workspace newProject() {
   Workspace project;
   auto& graph = project.graph();
-  graph.addNode<TimerNode>(120.0);
+  const auto transport = addTransport(graph, 120.0);
+  project.setAnnotation(transport, kRoleKey, kTransportRole);
   const auto mix = graph.addNode<MixNode>(1u, 2u);
   const auto output = graph.addNode<MainOutputNode>();
   graph.connect(mix, static_cast<MixNode&>(graph.node(mix)).out(), output,
@@ -148,8 +150,9 @@ NodeId makeTrack(Workspace& project, const std::string& name,
 
 BuiltTrack buildTrack(const Workspace& project, const std::string& name,
                       const InstrumentTemplate& instrument) {
-  const auto timer = timerOf(project);
-  if (!timer) throw std::invalid_argument("track: the project needs exactly one timer");
+  const auto source = transportOf(project);
+  if (!source)
+    throw std::invalid_argument("track: the project needs exactly one transport");
   const auto mix = mixOf(project);
 
   // The track's contents, built apart from the project, so a template that
@@ -166,14 +169,14 @@ BuiltTrack buildTrack(const Workspace& project, const std::string& name,
   inner.connect(merge, static_cast<EventMergeNode&>(inner.node(merge)).out(), ports.node,
                 ports.midiIn);
   const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
-  inner.connect(ports.node, ports.audioOut, audio, audioPort);
+  buildStrip(inner, ports.node, ports.audioOut, audio, audioPort);
   const auto transportPort = static_cast<BoundaryNode&>(inner.node(transport)).port();
 
   long long order = 0;
   for (const auto other : tracks(project))
     if (const auto number = orderOf(project, other)) order = std::max(order, *number);
-  return {name, std::move(inner), ports.node, transportPort, audioPort, *timer, mix,
-          order + 1};
+  return {name,         std::move(inner), ports.node, transportPort, audioPort,
+          source->node, source->out,      mix,        order + 1};
 }
 
 NodeId insertTrack(Workspace& project, BuiltTrack built) {
@@ -196,9 +199,9 @@ NodeId insertTrack(Workspace& project, BuiltTrack built) {
     static_cast<Supernode&>(top.node(id)).inner() = std::move(built.inner);
     return id;
   });
-  const auto& timerNode = static_cast<const TimerNode&>(graph.node(built.timer));
-  project.connect({}, built.timer, timerNode.transport(), track, built.transportIn);
+  project.connect({}, built.transport, built.transportOut, track, built.transportIn);
   project.connect({}, track, built.audioOut, mix, *free);
+  joinSolo(project, track);
   project.setAnnotation(track, kRoleKey, kTrackRole);
   project.setAnnotation(track, kNameKey, built.name);
   project.setAnnotation(track, kOrderKey, std::to_string(built.order));
@@ -206,8 +209,13 @@ NodeId insertTrack(Workspace& project, BuiltTrack built) {
   return track;
 }
 
-NodeId importClip(Workspace& project, NodeId track, double start,
-                  const nodes::MidiFile& file, const std::string& name) {
+namespace {
+
+// Adds the clip node `build` makes inside the track, wired from the track's
+// transport input to a new input of its merge node, and names it: what
+// importClip and addClip share.
+NodeId placeClip(Workspace& project, NodeId track,
+                 const std::function<NodeId(Graph&)>& build, const std::string& name) {
   auto& inner = supernode(project.graph(), track).inner();
   const auto transports = boundaries(inner, BoundaryDirection::Input,
                                      PortType::event(subtype::Transport));
@@ -221,7 +229,7 @@ NodeId importClip(Workspace& project, NodeId track, double start,
         "clip: the track needs exactly one transport input and one MIDI merge");
 
   const GraphPath path{track};
-  const auto clip = project.addNode<ClipNode>(path, start, file);
+  const auto clip = project.addNode(path, build);
   const auto& clipNode = static_cast<const ClipNode&>(inner.node(clip));
   const auto input = project.addPorts(path, merges[0], [](Graph& graph, NodeId node) {
     static_cast<EventMergeNode&>(graph.node(node)).appendInput();
@@ -231,6 +239,26 @@ NodeId importClip(Workspace& project, NodeId track, double start,
   project.connect(path, clip, clipNode.midi(), merges[0], input);
   project.setAnnotation(path, clip, kNoPort, kNameKey, name);
   return clip;
+}
+
+} // namespace
+
+NodeId importClip(Workspace& project, NodeId track, double start,
+                  const nodes::MidiFile& file, const std::string& name) {
+  return placeClip(
+      project, track, [&](Graph& graph) { return graph.addNode<ClipNode>(start, file); },
+      name);
+}
+
+NodeId addClip(Workspace& project, NodeId track, double start, double length,
+               std::vector<nodes::ClipNode::Entry> entries, double offset,
+               const std::string& name) {
+  return placeClip(project, track,
+                   [&](Graph& graph) {
+                     return graph.addNode<ClipNode>(start, length, std::move(entries),
+                                                    offset);
+                   },
+                   name);
 }
 
 std::vector<NodeId> tracks(const Workspace& project) {
@@ -296,10 +324,6 @@ SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
   // The same node the const query finds; the project it is in is not const.
   return const_cast<SoundFontNode*>(
       soundFontOf(static_cast<const Workspace&>(project), track));
-}
-
-std::optional<NodeId> timerOf(const Workspace& project) {
-  return onlyOne<TimerNode>(project.graph());
 }
 
 std::optional<NodeId> mainOutputOf(const Workspace& project) {
