@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Project.h"
+#include "ProjectFile.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -186,19 +187,22 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
 
 Session::Session() : Session(Options{}) {}
 
-Session::Session(Options options) : options_(options), project_(newProject()) {}
+Session::Session(Options options)
+    : options_(options), project_(newProject()), saved_(projectSnapshot(project_)) {}
 
 std::string Session::run(const std::string& line) {
+  // A notice arms its command for the very next line that is not blank only.
+  const auto armed = std::exchange(pending_, {});
   try {
     const auto words = split(line);
-    if (words.empty()) return {};
+    if (words.empty()) {
+      pending_ = armed;
+      return {};
+    }
     const auto& command = words[0];
     const auto sub = words.size() > 1 ? words[1] : std::string();
-    if (command == "new") {
-      expect(words, 1, 1, "new");
-      project_ = newProject();
-      return "new project\n";
-    }
+    if (command == "new" || command == "open" || command == "save" || command == "quit")
+      return projectCommand(words, armed);
     if (command == "tempo") return tempo(project_, words);
     if (command == "track") {
       if (sub == "add") return trackAdd(project_, words);
