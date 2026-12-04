@@ -180,6 +180,18 @@ endif()
 add_executable(render_cli apps/render_cli/main.cpp)
 target_link_libraries(render_cli PRIVATE modular_nodes)
 
+# --- the DAW: a project that is nothing but an authored graph (docs/daw.md) ---
+# Its policy, the templates, views, bounce and the session, is a library, so
+# daw_cli and the session tests share it.
+add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
+  apps/daw/Session.cpp)
+target_include_directories(modular_daw PUBLIC apps/daw)
+target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
+  modular_soundfont)
+
+add_executable(daw_cli apps/daw/main.cpp)
+target_link_libraries(daw_cli PRIVATE modular_daw)
+
 add_executable(midi_cli apps/midi_cli/main.cpp)
 target_link_libraries(midi_cli PRIVATE modular_midi)
 if(WIN32)
@@ -256,6 +268,13 @@ target_link_libraries(timeline_persistence_tests PRIVATE modular_nodes modular_w
   modular_primitive_persistence)
 add_test(NAME timeline_persistence_tests COMMAND timeline_persistence_tests)
 
+# The main output node and its codec, behind mainOutputCodecs().
+add_executable(main_output_tests tests/test_main_output.cpp)
+target_include_directories(main_output_tests PRIVATE third_party/doctest)
+target_link_libraries(main_output_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME main_output_tests COMMAND main_output_tests)
+
 if(WIN32)
   add_executable(graph_editor_ui_tests tests/test_graph_editor_app.cpp)
   target_link_libraries(graph_editor_ui_tests PRIVATE user32 gdi32 ole32)
@@ -300,6 +319,12 @@ if(NOT CMAKE_CROSSCOMPILING)
     "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/soundfont-extract-tests"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_soundfont_extract.cmake")
 endif()
+
+# The DAW session, driven by command text with no sound card.
+add_executable(daw_tests tests/test_daw_session.cpp)
+target_include_directories(daw_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_tests PRIVATE modular_daw)
+add_test(NAME daw_tests COMMAND daw_tests)
 
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
@@ -368,10 +393,10 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests)
+                 web_core_tests daw_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
-  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests)
+  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()
