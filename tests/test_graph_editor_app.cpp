@@ -395,6 +395,24 @@ void persistenceChecks(const RunningApp& app) {
   waitContains(window, kStatus, L"open: unsupported node kind modular.soundfont/1");
   contains(window, kValue, L"0.875");
   dirty(window, true);
+  // The editor has no presentation for supernodes either, so it refuses a file
+  // that holds one, though every node kind in it is a primitive.
+  const auto nested = directory / L"supernode.modular";
+  {
+    std::ofstream output(nested, std::ios::binary);
+    output << "MODULAR_GRAPH 3\nNEXT 4\nNODES 2\n"
+        "NODE 2 \"modular.const-float/1\"\nSETTINGS \"0.5\"\nCONTENT \"\"\n"
+        "INPUTS 0\nOUTPUTS 1\nPORT 1 1 3 0 \"value\"\n"
+        "SUPERNODE 3\nNEXT 3\nNODES 1\nBOUNDARY 2 input\nPORT 1 1 3 0 \"level\"\n"
+        "WIRES 0\nEND_SUPERNODE\n"
+        "WIRES 1\nWIRE 2 1 3 1\nANNOTATIONS 0\nEND\n";
+  }
+  requestTransition(window, kOpen);
+  chooseUnsaved(app, IDNO);
+  chooseFile(app, L"Open graph", nested);
+  waitContains(window, kStatus, L"open: the graph editor cannot show supernodes");
+  contains(window, kValue, L"0.875");
+  dirty(window, true);
   requestTransition(window, kOpen);
   chooseUnsaved(app, IDNO);
   PostMessageW(waitDialog(app, L"Open graph"), WM_COMMAND, IDCANCEL, 0);

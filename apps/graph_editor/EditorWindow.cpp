@@ -13,6 +13,7 @@
 #include "modular/nodes/AudioOutputNode.h"
 #include "modular/nodes/PrimitivePersistence.h"
 #include "modular/nodes/WavRecorderNode.h"
+#include "modular/Supernode.h"
 
 #pragma comment(linker, "/manifestdependency:\"type='win32' " \
     "name='Microsoft.Windows.Common-Controls' version='6.0.0.0' " \
@@ -778,6 +779,11 @@ void EditorWindow::transition(Transition next) {
         return;
       }
       auto loaded = openGraphFile(*path, nodes::primitiveCodecs());
+      // The editor draws a flat graph only; Open never puts a boundary node
+      // at the top, so a supernode is all that can arrive here.
+      for (const auto id : loaded.graph().nodeIds())
+        if (dynamic_cast<const Supernode*>(&loaded.graph().node(id)))
+          throw std::invalid_argument("open: the graph editor cannot show supernodes");
       replacement_ = std::move(loaded);
       replacement_path_ = *path;
     } else if (next == Transition::New) {
