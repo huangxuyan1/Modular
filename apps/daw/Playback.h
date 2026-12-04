@@ -23,13 +23,14 @@ public:
   virtual ~SoundDevice() = default;
   // Plays one stereo block, waiting while the device's queue is full, which
   // sets Play's pace. Returns a failure message, or nothing when it played.
-  virtual std::string write(std::span<const float> left, std::span<const float> right) = 0;
+  virtual std::string write(std::span<const float> left,
+                            std::span<const float> right) = 0;
 };
 
 // Opens a device for blocks of at most `maxBlockFrames` at `sampleRate`;
 // throws when it cannot. Empty where there is no sound device.
-using OpenDevice =
-    std::function<std::unique_ptr<SoundDevice>(double sampleRate, std::uint32_t maxBlockFrames)>;
+using OpenDevice = std::function<std::unique_ptr<SoundDevice>(
+    double sampleRate, std::uint32_t maxBlockFrames)>;
 
 // The default sound device: the Windows default output on Windows, and
 // nothing elsewhere.

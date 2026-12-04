@@ -680,7 +680,8 @@ private:
 };
 
 daw::OpenDevice testDevice(const std::shared_ptr<Heard>& heard) {
-  return [heard](double rate, std::uint32_t maxBlock) -> std::unique_ptr<daw::SoundDevice> {
+  return [heard](double rate,
+                 std::uint32_t maxBlock) -> std::unique_ptr<daw::SoundDevice> {
     heard->rate = rate;
     heard->maxBlock = maxBlock;
     return std::make_unique<TestDevice>(heard);

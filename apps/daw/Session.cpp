@@ -186,8 +186,8 @@ std::string seek(Workspace& project, const Words& words) {
 std::string status(Workspace& project, const Words& words, bool playing) {
   expect(words, 1, 1, "status");
   const auto& node = timer(project, "status");
-  return "bar " + formatPosition(node.position()) + ", tempo " + formatNumber(node.tempo()) +
-         (playing ? ", playing\n" : ", stopped\n");
+  return "bar " + formatPosition(node.position()) + ", tempo " +
+         formatNumber(node.tempo()) + (playing ? ", playing\n" : ", stopped\n");
 }
 
 std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFrames) {

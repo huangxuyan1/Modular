@@ -75,7 +75,8 @@ private:
 } // namespace
 
 OpenDevice defaultDevice() {
-  return [](double sampleRate, std::uint32_t maxBlockFrames) -> std::unique_ptr<SoundDevice> {
+  return [](double sampleRate,
+            std::uint32_t maxBlockFrames) -> std::unique_ptr<SoundDevice> {
     return std::make_unique<WindowsDevice>(sampleRate, maxBlockFrames);
   };
 }

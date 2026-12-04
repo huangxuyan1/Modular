@@ -65,7 +65,8 @@ double Playback::start(Workspace& project) {
 
   auto device = open_(kPlayRate, blockFrames_);
   if (!device) throw std::invalid_argument("play: there is no sound device");
-  auto loop = std::make_unique<Loop>(graph, timer, output, std::move(device), blockFrames_);
+  auto loop =
+      std::make_unique<Loop>(graph, timer, output, std::move(device), blockFrames_);
   const double from = timer.position();
   timer.play();
   if (!stepByHand_) {
