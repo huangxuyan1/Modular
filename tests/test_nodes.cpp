@@ -902,10 +902,11 @@ std::vector<MidiRec> arrivals(const EventLogNode& log) {
 // What one clip sends when the listed anchors drive it.
 std::vector<MidiRec> playClip(double start, std::vector<ClipNode::Entry> entries,
                               std::vector<AnchorRec> anchors, std::uint64_t frames,
-                              std::uint32_t block, double length = 8.0) {
+                              std::uint32_t block, double length = 8.0,
+                              double offset = 0.0) {
   Graph graph;
   const auto transport = place<AnchorsAt>(graph, std::move(anchors));
-  const auto clip = place<ClipNode>(graph, start, length, std::move(entries));
+  const auto clip = place<ClipNode>(graph, start, length, std::move(entries), offset);
   const auto log = place<EventLogNode>(graph, 1);
   graph.connect(transport.id, transport->out, clip.id, clip->transport());
   graph.connect(clip.id, clip->midi(), log.id, log->in(0));
@@ -982,12 +983,107 @@ TEST_CASE("a clip sends nothing before its first play-from anchor") {
             .empty());
 }
 
-TEST_CASE("nothing heard depends on a clip's length") {
+TEST_CASE("a clip's length is heard only where its notes reach past it") {
   const std::vector<AnchorRec> play{{101, Kind::PlayFrom, 0.0, 133.0}};
   const auto whole = playClip(0.0, roundedNotes(), play, 170000, 331);
   REQUIRE(whole.size() == 4);
-  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 0.0) == whole);
-  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 2.0) == whole);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 7.75) == whole);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 100.0) == whole);
+  // Two beats long: key 62 is released at beat 2, key 60 sounds on to there.
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 2.0) ==
+        std::vector<MidiRec>{{7319, 0x90, 62}, {21755, 0x90, 60}, {43409, 0x80, 60},
+                             {43409, 0x80, 62}});
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 0.0).empty());
+}
+
+namespace {
+
+constexpr MidiMsg pedal(std::uint8_t value) { return {0xb0, 64, value}; }
+
+// Content beats 2 to 6 of these, played at beat 8: a note begun before the
+// window, a note-on and a pedal at its end, and key 64 held past it.
+std::vector<ClipNode::Entry> windowNotes() {
+  return {{0.0, on(60)},  {1.0, on(61)},     {2.0, on(62)},    {2.5, off(61)},
+          {3.0, off(60)}, {3.5, on(64)},     {4.0, pedal(127)}, {5.0, off(62)},
+          {6.0, on(67)},  {6.0, pedal(0)},   {7.0, off(64)},    {7.5, off(67)}};
+}
+
+// What windowNotes() sends from content beats 2 to 6 placed at beat 8, at
+// tempo 120 from frame 101: 24000 frames a beat.
+const std::vector<MidiRec> kWindowed{{192101, 0x90, 62}, {228101, 0x90, 64},
+                                     {240101, 0xb0, 64}, {264101, 0x80, 62},
+                                     {288101, 0xb0, 64}, {288101, 0x80, 64}};
+
+} // namespace
+
+TEST_CASE("a clip plays only its window: nothing begun before it, and what is held "
+          "at its end is released there") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    CHECK(playClip(8.0, windowNotes(), {{101, Kind::PlayFrom, 0.0, 120.0}}, 340000,
+                   block, 4.0, 2.0) == kWindowed);
+    // A tempo anchor just after the window's end changes nothing it sent.
+    CHECK(playClip(8.0, windowNotes(),
+                   {{101, Kind::PlayFrom, 0.0, 120.0},
+                    {288203, Kind::Tempo, 12.0 + 102.0 / 24000, 133.0}},
+                   340000, block, 4.0, 2.0) == kWindowed);
+    // One just before the end moves the end and its release with it.
+    auto moved = kWindowed;
+    moved[4] = {286928, 0xb0, 64};
+    moved[5] = {286928, 0x80, 64};
+    CHECK(playClip(8.0, windowNotes(),
+                   {{101, Kind::PlayFrom, 0.0, 120.0}, {276101, Kind::Tempo, 11.5, 133.0}},
+                   340000, block, 4.0, 2.0) == moved);
+    // Played from inside the window, after key 64 began: it is not sounded.
+    CHECK(playClip(8.0, windowNotes(), {{977, Kind::PlayFrom, 9.75, 120.0}}, 100000,
+                   block, 4.0, 2.0) ==
+          std::vector<MidiRec>{{6977, 0xb0, 64}, {54977, 0xb0, 64}});
+    // Played from past the window: nothing.
+    CHECK(playClip(8.0, windowNotes(), {{977, Kind::PlayFrom, 12.5, 120.0}}, 100000,
+                   block, 4.0, 2.0)
+              .empty());
+  }
+}
+
+TEST_CASE("a clip's window moves with its start, offset and length") {
+  Graph graph;
+  const auto clip = place<ClipNode>(graph, 8.0, 4.0, windowNotes(), 2.0);
+  CHECK(clip->start() == 8.0);
+  CHECK(clip->length() == 4.0);
+  CHECK(clip->offset() == 2.0);
+  clip->setWindow(9.0, 3.0, 3.0);
+  CHECK(clip->start() == 9.0);
+  CHECK(clip->length() == 3.0);
+  CHECK(clip->offset() == 3.0);
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const auto& [start, length, offset] :
+       std::vector<std::tuple<double, double, double>>{
+           {-1.0, 1.0, 0.0}, {nan, 1.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, inf, 0.0},
+           {0.0, 1.0, -0.5}, {0.0, 1.0, nan}, {0.0, 1.0, inf}}) {
+    CHECK_THROWS_AS(clip->setWindow(start, length, offset), std::invalid_argument);
+    CHECK_THROWS_AS(graph.addNode<ClipNode>(start, length, windowNotes(), offset),
+                    std::invalid_argument);
+  }
+  CHECK(clip->start() == 9.0);
+  CHECK(clip->length() == 3.0);
+  CHECK(clip->offset() == 3.0);
+  // Back to beats 2 to 6 at beat 8, it plays as one made so.
+  clip->setWindow(8.0, 4.0, 2.0);
+  for (const std::uint32_t block : {7u, 331u}) {
+    CAPTURE(block);
+    Graph played;
+    const auto transport = place<AnchorsAt>(
+        played, std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0}});
+    const auto moved = place<ClipNode>(played, 0.0, 1.0, windowNotes());
+    moved->setWindow(8.0, 4.0, 2.0);
+    const auto log = place<EventLogNode>(played, 1);
+    played.connect(transport.id, transport->out, moved.id, moved->transport());
+    played.connect(moved.id, moved->midi(), log.id, log->in(0));
+    Engine engine(played, 48000, block);
+    render(engine, 340000, block);
+    CHECK(arrivals(*log.node) == kWindowed);
+  }
 }
 
 TEST_CASE("a tempo anchor moves later notes, holds held notes and repeats none") {
