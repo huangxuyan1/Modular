@@ -377,7 +377,9 @@ private:
 //   until the next play-from, the node sends the timer's tempo and stop
 //   anchors at the beat heard instead of the timer's beat, so switching the
 //   loop off goes on from what is heard. position() publishes that beat.
-// - Several wraps may fall in one block; each is computed from the last.
+// - Several wraps may fall in one block; each is computed from the last. A
+//   wrap due on the frame of the timer's play-from is not sent: the timer's
+//   jump replaces it.
 //
 // The range and the switch are authored, and set between blocks, as every
 // edit is. A new Engine is a new stream, as for the timer.
@@ -431,7 +433,9 @@ public:
     EventBuffer& out = ctx.eventsOut(out_);
     for (const Event& event : ctx.eventsIn(in_)) {
       const std::uint64_t at = blockStart + event.offset;
-      wrapBefore(out, at + 1, blockStart); // a wrap on this frame comes first
+      // A wrap on this frame comes first, unless the timer jumps on it anyway.
+      const auto kind = event.as<TransportAnchor>().kind;
+      wrapBefore(out, kind == TransportAnchor::Kind::PlayFrom ? at : at + 1, blockStart);
       pass(out, event, at);
     }
     wrapBefore(out, blockEnd, blockStart);
@@ -523,8 +527,7 @@ private:
 
   // As the timer counts: straight from the last anchor out.
   double beatAt(std::uint64_t frame) const {
-    return anchor_beat_ + static_cast<double>(frame - anchor_frame_) /
-                              framesPerBeat(sample_rate_, anchor_tempo_);
+    return anchor_beat_ + static_cast<double>(frame - anchor_frame_) / frames_per_beat_;
   }
 
   PortId in_ = kNoPort, out_ = kNoPort;
@@ -534,10 +537,10 @@ private:
   bool on_;
   // Written by process() and kept across Engines.
   std::atomic<double> position_{0.0};
-  // The last anchor out, while running.
+  // The stream, and the last anchor out while running.
   double sample_rate_ = 48000.0;
   bool running_ = false;
-  bool jumped_ = false;   // a wrap since the last play-from the timer sent
+  bool jumped_ = false;    // a wrap since the last play-from the timer sent
   bool from_wrap_ = false; // the last anchor out is a wrap
   std::uint64_t anchor_frame_ = 0;
   double anchor_beat_ = 0.0;

@@ -253,7 +253,7 @@ the timer, so there is no cycle and the kernel is unchanged.
 - **Where it loops.** A position before the start plays into the range and loops. One at
   or beyond the end plays on without looping, and so does one the range was moved
   behind or that was beyond the end when the loop was switched on. A seek inside the
-  range loops from there.
+  range loops from there; a seek on a wrap's own frame is sent alone, without the wrap.
 - **The heard position.** The timer counts straight on and does not know the loop. After
   a wrap, until the timer's next `PlayFrom`, the node sends the timer's `Tempo` and
   `Stop` anchors at the beat heard rather than the timer's beat, so a tempo change keeps

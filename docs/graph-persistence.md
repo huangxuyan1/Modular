@@ -477,9 +477,8 @@ editor has no presentation for the node, so its Open refuses such a graph with
 
 `timelineCodecs()` holds the codecs of the three nodes in `TimelineNodes.h` (see
 [TimerNode and ClipNode](node-io.md#timernode-and-clipnode) and
-[LoopNode](node-io.md#loopnode)). Numbers are
-classic-locale decimal, and every beat and tempo is a `double` written with 17
-significant digits, so it reopens exactly:
+[LoopNode](node-io.md#loopnode)). Numbers are classic-locale decimal, and every beat
+and tempo is a `double` written with 17 significant digits, so it reopens exactly:
 
 | Kind | Settings | Decoded CONTENT |
 | --- | --- | --- |
@@ -502,9 +501,9 @@ is not a MIDI channel message; and a loop range that does not start at a finite 
 from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
 content on a timer and trailing content also fail. Each is an explicit error, and the
-caller's graph stays as it was. Save matches the exact concrete type and refuses a node whose ports are not its own: the timer's `transport`
-output, the clip's `transport` input and `midi` output, and the loop's `transport`
-input and output.
+caller's graph stays as it was. Save matches the exact concrete type and refuses a node
+whose ports are not its own: the timer's `transport` output, the clip's `transport`
+input and `midi` output, and the loop's `transport` input and output.
 
 The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
 Windows editor has no presentation for these nodes, so its Open refuses such a graph

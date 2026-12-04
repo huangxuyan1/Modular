@@ -1216,9 +1216,9 @@ std::vector<ClipNode::Entry> loopNotes() {
 // A timer, a loop node and a clip, each wire logged.
 struct LoopRig {
   explicit LoopRig(double tempo, double start = kLoopStart, double end = kLoopEnd,
-                   bool looping = true)
+                   bool on = true)
       : timer(place<TimerNode>(graph, tempo)),
-        loop(place<LoopNode>(graph, start, end, looping)),
+        loop(place<LoopNode>(graph, start, end, on)),
         clip(place<ClipNode>(graph, 0.0, 4.0, loopNotes())),
         anchors(place<AnchorLog>(graph)), midi(place<EventLogNode>(graph, 1)) {
     graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
@@ -1517,7 +1517,7 @@ TEST_CASE("no note sticks or sounds twice when a change lands beside a wrap") {
       CAPTURE(static_cast<int>(change));
       CAPTURE(at);
       std::vector<MidiRec> first;
-      for (const std::uint32_t block : kBlocks) {
+      for (const std::uint32_t block : {7u, 64u, 331u, 4096u}) {
         CAPTURE(block);
         LoopRig rig(133.0);
         Engine engine(rig.graph, 48000, block);
@@ -1547,5 +1547,21 @@ TEST_CASE("no note sticks or sounds twice when a change lands beside a wrap") {
         CHECK(midi == first);
       }
     }
+  }
+}
+
+TEST_CASE("a seek on a wrap's own frame is sent alone") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 54236, block); // the first wrap is due on this frame
+    rig.timer->setPosition(1.5);
+    render(engine, 60000, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 133.0},
+                                 {54236, Kind::PlayFrom, 1.5, 133.0}});
   }
 }
