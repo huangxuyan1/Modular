@@ -60,6 +60,15 @@ private:
 }
 
 namespace {
+// The graph editor's layout annotation, as these tests write and read it: the
+// text Open gives a version 1 or 2 position, and the editor gives a moved node.
+void place(Workspace& workspace, NodeId node, const std::string& xy) {
+  workspace.setAnnotation(node, kGraphEditorPositionKey, xy);
+}
+std::optional<std::string> placed(const Workspace& workspace, NodeId node) {
+  return workspace.annotation(node, kGraphEditorPositionKey);
+}
+
 struct GraphFiles {
   std::filesystem::path directory = std::filesystem::temp_directory_path() /
       ("modular-persistence-" + std::to_string(
@@ -141,6 +150,7 @@ TEST_CASE("open rejects corrupt identities ports settings content and references
   std::istringstream original(valid);
   auto current = openGraph(original, primitiveCodecs());
   for (const auto& [before, after] : std::vector<std::pair<std::string, std::string>>{
+       {"MODULAR_GRAPH 1", "MODULAR_GRAPH 4"},
        {"MODULAR_GRAPH 1", "MODULAR_GRAPH 3"},
        {"modular.const-float/1", "unknown/1"},
        {"NEXT 99", "NEXT 6"}, {"NEXT 99", "NEXT 0"},
@@ -154,7 +164,9 @@ TEST_CASE("open rejects corrupt identities ports settings content and references
        {"SETTINGS \"1\"", "SETTINGS \"1 junk\""},
        {"CONTENT \"\"", "CONTENT \"01\""}, {"CONTENT \"\"", "CONTENT \"0z\""},
        {"CONTENT \"\"", "CONTENT \"0\""}, {"POSITION 0 0", "POSITION nan 0"},
+       {"POSITION 0 0", "POSITION 0 inf"}, {"POSITION 0 0\n", ""},
        {"WIRE 2 1 6 4", "WIRE 2 1 66 4"}, {"WIRE 2 1 6 4", "WIRE 2 1 6 3"},
+       {"END", "ANNOTATIONS 0\nEND"}, // versions 1 and 2 have no app part
        {"WIRES 1", "WIRES 2\nWIRE 2 1 6 4"}, {"END", "END junk"}, {"END", ""}}) {
     auto corrupt = valid;
     const auto at = corrupt.find(before);
@@ -232,7 +244,7 @@ TEST_CASE("a client can run and release a graph on a worker before editing and r
   for (int run = 0; run < 2; ++run) {
     execution.start(graph, 48000, 127);
     waitFor(GraphExecution::State::Running);
-    workspace.setPosition(gain, {101, 173});
+    place(workspace, gain, "101 173");
     execution.stop();
     waitFor(GraphExecution::State::Idle);
     node.setChannels(graph, gain, 2);
@@ -390,7 +402,7 @@ struct PlaybackGraph {
     graph.connect(constant, static_cast<ConstFloatNode&>(graph.node(constant)).value(),
                   gain, level.gain());
     graph.connect(mix, mixer.out(), gain, level.in());
-    workspace.setPosition(midi, {137.25, -81.5});
+    place(workspace, midi, "137.25 -81.5");
     const auto deleted = graph.addNode<ManualTriggerNode>();
     graph.removeNode(deleted);
   }
@@ -445,7 +457,7 @@ TEST_CASE("a reopened playback graph preserves sound identities and configuratio
   auto idle = openGraph(active, primitiveCodecs());
   CHECK(idle.graph().nodeIds() == graph.nodeIds());
   CHECK(idle.graph().nextIdentity() == graph.nextIdentity());
-  CHECK(idle.position(authored.midi) == NodePosition{137.25, -81.5});
+  CHECK(placed(idle, authored.midi) == "137.25 -81.5");
   std::stringstream resaved;
   saveGraph(idle, resaved, primitiveCodecs());
   CHECK(resaved.str() == before.str()); // includes ordered wires, names and port IDs
@@ -576,13 +588,14 @@ TEST_CASE("stored MIDI file times keep the digits that recover each double as ea
   const std::string times = "20.833343750000001 0 2\n0.055555583333333332 144 60 100\n"
       "20.833343750000001 128 60 0\n";
   const auto earlier = midiNodeGraph("midi-file", "loaded", times);
-  // Earlier saves wrote container version 1. Save now writes version 2, whose
-  // port records differ, and the same CONTENT.
-  const auto written =
-      "MODULAR_GRAPH 2\nNEXT 5\nNODES 1\nNODE 4 \"modular.midi-file/1\"\n"
-      "SETTINGS \"loaded\"\nCONTENT \"" + contentHex(times) + "\"\nPOSITION 0 0\n"
+  // Earlier saves wrote container version 1. Save now writes version 3, whose
+  // port records differ and whose positions are annotations, and the same CONTENT.
+  const auto graphPart =
+      "MODULAR_GRAPH 3\nNEXT 5\nNODES 1\nNODE 4 \"modular.midi-file/1\"\n"
+      "SETTINGS \"loaded\"\nCONTENT \"" + contentHex(times) + "\"\n"
       "INPUTS 2\nPORT 1 2 1 0 \"start\"\nPORT 2 2 1 0 \"stop\"\n"
-      "OUTPUTS 1\nPORT 3 2 2 0 \"midi\"\nWIRES 0\nEND\n";
+      "OUTPUTS 1\nPORT 3 2 2 0 \"midi\"\nWIRES 0\n";
+  const auto written = graphPart + "ANNOTATIONS 0\nEND\n";
   std::stringstream saved;
   saveGraph(authored, saved, primitiveCodecs());
   CHECK(saved.str() == written);
@@ -594,9 +607,11 @@ TEST_CASE("stored MIDI file times keep the digits that recover each double as ea
   REQUIRE(reopenedFile.entries().size() == 2);
   for (std::size_t i = 0; i < 2; ++i)
     CHECK(reopenedFile.entries()[i].seconds == file.entries()[i].seconds);
+  // The earlier file's POSITION 0 0 comes back as the graph editor's annotation.
   std::stringstream resaved;
   saveGraph(reopened, resaved, primitiveCodecs());
-  CHECK(resaved.str() == written);
+  CHECK(resaved.str() == graphPart +
+      "ANNOTATIONS 1\nANNOTATION 0 4 0 \"graph-editor.position\" \"0 0\"\nEND\n");
 }
 
 TEST_CASE("an unready MIDI import can be reopened and repaired and failed replacement keeps content") {
@@ -1606,8 +1621,9 @@ TEST_CASE("explicit deletion removes only the selected node and its attached wir
   graph.connect(constant, source.value(), other, survivor.gain());
   graph.connect(gain, level.out(), mix, mixer.in(0));
   graph.connect(gain, level.out(), mix, mixer.in(1));
-  workspace.setPosition(gain, {37, 59});
-  workspace.setPosition(other, {401, 103});
+  place(workspace, gain, "37 59");
+  workspace.setAnnotation(gain, level.in(), "test.group", "left");
+  place(workspace, other, "401 103");
 
   CHECK_THROWS_AS(graph.removeNode(gain), std::invalid_argument);
   CHECK_THROWS_AS(graph.removePort(gain, oldOutput), std::invalid_argument);
@@ -1616,8 +1632,19 @@ TEST_CASE("explicit deletion removes only the selected node and its attached wir
   REQUIRE(graph.connections().size() == 1);
   CHECK(graph.connections()[0].dstNode == other);
   CHECK(graph.connections()[0].dstPort == survivor.gain());
-  CHECK(workspace.position(other) == NodePosition{401, 103});
-  CHECK_THROWS_AS(workspace.position(gain), std::invalid_argument);
+  CHECK(placed(workspace, other) == "401 103");
+  CHECK_THROWS_AS(placed(workspace, gain), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotations(gain), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotation(gain, level.in(), "test.group"),
+                  std::invalid_argument);
+  // Nothing of the deleted node reaches a file.
+  std::ostringstream saved;
+  saveGraph(workspace, saved, primitiveCodecs());
+  CHECK(saved.str().find("37 59") == std::string::npos);
+  CHECK(saved.str().find("test.group") == std::string::npos);
+  CHECK(saved.str().find("ANNOTATIONS 1\nANNOTATION 0 " + std::to_string(other) +
+                         " 0 \"graph-editor.position\" \"401 103\"\n") !=
+        std::string::npos);
   CHECK_THROWS_AS(workspace.deleteNodeWithConnections(gain), std::invalid_argument);
   const auto replacement = graph.addNode<GainNode>(1);
   CHECK(replacement > mix);
@@ -1727,20 +1754,308 @@ TEST_CASE("mixer edits retain surviving ports and reject removal of a wired inpu
   CHECK(sink.samples() == std::vector<float>(26, 0.5f));
 }
 
-TEST_CASE("layout follows the authored graph through moves and does not change wiring") {
+TEST_CASE("annotations follow the authored graph through moves and leave wiring alone") {
   Workspace original;
   const auto id = original.graph().addNode<ConstFloatNode>(0.5f);
-  CHECK(original.position(id) == NodePosition{});
-  original.setPosition(id, {-37, 101});
-  CHECK_THROWS_AS(original.setPosition(id, {0, std::numeric_limits<double>::quiet_NaN()}),
-                  std::invalid_argument);
+  CHECK(placed(original, id) == std::nullopt);
+  place(original, id, "-37 101");
   Workspace moved = std::move(original);
   CHECK(moved.graph().nodeIds() == std::vector<NodeId>{id});
-  CHECK(moved.position(id) == NodePosition{-37, 101});
+  CHECK(placed(moved, id) == "-37 101");
   const auto next = moved.graph().addNode<GainNode>(1);
   CHECK(next > id);
-  CHECK(moved.position(next) == NodePosition{});
+  CHECK(placed(moved, next) == std::nullopt);
   CHECK(moved.graph().connections().empty());
+}
+
+TEST_CASE("an app keeps prefixed entries on a node and on its ports") {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto gain = graph.addNode<GainNode>(1);
+  const auto other = graph.addNode<GainNode>(1);
+  const auto& node = static_cast<const GainNode&>(graph.node(gain));
+  const auto& stranger = static_cast<const GainNode&>(graph.node(other));
+  CHECK(workspace.annotations(gain).empty());
+  CHECK(workspace.annotation(gain, "app.label") == std::nullopt);
+
+  // A value is opaque: empty, quoted, multi-line and non-ASCII text all stay.
+  const std::string odd = "Bass \"one\"\\\n  second line \xc3\xa9";
+  workspace.setAnnotation(gain, "app.label", odd);
+  workspace.setAnnotation(gain, "app.empty", "");
+  workspace.setAnnotation(gain, "other-app.label", "theirs");
+  workspace.setAnnotation(gain, node.out(), "app.group", "right");
+  workspace.setAnnotation(gain, node.in(), "app.group", "left");
+  workspace.setAnnotation(other, "app.label", "second");
+  CHECK(workspace.annotation(gain, "app.label") == odd);
+  CHECK(workspace.annotation(gain, "app.empty") == "");
+  CHECK(workspace.annotation(gain, node.in(), "app.group") == "left");
+  CHECK(workspace.annotation(gain, node.in(), "app.label") == std::nullopt);
+  // The node's own entries by key, then each port's in ascending port id.
+  CHECK(workspace.annotations(gain) == std::vector<Annotation>{
+      {kNoPort, "app.empty", ""}, {kNoPort, "app.label", odd},
+      {kNoPort, "other-app.label", "theirs"},
+      {node.in(), "app.group", "left"}, {node.out(), "app.group", "right"}});
+  CHECK(workspace.annotations(other) ==
+        std::vector<Annotation>{{kNoPort, "app.label", "second"}});
+
+  workspace.setAnnotation(gain, "app.label", "renamed");
+  CHECK(workspace.annotation(gain, "app.label") == "renamed");
+  CHECK(workspace.removeAnnotation(gain, "app.empty"));
+  CHECK_FALSE(workspace.removeAnnotation(gain, "app.empty"));
+  CHECK(workspace.removeAnnotation(gain, node.out(), "app.group"));
+  CHECK_FALSE(workspace.removeAnnotation(gain, node.out(), "app.group"));
+  CHECK(workspace.annotations(gain) == std::vector<Annotation>{
+      {kNoPort, "app.label", "renamed"}, {kNoPort, "other-app.label", "theirs"},
+      {node.in(), "app.group", "left"}});
+
+  for (const auto* key : {"", "label", ".label", "app."}) {
+    INFO("key ", key);
+    CHECK_THROWS_AS(workspace.setAnnotation(gain, key, "x"), std::invalid_argument);
+  }
+  CHECK_THROWS_AS(workspace.setAnnotation(99, "app.label", "x"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotation(99, "app.label"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.removeAnnotation(99, "app.label"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotations(99), std::invalid_argument);
+  // A port belongs to one node: another node's port id is not a place for an entry.
+  CHECK_THROWS_AS(workspace.setAnnotation(gain, stranger.in(), "app.group", "x"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotation(gain, stranger.in(), "app.group"),
+                  std::invalid_argument);
+  CHECK(workspace.annotations(gain).size() == 3);
+}
+
+TEST_CASE("a removed port takes its annotations and leaves the rest of its node's") {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto mix = graph.addNode<MixNode>(3, 1);
+  auto& mixer = static_cast<MixNode&>(graph.node(mix));
+  const auto kept = mixer.in(0);
+  const auto removed = mixer.in(2);
+  workspace.setAnnotation(mix, "app.label", "bus");
+  workspace.setAnnotation(mix, kept, "app.group", "kept");
+  workspace.setAnnotation(mix, removed, "app.group", "gone");
+  mixer.configure(graph, mix, 2, 1); // drops the trailing input through the graph
+  CHECK(workspace.annotations(mix) == std::vector<Annotation>{
+      {kNoPort, "app.label", "bus"}, {kept, "app.group", "kept"}});
+  CHECK_THROWS_AS(workspace.annotation(mix, removed, "app.group"), std::invalid_argument);
+  std::stringstream file;
+  saveGraph(workspace, file, primitiveCodecs());
+  CHECK(file.str().find("gone") == std::string::npos);
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.annotations(mix) == workspace.annotations(mix));
+  // A port added later is a new identity and starts with nothing.
+  mixer.configure(graph, mix, 3, 1);
+  CHECK(workspace.annotation(mix, mixer.in(2), "app.group") == std::nullopt);
+}
+
+TEST_CASE("a node removed through the graph itself leaves no annotation behind") {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto kept = graph.addNode<ConstFloatNode>(0.5f);
+  const auto gone = graph.addNode<GainNode>(1);
+  const auto port = static_cast<const GainNode&>(graph.node(gone)).in();
+  workspace.setAnnotation(kept, "app.label", "stays");
+  workspace.setAnnotation(gone, "app.label", "leaves");
+  workspace.setAnnotation(gone, port, "app.group", "leaves too");
+  graph.removeNode(gone); // the plain kernel call, not the workspace's delete
+  CHECK_THROWS_AS(workspace.annotation(gone, "app.label"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotations(gone), std::invalid_argument);
+  std::stringstream file;
+  saveGraph(workspace, file, primitiveCodecs());
+  CHECK(file.str().find("leaves") == std::string::npos);
+  CHECK(file.str().find("ANNOTATIONS 1\nANNOTATION 0 " + std::to_string(kept) +
+                        " 0 \"app.label\" \"stays\"\nEND\n") != std::string::npos);
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.graph().nodeIds() == std::vector<NodeId>{kept});
+  // A later node is a new identity and inherits nothing.
+  const auto later = graph.addNode<GainNode>(1);
+  CHECK(later > gone);
+  CHECK(workspace.annotations(later).empty());
+}
+
+TEST_CASE("saved annotation ids ignore the global locale") {
+  // A locale that groups digits would write id 5001 as "5,001".
+  struct Grouped : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  Workspace workspace;
+  workspace.graph() = Graph(5000);
+  auto& graph = workspace.graph();
+  const auto constant = graph.addNode<ConstFloatNode>(0.5f);
+  const auto value = static_cast<const ConstFloatNode&>(graph.node(constant)).value();
+  REQUIRE(value == 5000);
+  REQUIRE(constant == 5001);
+  workspace.setAnnotation(constant, value, "app.group", "x");
+  std::stringstream file;
+  const auto previous =
+      std::locale::global(std::locale(std::locale::classic(), new Grouped));
+  try {
+    saveGraph(workspace, file, primitiveCodecs());
+  } catch (...) {
+    std::locale::global(previous);
+    throw;
+  }
+  std::locale::global(previous);
+  CHECK(file.str().find(
+      "ANNOTATIONS 1\nANNOTATION 0 5001 5000 \"app.group\" \"x\"\nEND\n") !=
+        std::string::npos);
+  CHECK(file.str().find(',') == std::string::npos);
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.annotation(constant, value, "app.group") == "x");
+}
+
+TEST_CASE("save writes version 3 with the graph part then every annotation") {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto constant = graph.addNode<ConstFloatNode>(0.5f);
+  const auto gain = graph.addNode<GainNode>(1);
+  const auto& c = static_cast<const ConstFloatNode&>(graph.node(constant));
+  const auto& g = static_cast<const GainNode&>(graph.node(gain));
+  graph.connect(constant, c.value(), gain, g.gain());
+  // Written out of file order: the file follows node order, then port id, then key.
+  workspace.setAnnotation(gain, g.out(), "zeta.group", "a \"b\" \\ c");
+  workspace.setAnnotation(gain, "zeta.label", "two\nlines");
+  place(workspace, gain, "-17 31.5");
+  place(workspace, constant, "0 0");
+  std::stringstream file;
+  saveGraph(workspace, file, primitiveCodecs());
+  CHECK(file.str() ==
+      "MODULAR_GRAPH 3\nNEXT 7\nNODES 2\n"
+      "NODE 2 \"modular.const-float/1\"\nSETTINGS \"0.5\"\nCONTENT \"\"\n"
+      "INPUTS 0\nOUTPUTS 1\nPORT 1 1 3 0 \"value\"\n"
+      "NODE 6 \"modular.gain/1\"\nSETTINGS \"1\"\nCONTENT \"\"\n"
+      "INPUTS 2\nPORT 3 0 0 1 \"in\"\nPORT 4 1 3 0 \"gain\"\n"
+      "OUTPUTS 1\nPORT 5 0 0 1 \"out\"\n"
+      "WIRES 1\nWIRE 2 1 6 4\n"
+      "ANNOTATIONS 4\n"
+      "ANNOTATION 0 2 0 \"graph-editor.position\" \"0 0\"\n"
+      "ANNOTATION 0 6 0 \"graph-editor.position\" \"-17 31.5\"\n"
+      "ANNOTATION 0 6 0 \"zeta.label\" \"two\nlines\"\n"
+      "ANNOTATION 0 6 5 \"zeta.group\" \"a \\\"b\\\" \\\\ c\"\n"
+      "END\n");
+
+  const auto text = file.str();
+  const auto loaded = openGraph(file, primitiveCodecs());
+  CHECK(loaded.graph().nodeIds() == graph.nodeIds());
+  for (const auto id : graph.nodeIds())
+    CHECK(loaded.annotations(id) == workspace.annotations(id));
+  CHECK(loaded.annotation(gain, g.out(), "zeta.group") == "a \"b\" \\ c");
+  std::stringstream resaved;
+  saveGraph(loaded, resaved, primitiveCodecs());
+  CHECK(resaved.str() == text);
+
+  // A graph nobody annotated still has its app part.
+  Workspace bare;
+  bare.graph().addNode<ConstFloatNode>(1.0f);
+  std::stringstream plain;
+  saveGraph(bare, plain, primitiveCodecs());
+  CHECK(plain.str().find("WIRES 0\nANNOTATIONS 0\nEND\n") != std::string::npos);
+  CHECK(openGraph(plain, primitiveCodecs()).annotations(2).empty());
+}
+
+TEST_CASE("annotations of an unknown app survive open and the next save unchanged") {
+  // Written by hand as another app would: keys this repository never spells,
+  // values in that app's own syntax, entries in an order Save would not choose.
+  const std::string other =
+      "MODULAR_GRAPH 3\nNEXT 7\nNODES 2\n"
+      "NODE 2 \"modular.const-float/1\"\nSETTINGS \"0.5\"\nCONTENT \"\"\n"
+      "INPUTS 0\nOUTPUTS 1\nPORT 1 1 3 0 \"value\"\n"
+      "NODE 6 \"modular.gain/1\"\nSETTINGS \"1\"\nCONTENT \"\"\n"
+      "INPUTS 2\nPORT 3 0 0 1 \"in\"\nPORT 4 1 3 0 \"gain\"\n"
+      "OUTPUTS 1\nPORT 5 0 0 1 \"out\"\n"
+      "WIRES 0\n"
+      "ANNOTATIONS 3\n"
+      "ANNOTATION 0 6 4 \"acme.widget\" \"{\\\"depth\\\": [1, 2]}\"\n"
+      "ANNOTATION 0 6 0 \"acme.colour\" \"  #ff8800\t\"\n"
+      "ANNOTATION 0 2 0 \"acme.colour\" \"\"\n"
+      "END\n";
+  std::istringstream input(other);
+  auto loaded = openGraph(input, primitiveCodecs());
+  CHECK(loaded.annotation(6, 4, "acme.widget") == "{\"depth\": [1, 2]}");
+  CHECK(loaded.annotation(6, "acme.colour") == "  #ff8800\t");
+  CHECK(loaded.annotation(2, "acme.colour") == "");
+  place(loaded, 6, "5 7"); // this app adds its own entry beside them
+  std::stringstream saved;
+  saveGraph(loaded, saved, primitiveCodecs());
+  // The other app's keys and values are written back byte for byte, in Save's order.
+  CHECK(saved.str().find(
+      "ANNOTATIONS 4\n"
+      "ANNOTATION 0 2 0 \"acme.colour\" \"\"\n"
+      "ANNOTATION 0 6 0 \"acme.colour\" \"  #ff8800\t\"\n"
+      "ANNOTATION 0 6 0 \"graph-editor.position\" \"5 7\"\n"
+      "ANNOTATION 0 6 4 \"acme.widget\" \"{\\\"depth\\\": [1, 2]}\"\n"
+      "END\n") != std::string::npos);
+  const auto reopened = openGraph(saved, primitiveCodecs());
+  CHECK(reopened.annotations(2) ==
+        std::vector<Annotation>{{kNoPort, "acme.colour", ""}});
+  CHECK(reopened.annotations(6) == std::vector<Annotation>{
+      {kNoPort, "acme.colour", "  #ff8800\t"}, {kNoPort, "graph-editor.position", "5 7"},
+      {4, "acme.widget", "{\"depth\": [1, 2]}"}});
+}
+
+TEST_CASE("a broken app part fails open with its reason and keeps the current graph") {
+  const std::string valid =
+      "MODULAR_GRAPH 3\nNEXT 7\nNODES 2\n"
+      "NODE 2 \"modular.const-float/1\"\nSETTINGS \"0.5\"\nCONTENT \"\"\n"
+      "INPUTS 0\nOUTPUTS 1\nPORT 1 1 3 0 \"value\"\n"
+      "NODE 6 \"modular.gain/1\"\nSETTINGS \"1\"\nCONTENT \"\"\n"
+      "INPUTS 2\nPORT 3 0 0 1 \"in\"\nPORT 4 1 3 0 \"gain\"\n"
+      "OUTPUTS 1\nPORT 5 0 0 1 \"out\"\n"
+      "WIRES 0\n"
+      "ANNOTATIONS 2\n"
+      "ANNOTATION 0 6 0 \"app.label\" \"level\"\n"
+      "ANNOTATION 0 6 4 \"app.group\" \"side\"\n"
+      "END\n";
+  std::istringstream original(valid);
+  auto current = openGraph(original, primitiveCodecs());
+  const std::string missing = "open: annotation names a missing node or port";
+  const std::vector<std::tuple<std::string, std::string, std::string>> cases{
+      // A node or port the graph part lacks.
+      {"ANNOTATION 0 6 0", "ANNOTATION 0 7 0", missing},
+      {"ANNOTATION 0 6 0", "ANNOTATION 0 4 0", missing}, // 4 is a port, not a node
+      {"ANNOTATION 0 6 4", "ANNOTATION 0 6 9", missing},
+      {"ANNOTATION 0 6 4", "ANNOTATION 0 6 1", missing}, // node 2's port
+      {"ANNOTATION 0 6 4", "ANNOTATION 0 2 4", missing},
+      {"ANNOTATION 0 6 0", "ANNOTATION 1 2 6 0", missing}, // a path into no supernode
+      // A malformed app part.
+      {"ANNOTATIONS 2\n", "", "open: expected ANNOTATIONS"},
+      {"ANNOTATIONS 2", "ANNOTATIONS 3", "open: expected ANNOTATION"},
+      {"ANNOTATIONS 2", "ANNOTATIONS 1", "open: expected END"},
+      {"ANNOTATIONS 2", "ANNOTATIONS -1", "open: invalid number"},
+      {"ANNOTATIONS 2", "ANNOTATIONS 4000000000", "open: count exceeds file size"},
+      {"ANNOTATION 0 6 0", "ANNOTATION 6 0", "open: invalid number"},
+      {"ANNOTATION 0 6 0", "ANNOTATION 0 6", "open: invalid number"},
+      {"ANNOTATION 0 6 0", "ANNOTATION 0 six 0", "open: invalid number"},
+      {"ANNOTATION 0 6 0", "ANNOTATION 0 -6 0", "open: invalid number"},
+      {"\"app.label\"", "app.label", "open: expected quoted text"},
+      {"\"level\"", "level", "open: expected quoted text"},
+      {" \"level\"", "", "open: expected quoted text"},
+      {"\"app.label\"", "\"label\"", "open: annotation key needs an app prefix"},
+      {"\"app.label\"", "\".label\"", "open: annotation key needs an app prefix"},
+      {"\"app.label\"", "\"app.\"", "open: annotation key needs an app prefix"},
+      {"ANNOTATION 0 6 4 \"app.group\"", "ANNOTATION 0 6 0 \"app.label\"",
+       "open: duplicate annotation"},
+      {"WIRES 0\n", "WIRES 0\nPOSITION 0 0\n", "open: expected ANNOTATIONS"},
+      {"CONTENT \"\"\nINPUTS 0", "CONTENT \"\"\nPOSITION 0 0\nINPUTS 0",
+       "open: expected INPUTS"},
+      // Trailing content.
+      {"END\n", "END\nANNOTATIONS 0\n", "open: trailing graph content"},
+      {"END\n", "END junk", "open: trailing graph content"},
+      {"END\n", "", "open: expected END"}};
+  for (const auto& [before, after, reason] : cases) {
+    auto corrupt = valid;
+    const auto at = corrupt.find(before);
+    REQUIRE(at != std::string::npos);
+    corrupt.replace(at, before.size(), after);
+    std::istringstream input(corrupt);
+    INFO(before, " -> ", after);
+    CHECK_THROWS_WITH_AS(current = openGraph(input, primitiveCodecs()), reason.c_str(),
+                         std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{2, 6});
+    CHECK(current.annotations(6) == std::vector<Annotation>{
+        {kNoPort, "app.label", "level"}, {4, "app.group", "side"}});
+  }
 }
 
 TEST_CASE("shared save and open preserve authored identities and later minting") {
@@ -1759,7 +2074,7 @@ TEST_CASE("shared save and open preserve authored identities and later minting")
   m.configure(graph, mix, 3, 2);
   graph.connect(constant, c.value(), gain, g.gain());
   graph.connect(gain, g.out(), mix, m.in(1));
-  source.setPosition(mix, {-37.5, 193.25});
+  place(source, mix, "-37.5 193.25");
   const auto lastDeleted = graph.addNode<ConstFloatNode>(7.0f);
   graph.removeNode(lastDeleted);
 
@@ -1768,7 +2083,7 @@ TEST_CASE("shared save and open preserve authored identities and later minting")
   auto loaded = openGraph(file, primitiveCodecs());
   auto& restored = loaded.graph();
   CHECK(restored.nodeIds() == graph.nodeIds());
-  CHECK(loaded.position(mix) == NodePosition{-37.5, 193.25});
+  CHECK(placed(loaded, mix) == "-37.5 193.25");
   for (const auto id : graph.nodeIds()) {
     for (const auto input : {false, true}) {
       const auto before = input ? graph.node(id).inputs() : graph.node(id).outputs();
@@ -1863,6 +2178,16 @@ TEST_CASE("a graph saved by the version 1 writer opens with its identities port 
       {9, 8, 15, 12},     // mono audio: synth to gain
       {11, 10, 15, 13},   // value 3: constant to gain level
       {19, 18, 22, 20}}); // stereo audio: gain to mixer
+
+  // Each POSITION record became the graph editor's annotation on its node.
+  const std::vector<std::pair<NodeId, std::string>> positions{
+      {2, "40 180"}, {6, "200 180"}, {9, "360 60"}, {11, "520 60"},
+      {15, "680 60"}, {19, "840 60"}, {22, "1000 180"}};
+  for (const auto& [id, position] : positions) {
+    INFO("node ", id);
+    CHECK(loaded.annotations(id) == std::vector<Annotation>{
+        {kNoPort, "graph-editor.position", position}});
+  }
 }
 
 namespace {
@@ -1911,7 +2236,7 @@ TEST_CASE("a saved spectral port reopens with its subtype and refuses a speaker 
   std::stringstream saved;
   saveGraph(authored, saved, codecs);
   const auto text = saved.str();
-  CHECK(text.rfind("MODULAR_GRAPH 2\n", 0) == 0);
+  CHECK(text.rfind("MODULAR_GRAPH 3\n", 0) == 0);
   // Subtype, then channel count: kMel is 7, the width 80.
   CHECK(text.find("PORT " + std::to_string(out) + " 0 7 80 \"spectrum\"\n") !=
         std::string::npos);
@@ -2056,16 +2381,59 @@ TEST_CASE("a graph saved by version 2 opens with its nodes ports wires and posit
       {15, 14, 19, 17},   // value 3: constant to gain level
       {19, 18, 23, 21}}); // mono audio: gain to the mixer's second input
 
-  const std::vector<std::pair<NodeId, NodePosition>> positions{
-      {2, {40, 60}}, {4, {40, 180}}, {8, {220.5, 120}}, {13, {400, 120}},
-      {15, {-37.25, 300}}, {19, {580, 200}}, {23, {760, 180.75}}};
+  // Each POSITION record became the graph editor's annotation on its node, and
+  // the nodes carry nothing else.
+  const std::vector<std::pair<NodeId, std::string>> positions{
+      {2, "40 60"}, {4, "40 180"}, {8, "220.5 120"}, {13, "400 120"},
+      {15, "-37.25 300"}, {19, "580 200"}, {23, "760 180.75"}};
   for (const auto& [id, position] : positions) {
     INFO("node ", id);
-    CHECK(loaded.position(id) == position);
+    CHECK(loaded.annotations(id) == std::vector<Annotation>{
+        {kNoPort, "graph-editor.position", position}});
   }
 }
 
-TEST_CASE("a reopened version 1 graph saves as version 2 and reopens unchanged") {
+TEST_CASE("a reopened version 2 graph saves as version 3 with app-part positions") {
+  const auto path =
+      std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-2.modular";
+  const auto original = fileBytes(path);
+  const auto first = openGraphFile(path, primitiveCodecs());
+  CHECK(fileBytes(path) == original); // only the user's next Save changes it
+
+  std::stringstream saved;
+  saveGraph(first, saved, primitiveCodecs());
+  const auto text = saved.str();
+  // The graph part is the fixture's own, less its POSITION records.
+  auto expected = original;
+  expected.replace(0, std::string("MODULAR_GRAPH 2").size(), "MODULAR_GRAPH 3");
+  for (auto at = expected.find("POSITION "); at != std::string::npos;
+       at = expected.find("POSITION "))
+    expected.erase(at, expected.find('\n', at) + 1 - at);
+  REQUIRE(expected.size() > 4);
+  expected.erase(expected.size() - 4); // "END\n"
+  expected +=
+      "ANNOTATIONS 7\n"
+      "ANNOTATION 0 2 0 \"graph-editor.position\" \"40 60\"\n"
+      "ANNOTATION 0 4 0 \"graph-editor.position\" \"40 180\"\n"
+      "ANNOTATION 0 8 0 \"graph-editor.position\" \"220.5 120\"\n"
+      "ANNOTATION 0 13 0 \"graph-editor.position\" \"400 120\"\n"
+      "ANNOTATION 0 15 0 \"graph-editor.position\" \"-37.25 300\"\n"
+      "ANNOTATION 0 19 0 \"graph-editor.position\" \"580 200\"\n"
+      "ANNOTATION 0 23 0 \"graph-editor.position\" \"760 180.75\"\n"
+      "END\n";
+  CHECK(text == expected);
+
+  const auto second = openGraph(saved, primitiveCodecs());
+  CHECK(second.graph().nextIdentity() == 24);
+  CHECK(second.graph().connections().size() == 6);
+  for (const auto id : first.graph().nodeIds())
+    CHECK(second.annotations(id) == first.annotations(id));
+  std::stringstream resaved;
+  saveGraph(second, resaved, primitiveCodecs());
+  CHECK(resaved.str() == text);
+}
+
+TEST_CASE("a reopened version 1 graph saves as version 3 and reopens unchanged") {
   const auto path =
       std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-1.modular";
   const auto original = fileBytes(path);
@@ -2076,9 +2444,10 @@ TEST_CASE("a reopened version 1 graph saves as version 2 and reopens unchanged")
   std::stringstream saved;
   saveGraph(first, saved, primitiveCodecs());
   const auto text = saved.str();
-  CHECK(text.rfind("MODULAR_GRAPH 2\n", 0) == 0);
-  // The fixture's PORT 16 0 2, PORT 17 1 3 and PORT 5 2 2, as version 2 writes
-  // them: subtype, then channel count.
+  CHECK(text.rfind("MODULAR_GRAPH 3\n", 0) == 0);
+  CHECK(text.find("POSITION") == std::string::npos);
+  // The fixture's PORT 16 0 2, PORT 17 1 3 and PORT 5 2 2, as versions 2 and 3
+  // write them: subtype, then channel count.
   CHECK(text.find("PORT 16 0 0 2 \"in\"\n") != std::string::npos);
   CHECK(text.find("PORT 17 1 3 0 \"gain\"\n") != std::string::npos);
   CHECK(text.find("PORT 5 2 2 0 \"midi\"\n") != std::string::npos);
@@ -2107,6 +2476,10 @@ TEST_CASE("a reopened version 1 graph saves as version 2 and reopens unchanged")
     const auto& got = after.connections()[i];
     CHECK(std::tie(got.srcNode, got.srcPort, got.dstNode, got.dstPort) ==
           std::tie(want.srcNode, want.srcPort, want.dstNode, want.dstPort));
+  }
+  for (const auto id : before.nodeIds()) {
+    REQUIRE(first.annotations(id).size() == 1); // its saved position
+    CHECK(second.annotations(id) == first.annotations(id));
   }
   std::stringstream resaved;
   saveGraph(second, resaved, primitiveCodecs());
@@ -2137,7 +2510,7 @@ TEST_CASE("recording graphs reopen with owned MIDI and settings but no transient
   graph.connect(synth, instrument.out(), recorder, recording.in());
   graph.connect(start, trigger(start).trigger(), recorder, recording.start());
   graph.connect(stop, trigger(stop).trigger(), recorder, recording.stop());
-  workspace.setPosition(recorder, {437, -19});
+  place(workspace, recorder, "437 -19");
   const auto retired = graph.addNode<ConstFloatNode>(1.0f);
   graph.removeNode(retired);
   std::filesystem::remove(imported);
@@ -2164,7 +2537,7 @@ TEST_CASE("recording graphs reopen with owned MIDI and settings but no transient
       CHECK(take.start() == recording.start());
       CHECK(take.stop() == recording.stop());
       CHECK(take.in() == recording.in());
-      CHECK(loaded.position(recorder) == NodePosition{437, -19});
+      CHECK(placed(loaded, recorder) == "437 -19");
       CHECK(restored.nodeIds() == graph.nodeIds());
       CHECK(restored.connections().size() == 6);
       std::stringstream saved;
