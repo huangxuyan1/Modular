@@ -1380,7 +1380,8 @@ TEST_CASE("a command that fails halfway leaves the saved bytes and the journal a
   CHECK(stateOf(song) == before);
   CHECK(fingerprint(song.session) == shape);
   CHECK(song.run("undo") == "undid track rename Bass Low\n");
-  CHECK(song.session.run("track rename Drums X") == "error: track: no track named Drums\n");
+  CHECK(song.session.run("track rename Drums X") ==
+        "error: track: no track named Drums\n");
   CHECK(song.run("redo") == "redid track rename Bass Low\n");
 }
 

@@ -186,8 +186,8 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     static_cast<Supernode&>(top.node(id)).inner() = std::move(inner);
     return id;
   });
-  project.connect({}, *timer, static_cast<const TimerNode&>(graph.node(*timer)).transport(),
-                  track, transportPort);
+  const auto& timerNode = static_cast<const TimerNode&>(graph.node(*timer));
+  project.connect({}, *timer, timerNode.transport(), track, transportPort);
   project.connect({}, track, audioPort, mix, *free);
   project.setAnnotation(track, kRoleKey, kTrackRole);
   project.setAnnotation(track, kNameKey, name);
@@ -216,8 +216,8 @@ NodeId importClip(Workspace& project, NodeId track, double start,
   const auto input = project.addPorts(path, merges[0], [](Graph& graph, NodeId node) {
     static_cast<EventMergeNode&>(graph.node(node)).appendInput();
   }).at(0);
-  const auto transport = static_cast<const BoundaryNode&>(inner.node(transports[0])).port();
-  project.connect(path, transports[0], transport, clip, clipNode.transport());
+  const auto& boundary = static_cast<const BoundaryNode&>(inner.node(transports[0]));
+  project.connect(path, transports[0], boundary.port(), clip, clipNode.transport());
   project.connect(path, clip, clipNode.midi(), merges[0], input);
   project.setAnnotation(path, clip, kNoPort, kNameKey, name);
   return clip;
