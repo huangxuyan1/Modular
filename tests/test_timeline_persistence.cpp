@@ -429,7 +429,8 @@ TEST_CASE("the loop node saves its range and its switch, and they reopen exactly
   LoopGraph authored;
   const auto text = saved(authored.workspace);
   CHECK(contentOf(text, authored.loop) ==
-        std::pair<std::string, std::string>{"", "0.33333333333333331 2.3333333333333335 1\n"});
+        std::pair<std::string, std::string>{
+            "", "0.33333333333333331 2.3333333333333335 1\n"});
   auto reopened = reopen(text);
   const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
   REQUIRE(typeid(loop) == typeid(LoopNode));
@@ -499,7 +500,8 @@ TEST_CASE("the loop codec saves only an exact loop node with its own ports") {
                        std::invalid_argument);
   Workspace deaf;
   const auto id = deaf.graph().addNode<LoopNode>(0.0, 4.0);
-  deaf.graph().removePort(id, static_cast<LoopNode&>(deaf.graph().node(id)).transportIn());
+  auto& deafNode = static_cast<LoopNode&>(deaf.graph().node(id));
+  deaf.graph().removePort(id, deafNode.transportIn());
   CHECK_THROWS_WITH_AS(saveGraph(deaf, output, codecs),
                        "save: unsupported primitive port configuration",
                        std::invalid_argument);
