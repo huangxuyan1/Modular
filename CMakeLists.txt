@@ -419,3 +419,23 @@ add_test(NAME purity_check COMMAND "${CMAKE_COMMAND}"
 add_test(NAME soundfont_portable_maths
          COMMAND "${CMAKE_COMMAND}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_soundfont_maths.cmake")
+
+# VST3 instrument hosting (docs/node-io.md#vst3instrumentnode): the plugin SDK, fetched at
+# configure time, the node and its fixture plugins. Windows only and never under
+# Emscripten; the windows preset turns it on, and with it off nothing is fetched or built.
+if(WIN32 AND NOT EMSCRIPTEN)
+  option(MODULAR_VST3 "Build VST3 instrument hosting (fetches the plugin SDK)" OFF)
+endif()
+if(MODULAR_VST3)
+  include(cmake/PluginSdk.cmake)
+  add_subdirectory(tests/fixtures/vst3)
+
+  add_executable(plugin_instrument_tests tests/test_vst3_instrument.cpp)
+  target_include_directories(plugin_instrument_tests PRIVATE third_party/doctest)
+  target_link_libraries(plugin_instrument_tests PRIVATE modular_plugin_instrument)
+  target_compile_definitions(plugin_instrument_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}"
+    MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  add_dependencies(plugin_instrument_tests modular_plugin_fixtures)
+  add_test(NAME plugin_instrument_tests COMMAND plugin_instrument_tests)
+endif()

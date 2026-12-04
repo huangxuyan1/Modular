@@ -62,6 +62,54 @@ environment entries that otherwise cause MSBuild error MSB6001 before compilatio
 It changes only the current process environment. MSVC compiles sources as UTF-8,
 so non-ASCII comments work regardless of the Windows display language.
 
+## VST3 instrument hosting
+
+The CMake option `MODULAR_VST3` builds
+[`Vst3InstrumentNode`](node-io.md#vst3instrumentnode), its host library and the
+fixture plugins its tests load. The `windows` preset turns it on, so the script, the
+individual commands above and CI all build it; it exists only on Windows and never
+under Emscripten, so the `web` presets fetch and build nothing of it. Its decisions
+are provisional ([implementation notes](../.scratch/plugin-hosting/implementation-notes.md)).
+
+With it on, configuring fetches three repositories of Steinberg's VST 3 SDK
+(`vst3_pluginterfaces`, `vst3_base`, `vst3_public_sdk`) from GitHub at the tag
+`v3.8.1_build_84`, shallow, into `build/windows/_deps/vst3sdk/`; the first configure
+needs the network. No SDK source is committed; its MIT notice is in
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). The build adds:
+
+- `modular_plugin_sdk` and `modular_plugin_host`: the SDK files a host compiles, with
+  `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
+  as public usage requirements;
+- `modular_plugin_instrument`: the node;
+- the fixture plugins, as bundle folders under `build/windows/tests/fixtures/vst3/<config>/`
+  with no install, symlink or admin rights (`tests/fixtures/vst3/`);
+- `plugin_instrument_tests`, a headless doctest suite in the CTest run.
+
+What it costs, measured once on a developer machine (MSVC 19.43, parallel MSBuild):
+
+| step | time |
+| --- | --- |
+| fresh configure with the fetch | 11.6 s, against about 2.3 s with the option off |
+| configure again, already fetched | 4.3 s |
+| clean build of the fixture plugins, SDK base included (Debug) | 7.0 s |
+| clean build of the host library, node and tests (Debug) | 5.9 s |
+| clean build of all of it, kernel included (Release) | 14.0 s |
+| `plugin_instrument_tests` (Debug) | 0.2 s |
+| disk, `_deps/` | 36 MB, most of it the SDK's samples, which are not compiled |
+
+CI caches nothing: each of its Windows jobs fetches the SDK again, about 10 s, which a
+cache keyed on the tag could save later. The `windows-2022` runner's own numbers are
+not measured yet.
+
+To build without it, as before the option existed, configure with it off into another
+folder:
+
+```powershell
+cmake -S . -B build/no-plugins -G "Visual Studio 17 2022" -A x64 -DMODULAR_VST3=OFF
+cmake --build build/no-plugins --config Debug --parallel
+ctest --test-dir build/no-plugins --build-config Debug --label-exclude desktop
+```
+
 ## Continuous integration
 
 GitHub Actions runs `.github/workflows/ci.yml` on every pull request and every
