@@ -42,7 +42,8 @@ public:
 
 modular::daw::Session::Options steppedSession() {
   modular::daw::Session::Options options;
-  options.device = [](double, std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+  options.device = [](double,
+                      std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
     return std::make_unique<SilentDevice>();
   };
   options.stepByHand = true;
@@ -231,7 +232,7 @@ TEST_CASE("beats and pixels map both ways at several zooms and scrolls") {
       }
 }
 
-TEST_CASE("zooming keeps the beat under the pointer, within limits, never before beat 0") {
+TEST_CASE("zooming keeps the beat under the pointer, within limits, from beat 0 on") {
   daw_gui::Timeline timeline;
   timeline.left = 100;
   timeline.scroll = 40;
@@ -405,7 +406,8 @@ TEST_CASE("rows scroll within what the tracks need, and the pointer follows them
   daw_gui::place(view, {0, 0, 800, view.frame.ruler.height + rowHeight * 1.5f}, 20);
   daw_gui::scrollRows(view, 1000, data.tracks.size());
   CHECK(view.rowScroll == doctest::Approx(rowHeight / 2));
-  CHECK(daw_gui::rowArea(view, 0).y == doctest::Approx(view.frame.lanes.y - rowHeight / 2));
+  CHECK(daw_gui::rowArea(view, 0).y ==
+        doctest::Approx(view.frame.lanes.y - rowHeight / 2));
   const float bottom = view.frame.lanes.y + view.frame.lanes.height - 1;
   auto hit = daw_gui::hitTest(view, data, view.timeline.x(20), bottom);
   CHECK(hit.kind == daw_gui::Hit::Kind::Clip);

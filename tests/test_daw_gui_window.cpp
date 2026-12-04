@@ -57,7 +57,8 @@ public:
 // time; at 120 beats per minute a beat is 24000 frames.
 modular::daw::Session::Options steppedSession() {
   modular::daw::Session::Options options;
-  options.device = [](double, std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+  options.device = [](double,
+                      std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
     return std::make_unique<SilentDevice>();
   };
   options.stepByHand = true;
@@ -78,7 +79,8 @@ struct Folder {
     std::filesystem::remove_all(path, error);
   }
   std::string file(const std::string& name) const { return (path / name).string(); }
-  std::string write(const std::string& name, const std::vector<std::uint8_t>& bytes) const {
+  std::string write(const std::string& name,
+                    const std::vector<std::uint8_t>& bytes) const {
     std::ofstream out(path / name, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()),
               static_cast<std::streamsize>(bytes.size()));
@@ -100,8 +102,9 @@ std::vector<std::uint8_t> toneFont() {
   file.instruments.push_back(
       {"tone", {sf2test::Zone{{sf2test::set(sf2test::gen::kSampleModes, 1),
                                sf2test::set(sf2test::gen::kSampleId, 0)}}}});
-  file.presets.push_back({"piano", 0, 0, {{{sf2test::set(sf2test::gen::kInstrument, 0)}}}});
-  file.presets.push_back({"bass", 33, 0, {{{sf2test::set(sf2test::gen::kInstrument, 0)}}}});
+  const auto instrument = sf2test::set(sf2test::gen::kInstrument, 0);
+  file.presets.push_back({"piano", 0, 0, {{{instrument}}}});
+  file.presets.push_back({"bass", 33, 0, {{{instrument}}}});
   return sf2test::build(file);
 }
 
@@ -357,7 +360,8 @@ TEST_CASE("a project built by a script is drawn from its view data") {
   for (const auto& track : view.tracks) {
     CHECK_MESSAGE(contains(drawn, track.name), track.name);
     CHECK_MESSAGE(contains(drawn, track.instrument), track.instrument);
-    for (const auto& clip : track.clips) CHECK_MESSAGE(contains(drawn, clip.name), clip.name);
+    for (const auto& clip : track.clips)
+      CHECK_MESSAGE(contains(drawn, clip.name), clip.name);
   }
   CHECK(contains(drawn, "Bar 1:1"));
   CHECK(window.title() == "song.modular - daw_gui");
@@ -382,7 +386,7 @@ TEST_CASE("a project built by a script is drawn from its view data") {
   CHECK(linesOf(console) == lines);
 }
 
-TEST_CASE("clicking the ruler sends a seek, stopped or playing, and Space plays and stops") {
+TEST_CASE("clicking the ruler seeks, stopped or playing, and Space plays and stops") {
   Toolkit toolkit;
   modular::daw::Session session(steppedSession());
   Console console(session, Console::Running::OnWorker);
@@ -533,8 +537,8 @@ TEST_CASE("the File menu and Ctrl+S save, and the title follows the file") {
   // A menu item's id is that of an unnamed item under its label.
   ImGuiWindow* popup = ImGui::FindWindowByName(menu);
   REQUIRE(popup);
-  const ImVec2 bounce =
-      toolkit.find(window, menu, ImHashStr("", 0, popup->GetID("Bounce...")), "Bounce...");
+  const ImGuiID item = ImHashStr("", 0, popup->GetID("Bounce..."));
+  const ImVec2 bounce = toolkit.find(window, menu, item, "Bounce...");
   toolkit.click(window, bounce.x, bounce.y);
   console.finish();
   CHECK(linesOf(console) ==

@@ -55,7 +55,9 @@ void area(const char* name, const Area& where, Contents contents,
 }
 
 ImVec2 topLeft(const Area& area) { return {area.x, area.y}; }
-ImVec2 bottomRight(const Area& area) { return {area.x + area.width, area.y + area.height}; }
+ImVec2 bottomRight(const Area& area) {
+  return {area.x + area.width, area.y + area.height};
+}
 
 // Text drawn inside a rectangle and cut at its edges, in the given colour. It
 // goes to the toolkit's text log like any other text.
