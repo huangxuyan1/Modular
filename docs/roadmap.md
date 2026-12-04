@@ -306,6 +306,18 @@ top on a trigger; and the checks and total text views themselves. `EventMergeNod
 merges a track's clips before its instrument. The skeleton reports violations only: refusing
 an edit that adds one waits for ticket 07's atomic batches.
 
+**Tickets 07 and 10 are ruled, and the DAW's GUI has its spec.** The user grilled the GUI
+on 2026-12-04 and set its scope as a window in which a whole MIDI song can be written.
+Its claim is that the window drives the DAW system through command text alone and holds
+nothing the graph does not (ADR-0009); the spec is `.scratch/daw-gui/spec.md`. Every
+feature lands in the command line first, so the same effort carries the DAW system's next
+steps: note and clip editing, a mixer on value wires, a loop node, undo from a journal
+the workspace keeps (ticket 07, ADR-0010) and edits while playing under a recompile that
+carries running nodes over (ticket 10, ADR-0011). Live editing and undo therefore leave
+this tail. What stays in it from the milestone's task: plugin hosting, audio tracks and
+recording, automation, sends and buses, and the callback-driven backend that the
+milestone's latency bar needs.
+
 ## Out of scope
 
 Multi-user collaboration (the biggest redraw risk — concurrent editing is a different

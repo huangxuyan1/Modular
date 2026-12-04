@@ -33,8 +33,25 @@ _Avoid_: using it for the product or for any layer
 **Command**:
 A reified mutation of the authored graph exposed by Modular to its clients; the GUI
 invokes this shared behavior. It is the representation behind undo, atomic batching,
-logging and scripting; queries and lifecycle calls are not commands.
+logging and scripting; queries and lifecycle calls are not commands. A command is one
+atomic batch: it happens whole or not at all, and the journal records it.
 _Avoid_: action, transaction, edit (as the type name)
+
+**Journal**:
+The record the workspace keeps of what each command changed in the authored graph and its
+annotations, in order. Undo and redo walk it. It lasts as long as the project is open and
+is never saved.
+_Avoid_: history (a view of it), undo stack, log (the console's lines)
+
+**Structural edit**:
+A command that changes which nodes, wires or ports the authored graph has, so the graph
+must be compiled again before it is heard.
+_Avoid_: topology change, rewire
+
+**Value change**:
+A command that changes a number a running node reads, such as a track's volume, and
+nothing about the graph's shape. It is heard without a compile.
+_Avoid_: parameter change (a param is a plugin's), tweak
 
 **Template**:
 A function that issues commands to build a subgraph — `makeTrack(ws)` and nothing more
@@ -75,8 +92,8 @@ _Avoid_: patch, project graph
 
 **View**:
 A pure function of the authored graph and its presentation data, such as an arrangement,
-a piano roll or a mixer. It holds nothing the graph does not, apart from where it is
-looking: window size and scroll position.
+a piano roll or a mixer. It holds nothing the graph does not, apart from where the user
+is looking: window size, scroll position, zoom and what is selected.
 _Avoid_: display (as somewhere state lives), shadow model
 
 **Annotation**:
@@ -215,6 +232,12 @@ The node that holds a project's timeline position and tempo and tells the tracks
 play from a beat and when to stop. An app sets it; nothing in the kernel knows it.
 _Avoid_: clock (the kernel's stream time is the only clock), playhead
 
+**Loop node**:
+The node between the timer node and the tracks that sends the timeline back to the start
+of a range each time it reaches the range's end. Switched off, it passes everything
+through unchanged.
+_Avoid_: cycle (no wire runs backwards), repeat
+
 **Main output**:
 The node where a project's sound leaves the graph. It holds no device: whatever runs the
 engine takes each block from it, for the sound card or for a file.
@@ -224,6 +247,23 @@ _Avoid_: master, audio device, speaker node
 The DAW role of a supernode that turns MIDI events into audio. A track holds one between its
 clips and its output.
 _Avoid_: synth, sound source, plugin (each is one kind of instrument)
+
+**Note**:
+What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity
+and a channel. A clip keeps it as the MIDI messages that start and end it.
+_Avoid_: event (the kernel's word for anything at an instant), MIDI note (for the pair
+of messages)
+
+**DAW session**:
+One open project together with what runs DAW commands on it, given as text. The command
+line and the DAW's window each hold one. Not the workspace, which it owns, and not the
+graph editor's graph session.
+_Avoid_: session (alone), document
+
+**Console**:
+The pane of the DAW's window that lists every command line the window sent with its
+reply, and takes typed commands. Its lines are a script.
+_Avoid_: log, terminal
 
 **Node warning**:
 Something a node reports about itself that the user should know and that does not stop it
