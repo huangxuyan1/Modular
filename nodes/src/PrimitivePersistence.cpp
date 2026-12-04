@@ -607,7 +607,8 @@ std::span<const NodeCodec> timelineCodecs() {
        requirePorts(node, {}, outputs);
        std::ostringstream text;
        text.imbue(std::locale::classic());
-       text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.tempo();
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.tempo();
        return NodeContent{text.str(), {}};
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {

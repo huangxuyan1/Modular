@@ -7,6 +7,7 @@
 #include <string>
 #include <tuple>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 #include "modular/Engine.h"
@@ -63,9 +64,10 @@ struct TimelineGraph {
   TimelineGraph() {
     auto& graph = workspace.graph();
     timer = graph.addNode<TimerNode>(kTempo);
-    first = graph.addNode<ClipNode>(kThird, 4.0 + kTenthsSum, std::vector<ClipNode::Entry>{
+    std::vector<ClipNode::Entry> firstEntries{
         {0.0, {0x90, 60, 100}}, {kThird, {0x90, 64, 90}},
-        {1.0 + kTenthsSum, {0x80, 60, 0}}, {2.0 + kThird, {0x80, 64, 0}}});
+        {1.0 + kTenthsSum, {0x80, 60, 0}}, {2.0 + kThird, {0x80, 64, 0}}};
+    first = graph.addNode<ClipNode>(kThird, 4.0 + kTenthsSum, std::move(firstEntries));
     second = graph.addNode<ClipNode>(1.5, 2.0, std::vector<ClipNode::Entry>{
         {0.0, {0xc1, 9, 0}}, {0.0, {0x91, 67, 80}}, {0.25, {0x91, 67, 70}},
         {0.5 + kTenthsSum, {0x81, 67, 0}}, {1.75, {0x81, 67, 0}}});
@@ -78,7 +80,9 @@ struct TimelineGraph {
       graph.connect(clip, node.midi(), merge, mergeNode.in(input));
     }
   }
-  TimerNode& timerNode() { return static_cast<TimerNode&>(workspace.graph().node(timer)); }
+  TimerNode& timerNode() {
+    return static_cast<TimerNode&>(workspace.graph().node(timer));
+  }
 };
 
 std::vector<NodeCodec> savingCodecs() {
@@ -169,7 +173,8 @@ TEST_CASE("the timer saves its tempo and not its position, with all 17 digits") 
   authored.timerNode().setPosition(7.25);
   const auto text = saved(authored.workspace);
   CHECK(text.find("NODE " + std::to_string(authored.timer) +
-                  " \"modular.timer/1\"\nSETTINGS \"33.333333333333336\"\nCONTENT \"\"\n") !=
+                  " \"modular.timer/1\"\nSETTINGS \"33.333333333333336\"\n"
+                  "CONTENT \"\"\n") !=
         std::string::npos);
   auto reopened = reopen(text);
   auto& timer = static_cast<TimerNode&>(reopened.graph().node(authored.timer));
@@ -193,7 +198,8 @@ TEST_CASE("the clip saves its start, its length and its notes, and they reopen e
   auto reopened = reopen(text);
   for (const auto id : {authored.first, authored.second}) {
     CAPTURE(id);
-    const auto& before = static_cast<const ClipNode&>(authored.workspace.graph().node(id));
+    const auto& before =
+        static_cast<const ClipNode&>(authored.workspace.graph().node(id));
     const auto& after = static_cast<const ClipNode&>(reopened.graph().node(id));
     REQUIRE(typeid(after) == typeid(ClipNode));
     CHECK(after.start() == before.start());
@@ -211,14 +217,15 @@ TEST_CASE("the clip saves its start, its length and its notes, and they reopen e
   }
   // An empty clip is a valid clip.
   Workspace empty;
-  const auto id = empty.graph().addNode<ClipNode>(0.0, 0.0, std::vector<ClipNode::Entry>{});
+  const auto id =
+      empty.graph().addNode<ClipNode>(0.0, 0.0, std::vector<ClipNode::Entry>{});
   const auto emptyText = saved(empty);
   CHECK(contentOf(emptyText, id).second == "0 0 0\n");
   auto reopenedEmpty = reopen(emptyText);
   CHECK(static_cast<const ClipNode&>(reopenedEmpty.graph().node(id)).entries().empty());
 }
 
-TEST_CASE("a reopened timer and clips render the same events as the originals at any block size") {
+TEST_CASE("a reopened timer and clips render the originals' events at any block size") {
   const auto text = saved(TimelineGraph{}.workspace);
   for (const std::uint32_t block : {17u, 64u, 509u}) {
     CAPTURE(block);
@@ -270,7 +277,9 @@ TEST_CASE("malformed saved timer content fails open and keeps the current graph"
   {
     std::istringstream input(withContent(text, authored.timer, "120", ""));
     const auto reopened = openGraph(input, savingCodecs());
-    CHECK(static_cast<const TimerNode&>(reopened.graph().node(authored.timer)).tempo() == 120);
+    const auto& timer =
+        static_cast<const TimerNode&>(reopened.graph().node(authored.timer));
+    CHECK(timer.tempo() == 120);
   }
   Workspace current;
   const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
@@ -290,7 +299,8 @@ TEST_CASE("malformed saved clip content fails open and keeps the current graph")
   TimelineGraph authored;
   const auto text = saved(authored.workspace);
   {
-    std::istringstream input(withContent(text, authored.first, "", "0 1 1\n0.5 144 60 100\n"));
+    std::istringstream input(
+        withContent(text, authored.first, "", "0 1 1\n0.5 144 60 100\n"));
     CHECK_NOTHROW(openGraph(input, savingCodecs()));
   }
   Workspace current;
@@ -322,7 +332,7 @@ TEST_CASE("malformed saved clip content fails open and keeps the current graph")
   }
 }
 
-TEST_CASE("a saved timeline port of another type fails open and keeps the current graph") {
+TEST_CASE("a saved timeline port of another type fails open and keeps the graph") {
   TimelineGraph authored;
   const auto text = saved(authored.workspace);
   const auto transport = std::to_string(authored.timerNode().transport());
@@ -365,7 +375,8 @@ TEST_CASE("the timeline codecs save only an exact timer or clip with its own por
                        "save: unsupported node kind; graph was not saved",
                        std::invalid_argument);
   Workspace mute;
-  const auto id = mute.graph().addNode<ClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
+  const auto id =
+      mute.graph().addNode<ClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
   mute.graph().removePort(id, static_cast<ClipNode&>(mute.graph().node(id)).midi());
   CHECK_THROWS_WITH_AS(saveGraph(mute, output, codecs),
                        "save: unsupported primitive port configuration",

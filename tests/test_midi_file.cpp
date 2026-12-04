@@ -498,7 +498,7 @@ TEST_CASE("a failed import from bytes throws the parser's message and keeps the 
   CHECK(file.file().durationSeconds() == doctest::Approx(1.5));
 }
 
-TEST_CASE("a MIDI file hands out each message's beat and its end in beats beside unchanged seconds") {
+TEST_CASE("a MIDI file gives each message's beat and its end in beats beside seconds") {
   // Tempo changes move the seconds and not the beats: a beat is a tick over the division.
   const auto file = MidiFile::parse(tempoChange());
   REQUIRE(file.hasBeats());
@@ -530,7 +530,7 @@ TEST_CASE("a MIDI file hands out each message's beat and its end in beats beside
   CHECK(rebuilt.beats().empty());
 }
 
-TEST_CASE("a clip built from a MIDI file holds its messages at their beats and its end as length") {
+TEST_CASE("a clip of a MIDI file holds its messages at their beats and its end") {
   Graph graph;
   const auto file = MidiFile::parse(tempoChange());
   const auto id = graph.addNode<ClipNode>(3.5, file);
@@ -552,7 +552,8 @@ TEST_CASE("a clip built from a MIDI file holds its messages at their beats and i
   const auto rebuilt = MidiFile::fromEntries(file.entries(), file.durationSeconds());
   const auto before = graph.nodeIds();
   CHECK_THROWS_WITH_AS(graph.addNode<ClipNode>(0.0, rebuilt),
-                       "clip: the MIDI file has no beat positions", std::invalid_argument);
+                       "clip: the MIDI file has no beat positions",
+                       std::invalid_argument);
   CHECK(graph.nodeIds() == before);
   CHECK_THROWS_WITH_AS(MidiFile::parse(smf(0, 0xe728, {{0, 0xff, 0x2f, 0}})),
                        "midi file: SMPTE timing is not supported", std::invalid_argument);
@@ -588,7 +589,7 @@ std::vector<EventLog::Record> playClip(double tempo, std::uint32_t block) {
 }
 } // namespace
 
-TEST_CASE("clips from one file at two tempos play the same notes at speeds in that ratio") {
+TEST_CASE("clips of one file at two tempos play the same notes at speeds in ratio") {
   // 120 and 90 beats a minute: 24,000 and 32,000 frames a beat, a ratio of 4 to 3.
   for (const std::uint32_t block : {17u, 128u, 509u}) {
     CAPTURE(block);
