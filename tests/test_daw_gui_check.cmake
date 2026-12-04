@@ -10,6 +10,7 @@ function(expect_check code verdict)
   file(REMOVE_RECURSE "${work_dir}")
   file(WRITE "${work_dir}/apps/daw/Session.h" "#pragma once\n")
   file(WRITE "${work_dir}/apps/daw/Project.h" "#pragma once\n")
+  file(WRITE "${work_dir}/apps/daw/ViewData.h" "#pragma once\n")
   file(WRITE "${work_dir}/apps/daw_gui/Console.h" "#pragma once\n")
   file(WRITE "${work_dir}/apps/daw_gui/Planted.cpp" "${code}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" -DGUI_ROOT=${work_dir} -P "${CHECK}"
@@ -47,7 +48,7 @@ expect_check("#include <Project.h>" fails)
 expect_check("#include \"../daw/Session.h\"" fails)
 expect_check("#include \"Bounce.h\"" fails)
 expect_check("modular::Graph graph;" fails)
-expect_check("auto id = ::modular::NodeId{};" fails)
+expect_check("auto port = ::modular::PortId{};" fails)
 expect_check("modular :: daw :: makeTrack();" fails)
 expect_check("using modular::daw::Session; using modular::Workspace;" fails)
 expect_check("using namespace modular;" fails)
@@ -63,6 +64,17 @@ expect_check("modular::daw::SessionLike other;" fails)
 
 # Names inside the session's class are the session's.
 expect_check("modular::daw::Session::Options options;" passes)
+
+# The structured view data, which the window draws from.
+expect_check("#include \"ViewData.h\"\nconst modular::daw::ViewData* view = nullptr;"
+  passes)
+expect_check("void f(const modular::daw::TrackView& t) { modular::daw::idText(t.id); }"
+  passes)
+expect_check("auto k = modular::daw::ProblemView::Kind::Warning;" passes)
+expect_check("modular::NodeId id = modular::kNoNode;" passes)
+# Not reading the project, nor the printed form.
+expect_check("auto v = modular::daw::readView(project, false);" fails)
+expect_check("auto text = modular::daw::serializeView(view);" fails)
 
 # Comments and the contents of literals are stripped before matching.
 expect_check("auto label = \"the workspace\";" passes)

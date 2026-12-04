@@ -96,6 +96,12 @@ a piano roll or a mixer. It holds nothing the graph does not, apart from where t
 is looking: window size, scroll position, zoom and what is selected.
 _Avoid_: display (as somewhere state lives), shadow model
 
+**View data**:
+The DAW's one structured reading of a project, from which every text view is printed and
+every pane of its window is drawn. It has one stable serialized text form. Read again
+after each change; never saved.
+_Avoid_: view model, model (as something kept beside the graph)
+
 **Annotation**:
 An entry an app keeps on a node or port, such as a track's name or its order, saved in the
 app part of the project beside the graph. Modular stores it without reading it, and it never
@@ -165,6 +171,18 @@ allocation in the Engine constructor; sprint 2 adds flattening). It also resolve
 whatever dense form the engine wants — unobservable from outside, since no node names another.
 _Avoid_: bake, freeze (nothing is frozen; the compiled form is a snapshot)
 
+**Recompile**:
+Building the next Engine from an edited graph and the running Engine, between two blocks.
+Nodes in both are carried over, new ones are prepared, removed ones are released, and
+stream time goes on (ADR-0011). Building an Engine with no running Engine is a compile.
+_Avoid_: rebuild, restart, hot swap
+
+**Running life**:
+The stretch from a node's `prepare` to its `release`. It spans every recompile that
+carries the node over, so a node is prepared once and released once however often the
+graph around it is edited.
+_Avoid_: session, playback (the kernel knows no playback)
+
 **Variable arity**:
 A node configuration that sets how many ports of a kind the node declares (e.g. a mixer's
 input count). Changing it is a graph edit → recompile; the runtime never sees it change.
@@ -199,7 +217,8 @@ in a view. The kernel knows nothing of groups; every connection underneath is on
 _Avoid_: multi-port, bus input
 
 **Stream time**:
-The engine's monotonic frame counter; never jumps. The only time the kernel knows.
+The engine's monotonic frame counter; never jumps, and goes on across a recompile. The
+only time the kernel knows.
 _Avoid_: sample position, transport time, playhead
 
 **Timeline position**:

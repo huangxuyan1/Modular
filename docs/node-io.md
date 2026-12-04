@@ -152,7 +152,8 @@ Nothing is added up block by block, so timing does not depend on block size.
 - **Refusals.** A tempo that is not finite and positive, and a position that is not
   finite or is below zero, throw `std::invalid_argument` and change nothing. `prepare()`
   refuses a sample rate that is not finite and positive.
-- **Not here.** No loop and no position output (ADR-0006).
+- **Not here.** No loop and no position output (ADR-0006). The loop is
+  [its own node](#loopnode), after the timer.
 - **Saving.** `modular.timer/1` saves the tempo and not the position; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
@@ -220,6 +221,59 @@ copied into the clip, so the file can be moved or deleted afterwards, and a save
 keeps them. A file rebuilt by `fromEntries` has no beats, and the constructor refuses
 it with `clip: the MIDI file has no beat positions`.
 
+## LoopNode
+
+Status: DAW GUI ticket 06 (`.scratch/daw-gui/issues/06-the-loop-node.md`). The design
+is in the DAW GUI spec, "The loop and the transport"; the user accepted it as one that
+"might work", and the ticket records what the tests found.
+
+Include `modular/nodes/TimelineNodes.h`; the node is header-only. It sits between a
+timer and the clips: the timer feeds it, it feeds every clip, and no wire runs back to
+the timer, so there is no cycle and the kernel is unchanged.
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `LoopNode(graph, start, end, on = false)`, the range in beats |
+| `transportIn()` input | `transport`, `event<transport>`: the timer's anchors |
+| `transportOut()` output | `transport`, `event<transport>`: the anchors the clips follow |
+| `start()` / `end()` / `setRange(start, end)` | The range, half-open: `end` is not inside |
+| `on()` / `setOn(on)` | Whether it loops; off by default |
+| `position()` | The beat heard at the end of the last block, or where the last stop left it |
+| `kShortestRange` | 1/16 beat, the shortest range |
+
+- **Off.** Every anchor passes through unchanged, so a graph with the loop off renders
+  the same bytes as the same graph without it.
+- **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
+  the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
+  frame on which a clip would send a note at the end's beat. Each pass starts from the
+  wrap before it, so every pass is the same whole number of frames at one tempo, and
+  wraps do not depend on block size. A clip releases its held notes on that frame and
+  strikes the notes at the start; a message at the end's beat, or one that rounds onto
+  the wrap's frame, is not sent.
+- **Where it loops.** A position before the start plays into the range and loops. One at
+  or beyond the end plays on without looping, and so does one the range was moved
+  behind or that was beyond the end when the loop was switched on. A seek inside the
+  range loops from there; a seek on a wrap's own frame is sent alone, without the wrap.
+- **The heard position.** The timer counts straight on and does not know the loop. After
+  a wrap, until the timer's next `PlayFrom`, the node sends the timer's `Tempo` and
+  `Stop` anchors at the beat heard rather than the timer's beat, so a tempo change keeps
+  the music where it is and switching the loop off goes on from what is heard, with no
+  jump. `position()` publishes that beat for views; an app that stops sets the timer to
+  it, so the next Play continues from what was heard.
+- **The shortest range.** 1/16 beat, a 64th note. Several wraps may fall in one block,
+  each computed from the last, so the shortest range is about meaning, not exactness. A
+  pass is at least one frame whatever the tempo, so the node always moves on; that floor
+  matters only where the range is shorter than a frame.
+- **Edits.** The range and the switch are authored and set between blocks, as every edit
+  is; the next block uses them.
+- **Across Engines.** A new Engine is a new stream, as for the timer: the node follows
+  again from the next `PlayFrom`. `position()` outlasts the Engine.
+- **Refusals.** A range that does not start at a finite beat from zero, or whose end is
+  not at least 1/16 beat after its start, throws `std::invalid_argument` and changes
+  nothing. `process()` does not throw; an unusable anchor passes through unchanged.
+- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position;
+  see [the timeline representation](graph-persistence.md#timeline-representation).
+
 ## EventMergeNode
 
 Status: event-merge-node ticket 01
@@ -260,8 +314,9 @@ reads a payload, so it is medium-neutral and merges any event subtype.
   sum of its inputs', all fit. Its growth is the block loop's documented exception,
   `EventBuffer::push`; the engine clears each buffer before a block and keeps its
   storage, so it grows only in a block busier than any before. The node allocates
-  nothing else in `process()`: `prepare()` sizes one cursor per input, and arity cannot
-  change while an Engine borrows the graph. The merge reads each input with its cursor
+  nothing else in `process()`: one cursor per input is sized between blocks, in
+  `prepare()` and, when an input is added or removed while the node runs, in
+  `portsChanged()` (ADR-0011). The merge reads each input with its cursor
   and appends in final order, so `push` never inserts in the middle. A bounded,
   preallocated event buffer for a realtime engine would be the kernel's decision; the
   merge pushes as every producer does.
@@ -647,6 +702,62 @@ same commit, so review sees every change to the node's rendered bits. The web re
 surface's [golden clips](web.md#golden-clips) pin the node's output through the render
 core too, in every build: a change to what the node renders updates their values in
 that same commit as well.
+
+## Mixer nodes
+
+Status: DAW GUI ticket 05 (`.scratch/daw-gui/issues/05-mixer-nodes.md`), which holds
+the decisions.
+
+The small nodes a mixer strip is made of. The value source and the gain are in
+`modular/nodes/BasicNodes.h`; the pan node, the gate's two pieces and the level meter
+are in `modular/nodes/MixerNodes.h`. All are header-only and know no DAW word: a strip
+is wired from them by the app that names it. Every control is a value input, so
+whatever drives it, a value source today or an automation lane later, changes nothing
+in the node, and a value change never needs a compile.
+
+| Node | Ports | Behavior |
+| --- | --- | --- |
+| `ConstFloatNode(graph, v)` | `value` out | The value source: writes its value every block; `setConstant` between blocks is read by the next block |
+| `GainNode(graph, channels)` | `in`, `gain` in; `out` | `out = in * gain`, smoothed |
+| `PanNode(graph)` | `in` `audio<2>`, `pan` in; `out` `audio<2>` | A stereo balance, smoothed |
+| `AnySetNode(graph, inputCount)` | `in` ×n in; `out` | 1 when any input is set, else 0 |
+| `MuteSoloGateNode(graph)` | `mute`, `solo`, `any solo` in; `sounds` | 1 when the strip sounds, else 0 |
+| `LevelMeterNode(graph, channels)` | `in`; `out` | Audio through unchanged; `takePeak()` |
+
+- **The value source.** `ConstFloatNode` is it: no second node does the same job. Its
+  setter refuses a non-finite value and is not thread-safe; whoever runs the block loop
+  calls it between blocks, never beside `process()`, as for every edit while playing.
+- **Smoothing.** Value inputs are latched per block, so a change lands on a block's
+  first frame. The gain and the pan node move from the old value to the new one in a
+  straight line over 5 ms, frame by frame (`ValueRamp.h`), counted in time and not in
+  frames, so a ramp lasts 240 frames at 48 kHz and 480 at 96 kHz. A change during a
+  ramp starts a full ramp from where the last one reached. The ramp's state moves one
+  frame at a time, so a render depends on the frames the changes land on and never on
+  the block size. Each `prepare()`, so each new Engine, starts at the input's value
+  with no ramp. At rest the node multiplies by the value itself, so a render through a
+  constant gain is what it was before smoothing existed, bit for bit. A value that is
+  not finite, and the first change away from one, is taken at once with no ramp; the
+  value source refuses one, so only another driver can send it.
+- **Pan.** From -1, full left, through 0, the centre, to 1, full right. Left of centre
+  the right channel falls linearly to silence and the left passes untouched; right of
+  centre the reverse. The centre passes both channels bit for bit. A value past either
+  end is held there; a non-number is the centre.
+- **Flags.** A flag on a value wire is set when its value is at least 0.5; anything
+  below, a non-number included, is not. The flag nodes write exactly 1 or 0.
+- **Any set.** Arity varies as the event merge's does: every input is named `in`,
+  `appendInput()` adds one after the others and `graph.removePort()` removes any one, a
+  middle one included, unless it is wired. With no inputs it writes 0.
+- **The gate.** A strip sounds when it is not muted and either nothing is soloed or it
+  is: `sounds = !mute && (!anySolo || solo)`. Unwired, it sounds. Its output feeds a
+  gain, whose smoothing turns a mute into a 5 ms fade rather than a click.
+- **The meter.** `takePeak()` returns the largest magnitude of any sample on any
+  channel since it was last called and starts the next peak at zero. It is read
+  between blocks on the thread that runs the Engine. The peak is execution state: each
+  `prepare()` starts it at zero and it is never saved.
+- **Saving.** The value source and the gain keep their codecs in `primitiveCodecs()`,
+  unchanged. The others are in `mixerCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#mixer-representation).
 
 ## MainOutputNode
 

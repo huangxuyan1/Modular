@@ -75,25 +75,30 @@ targets only ([third-party notices](../THIRD_PARTY_NOTICES.md)).
 `apps/daw_gui/` and fails when one reaches past the session and the view data. After
 comments are removed, a source fails on:
 
-- a quoted `#include` of anything but a `daw_gui` source, `Session.h` or a Dear ImGui
-  header, or an angle `#include` of a Modular header (`modular/...`) or of another
+- a quoted `#include` of anything but a `daw_gui` source, `Session.h`, `ViewData.h` or
+  a Dear ImGui header, or an angle `#include` of a Modular header (`modular/...`) or of another
   header of `apps/daw/`;
-- a name qualified by `modular::` other than `modular::daw::Session`, or opening or
-  using `namespace modular`, which would make the rest reachable unqualified;
+- a name qualified by `modular::` other than the session (`modular::daw::Session`),
+  the view data's records (`ViewData`, `TrackView`, `ClipView`, `OtherView`,
+  `ProblemView`, `TransportView`), `idText` and `kindWord`, and the id type and no-node
+  value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
+  takes the project, and `serializeView()`, the printed form, are refused;
+- opening or using `namespace modular`, which would make the rest reachable
+  unqualified;
 - a name qualified by an alias of `modular` (`namespace m = modular;`);
 - the word `workspace`, the session's accessor for the project itself.
 
 Character and string literals are emptied before matching, except an `#include`'s
 path, so a `/*` or a word inside a literal is not taken for code. A name inside the
-session's class, such as `modular::daw::Session::Options`, is allowed with it. The
+allowed class, such as `modular::daw::Session::Options` or
+`modular::daw::ProblemView::Kind`, is allowed with it. The
 check allows every member of the session, not only `run()`: `failed()` and
 `quitting()` read its state, and `workspace()` is refused by the word rule.
 
-The structured view data's header and names join the allowed lists when that data
-lands (daw-gui ticket 01). `daw_gui_check` (`tests/test_daw_gui_check.cmake`) runs the
+`daw_gui_check` (`tests/test_daw_gui_check.cmake`) runs the
 check on planted sources: one that includes a graph header, names `modular::Graph`,
-uses `namespace modular` or calls `workspace()` fails, and the session's call, the
-window's own headers, the toolkit, the standard library and comments pass. Both run
+uses `namespace modular`, calls `workspace()` or `readView()` fails, and the session's
+call, the view data, the window's own headers, the toolkit, the standard library and comments pass. Both run
 in CTest beside the purity check, on every platform.
 
 ## Verification

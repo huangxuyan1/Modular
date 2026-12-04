@@ -13,10 +13,16 @@ cmake_minimum_required(VERSION 3.20)
 if(NOT DEFINED GUI_ROOT)
   set(GUI_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 endif()
-# What the window may use: the session. The structured view data's header joins
-# both lists when it lands.
-set(allowed_headers "Session.h")
-set(allowed_names "modular::daw::Session")
+# What the window may use: the session and the structured view data (ViewData.h):
+# its records, the id text a command takes and the problem kind's word, and the id
+# type and the no-node value its fields hold. Not readView(), which takes the project,
+# nor serializeView(), since the window never reads printed text.
+set(allowed_headers "Session.h" "ViewData.h")
+set(allowed_names
+  modular::daw::Session modular::daw::ViewData modular::daw::TrackView
+  modular::daw::ClipView modular::daw::OtherView modular::daw::ProblemView
+  modular::daw::TransportView modular::daw::idText modular::daw::kindWord
+  modular::NodeId modular::kNoNode)
 
 file(GLOB_RECURSE sources "${GUI_ROOT}/apps/daw_gui/*.h" "${GUI_ROOT}/apps/daw_gui/*.cpp")
 if(NOT sources)
@@ -60,7 +66,8 @@ function(violation code out)
     set(reason "opens or uses namespace modular")
   endif()
   # An alias of the namespace, `namespace m = modular;`, would reach the rest as m::.
-  if(reason STREQUAL "" AND code MATCHES "=[ \t]*(::[ \t]*)?modular${word_end}")
+  if(reason STREQUAL "" AND code MATCHES
+     "${word_start}namespace[ \t]+${identifier}[ \t]*=[ \t]*(::[ \t]*)?modular${word_end}")
     set(reason "aliases namespace modular")
   endif()
   if(reason STREQUAL "")

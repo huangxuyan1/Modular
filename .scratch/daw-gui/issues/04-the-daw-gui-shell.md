@@ -93,8 +93,10 @@ v1.93.1 is fetched by `cmake/DearImGui.cmake` as the archive of commit
 - The font is Segoe UI from the Windows fonts folder, found with
   `SHGetKnownFolderPath(FOLDERID_Fonts)`; Dear ImGui's built-in font stands in without
   it. No `imgui.ini` is written.
-- The build check allows `Session.h` and `modular::daw::Session` only; the structured
-  view data's header and names (ticket 01) join its two lists when that lands. GUI code
+- The build check allows `Session.h` and `ViewData.h`, the session, the view data's
+  records, `idText`, `kindWord`, `modular::NodeId` and `modular::kNoNode` (the id type
+  and value the records hold), added when ticket 01 merged; not `readView()`, which
+  takes the project, nor `serializeView()`, the printed form. GUI code
   lives in namespace `daw_gui`, since opening `namespace modular` would make the graph
   reachable unqualified, and the check refuses it.
 - The bottom pane's tabs keep the spec's order (piano roll, mixer, console); the window

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -25,8 +26,11 @@ struct SourcePort {
 // A primitive node of the executed graph, with each of its input ports already
 // resolved to the port that actually feeds it. std::nullopt = unconnected, so
 // the engine substitutes that domain's default.
+//
+// The node is shared with the graph that owns it, so an Engine can still
+// release one the graph has since dropped (ADR-0011).
 struct ResolvedNode {
-  Node* node = nullptr;
+  std::shared_ptr<Node> node;
   std::vector<std::optional<SourcePort>> inputs; // parallel to node->inputs()
 };
 
@@ -43,5 +47,9 @@ struct ResolvedNode {
 // Throws std::invalid_argument if resolution cannot terminate — see the cycle
 // note in the implementation.
 std::vector<ResolvedNode> flatten(Graph& graph);
+
+// The graph's own handle on one of its nodes. Defined beside Graph, which
+// befriends it; only the compile calls it.
+std::shared_ptr<Node> sharedNode(Graph& graph, NodeId id);
 
 } // namespace modular
