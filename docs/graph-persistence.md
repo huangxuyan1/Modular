@@ -166,8 +166,10 @@ of the top graph. A key is the app's prefix, a dot and a name, both non-empty, s
 `graph-editor.position`. A value is opaque text; the workspace never reads it.
 Every call throws for a node or port the graph does not hold, so an entry whose
 node or port has gone cannot be read, listed or saved, whichever call removed it.
-`deleteNodeWithConnections` erases a node's entries and its ports' in the same
-edit, and a supernode's take every entry inside it, to any depth. An entry never
+`removeNode`, `removePort` and `deleteNodeWithConnections` take a node's or a
+port's entries with it in the same edit, and a supernode's take every entry inside
+it, to any depth; an undo brings them back
+([Edit calls and the journal](#edit-calls-and-the-journal)). An entry never
 changes what an `Engine` does.
 
 Each entry is one record:
@@ -554,7 +556,93 @@ Windows editor has no presentation for them, so its Open refuses such a graph wi
 `open: unsupported node kind`, naming the kind. A client that saves a mixer passes
 `mixerCodecs()` beside the others.
 
+## Edit calls and the journal
+
+`Workspace` is also how an app changes a project (ADR-0010). Its edit calls cover
+every change to an authored graph and its annotations, and each names the graph it
+works in by a graph path, so it reaches any depth of supernode; an empty path is
+the top graph and `graphAt(path)` returns the graph a path leads to.
+
+| Call | Change | What undo needs from it |
+| --- | --- | --- |
+| `addNode<T>(path, args...)`, `addNode(path, build)` | adds one node | the node |
+| `removeNode(path, node)` | removes an unwired node (RESTRICT) | the node, its entries |
+| `connect(path, ...)`, `disconnect(path, node, port)` | makes or cuts a wire | the wire's place |
+| `addPorts(path, node, add)` | runs the caller's step that adds ports | the new ports |
+| `removePort(path, node, port)` | removes an unwired port (RESTRICT) | the port, its entries |
+| `changeSetting(path, node, apply, revert)` | runs the caller's `apply` | `revert` |
+| `setAnnotation`, `removeAnnotation` | writes or removes an entry | the old value |
+| `deleteNodeWithConnections(path, node)` | cuts a node's wires, then `removeNode` | all of those |
+
+- **Batches.** `beginBatch(label, mergeKey)` opens a batch, and every edit call
+  until `commitBatch()` or `rollbackBatch()` is recorded in it. A commit keeps the
+  batch as one undo step. A rollback plays it backwards and forgets it. Each edit
+  call makes its whole change or throws having made none, so a batch can be rolled
+  back after a call in it threw. One batch is open at a time; a batch call out of
+  turn throws `std::logic_error`.
+- **Undo and redo.** `undo()` plays the newest committed batch backwards and
+  `redo()` plays the newest undone one forwards. Each returns the batch's label,
+  opaque text the workspace only stores, or nothing when there is no such batch.
+  Committing a batch drops whatever could have been redone; a batch that recorded
+  nothing is no step and drops nothing. `canUndo()` and `canRedo()` say whether
+  there is a step.
+- **The same objects.** A node a batch removed stays alive in the journal, and so
+  does one whose addition was undone. It returns as the same object, with its id,
+  its ports' ids, its content, whatever it had loaded and its annotations. A
+  removed port returns with its id at its old place and the node is told
+  (`Node::portRestored`); what a node kept about a port, it keeps itself. A cut
+  wire returns at its place among the graph's wires.
+- **The same bytes.** Undo also sets each graph's `NEXT` back to what it was, so a
+  project saved before a batch and after its undo is the same bytes, and likewise
+  after the batch and after its redo. An id is therefore minted again when the
+  batch that first minted it was undone and then dropped by a newer batch, or was
+  rolled back. Nothing in the project can name such an id, because the journal
+  took out everything the batch made; an app must not keep one either. Within the
+  steps the journal still holds, an id only ever names the object that had it.
+- **Settings.** The workspace does not know what a node's setting is. The caller
+  supplies two steps, each given the graph and the node's id: `apply` runs now and
+  at redo, `revert` at undo and rollback. Neither may add or remove a port.
+- **Ports.** A node adds its own ports, each kind in its own way, so `addPorts`
+  takes the step that does it and records the ports that appeared. A supernode's
+  ports are its boundary nodes: add and remove those with `addNode` and
+  `removeNode` on the inner graph. Removing a boundary node also cuts the wires on
+  the port it exposed, in the graph that holds its supernode, and returns them; one
+  undo brings back the port and those wires.
+- **Merge keys.** A batch committed with the same non-empty merge key as the batch
+  committed just before it joins that batch: one undo step, under the later label.
+  Nothing joins a step that undo or redo has walked, and nothing else ends a run,
+  so each gesture needs a key of its own.
+- **Outside a batch.** An edit call with no batch open is applied, is not recorded,
+  and empties the journal, since the steps it held no longer describe the project.
+- **Around the calls.** An edit made on `graph()` or on a node directly is not
+  recorded. An undo or redo that meets one may be refused; it then puts back what
+  it had played, leaves the project as it stood and throws.
+- **Lifetime.** The journal is never saved. `clearJournal()` empties it, a
+  workspace that Open built has none, and assigning a workspace over another
+  replaces the journal with the rest.
+- **While running.** Undo, redo and a rollback are structural edits like any other
+  (ADR-0011): made between two blocks and followed by a recompile. A node the
+  journal keeps is shared with it, not copied. If no recompile came while the node
+  was out, the Engine carries it on; if one did, the Engine released it, and the
+  same object starts a new running life when it returns.
+
+The kernel gives the journal four small things on `Graph`, none of which names a
+medium: `removeNode` returns the node, and `reinsertNode` puts that object back
+under its id; `removePort` returns the port, and `reinsertPort` puts it back;
+`disconnect` returns the wire's place, and `connect` takes one;
+`setNextIdentity` sets the id counter, refusing a value at or below an id the
+graph holds.
+
 ## Verification
+
+Journal coverage, with test-only nodes two supernodes deep, checks that the saved
+bytes before a batch are those after its undo, and those after it are those after
+its redo, for each kind of change and for several in one batch. It also checks a
+rollback after an edit call threw, that a removed node and a removed supernode
+return as the same objects with their ids, content and annotations, merge keys,
+redo dropped by a new batch, an edit call outside a batch, a workspace replaced by
+Open, an undo refused part-way, a render that is the same before a batch and
+after its undo at three block sizes, and a removal undone across a recompile.
 
 Real-graph tests exercise settings, layout, topology, all surviving IDs and names,
 middle-port deletion, later growth, trailing deleted IDs and exhausted allocation.

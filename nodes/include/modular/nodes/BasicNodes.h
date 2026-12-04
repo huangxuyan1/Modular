@@ -197,6 +197,14 @@ public:
 
 private:
   void portRemoved(PortId port) override { std::erase(ins_, port); }
+  // Every input is in ins_ in list order, so the port's place there is its
+  // place in inputs(). The output is never removed.
+  void portRestored(PortId port) override {
+    const auto ports = inputs();
+    for (std::size_t i = 0; i < ports.size(); ++i)
+      if (ports[i].id == port)
+        ins_.insert(ins_.begin() + static_cast<std::ptrdiff_t>(i), port);
+  }
 
   std::vector<PortId> ins_;
   PortId out_ = kNoPort;
@@ -289,6 +297,14 @@ private:
   };
 
   void portRemoved(PortId port) override { std::erase(ins_, port); }
+  // Every input is in ins_ in list order, so the port's place there is its
+  // place in inputs(). The output is never removed.
+  void portRestored(PortId port) override {
+    const auto ports = inputs();
+    for (std::size_t i = 0; i < ports.size(); ++i)
+      if (ports[i].id == port)
+        ins_.insert(ins_.begin() + static_cast<std::ptrdiff_t>(i), port);
+  }
 
   std::vector<PortId> ins_;
   PortId out_ = kNoPort;

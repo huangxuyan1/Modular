@@ -14,6 +14,7 @@
 #include "modular/Graph.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MidiNodes.h"
+#include "modular/nodes/MixerNodes.h"
 #include "modular/nodes/TimelineNodes.h"
 #include "modular/nodes/WavRecorderNode.h"
 #include "WavTestFiles.h"
@@ -1270,6 +1271,42 @@ TEST_CASE("two clips on one timer, merged, play in the right order") {
     CHECK(arrivals(*log.node) ==
           std::vector<MidiRec>{
               {53, 0x90, 60}, {24053, 0x80, 60}, {24053, 0x90, 62}, {48053, 0x80, 62}});
+  }
+}
+
+// --- a removed port put back (ADR-0010) ------------------------------------------
+
+TEST_CASE("the variable-port nodes take a removed port back in its place") {
+  Graph g;
+  const auto mix = place<MixNode>(g, 3, 1);
+  const auto merge = place<EventMergeNode>(g, kTagged, 3);
+  const auto allocator = place<VoiceAllocatorNode>(g, 3);
+  const auto anySet = place<AnySetNode>(g, 3);
+  const std::vector<PortId> flags = {anySet->in(0), anySet->in(1), anySet->in(2)};
+  const std::vector<PortId> mixIns = {mix->in(0), mix->in(1), mix->in(2)};
+  const std::vector<PortId> mergeIns = {merge->in(0), merge->in(1), merge->in(2)};
+  const std::vector<PortId> voices = {allocator->voice(0), allocator->voice(1),
+                                      allocator->voice(2)};
+
+  // A middle port and then the first, put back in the reverse order: what an
+  // undo of the two removals does.
+  for (const auto& [node, ports] :
+       {std::pair{mix.id, mixIns}, {merge.id, mergeIns}, {allocator.id, voices},
+        {anySet.id, flags}}) {
+    const auto middle = g.removePort(node, ports[1]);
+    const auto first = g.removePort(node, ports[0]);
+    g.reinsertPort(node, first);
+    g.reinsertPort(node, middle);
+  }
+  REQUIRE(mix->inputCount() == 3);
+  REQUIRE(merge->inputCount() == 3);
+  REQUIRE(allocator->voiceCount() == 3);
+  REQUIRE(anySet->inputCount() == 3);
+  for (std::uint32_t i = 0; i < 3; ++i) {
+    CHECK(anySet->in(i) == flags[i]);
+    CHECK(mix->in(i) == mixIns[i]);
+    CHECK(merge->in(i) == mergeIns[i]);
+    CHECK(allocator->voice(i) == voices[i]);
   }
 }
 

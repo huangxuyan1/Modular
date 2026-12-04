@@ -224,6 +224,20 @@ private:
       age_.erase(age_.begin() + v);
     }
   }
+  // Every output is a voice, in list order. The voice comes back free, in its
+  // place, so the voices around it keep what they hold.
+  void portRestored(PortId port) override {
+    const auto ports = outputs();
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+      if (ports[i].id != port) continue;
+      const auto at = static_cast<std::ptrdiff_t>(i);
+      voices_.insert(voices_.begin() + at, port);
+      if (i <= held_.size()) {
+        held_.insert(held_.begin() + at, kFree);
+        age_.insert(age_.begin() + at, 0);
+      }
+    }
+  }
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
   std::size_t assign(std::uint8_t note) {

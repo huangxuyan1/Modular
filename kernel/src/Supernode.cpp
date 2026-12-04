@@ -26,6 +26,11 @@ bool BoundaryNode::erasePort(PortId) {
       "removePort: a boundary node's port is its exposure; remove the node instead");
 }
 
+bool BoundaryNode::insertPort(const RemovedPort&) {
+  throw std::invalid_argument(
+      "reinsertPort: a boundary node's port is its exposure and is never removed");
+}
+
 void BoundaryNode::process(ProcessContext&) {
   assert(false && "boundary nodes are erased at compile and never execute");
 }
@@ -63,6 +68,12 @@ bool Supernode::erasePort(PortId) {
   throw std::invalid_argument(
       "removePort: a supernode's ports are its boundary nodes; remove the boundary "
       "node instead");
+}
+
+bool Supernode::insertPort(const RemovedPort&) {
+  throw std::invalid_argument(
+      "reinsertPort: a supernode's ports are its boundary nodes; put the boundary "
+      "node back instead");
 }
 
 std::span<const PortSpec> Supernode::derive(BoundaryDirection direction,

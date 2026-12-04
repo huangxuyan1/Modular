@@ -20,8 +20,9 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   payloads. `BasicNodes.h` stays medium-neutral; `MidiNodes.h` knows about notes.
   Compiled adapters include MIDI-file parsing, the SoundFont 2 instrument
   (`modular_soundfont`) and Windows audio output.
-- `workspace/`: GUI-independent authored Graph ownership, NodeId layout and reusable
-  explicit deletion. Policy and media-specific content remain with clients.
+- `workspace/`: GUI-independent authored Graph ownership, annotations, and the edit
+  calls with their journal: atomic batches, undo and redo for any app (ADR-0010,
+  `docs/graph-persistence.md`). Policy and media-specific content remain with clients.
 - `apps/render_cli/`, `apps/midi_cli/`, `apps/graph_editor/`: offline render, MIDI-file
   render/playback and the Windows editor respectively. `apps/daw/` (`modular_daw`,
   `daw_cli`) is the command-line DAW: its roles, templates, views, bounce and session
@@ -99,13 +100,15 @@ not settled by the feature spec.
   caches its own private port ids (for example, `graph.addNode<GainNode>(1)`).
   `IdSource` lives per graph, separately allocated so moving a Graph cannot dangle
   a node's source; its high-water mark survives persistence so ids cannot be
-  resurrected after reload. A supernode's exposed port id is its boundary node's
+  resurrected after reload. The journal's undo is the one exception to both rules:
+  it puts back the object that held an id, and sets the counter back so that the
+  graph is the graph it was (ADR-0010). A supernode's exposed port id is its boundary node's
   port id. Params inside a plugin are not necessarily ports. Deleting a port, node
   or boundary node that carries a wire in its own graph throws (RESTRICT);
   an explicit shared operation may unwire then delete, while media-specific cascades
   remain client policy. RESTRICT cannot see a boundary node's outer wires: removing
-  them with the inner edit is the workspace's job (not yet built), and a wire left
-  on a vanished outer port fails at compile. See ADR-0004 and
+  them with the inner edit is the workspace's job, done by its `removeNode`, and a
+  wire left on a vanished outer port by a direct graph edit fails at compile. See ADR-0004 and
   `docs/graph-persistence.md`.
 - One connection per input, unlimited fan-out. A node implements fan-in with variable
   arity; the kernel must not decide how to sum audio, order events or arbitrate

@@ -95,4 +95,11 @@ bool Node::erasePort(PortId port) {
   return false;
 }
 
+bool Node::insertPort(const RemovedPort& port) {
+  auto& list = port.input ? inputs_ : outputs_;
+  if (port.position > list.size()) return false;
+  list.insert(list.begin() + static_cast<std::ptrdiff_t>(port.position), port.spec);
+  return true;
+}
+
 } // namespace modular

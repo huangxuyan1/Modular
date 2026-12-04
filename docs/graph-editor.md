@@ -95,8 +95,10 @@ growth appends fresh ports; shrinking removes trailing unwired inputs under
 RESTRICT. Invalid settings and incompatible wiring leave the prior configuration
 and graph intact. Release an Engine borrowing the graph before calling these APIs.
 
-`Workspace` in `workspace/include/modular/Workspace.h` owns the graph and the
-annotations apps keep on its nodes and ports. `graph()` exposes the authoritative
+`Workspace` in `workspace/include/modular/Workspace.h` owns the graph, the
+annotations apps keep on its nodes and ports, and the journal behind undo
+(see [graph-persistence.md](graph-persistence.md#edit-calls-and-the-journal); the
+editor opens no batch, so it keeps no journal). `graph()` exposes the authoritative
 graph. A node's position is the editor's own annotation, `graph-editor.position`,
 which `nodePosition()` and `setNodePosition()` in `apps/graph_editor/NodeLayout.h`
 read and write independently of execution; the workspace keeps no position store

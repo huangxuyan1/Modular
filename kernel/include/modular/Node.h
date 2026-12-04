@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -31,6 +32,14 @@ struct PortSpec {
 struct NodePorts {
   std::vector<PortSpec> inputs;
   std::vector<PortSpec> outputs;
+};
+
+// What Graph::removePort() took off a node: enough for Graph::reinsertPort() to
+// put the same port back where it was.
+struct RemovedPort {
+  PortSpec spec;
+  bool input = true;        // which list held it: inputs() or outputs()
+  std::size_t position = 0; // where in that list
 };
 
 struct PortTypeChange {
@@ -194,10 +203,22 @@ protected:
   // back, rather than a second method next to addInput().
   virtual void portRemoved(PortId /*port*/) {}
 
+  // Called by Graph::reinsertPort() once a removed port is back in the lists
+  // above, where it was. A node that forgot the port in portRemoved() takes it
+  // back here, and anything it kept for that port and wants again it must have
+  // held on to itself: the graph hands back the port, not what the node knew
+  // about it.
+  virtual void portRestored(PortId /*port*/) {}
+
   // Erases the port with this id from whichever list holds it; false if
   // neither does. Graph::removePort() is the only caller — it enforces
   // RESTRICT first — so this never has to ask whether a wire still names it.
   virtual bool erasePort(PortId port);
+
+  // Puts back a port erasePort() took, at its old position. Graph::reinsertPort()
+  // is the only caller and has checked the id is free; false if the position
+  // lies beyond the list.
+  virtual bool insertPort(const RemovedPort& port);
 
 private:
   friend class Graph; // removes ports, under the RESTRICT rule

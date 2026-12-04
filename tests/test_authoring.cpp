@@ -2977,3 +2977,737 @@ TEST_CASE("a violation naming a node the project does not hold is a fault of its
   }};
   CHECK_THROWS_AS(checkConstraints(project, deep), std::logic_error);
 }
+
+// --- the journal (ADR-0010) -------------------------------------------------------
+
+namespace {
+// A test-only node with one audio input per lane and a weight on each: what it
+// plays is the weighted sum. A lane is a port with content of its own, so a
+// lane that goes and comes back shows in the saved bytes and in the render.
+class Lanes : public Node {
+public:
+  Lanes(Graph& graph, std::vector<float> weights) : Node(graph) {
+    for (const float weight : weights) addLane(weight);
+    out_ = addOutput(PortType::audio(1), "out");
+  }
+  PortId addLane(float weight) {
+    lanes_.reserve(lanes_.size() + 1);
+    weights_.reserve(weights_.size() + 1);
+    lanes_.push_back(addInput(PortType::audio(1), "lane"));
+    weights_.push_back(weight);
+    return lanes_.back();
+  }
+  PortId lane(std::size_t index) const { return lanes_[index]; }
+  PortId out() const { return out_; }
+  const std::vector<float>& weights() const { return weights_; }
+  void setWeight(PortId lane, float weight) { weights_[indexOf(lane)] = weight; }
+  float weight(PortId lane) const { return weights_[indexOf(lane)]; }
+  void process(ProcessContext& ctx) override {
+    const auto out = ctx.audioOut(out_);
+    for (std::uint32_t f = 0; f < ctx.numFrames(); ++f) out.channels[0][f] = 0.0f;
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+      const auto in = ctx.audioIn(lanes_[i]);
+      for (std::uint32_t f = 0; f < ctx.numFrames(); ++f)
+        out.channels[0][f] += weights_[i] * in.channels[0][f];
+    }
+  }
+
+protected:
+  void portRemoved(PortId port) override {
+    const auto index = indexOf(port);
+    dropped_[port] = weights_[index];
+    lanes_.erase(lanes_.begin() + static_cast<std::ptrdiff_t>(index));
+    weights_.erase(weights_.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+  // The weight was kept aside when the lane went: the graph hands back the
+  // port, and what the node knew about it is the node's to keep.
+  void portRestored(PortId port) override {
+    const auto ports = inputs();
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+      if (ports[i].id != port) continue;
+      lanes_.insert(lanes_.begin() + static_cast<std::ptrdiff_t>(i), port);
+      weights_.insert(weights_.begin() + static_cast<std::ptrdiff_t>(i),
+                      dropped_.at(port));
+    }
+  }
+
+private:
+  std::size_t indexOf(PortId lane) const {
+    const auto at = std::find(lanes_.begin(), lanes_.end(), lane);
+    if (at == lanes_.end()) throw std::invalid_argument("lanes: no such lane");
+    return static_cast<std::size_t>(at - lanes_.begin());
+  }
+  std::vector<PortId> lanes_;
+  std::vector<float> weights_; // parallel to lanes_
+  std::map<PortId, float> dropped_;
+  PortId out_ = kNoPort;
+};
+
+Lanes& lanesAt(Graph& graph, NodeId node) {
+  return dynamic_cast<Lanes&>(graph.node(node));
+}
+
+std::vector<NodeCodec> journalCodecs() {
+  auto codecs = withStoredAudio();
+  codecs.push_back({"test.lanes/1",
+      [](const Node& n) { return typeid(n) == typeid(Lanes); },
+      [](const Node& n) {
+        std::string settings;
+        for (const float weight : static_cast<const Lanes&>(n).weights())
+          settings += std::to_string(weight) + ' ';
+        return NodeContent{settings, {}};
+      },
+      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+        std::istringstream text(content.settings);
+        std::vector<float> weights;
+        for (float weight; text >> weight;) weights.push_back(weight);
+        return g.restoreNode<Lanes>(id, ports, weights);
+      }});
+  return codecs;
+}
+
+// Two supernodes deep: stored audio feeds the first of two lanes, and the sum
+// leaves through both faces. Everything a journal case edits is in the bottom
+// graph, at `path`. Built on the graph directly, before any batch.
+struct Journaled {
+  Workspace workspace;
+  NodeId outer = kNoNode, deep = kNoNode;
+  NodeId source = kNoNode, lanes = kNoNode, spare = kNoNode, deepOut = kNoNode;
+  NodeId sink = kNoNode; // only with a sink: a capture sink has no codec
+  GraphPath path;
+
+  explicit Journaled(bool withSink = false) {
+    std::vector<std::byte> samples;
+    for (int i = 0; i < 40; ++i) samples.push_back(static_cast<std::byte>(i * 5 + 11));
+    auto& top = workspace.graph();
+    outer = top.addNode<Supernode>();
+    auto& middle = innerOf(top, outer);
+    deep = middle.addNode<Supernode>();
+    auto& bottom = innerOf(middle, deep);
+    source = bottom.addNode<StoredAudio>(samples);
+    lanes = bottom.addNode<Lanes>(std::vector<float>{0.5f, 2.0f});
+    spare = bottom.addNode<ConstFloatNode>(0.125f);
+    deepOut = bottom.addNode<BoundaryNode>(BoundaryDirection::Output,
+                                           PortType::audio(1), "out");
+    const auto deepPort = static_cast<BoundaryNode&>(bottom.node(deepOut)).port();
+    bottom.connect(source, sourceOut(), lanes, mixer().lane(0));
+    bottom.connect(lanes, mixer().out(), deepOut, deepPort);
+    const auto middleOut = middle.addNode<BoundaryNode>(BoundaryDirection::Output,
+                                                        PortType::audio(1), "out");
+    const auto outerPort = static_cast<BoundaryNode&>(middle.node(middleOut)).port();
+    middle.connect(deep, deepPort, middleOut, outerPort);
+    path = {outer, deep};
+    workspace.setAnnotation(path, spare, kNoPort, "app.label", "spare");
+    workspace.setAnnotation(path, lanes, mixer().lane(1), "app.colour", "red");
+    if (withSink) {
+      sink = top.addNode<CaptureSinkNode>(1);
+      top.connect(outer, outerPort, sink,
+                  static_cast<CaptureSinkNode&>(top.node(sink)).in());
+    }
+  }
+  Graph& bottom() { return workspace.graphAt(path); }
+  Lanes& mixer() {
+    return lanesAt(innerOf(innerOf(workspace.graph(), outer), deep), lanes);
+  }
+  PortId sourceOut() {
+    return static_cast<StoredAudio&>(
+        innerOf(innerOf(workspace.graph(), outer), deep).node(source)).output;
+  }
+  std::string saved() const { return savedText(workspace, journalCodecs()); }
+  // The samples one more run of 50 frames plays.
+  std::vector<float> render(std::uint32_t block) {
+    auto& capture = static_cast<CaptureSinkNode&>(workspace.graph().node(sink));
+    const auto already = capture.samples().size();
+    Engine engine(workspace.graph(), 48000, block);
+    while (engine.streamTime() < 50)
+      engine.process(static_cast<std::uint32_t>(
+          std::min<std::uint64_t>(block, 50 - engine.streamTime())));
+    return {capture.samples().begin() + static_cast<std::ptrdiff_t>(already),
+            capture.samples().end()};
+  }
+};
+
+// Runs the edit as one batch and walks it both ways, twice: the saved bytes
+// before the batch are those after its undo, and those after it are those
+// after its redo.
+template <class Edit>
+void checkUndoAndRedo(Journaled& project, Edit edit) {
+  auto& workspace = project.workspace;
+  const auto before = project.saved();
+  workspace.beginBatch("the edit");
+  edit();
+  workspace.commitBatch();
+  const auto after = project.saved();
+  CHECK(after != before);
+  for (int round = 0; round < 2; ++round) {
+    CHECK(workspace.undo() == "the edit");
+    CHECK(project.saved() == before);
+    CHECK(workspace.redo() == "the edit");
+    CHECK(project.saved() == after);
+  }
+  CHECK(workspace.undo());
+  CHECK(project.saved() == before);
+}
+} // namespace
+
+TEST_CASE("a batch commits whole and undo and redo walk it by its label") {
+  Workspace workspace;
+  CHECK_FALSE(workspace.canUndo());
+  CHECK(workspace.undo() == std::nullopt);
+  CHECK(workspace.redo() == std::nullopt);
+  const auto empty = savedText(workspace, primitiveCodecs());
+
+  workspace.beginBatch("add a level");
+  CHECK(workspace.batchOpen());
+  const auto constant = workspace.addNode<ConstFloatNode>({}, 0.5f);
+  const auto gain = workspace.addNode<GainNode>({}, 1);
+  auto& graph = workspace.graph();
+  workspace.connect({}, constant, graph.node(constant).outputs()[0].id, gain,
+                    static_cast<GainNode&>(graph.node(gain)).gain());
+  workspace.setAnnotation(gain, "app.label", "level");
+  workspace.commitBatch();
+  CHECK_FALSE(workspace.batchOpen());
+  const auto built = savedText(workspace, primitiveCodecs());
+  CHECK(graph.nodeCount() == 2);
+  CHECK(workspace.canUndo());
+  CHECK_FALSE(workspace.canRedo());
+
+  CHECK(workspace.undo() == "add a level");
+  CHECK(graph.nodeCount() == 0);
+  CHECK(graph.connections().empty());
+  CHECK(savedText(workspace, primitiveCodecs()) == empty); // the id counter too
+  CHECK_FALSE(workspace.canUndo());
+  CHECK(workspace.canRedo());
+
+  CHECK(workspace.redo() == "add a level");
+  CHECK(savedText(workspace, primitiveCodecs()) == built);
+  CHECK(workspace.annotation(gain, "app.label") == "level");
+  CHECK(workspace.redo() == std::nullopt);
+}
+
+TEST_CASE("a batch rolls back whole, also after an edit call inside it threw") {
+  Journaled project;
+  auto& workspace = project.workspace;
+  const auto before = project.saved();
+
+  workspace.beginBatch("half an edit");
+  const auto added = workspace.addNode<ConstFloatNode>(project.path, 0.75f);
+  workspace.setAnnotation(project.path, added, kNoPort, "app.label", "new");
+  workspace.removeAnnotation(project.path, project.spare, kNoPort, "app.label");
+  workspace.disconnect(project.path, project.lanes, project.mixer().lane(0));
+  workspace.removePort(project.path, project.lanes, project.mixer().lane(0));
+  workspace.removeNode(project.path, project.spare);
+  workspace.changeSetting(
+      project.path, added,
+      [](Graph& g, NodeId n) { static_cast<ConstFloatNode&>(g.node(n)).setConstant(9); },
+      [](Graph& g, NodeId n) {
+        static_cast<ConstFloatNode&>(g.node(n)).setConstant(0.75f);
+      });
+  // A step that adds one port and then throws: the port is there, and recorded.
+  CHECK_THROWS_AS(workspace.addPorts(project.path, project.lanes,
+                                     [](Graph& g, NodeId n) {
+                                       lanesAt(g, n).addLane(5.0f);
+                                       throw std::invalid_argument("after one");
+                                     }),
+                  std::invalid_argument);
+  CHECK(project.bottom().node(project.lanes).inputs().size() == 2);
+  // A build step that adds its supernode and throws while filling it.
+  CHECK_THROWS_AS(workspace.addNode(project.path, [](Graph& g) -> NodeId {
+                    const auto id = g.addNode<Supernode>();
+                    innerOf(g, id).addNode<ConstFloatNode>(1.0f);
+                    throw std::invalid_argument("half filled");
+                  }),
+                  std::invalid_argument);
+  // Writing the value an entry has is no change.
+  workspace.setAnnotation(project.path, project.lanes, project.mixer().lane(0),
+                          "app.colour", "red");
+  // A value into an audio input: the kernel refuses, the call throws and the
+  // batch is still open with everything before it recorded.
+  CHECK_THROWS_AS(workspace.connect(project.path, added,
+                                    project.bottom().node(added).outputs()[0].id,
+                                    project.lanes, project.mixer().lane(0)),
+                  std::invalid_argument);
+  // A node whose constructor throws has already minted a port id.
+  CHECK_THROWS_AS(workspace.addNode<GainNode>(project.path, 0), std::invalid_argument);
+  CHECK(workspace.batchOpen());
+  CHECK(project.saved() != before);
+  workspace.rollbackBatch();
+
+  CHECK_FALSE(workspace.batchOpen());
+  CHECK(project.saved() == before);
+  CHECK_FALSE(workspace.canUndo());
+  CHECK_FALSE(workspace.canRedo());
+}
+
+TEST_CASE("undo and redo give back the saved bytes for each kind of change two "
+          "supernodes deep") {
+  const auto& path = Journaled().path;
+  SUBCASE("add a node") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.addNode<ConstFloatNode>(path, 0.25f);
+    });
+  }
+  SUBCASE("remove a node") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.removeNode(path, project.spare);
+    });
+  }
+  SUBCASE("make a wire") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.connect(path, project.source, project.sourceOut(),
+                                project.lanes, project.mixer().lane(1));
+    });
+  }
+  SUBCASE("cut a wire that is not the last one made") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.disconnect(path, project.lanes, project.mixer().lane(0));
+    });
+  }
+  SUBCASE("add a port") {
+    Journaled project;
+    std::vector<PortId> added;
+    checkUndoAndRedo(project, [&] {
+      added = project.workspace.addPorts(path, project.lanes, [](Graph& g, NodeId n) {
+        lanesAt(g, n).addLane(3.0f);
+        lanesAt(g, n).addLane(4.0f);
+      });
+    });
+    CHECK(added.size() == 2);
+    // Back once more: the same ids, and the weights the node kept for them.
+    CHECK(project.workspace.redo());
+    CHECK(project.mixer().lane(2) == added[0]);
+    CHECK(project.mixer().lane(3) == added[1]);
+    CHECK(project.mixer().weight(added[1]) == 4.0f);
+  }
+  SUBCASE("remove a port that is not the last") {
+    Journaled project;
+    project.workspace.setAnnotation(path, project.lanes, project.mixer().lane(0),
+                                    "app.colour", "blue");
+    project.bottom().disconnect(project.lanes, project.mixer().lane(0));
+    const auto lane = project.mixer().lane(0);
+    checkUndoAndRedo(project, [&] {
+      project.workspace.removePort(path, project.lanes, lane);
+    });
+    CHECK(project.mixer().lane(0) == lane);
+    CHECK(project.mixer().weight(lane) == 0.5f);
+    CHECK(project.workspace.annotation(path, project.lanes, lane, "app.colour") ==
+          "blue");
+  }
+  SUBCASE("change a setting") {
+    Journaled project;
+    const auto lane = project.mixer().lane(0);
+    checkUndoAndRedo(project, [&] {
+      project.workspace.changeSetting(
+          path, project.lanes,
+          [lane](Graph& g, NodeId n) { lanesAt(g, n).setWeight(lane, 0.25f); },
+          [lane](Graph& g, NodeId n) { lanesAt(g, n).setWeight(lane, 0.5f); });
+    });
+  }
+  SUBCASE("write a new annotation") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.setAnnotation(path, project.source, kNoPort, "app.label", "s");
+    });
+  }
+  SUBCASE("write over an annotation") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.setAnnotation(path, project.spare, kNoPort, "app.label",
+                                      "renamed");
+    });
+    CHECK(project.workspace.annotation(path, project.spare, kNoPort, "app.label") ==
+          "spare");
+  }
+  SUBCASE("remove an annotation") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      CHECK(project.workspace.removeAnnotation(path, project.spare, kNoPort,
+                                               "app.label"));
+      CHECK_FALSE(project.workspace.removeAnnotation(path, project.spare, kNoPort,
+                                                     "app.label"));
+    });
+  }
+  SUBCASE("delete a node with its wires") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      project.workspace.deleteNodeWithConnections(path, project.lanes);
+    });
+  }
+  SUBCASE("several kinds in one batch") {
+    Journaled project;
+    checkUndoAndRedo(project, [&] {
+      auto& workspace = project.workspace;
+      const auto extra = workspace.addNode<Lanes>(path, std::vector<float>{1.0f});
+      const auto lane = workspace.addPorts(path, extra, [](Graph& g, NodeId n) {
+        lanesAt(g, n).addLane(7.0f);
+      })[0];
+      workspace.connect(path, project.source, project.sourceOut(), extra, lane);
+      workspace.setAnnotation(path, extra, lane, "app.colour", "green");
+      workspace.deleteNodeWithConnections(path, project.spare);
+    });
+  }
+}
+
+TEST_CASE("a removed node returns as the same object with its ids content and "
+          "annotations") {
+  Journaled project;
+  auto& workspace = project.workspace;
+  auto& bottom = project.bottom();
+  const Node* const source = &bottom.node(project.source);
+  const auto port = project.sourceOut();
+  const auto content = static_cast<const StoredAudio&>(*source).content();
+  workspace.setAnnotation(project.path, project.source, port, "app.colour", "blue");
+  workspace.setAnnotation(project.path, project.source, kNoPort, "app.label", "tape");
+  const auto order = bottom.nodeIds();
+
+  workspace.beginBatch("remove the source");
+  workspace.deleteNodeWithConnections(project.path, project.source);
+  workspace.commitBatch();
+  CHECK_THROWS_AS(bottom.node(project.source), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotations(project.path, project.source),
+                  std::invalid_argument);
+
+  CHECK(workspace.undo() == "remove the source");
+  CHECK(&bottom.node(project.source) == source); // never built again
+  CHECK(bottom.nodeIds() == order);
+  CHECK(project.sourceOut() == port);
+  CHECK(static_cast<const StoredAudio&>(bottom.node(project.source)).content() ==
+        content);
+  CHECK(workspace.annotations(project.path, project.source) == std::vector<Annotation>{
+      {kNoPort, "app.label", "tape"}, {port, "app.colour", "blue"}});
+  CHECK(bottom.connectionsOf(project.source).size() == 1);
+
+  SUBCASE("a supernode comes back with everything inside it") {
+    const Node* const deep = &workspace.graphAt({project.outer}).node(project.deep);
+    const auto before = project.saved();
+    workspace.beginBatch("remove the inner supernode");
+    workspace.deleteNodeWithConnections({project.outer}, project.deep);
+    workspace.commitBatch();
+    CHECK_THROWS_AS(workspace.graphAt(project.path), std::invalid_argument);
+    CHECK(workspace.undo());
+    CHECK(&workspace.graphAt({project.outer}).node(project.deep) == deep);
+    CHECK(&project.bottom().node(project.source) == source);
+    CHECK(workspace.annotation(project.path, project.spare, kNoPort, "app.label") ==
+          "spare");
+    CHECK(project.saved() == before);
+  }
+  SUBCASE("redo of an add puts the same object back") {
+    workspace.beginBatch("add");
+    const auto added = workspace.addNode<StoredAudio>(project.path, content);
+    workspace.commitBatch();
+    const Node* const object = &bottom.node(added);
+    const auto output = static_cast<const StoredAudio&>(*object).output;
+    CHECK(workspace.undo());
+    CHECK(workspace.redo());
+    CHECK(&bottom.node(added) == object);
+    CHECK(static_cast<const StoredAudio&>(bottom.node(added)).output == output);
+  }
+}
+
+TEST_CASE("a setting change is the caller's two steps, run as given") {
+  Workspace workspace;
+  const auto constant = workspace.graph().addNode<ConstFloatNode>(1.0f);
+  std::vector<std::string> ran;
+  const auto step = [&ran, constant](const char* name) {
+    return [&ran, constant, name](Graph&, NodeId node) {
+      CHECK(node == constant);
+      ran.push_back(name);
+    };
+  };
+  workspace.beginBatch("a setting");
+  workspace.changeSetting({}, constant, step("apply"), step("revert"));
+  CHECK(ran == std::vector<std::string>{"apply"});
+  workspace.commitBatch();
+  workspace.undo();
+  workspace.redo();
+  workspace.undo();
+  CHECK(ran == std::vector<std::string>{"apply", "revert", "apply", "revert"});
+
+  // A step that throws on its first run records nothing.
+  workspace.beginBatch("refused");
+  CHECK_THROWS_AS(workspace.changeSetting(
+                      {}, constant,
+                      [](Graph&, NodeId) { throw std::invalid_argument("no"); },
+                      step("never")),
+                  std::invalid_argument);
+  workspace.commitBatch();
+  CHECK(workspace.canRedo()); // an empty batch is no step and drops nothing
+  // Ports are not a setting's to add: they would get new ids at every redo.
+  workspace.beginBatch("ports as a setting");
+  const auto lanes = workspace.addNode<Lanes>({}, std::vector<float>{1.0f});
+  CHECK_THROWS_AS(workspace.changeSetting(
+                      {}, lanes,
+                      [](Graph& g, NodeId n) { lanesAt(g, n).addLane(1.0f); },
+                      [](Graph&, NodeId) {}),
+                  std::logic_error);
+  workspace.rollbackBatch();
+  CHECK_THROWS_AS(workspace.changeSetting({}, 99, step("x"), step("y")),
+                  std::invalid_argument);
+}
+
+TEST_CASE("batches committed with one merge key are one undo step") {
+  Workspace workspace;
+  const auto constant = workspace.graph().addNode<ConstFloatNode>(0.0f);
+  auto& node = static_cast<ConstFloatNode&>(workspace.graph().node(constant));
+  const auto moveTo = [&](float value, const std::string& key) {
+    const float from = node.constant();
+    workspace.beginBatch("level " + std::to_string(static_cast<int>(value)), key);
+    workspace.changeSetting(
+        {}, constant,
+        [value](Graph& g, NodeId n) {
+          static_cast<ConstFloatNode&>(g.node(n)).setConstant(value);
+        },
+        [from](Graph& g, NodeId n) {
+          static_cast<ConstFloatNode&>(g.node(n)).setConstant(from);
+        });
+    workspace.commitBatch();
+  };
+  moveTo(1, "drag 1");
+  moveTo(2, "drag 1");
+  moveTo(3, "drag 1");
+  moveTo(4, "drag 2"); // another key: its own step
+  moveTo(5, "");       // no key never joins
+  moveTo(6, "");
+
+  CHECK(workspace.undo() == "level 6");
+  CHECK(workspace.undo() == "level 5");
+  CHECK(workspace.undo() == "level 4");
+  CHECK(node.constant() == 3.0f);
+  CHECK(workspace.undo() == "level 3"); // the joined step carries the last label
+  CHECK(node.constant() == 0.0f);
+  CHECK_FALSE(workspace.canUndo());
+  CHECK(workspace.redo() == "level 3");
+  CHECK(node.constant() == 3.0f);
+  // Nothing joins a step that undo or redo has walked.
+  moveTo(7, "drag 1");
+  CHECK(workspace.undo() == "level 7");
+  CHECK(node.constant() == 3.0f);
+}
+
+TEST_CASE("a new batch after an undo drops what could have been redone") {
+  Workspace workspace;
+  workspace.beginBatch("first");
+  const auto first = workspace.addNode<ConstFloatNode>({}, 1.0f);
+  workspace.commitBatch();
+  workspace.beginBatch("second");
+  workspace.addNode<ConstFloatNode>({}, 2.0f);
+  workspace.commitBatch();
+  CHECK(workspace.undo() == "second");
+  const auto next = workspace.graph().nextIdentity();
+
+  // A batch that changed nothing is no step: redo is still there.
+  workspace.beginBatch("looked only");
+  workspace.commitBatch();
+  CHECK(workspace.canRedo());
+
+  workspace.beginBatch("third");
+  const auto third = workspace.addNode<GainNode>({}, 1);
+  workspace.commitBatch();
+  CHECK_FALSE(workspace.canRedo());
+  CHECK(workspace.redo() == std::nullopt);
+  // The undone batch is gone for good, so the ids it had are minted again.
+  CHECK(workspace.graph().node(third).inputs()[0].id == next);
+  CHECK(workspace.undo() == "third");
+  CHECK(workspace.undo() == "first");
+  CHECK_THROWS_AS(workspace.graph().node(first), std::invalid_argument);
+  CHECK(workspace.graph().nextIdentity() == 1);
+}
+
+TEST_CASE("an edit call outside a batch is not recorded and empties the journal") {
+  Workspace workspace;
+  workspace.beginBatch("recorded");
+  const auto constant = workspace.addNode<ConstFloatNode>({}, 1.0f);
+  workspace.commitBatch();
+  CHECK(workspace.canUndo());
+
+  // What the journal held no longer describes the project it would be played on.
+  workspace.setAnnotation(constant, "app.label", "outside");
+  CHECK_FALSE(workspace.canUndo());
+  CHECK(workspace.undo() == std::nullopt);
+  CHECK(workspace.annotation(constant, "app.label") == "outside");
+
+  workspace.beginBatch("again");
+  workspace.addNode<ConstFloatNode>({}, 2.0f);
+  workspace.commitBatch();
+  workspace.clearJournal();
+  CHECK_FALSE(workspace.canUndo());
+  CHECK(workspace.graph().nodeCount() == 2);
+}
+
+TEST_CASE("the journal is not saved and goes when the workspace is replaced") {
+  Journaled project;
+  auto& workspace = project.workspace;
+  const auto plain = project.saved();
+  workspace.beginBatch("one");
+  workspace.setAnnotation(project.path, project.source, kNoPort, "app.label", "s");
+  workspace.commitBatch();
+  workspace.undo();
+  CHECK(project.saved() == plain); // a redo is waiting, and the bytes do not say so
+  CHECK(workspace.canRedo());
+
+  workspace = openText(plain, journalCodecs());
+  CHECK_FALSE(workspace.canUndo());
+  CHECK_FALSE(workspace.canRedo());
+  CHECK(project.saved() == plain);
+  workspace.beginBatch("two");
+  workspace.setAnnotation(project.path, project.source, kNoPort, "app.label", "s");
+  workspace.commitBatch();
+  workspace = Workspace();
+  CHECK_FALSE(workspace.canUndo());
+}
+
+TEST_CASE("a render is the same before a batch and after its undo") {
+  for (const std::uint32_t block : {1u, 7u, 64u}) {
+    INFO("block ", block);
+    Journaled project(true);
+    auto& workspace = project.workspace;
+    const auto before = project.render(block);
+    REQUIRE(before.size() == 50);
+    REQUIRE(std::any_of(before.begin(), before.end(), [](float s) { return s != 0; }));
+
+    workspace.beginBatch("rework the bottom graph");
+    const auto lane = project.mixer().lane(0);
+    workspace.changeSetting(
+        project.path, project.lanes,
+        [lane](Graph& g, NodeId n) { lanesAt(g, n).setWeight(lane, 0.25f); },
+        [lane](Graph& g, NodeId n) { lanesAt(g, n).setWeight(lane, 0.5f); });
+    workspace.connect(project.path, project.source, project.sourceOut(), project.lanes,
+                      project.mixer().lane(1));
+    const auto extra = workspace.addPorts(project.path, project.lanes,
+        [](Graph& g, NodeId n) { lanesAt(g, n).addLane(-1.0f); })[0];
+    const auto second = workspace.addNode<StoredAudio>(
+        project.path, std::vector<std::byte>(30, std::byte{200}));
+    workspace.connect(project.path, second,
+                      static_cast<StoredAudio&>(project.bottom().node(second)).output,
+                      project.lanes, extra);
+    workspace.deleteNodeWithConnections(project.path, project.source);
+    workspace.removePort(project.path, project.lanes, lane);
+    workspace.commitBatch();
+    const auto after = project.render(block);
+    CHECK(after != before);
+
+    workspace.undo();
+    CHECK(project.render(block) == before);
+    workspace.redo();
+    CHECK(project.render(block) == after);
+    workspace.undo();
+    CHECK(project.render(block) == before);
+  }
+}
+
+TEST_CASE("removing a boundary node cuts the wires on the port it exposed, in one "
+          "edit") {
+  Journaled project;
+  auto& workspace = project.workspace;
+  const auto before = project.saved();
+  const auto exposed =
+      static_cast<BoundaryNode&>(project.bottom().node(project.deepOut)).port();
+  // Its own graph's RESTRICT comes first, and nothing outside is cut for it.
+  CHECK_THROWS_AS(workspace.removeNode(project.path, project.deepOut),
+                  std::invalid_argument);
+  CHECK(project.saved() == before);
+
+  workspace.beginBatch("drop the face");
+  workspace.disconnect(project.path, project.deepOut, exposed);
+  // The bottom graph cannot see the wire on the face it backs; the workspace can.
+  const auto cut = workspace.removeNode(project.path, project.deepOut);
+  workspace.commitBatch();
+  REQUIRE(cut.size() == 1);
+  CHECK(cut[0].srcNode == project.deep);
+  CHECK(cut[0].srcPort == exposed);
+  CHECK(workspace.graphAt({project.outer}).connectionsOf(project.deep).empty());
+  CHECK_NOTHROW(Engine(workspace.graph(), 48000, 16)); // no wire names a lost port
+  CHECK(workspace.removeNode(project.path, project.spare).empty());
+
+  workspace = openText(before, journalCodecs());
+  workspace.beginBatch("drop the face");
+  workspace.deleteNodeWithConnections(project.path, project.deepOut);
+  workspace.commitBatch();
+  const auto dropped = project.saved();
+  CHECK(workspace.undo() == "drop the face");
+  CHECK(project.saved() == before);
+  CHECK(workspace.redo() == "drop the face");
+  CHECK(project.saved() == dropped);
+}
+
+TEST_CASE("batch calls out of turn throw and change nothing") {
+  Workspace workspace;
+  CHECK_THROWS_AS(workspace.commitBatch(), std::logic_error);
+  CHECK_THROWS_AS(workspace.rollbackBatch(), std::logic_error);
+  workspace.beginBatch("open");
+  workspace.addNode<ConstFloatNode>({}, 1.0f);
+  CHECK_THROWS_AS(workspace.beginBatch("nested"), std::logic_error);
+  CHECK_THROWS_AS(workspace.undo(), std::logic_error);
+  CHECK_THROWS_AS(workspace.redo(), std::logic_error);
+  CHECK_THROWS_AS(workspace.clearJournal(), std::logic_error);
+  CHECK(workspace.batchOpen());
+  workspace.commitBatch();
+  CHECK(workspace.undo() == "open");
+
+  // An add step that adds two nodes, or none, is not one node's add.
+  CHECK_THROWS_AS(workspace.addNode({}, [](Graph& g) {
+                    g.addNode<ConstFloatNode>(1.0f);
+                    return g.addNode<ConstFloatNode>(2.0f);
+                  }),
+                  std::logic_error);
+}
+
+TEST_CASE("an undo that cannot finish leaves the project as it stood") {
+  Workspace workspace;
+  workspace.beginBatch("two nodes");
+  const auto constant = workspace.addNode<ConstFloatNode>({}, 0.5f);
+  const auto gain = workspace.addNode<GainNode>({}, 1);
+  workspace.setAnnotation(gain, "app.label", "level");
+  workspace.commitBatch();
+  auto& graph = workspace.graph();
+  // An edit made on the graph itself, which the journal knows nothing of: the
+  // gain can no longer be taken out, and undo reaches it after the annotation.
+  graph.connect(constant, graph.node(constant).outputs()[0].id, gain,
+                static_cast<GainNode&>(graph.node(gain)).gain());
+  const auto stood = savedText(workspace, primitiveCodecs());
+
+  CHECK_THROWS_AS(workspace.undo(), std::invalid_argument);
+  CHECK(savedText(workspace, primitiveCodecs()) == stood);
+  CHECK(workspace.annotation(gain, "app.label") == "level");
+  CHECK(workspace.canUndo());
+}
+
+TEST_CASE("undoing a removal across a recompile brings back the same object, heard "
+          "again") {
+  Journaled project(true);
+  auto& workspace = project.workspace;
+  auto& top = workspace.graph();
+  auto& capture = static_cast<CaptureSinkNode&>(top.node(project.sink));
+  const Node* const source = &project.bottom().node(project.source);
+  const auto run = [&](Engine& engine) {
+    const auto already = capture.samples().size();
+    for (int block = 0; block < 5; ++block) engine.process(7);
+    return std::vector<float>(
+        capture.samples().begin() + static_cast<std::ptrdiff_t>(already),
+        capture.samples().end());
+  };
+  const auto sounding = [](const std::vector<float>& samples) {
+    return std::any_of(samples.begin(), samples.end(), [](float s) { return s != 0; });
+  };
+  auto engine = std::make_unique<Engine>(top, 48000, 7);
+  const auto first = run(*engine);
+  REQUIRE(sounding(first));
+
+  // Edits fall between two blocks; the next Engine is built from the last.
+  workspace.beginBatch("remove the source");
+  workspace.deleteNodeWithConnections(project.path, project.source);
+  workspace.commitBatch();
+  engine = std::make_unique<Engine>(top, std::move(*engine));
+  CHECK_FALSE(sounding(run(*engine)));
+
+  // The Engine released the node; the journal kept it. It returns as the same
+  // object and starts a new running life, so it plays from its start again.
+  CHECK(workspace.undo() == "remove the source");
+  CHECK(&project.bottom().node(project.source) == source);
+  engine = std::make_unique<Engine>(top, std::move(*engine));
+  CHECK(run(*engine) == first);
+}
