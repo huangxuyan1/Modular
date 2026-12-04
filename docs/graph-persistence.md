@@ -26,6 +26,17 @@ codecs.insert(codecs.end(), modular::nodes::soundFontCodecs().begin(),
 modular::saveGraphFile(workspace, path, codecs);
 ```
 
+A client that links soundfonts passes the link codec instead, built for the folder of
+the file it is about to save or open; see
+[Linked soundfont representation](#linked-soundfont-representation):
+
+```cpp
+const auto link = modular::nodes::soundFontLinkCodecs(
+    modular::nodes::linkedFilesBeside(path));
+codecs.insert(codecs.end(), link.begin(), link.end());
+auto replacement = modular::openGraphFile(path, codecs);
+```
+
 `saveGraph` and `openGraph` accept standard streams and the same codec span.
 Filesystem paths use `std::filesystem::path`, including native Windows Unicode
 paths. Save encodes the complete graph before opening a temporary file, writes
@@ -139,6 +150,9 @@ retired. The app marks changed allocation history unsaved even when construction
 fails, so a later Save preserves it and abandoning it requires the usual prompt.
 
 Each `NodeCodec` owns a stable kind name plus match, Save and restore functions.
+The functions may hold what their client built the codec with, as a link codec holds
+its folder and loader; the shared container passes them nothing more and knows
+nothing of links.
 `NodeContent` separates settings text from opaque stored bytes. Shared persistence
 never interprets either. A codec must reject authored content it cannot reconstruct
 and exclude execution state; when called during Run it may read only authored
@@ -202,9 +216,16 @@ Imports become owned content immediately. The original path is not required or
 saved. A failed replacement import retains previous content; an empty node stays
 not ready and offers Load MIDI. Transient import errors are not saved. Output
 device failures remain node errors, with the app explaining default-device
-repair and allowing another Run. No universal external-file policy was added here.
-ADR-0007 has since set one, not yet built: what the user authors stays owned content
-as above, and source material such as a soundfont becomes a linked file.
+repair and allowing another Run.
+
+**What is stored and what is linked.** ADR-0007 sets the rule for every node kind.
+What the user authors lives in the graph file as stored node content: a MIDI
+import's notes, a preset choice, a voice limit. Source material, such as a soundfont
+today and recorded audio later, is a linked file: the graph file names it by a
+relative path and never holds its bytes. An imported MIDI file is authored data
+under this rule, so the paragraph above stands. The soundfont node has both forms,
+the [linked one](#linked-soundfont-representation) and the older
+[owned one](#owned-soundfont-representation).
 
 Saving during Run reads only the authored MIDI file or block and configuration.
 Prepared frame schedules, cursors, held notes, synth phases, allocator state,
@@ -247,10 +268,71 @@ in a graph: Save fails with `save: graph exceeds 256 MiB format limit`. The node
 itself sets no limit. A denser
 encoding, or sharing one soundfont between nodes, would be a container decision.
 
-**A linked form is decided and not yet built.** ADR-0007 adds a second codec kind that
-saves a soundfont node as a path relative to the graph file, with no bytes, and keeps
-this owned form for clients that want one self-contained file. The walking skeleton's
-spec (`.scratch/walking-skeleton/spec.md`) holds the details.
+**The owned form is no longer the only one.** It stays for a client that wants one
+self-contained file. A client that follows ADR-0007 passes the link codec below
+instead. A linked node saves whole under this codec too, as long as its file is
+loaded; one whose file is missing has no bytes to write, and Save refuses it with
+`save: linked soundfont file cannot be played` instead of writing `empty` and losing the
+link.
+
+### Linked soundfont representation
+
+`modular.soundfont-link/1` saves a `SoundFontNode` as a link to its file
+(ADR-0007). The graph file holds no soundfont bytes, so several nodes can use one
+large soundfont at no cost to the file, and the 256 MiB limit no longer bounds the
+soundfont.
+
+| State | Settings | CONTENT |
+| --- | --- | --- |
+| Linked | `linked "path" bank program voiceLimit` | Empty |
+| Empty | `empty voiceLimit` | Empty; the node was never given a file |
+
+`path` is the linked file's path relative to the folder holding the graph file, in
+UTF-8 with forward slashes and `std::quoted` escaping, for example
+`linked "sounds/piano.sf2" 0 0 256` or `linked "../shared/piano.sf2" 0 0 256`.
+The numbers are classic-locale decimal.
+
+**Built with a folder and a loader.** `soundFontLinkCodecs(LinkedFiles)` returns the
+codec. `LinkedFiles` holds the folder of the graph file being saved or opened and a
+loader: the bytes for a relative path, or nothing. Neither mentions a soundfont, so
+another link codec can take the same value. `linkedFilesBeside(graphFile)` builds
+one that reads from disk; a test serves bytes from memory, and a web client can
+fetch. A client builds the codec again for each Save or Open, because the folder
+belongs to that file. It passes this codec instead of `soundFontCodecs()`, not
+beside it: both match the node, and Save refuses two matching codecs.
+
+**Save** writes the path from the folder to the node's `linkedFile()`. Both are made
+absolute and compared as text; no file is read. It never writes an absolute path,
+which would put a user name into the file. Where no relative path exists, such as
+a file on another Windows drive, it fails with
+`save: no relative path to linked file <file>` and writes nothing. A node loaded
+whole, with no link, fails with `save: soundfont node has no linked file`. A node
+whose file is missing saves the same link, preset and voice limit it was opened
+with, so returning the file repairs the graph.
+
+**Open** asks the loader for the saved path, once, and hands the result to the
+node. The file is read then and not again at Run. Three outcomes follow:
+
+- the bytes parse and hold the saved preset: the node is ready, as after a load;
+- the loader returns nothing: Open succeeds, and the node is linked, not ready,
+  renders silence and warns `soundfont: cannot find <file>`;
+- the bytes no longer parse, or lack the preset: the same, with the reason, such as
+  `soundfont: cannot use <file>: no preset at bank 1 program 5`.
+
+The warning is a node warning (`Node::warnings()`, ADR-0008). It is derived from the
+node and never saved. A missing file does not fail Open because one lost file must
+not lock the user out of the rest of the graph.
+
+Open fails, and the caller's graph stays as it was, on malformed or trailing
+settings (`open: invalid soundfont link settings`), on a path that is empty,
+absolute, on a drive or written with a backslash
+(`open: soundfont link is not a relative path`), on a voice limit outside 1 to
+65535 and on stored content. The codec matches the exact concrete type and saves
+only the node's own ports, as the owned form does.
+
+Not built: collecting linked files into the graph's folder, searching for a file
+that moved, noticing that a file's contents changed, and sharing one loaded
+soundfont between nodes in memory.
 
 ### Owned event-merge representation
 
@@ -313,6 +395,18 @@ two sample rates and four block sizes. It also covers an empty node reopened and
 then loaded, saving during Run, every Open failure above, the exact-type and port
 checks, and the refusal by `primitiveCodecs()` alone, both through `openGraph`
 and through the actual editor's Open.
+
+Linked soundfont coverage serves files from memory through the loader. It checks
+the saved record, the relative path from several folders, absolute and relative
+alike, and that Save reads no file. A reopened linked node renders the same samples
+as the same graph saved whole, at two sample rates and four block sizes. With the
+file missing, truncated, empty or lacking the preset, the graph opens, prepares,
+renders silence, returns one warning naming the file, and saves the same bytes
+again; the missing file is rendered at both rates and three block sizes, and
+putting it back repairs the graph at the next Open. It also
+covers the refusals above, a node never given a file, which still refuses to
+prepare, every malformed setting, and on Windows a file on another drive. One test
+uses real files through `linkedFilesBeside` and deletes the soundfont.
 
 Event-merge coverage saves a merge fed by two MIDI blocks, with its middle input
 removed and one appended, and checks the saved records. The reopened node keeps its

@@ -121,6 +121,14 @@ public:
   // Formatting may allocate. An empty string means no reported failure.
   virtual std::string errorMessage() const { return {}; }
 
+  // What this node has to say about itself that its user should know and that
+  // does not stop it running, one text each; none by default. Read on the
+  // authoring thread, never from process(), and it may be read while the node
+  // is processing, so an override reads only authored state that stays stable
+  // then. Derived on every call and never saved. Nothing in the kernel calls
+  // it: clients above ask (ADR-0008).
+  virtual std::vector<std::string> warnings() const { return {}; }
+
   // Process one block. Write all declared outputs for the full block.
   virtual void process(ProcessContext& ctx) = 0;
 

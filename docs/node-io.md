@@ -251,7 +251,7 @@ Status: soundfont-node ticket 01, the tracer, ticket 02, loops and the piano's t
 ticket 03, the voice policy, ticket 04, the rest of the voice and the ignored list,
 ticket 05, the file's own modulators and exclusive class, ticket 06, persistence,
 and ticket 08, portable maths. See `.scratch/soundfont-node/spec.md` for the end
-state.
+state. Walking-skeleton ticket 06 added the link to a file and the warning.
 
 Include `modular/nodes/SoundFontNode.h` and link `modular_soundfont`. That library
 holds the SoundFont 2 reader (`SoundFont`) and the node, and links only the
@@ -270,12 +270,16 @@ zones, such as a kit's hi-hats, of which one sounds at a time.
 | --- | --- |
 | Construction | Empty and not ready, or holding an already parsed `SoundFont` |
 | `load(bytes)` / `load(path)` | Edit-only; parses and checks the whole file |
+| `loadLinked(file, bytes)` | Edit-only; as `load(bytes)`, and links the node to `file` |
+| `linked()` / `linkedFile()` | Whether the node is linked, and where its file is; the second throws while not linked |
+| `restoreLink(file, bytes or nothing, bank, program)` | Edit-only; what Open uses. Never fails for the file's sake: see Linking |
+| `warnings()` | One text while a linked file cannot be played; otherwise none |
 | `ready()` | Whether the node holds a soundfont |
 | `soundFont()` | The loaded file, whose `bytes()` are the node's content; throws while empty |
 | `midiIn()` input | `midi`, `event<midi>`: notes on every channel |
 | `out()` output | `out`, `audio<2>`: the voices' sum, dry |
 | `setPreset(bank, program)` | Edit-only; throws for a preset the file lacks |
-| `bank()` / `program()` | The selected preset; zero while empty |
+| `bank()` / `program()` | The selected preset; zero while empty; the wanted preset while a linked file cannot be played |
 | `setVoiceLimit(n)` / `voiceLimit()` | 1 to 65535, default 256; throws otherwise |
 | `ignored()` | What the loaded file uses that the node ignores or skips; empty while empty |
 | `prepare()` | Resets the pool for the sample rate; each note-on derives its voices at that rate |
@@ -285,8 +289,40 @@ load throws and keeps the previous content. A successful load selects the lowest
 bank, then the lowest program in it, and keeps the voice limit. A path is read once:
 the node renders after the file is deleted. `prepare()` never reads the soundfont
 again, so a fresh `Engine` on the same graph renders from a clean start. It throws
-`soundfont: load a soundfont first` while empty, and when the voice limit is below
-the most voices one note of the preset can start.
+`soundfont: load a soundfont first` while empty and not linked, and when the voice
+limit is below the most voices one note of the preset can start.
+
+**Linking.** A soundfont is source material, so a graph that follows ADR-0007 names
+the file and does not hold it. A linked node remembers where its file is. It never
+opens the file: whoever links it reads the bytes and hands them over, so the node
+stays free of file access and a test or a web client can supply bytes from anywhere.
+`loadLinked` is the strict form for an edit, such as choosing a file: bad bytes
+throw and the previous content and link stay. `restoreLink` is the tolerant form for
+Open. Given bytes that parse and hold the wanted preset, it leaves the node ready.
+Given nothing, or bytes that do not parse or lack the preset, it leaves the node
+linked and not ready: `prepare()` succeeds, every block is silence, `bank()` and
+`program()` still report the wanted preset, and a Save writes the link back
+unchanged. A plain `load` ends a link, and the node owns the file whole again.
+
+**Warning.** While a linked file cannot be played, `warnings()` returns one text
+that names the file and says why:
+
+| Warning | When |
+| --- | --- |
+| `soundfont: cannot find <file>` | The file was missing or could not be read |
+| `soundfont: cannot use <file>: <reason>` | The file no longer parses, or lacks the wanted preset; the reason is the load error without its `soundfont:` prefix |
+
+`<file>` is `linkedFile()` in UTF-8 with forward slashes. `warnings()` is the
+kernel's `Node::warnings()` (ADR-0008): every node has it and returns none by
+default, the kernel never calls it, and it is read on the authoring thread, never
+from `process()`, reading only authored state that stays stable while processing.
+A warning is derived on each call and never saved, and the run goes on: the other
+nodes play. A client collects every node's warnings, those inside supernodes
+included, with `nodeWarnings(graph)` from `modular/NodeWarnings.h` in
+`modular_workspace`; each comes with its graph path, the ids of the supernodes
+enclosing the node from the outside in, and the node's id. A node never given a
+file has no warning: it is an authoring mistake and still refuses to prepare. The
+`ignored()` list stays its own call.
 
 **Saving.** A graph saves the node with its codec, `modular.soundfont/1`, from
 `soundFontCodecs()` in `modular_primitive_persistence`, which a client passes
@@ -295,6 +331,11 @@ voice limit, so the graph reopens and plays after the file is deleted. An empty 
 reopens empty. The Windows editor passes only `primitiveCodecs()`, so its Open
 refuses a graph holding the node. See
 [graph-persistence.md](graph-persistence.md#owned-soundfont-representation).
+A client that links soundfonts passes `soundFontLinkCodecs(...)` instead, codec
+`modular.soundfont-link/1`: it saves the file's path relative to the graph file, the
+preset and the voice limit, and no bytes, and a graph whose file is missing still
+opens. See
+[graph-persistence.md](graph-persistence.md#linked-soundfont-representation).
 
 **Errors.** Authoring errors throw `std::invalid_argument` with a short
 `soundfont: ...` message. A load refuses:
