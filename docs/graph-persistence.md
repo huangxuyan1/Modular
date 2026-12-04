@@ -56,7 +56,8 @@ The versioned text container is deliberately small, inspectable and independent
 of native struct layout or a GUI library. Save always writes version 3, and Open
 reads versions 1, 2 and 3 (see [Reading versions 1 and 2](#reading-versions-1-and-2)).
 A file has two parts (ADR-0005). The **graph part** runs from `NEXT` through the
-wires and is all an `Engine` is built from. The **app part** is the `ANNOTATIONS`
+wires, with every supernode's inner graph nested in it, and is all an `Engine` is
+built from. The **app part** is the `ANNOTATIONS`
 list: what apps keep on nodes and ports. Tokens occur in this order:
 
 ```text
@@ -103,21 +104,71 @@ END
   mismatched port declarations are errors. Every version limits encoded files to
   256 MiB and bounds parsed counts by the available file size.
 
-The ordinary graph format also applies to a supernode's inner graph. Parent
-graphs containing supernodes or boundary nodes are explicitly unsupported here:
-Save refuses them with `save: supernodes and boundary nodes are unsupported`, and
-serialization never flattens them. Existing runtime composition is unchanged.
+### Supernodes and boundary nodes
+
+A graph's node list holds three kinds of record: `NODE` for a primitive, as above,
+`SUPERNODE` for a supernode and `BOUNDARY` for a boundary node. A supernode's record
+holds its inner graph whole, written as the top graph is, from its own `NEXT`
+through its own wires, and closed by `END_SUPERNODE`. Serialization never flattens.
+A boundary node's record is its direction and the one port it exposes:
+
+```text
+SUPERNODE 3
+NEXT 4
+NODES 2
+BOUNDARY 2 input
+PORT 1 1 3 0 "level"
+BOUNDARY 3 output
+PORT 2 1 3 0 "copy"
+WIRES 1
+WIRE 2 1 3 2
+END_SUPERNODE
+```
+
+- `SUPERNODE id` is the supernode's NodeId in the graph that holds it. Its
+  inner graph's `NEXT` is that graph's own id history, so ids minted inside a
+  reopened supernode never reuse one the saved graph had used.
+- `BOUNDARY id direction` names the boundary node and its direction as seen from
+  outside: `input` or `output`. The `PORT` record that follows is the exposed
+  port, in the format above. Inside, an `input` boundary node presents it as an
+  output, and an `output` one as an input.
+- A supernode saves no port list of its own. Its inputs and outputs are its
+  boundary nodes' ports, ids included, in inner-graph order, so a wire in the
+  graph holding it names a boundary node's port id.
+- Supernodes nest to any depth up to 256 levels. Save refuses a deeper graph with
+  `save: supernodes nested too deeply`, and Open such a file with
+  `open: supernodes nested too deeply`.
+
+Save refuses a boundary node in the top graph with
+`save: boundary node outside a supernode`. Open fails, and the caller's graph stays
+as it was, on:
+
+- a supernode or boundary record in a version 1 or 2 file, or any other record
+  where a node is due: `open: expected NODE` in versions 1 and 2,
+  `open: expected a node record` in version 3;
+- a missing `END_SUPERNODE`, or one where none was opened, which reads as the
+  record that should have been there: `open: expected END_SUPERNODE` or
+  `open: expected WIRES`;
+- a boundary node in the top graph: `open: boundary node outside a supernode`;
+- a direction other than `input` or `output`: `open: unknown boundary direction`;
+- a wire to a supernode port that no boundary node inside exposes on that side:
+  `open: wire names a port no boundary node exposes`;
+- ids and port types the kernel refuses, as for a primitive, such as an inner
+  graph's `NEXT` that does not reserve its boundary nodes' ids.
 
 ### The app part
 
 `Workspace` holds annotations beside its graph: `setAnnotation`, `annotation`,
 `removeAnnotation` and `annotations(node)`, each naming a node, or a node and one
-of its ports. A key is the app's prefix, a dot and a name, both non-empty, such as
+of its ports. Each has a form that names a node inside a supernode by its graph
+path (`GraphPath`, described below) and its id; the forms without one name a node
+of the top graph. A key is the app's prefix, a dot and a name, both non-empty, such as
 `graph-editor.position`. A value is opaque text; the workspace never reads it.
 Every call throws for a node or port the graph does not hold, so an entry whose
 node or port has gone cannot be read, listed or saved, whichever call removed it.
 `deleteNodeWithConnections` erases a node's entries and its ports' in the same
-edit. An entry never changes what an `Engine` does.
+edit, and a supernode's take every entry inside it, to any depth. An entry never
+changes what an `Engine` does.
 
 Each entry is one record:
 
@@ -125,21 +176,26 @@ Each entry is one record:
 ANNOTATION depth supernode... node port "key" "value"
 ```
 
-- `depth` supernode ids lead from the file's top graph to the graph that holds
-  the node. A file this version's Save writes has no supernodes, so `depth` is
-  always 0 and no id follows it.
+- `depth` supernode ids, the **graph path**, lead from the file's top graph to
+  the graph that holds the node, outermost first, each by its id in the graph
+  holding it. A node of the top graph has `depth` 0 and no path. Since every
+  inner graph has its own ids, the path is what tells two nodes with one id
+  apart: `ANNOTATION 2 3 7 4 2 "app.label" "x"` sits on port 2 of node 4 in the
+  inner graph of supernode 7, which is in supernode 3.
 - `node` is the NodeId. `port` is the PortId of one of that node's ports, or 0
   for an entry on the node itself; 0 is never minted.
 - The key and the value are quoted strings as above, so a value may hold quotes,
   backslashes, line breaks and any other bytes.
 
-Save writes every entry of every app: nodes in graph order, a node's own entries
-before its ports', ports by ascending id, keys in byte order. Open keeps entries
+Save writes every entry of every app: nodes in graph order, an inner graph's
+entries after its supernode's own, a node's own entries before its ports', ports
+by ascending id, keys in byte order. Open keeps entries
 whose prefix it has never seen, and the next Save writes them back with the same
 keys and values. Open fails, and the caller's graph stays as it was, when:
 
-- a record names a node the graph part lacks, a port that node lacks, or a
-  non-empty path: `open: annotation names a missing node or port`;
+- a record names a node the graph part lacks, a port that node lacks, or a path
+  through a node that is missing or not a supernode:
+  `open: annotation names a missing node or port`;
 - two records share a node, port and key: `open: duplicate annotation`;
 - a key has no prefix: `open: annotation key needs an app prefix`;
 - the `ANNOTATIONS` list is absent, its count disagrees with its records, or a
@@ -172,6 +228,8 @@ saved. Opening it never rewrites the file; it becomes version 3 at the user's
 next ordinary Save. `tests/fixtures/graph-version-1.modular` is a real file that
 version 1's Save wrote, and `tests/fixtures/graph-version-2.modular` one that
 version 2's Save wrote; the authoring tests and the editor's app test open both.
+`tests/fixtures/graph-version-3.modular` is one that version 3's Save wrote before
+it wrote supernodes, and still opens and saves the same bytes.
 
 ### Versions
 
@@ -179,9 +237,9 @@ A change to the container format bumps `MODULAR_GRAPH`'s version, and every
 older version keeps opening; there is no save-as-older and no downgrade. Each
 version gets a fixture written by its own Save, committed before Save moves past
 it: version 1's before version 2's writer landed, version 2's before version 3's.
-Version 3 is not finished: its Save does not yet write supernodes or boundary
-nodes. Adding them extends version 3, and every file today's Save writes stays a
-valid version 3 file.
+Supernodes and boundary nodes extended version 3 after its first Save, so a file
+that Save wrote before them is a valid version 3 file, and a fixture of one was
+committed first.
 A version Open does not know fails with `open: unsupported graph version`, and the
 caller's graph stays as it was. Node kind versions are separate: every codec keeps
 its own `/1` kind and encoding when the container version changes.
@@ -466,7 +524,20 @@ global locale that groups digits, and checks that a deleted node's and a removed
 port's entries reach no file, whether the workspace or the graph removed them. A
 hand-written file with another app's keys reopens and saves with them unchanged. Every Open failure
 listed under [The app part](#the-app-part) is checked by its message, with the
-caller's graph kept. A test-only node with an `audio(80, kMel)` output round-trips with its
+caller's graph kept.
+
+Supernode coverage saves a graph with a supernode inside a supernode, exposed
+ports both ways and an annotation at every depth, and checks the exact bytes. The
+reopened graph keeps every inner node, boundary node, port id, wire and
+annotation, saves the same bytes again, and mints above each inner graph's own
+history. A graph with a test-only audio source two supernodes down renders the same
+samples after reopening at three block sizes. Annotations are set, read, listed and
+removed by graph path, and deleting a supernode drops those under it while a second
+supernode with the same inner ids keeps its own. Every Open failure listed under
+[Supernodes and boundary nodes](#supernodes-and-boundary-nodes) and a path that
+leads nowhere are checked by message with the caller's graph kept, and the nesting
+limit is checked on both sides. The version 3 fixture opens and saves its bytes
+unchanged, and the editor's app test opens a supernode file and keeps its graph. A test-only node with an `audio(80, kMel)` output round-trips with its
 subtype and still refuses an `audio(80)` input. Audio ports saved with zero
 channels, in either version, and version 2 ports with a lost or gained subtype or a
 channel count on a value port fail Open without replacing the graph.

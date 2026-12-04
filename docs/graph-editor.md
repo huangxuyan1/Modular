@@ -59,10 +59,11 @@ Save/Open. A saved MIDI graph works after its original import source is moved
 or removed. Prepared schedules, held notes, pending button presses, synth state
 and device queues are excluded. Unconfigured MIDI nodes reopen with Load MIDI
 available; output readiness is checked on Run. Unsupported kinds and versions,
-malformed files and nested supernodes fail
-explicitly. The editor has no presentation for a soundfont node or an event-merge
-node, so a graph holding one fails with `open: unsupported node kind
-modular.soundfont/1` or `modular.event-merge/1`.
+malformed files fail explicitly. The editor has no presentation for a soundfont
+node or an event-merge node, so a graph holding one fails with `open: unsupported
+node kind modular.soundfont/1` or `modular.event-merge/1`. Nor has it one for a
+supernode: a file that holds one opens in the shared container but the editor
+refuses it with `open: the graph editor cannot show supernodes`.
 Invalid Open retains the current graph. A saved inner graph uses the
 ordinary format; importing it as a supernode is deferred.
 

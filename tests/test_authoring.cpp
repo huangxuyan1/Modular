@@ -189,8 +189,12 @@ TEST_CASE("save rejects unsupported and nested content without emitting a partia
   std::ostringstream output;
   CHECK_THROWS_AS(saveGraph(workspace, output, primitiveCodecs()), std::invalid_argument);
   CHECK(output.str().empty());
+  // An unsupported node refuses the save at any depth.
   Workspace nested;
-  nested.graph().addNode<Supernode>();
+  const auto outer = nested.graph().addNode<Supernode>();
+  auto& middle = static_cast<Supernode&>(nested.graph().node(outer)).inner();
+  const auto deep = middle.addNode<Supernode>();
+  static_cast<Supernode&>(middle.node(deep)).inner().addNode<TriggerAtNode>(0);
   CHECK_THROWS_AS(saveGraph(nested, output, primitiveCodecs()), std::invalid_argument);
   CHECK(output.str().empty());
   Workspace inner;
@@ -2561,4 +2565,354 @@ TEST_CASE("recording graphs reopen with owned MIDI and settings but no transient
     }
   }
   CHECK(recording.state() == WavRecorderNode::State::Idle);
+}
+
+// --- Supernodes and boundary nodes in version 3 -----------------------------
+
+namespace {
+Graph& innerOf(Graph& graph, NodeId supernode) {
+  return dynamic_cast<Supernode&>(graph.node(supernode)).inner();
+}
+
+std::vector<NodeCodec> withStoredAudio() {
+  std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
+  codecs.push_back({"test.stored-audio/1",
+      [](const Node& n) { return typeid(n) == typeid(StoredAudio); },
+      [](const Node& n) {
+        return NodeContent{"", static_cast<const StoredAudio&>(n).content()};
+      },
+      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+        return g.restoreNode<StoredAudio>(id, ports, content.stored);
+      }});
+  return codecs;
+}
+
+// A constant at the top feeds supernode 3 through an exposed input. Inside it,
+// supernode 7 exposes a gain's input and output; the outer gain at 6 takes its
+// level from the exposed input and leaves through supernode 3's exposed output.
+// One annotation sits at every depth, and one on an exposed port.
+Workspace nestedWorkspace() {
+  Workspace workspace;
+  auto& top = workspace.graph();
+  const auto constant = top.addNode<ConstFloatNode>(0.5f); // port 1, node 2
+  const auto level = top.node(constant).outputs()[0].type;
+  const auto outer = top.addNode<Supernode>(); // node 3
+  auto& middle = innerOf(top, outer);
+  middle.addNode<BoundaryNode>(BoundaryDirection::Input, level, "level"); // 1, 2
+  middle.addNode<GainNode>(1); // ports 3 4 5, node 6
+  const auto deep = middle.addNode<Supernode>(); // node 7
+  auto& bottom = innerOf(middle, deep);
+  bottom.addNode<GainNode>(1); // ports 1 2 3, node 4
+  bottom.addNode<BoundaryNode>(BoundaryDirection::Output, PortType::audio(1),
+                               "out"); // 5, 6
+  bottom.addNode<BoundaryNode>(BoundaryDirection::Input, PortType::audio(1),
+                               "in"); // 7, 8
+  bottom.connect(4, 3, 6, 5);
+  bottom.connect(8, 7, 4, 1);
+  middle.addNode<BoundaryNode>(BoundaryDirection::Output, PortType::audio(1),
+                               "out"); // 8, 9
+  middle.connect(7, 5, 6, 3);
+  middle.connect(2, 1, 6, 4);
+  middle.connect(6, 5, 9, 8);
+  top.connect(constant, 1, outer, 1);
+  workspace.setAnnotation(constant, "app.top", "c");
+  workspace.setAnnotation(outer, 1, "app.port", "level");
+  workspace.setAnnotation({outer}, deep, kNoPort, "app.inner", "t");
+  workspace.setAnnotation({outer, deep}, 4, 2, "app.deep", "two down");
+  return workspace;
+}
+
+const std::string kNestedText =
+    "MODULAR_GRAPH 3\nNEXT 4\nNODES 2\n"
+    "NODE 2 \"modular.const-float/1\"\nSETTINGS \"0.5\"\nCONTENT \"\"\n"
+    "INPUTS 0\nOUTPUTS 1\nPORT 1 1 3 0 \"value\"\n"
+    "SUPERNODE 3\nNEXT 10\nNODES 4\n"
+    "BOUNDARY 2 input\nPORT 1 1 3 0 \"level\"\n"
+    "NODE 6 \"modular.gain/1\"\nSETTINGS \"1\"\nCONTENT \"\"\n"
+    "INPUTS 2\nPORT 3 0 0 1 \"in\"\nPORT 4 1 3 0 \"gain\"\n"
+    "OUTPUTS 1\nPORT 5 0 0 1 \"out\"\n"
+    "SUPERNODE 7\nNEXT 9\nNODES 3\n"
+    "NODE 4 \"modular.gain/1\"\nSETTINGS \"1\"\nCONTENT \"\"\n"
+    "INPUTS 2\nPORT 1 0 0 1 \"in\"\nPORT 2 1 3 0 \"gain\"\n"
+    "OUTPUTS 1\nPORT 3 0 0 1 \"out\"\n"
+    "BOUNDARY 6 output\nPORT 5 0 0 1 \"out\"\n"
+    "BOUNDARY 8 input\nPORT 7 0 0 1 \"in\"\n"
+    "WIRES 2\nWIRE 4 3 6 5\nWIRE 8 7 4 1\n"
+    "END_SUPERNODE\n"
+    "BOUNDARY 9 output\nPORT 8 0 0 1 \"out\"\n"
+    "WIRES 3\nWIRE 7 5 6 3\nWIRE 2 1 6 4\nWIRE 6 5 9 8\n"
+    "END_SUPERNODE\n"
+    "WIRES 1\nWIRE 2 1 3 1\n"
+    "ANNOTATIONS 4\n"
+    "ANNOTATION 0 2 0 \"app.top\" \"c\"\n"
+    "ANNOTATION 0 3 1 \"app.port\" \"level\"\n"
+    "ANNOTATION 1 3 7 0 \"app.inner\" \"t\"\n"
+    "ANNOTATION 2 3 7 4 2 \"app.deep\" \"two down\"\n"
+    "END\n";
+
+std::string savedText(const Workspace& workspace, std::span<const NodeCodec> codecs) {
+  std::ostringstream output;
+  saveGraph(workspace, output, codecs);
+  return output.str();
+}
+
+Workspace openText(const std::string& text, std::span<const NodeCodec> codecs) {
+  std::istringstream input(text);
+  return openGraph(input, codecs);
+}
+} // namespace
+
+TEST_CASE("annotations are keyed by graph path and id at any depth") {
+  auto workspace = nestedWorkspace();
+  const std::vector<NodeId> twoDown{3, 7};
+  CHECK(workspace.annotation(twoDown, 4, 2, "app.deep") == "two down");
+  CHECK(workspace.annotation({3}, 7, kNoPort, "app.inner") == "t");
+  // The same ids in another graph are other nodes.
+  CHECK(workspace.annotation({3}, 6, kNoPort, "app.deep") == std::nullopt);
+  CHECK_THROWS_AS(workspace.annotation({}, 4, kNoPort, "app.deep"), std::invalid_argument);
+  CHECK(workspace.annotations(twoDown, 4) ==
+        std::vector<Annotation>{{2, "app.deep", "two down"}});
+  workspace.setAnnotation(twoDown, 4, kNoPort, "app.label", "gain");
+  CHECK(workspace.annotations(twoDown, 4) == std::vector<Annotation>{
+      {kNoPort, "app.label", "gain"}, {2, "app.deep", "two down"}});
+  CHECK(workspace.removeAnnotation(twoDown, 4, kNoPort, "app.label"));
+  CHECK_FALSE(workspace.removeAnnotation(twoDown, 4, kNoPort, "app.label"));
+  // A path that leads through a primitive, or to nothing, names no graph.
+  CHECK_THROWS_AS(workspace.setAnnotation({3, 6}, 4, kNoPort, "app.x", "y"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(workspace.setAnnotation({3, 9, 1}, 4, kNoPort, "app.x", "y"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(workspace.setAnnotation({5}, 4, kNoPort, "app.x", "y"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(workspace.setAnnotation(twoDown, 4, 9, "app.x", "y"),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(workspace.setAnnotation(twoDown, 4, kNoPort, "nodot", "y"),
+                  std::invalid_argument);
+}
+
+TEST_CASE("deleting a supernode drops every annotation under it and no other") {
+  auto workspace = nestedWorkspace();
+  auto& top = workspace.graph();
+  // A second supernode whose inner graph reuses the first one's ids.
+  const auto twin = top.addNode<Supernode>();
+  innerOf(top, twin).addNode<ConstFloatNode>(0.25f); // port 1, node 2
+  const auto twinDeep = innerOf(top, twin).addNode<Supernode>(); // node 3
+  innerOf(innerOf(top, twin), twinDeep).addNode<ConstFloatNode>(1.0f); // 1, 2
+  workspace.setAnnotation({twin}, 2, kNoPort, "app.inner", "kept");
+  workspace.setAnnotation({twin, twinDeep}, 2, 1, "app.deep", "kept too");
+  workspace.deleteNodeWithConnections(3);
+  CHECK(top.connections().empty());
+  CHECK(workspace.annotation(2, "app.top") == "c");
+  CHECK(workspace.annotation({twin}, 2, kNoPort, "app.inner") == "kept");
+  CHECK(workspace.annotation({twin, twinDeep}, 2, 1, "app.deep") == "kept too");
+  const auto text = savedText(workspace, primitiveCodecs());
+  CHECK(text.find("two down") == std::string::npos);
+  CHECK(text.find("\"t\"") == std::string::npos);
+  CHECK(text.find("\"level\"") == std::string::npos);
+  CHECK(text.find("ANNOTATIONS 3\n") != std::string::npos);
+}
+
+TEST_CASE("save writes supernodes and boundary nodes nested with annotation paths") {
+  const auto workspace = nestedWorkspace();
+  CHECK(savedText(workspace, primitiveCodecs()) == kNestedText);
+}
+
+TEST_CASE("a reopened nested graph keeps every inner node port wire and id history") {
+  auto reopened = openText(kNestedText, primitiveCodecs());
+  auto& top = reopened.graph();
+  REQUIRE(top.nodeIds() == std::vector<NodeId>{2, 3});
+  const auto& outer = dynamic_cast<const Supernode&>(top.node(3));
+  CHECK(outer.inputs().size() == 1);
+  CHECK(outer.inputs()[0].id == 1);
+  CHECK(outer.inputs()[0].name == "level");
+  CHECK(outer.outputs().size() == 1);
+  CHECK(outer.outputs()[0].id == 8);
+  CHECK(outer.outputs()[0].type == PortType::audio(1));
+  auto& middle = innerOf(top, 3);
+  CHECK(middle.nextIdentity() == 10);
+  CHECK(middle.nodeIds() == std::vector<NodeId>{2, 6, 7, 9});
+  const auto& in = dynamic_cast<const BoundaryNode&>(middle.node(2));
+  CHECK(in.direction() == BoundaryDirection::Input);
+  CHECK(in.port() == 1);
+  CHECK(dynamic_cast<const BoundaryNode&>(middle.node(9)).direction() ==
+        BoundaryDirection::Output);
+  CHECK(dynamic_cast<const GainNode&>(middle.node(6)).gain() == 4);
+  auto& bottom = innerOf(middle, 7);
+  CHECK(bottom.nextIdentity() == 9);
+  CHECK(bottom.nodeIds() == std::vector<NodeId>{4, 6, 8});
+  CHECK(bottom.connections().size() == 2);
+  CHECK(middle.connections().size() == 3);
+  REQUIRE(top.connections().size() == 1);
+  CHECK(top.connections()[0].dstPort == 1);
+  CHECK(reopened.annotation({3, 7}, 4, 2, "app.deep") == "two down");
+  CHECK(reopened.annotation({3}, 7, kNoPort, "app.inner") == "t");
+  CHECK(reopened.annotation(3, 1, "app.port") == "level");
+  CHECK(savedText(reopened, primitiveCodecs()) == kNestedText);
+  // Each inner graph mints above its own saved history, not the top graph's.
+  const auto added = bottom.addNode<ConstFloatNode>(1.0f);
+  CHECK(bottom.node(added).outputs()[0].id == 9);
+  CHECK(added == 10);
+  CHECK(top.addNode<ConstFloatNode>(1.0f) == 5);
+}
+
+TEST_CASE("a reopened graph with nested supernodes renders the same samples") {
+  const auto codecs = withStoredAudio();
+  std::vector<std::byte> samples;
+  for (int i = 0; i < 40; ++i) samples.push_back(static_cast<std::byte>(i * 6 + 7));
+  Workspace authored;
+  auto& top = authored.graph();
+  const auto constant = top.addNode<ConstFloatNode>(0.75f);
+  const auto level = top.node(constant).outputs()[0].type;
+  const auto outer = top.addNode<Supernode>();
+  auto& middle = innerOf(top, outer);
+  const auto levelIn = middle.addNode<BoundaryNode>(BoundaryDirection::Input, level, "level");
+  const auto gain = middle.addNode<GainNode>(1);
+  const auto deep = middle.addNode<Supernode>();
+  auto& bottom = innerOf(middle, deep);
+  const auto source = bottom.addNode<StoredAudio>(samples);
+  const auto deepOut = bottom.addNode<BoundaryNode>(BoundaryDirection::Output,
+                                                    PortType::audio(1), "out");
+  bottom.connect(source, static_cast<StoredAudio&>(bottom.node(source)).output, deepOut,
+                 static_cast<BoundaryNode&>(bottom.node(deepOut)).port());
+  const auto out = middle.addNode<BoundaryNode>(BoundaryDirection::Output,
+                                                PortType::audio(1), "out");
+  auto& gainNode = static_cast<GainNode&>(middle.node(gain));
+  middle.connect(deep, static_cast<BoundaryNode&>(bottom.node(deepOut)).port(), gain,
+                 gainNode.in());
+  middle.connect(levelIn, static_cast<BoundaryNode&>(middle.node(levelIn)).port(), gain,
+                 gainNode.gain());
+  middle.connect(gain, gainNode.out(), out, static_cast<BoundaryNode&>(middle.node(out)).port());
+  top.connect(constant, top.node(constant).outputs()[0].id, outer,
+              static_cast<BoundaryNode&>(middle.node(levelIn)).port());
+  const auto saved = savedText(authored, codecs);
+  const auto outerOut = static_cast<BoundaryNode&>(middle.node(out)).port();
+
+  const auto render = [&](Workspace& workspace, std::uint32_t block) {
+    auto& graph = workspace.graph();
+    const auto sinkId = graph.addNode<CaptureSinkNode>(1);
+    auto& sink = static_cast<CaptureSinkNode&>(graph.node(sinkId));
+    graph.connect(outer, outerOut, sinkId, sink.in());
+    Engine engine(graph, 48000, block);
+    while (engine.streamTime() < 50)
+      engine.process(static_cast<std::uint32_t>(
+          std::min<std::uint64_t>(block, 50 - engine.streamTime())));
+    return sink.samples();
+  };
+  const auto expected = render(authored, 7);
+  REQUIRE(expected.size() == 50);
+  CHECK(expected[1] == doctest::Approx(0.75f * ((13 - 128) / 128.0f)));
+  CHECK(expected[45] == 0.0f);
+  for (const std::uint32_t block : {1u, 5u, 64u}) {
+    auto reopened = openText(saved, codecs);
+    INFO("block ", block);
+    CHECK(render(reopened, block) == expected);
+  }
+}
+
+TEST_CASE("a file written before version 3 saved supernodes opens and saves the same bytes") {
+  const auto fixture =
+      std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-3.modular";
+  std::ifstream file(fixture, std::ios::binary);
+  const std::string bytes{std::istreambuf_iterator<char>(file), {}};
+  REQUIRE(bytes.size() == 1481);
+  auto workspace = openText(bytes, primitiveCodecs());
+  CHECK(workspace.graph().nodeCount() == 7);
+  CHECK(workspace.graph().connections().size() == 6);
+  CHECK(workspace.graph().nextIdentity() == 24);
+  CHECK(placed(workspace, 8) == "220.5 120");
+  CHECK(workspace.annotation(19, "other-app.label") == "level \"quoted\"");
+  CHECK(workspace.annotation(23, 21, "other-app.group") == "side");
+  CHECK(savedText(workspace, primitiveCodecs()) == bytes);
+}
+
+TEST_CASE("malformed nesting and boundaries fail open and keep the current graph") {
+  auto current = openText(kNestedText, primitiveCodecs());
+  const auto before = savedText(current, primitiveCodecs());
+  const std::string exposes = "open: wire names a port no boundary node exposes";
+  const std::string missing = "open: annotation names a missing node or port";
+  const std::vector<std::tuple<std::string, std::string, std::string>> cases{
+      // Nesting that does not close, or closes where nothing opened.
+      {"WIRE 8 7 4 1\nEND_SUPERNODE\n", "WIRE 8 7 4 1\n", "open: expected END_SUPERNODE"},
+      {"WIRES 1\nWIRE 2 1 3 1\n", "END_SUPERNODE\nWIRES 1\nWIRE 2 1 3 1\n",
+       "open: expected WIRES"},
+      {"NODES 2\n", "NODES 3\n", "open: expected a node record"},
+      {"SUPERNODE 7\nNEXT 9\nNODES 3\n", "SUPERNODE 7\nNEXT 9\nNODES 4\n",
+       "open: expected a node record"},
+      {"SUPERNODE 7\nNEXT 9\n", "SUPERNODE 7\n", "open: expected NEXT"},
+      // A boundary node belongs to a supernode's inner graph.
+      {"NODES 2\n", "NODES 3\nBOUNDARY 3 input\nPORT 1 1 3 0 \"x\"\n",
+       "open: boundary node outside a supernode"},
+      {"BOUNDARY 2 input", "BOUNDARY 2 sideways", "open: unknown boundary direction"},
+      {"BOUNDARY 2 input\nPORT 1 1 3 0", "BOUNDARY 2 input\nPORT 1 0 0 0",
+       "declare: an audio port needs at least one channel"},
+      {"SUPERNODE 7", "SUPERNODE 6", "restore: nodes must have increasing identities"},
+      {"SUPERNODE 3\nNEXT 10", "SUPERNODE 3\nNEXT 9",
+       "restore: duplicate or unreserved identity"},
+      // A wire to a supernode port that no boundary node inside exposes.
+      {"WIRE 2 1 3 1", "WIRE 2 1 3 4", exposes},
+      {"WIRE 7 5 6 3", "WIRE 7 3 6 3", exposes},
+      {"WIRE 7 5 6 3", "WIRE 7 7 6 3", exposes}, // 7 is an input of supernode 7
+      // An annotation path that leads nowhere.
+      {"ANNOTATION 2 3 7 4", "ANNOTATION 2 3 6 4", missing}, // 6 is a gain
+      {"ANNOTATION 2 3 7 4", "ANNOTATION 2 3 5 4", missing},
+      {"ANNOTATION 2 3 7 4", "ANNOTATION 2 2 7 4", missing},
+      {"ANNOTATION 1 3 7 0", "ANNOTATION 1 3 4 0", missing},
+      {"ANNOTATION 1 3 7 0", "ANNOTATION 1 2 7 0", missing}, // 2 is a constant
+      {"ANNOTATION 0 3 1", "ANNOTATION 0 3 5", missing}};
+  for (const auto& [from, to, reason] : cases) {
+    auto corrupt = kNestedText;
+    const auto at = corrupt.find(from);
+    REQUIRE(at != std::string::npos);
+    corrupt.replace(at, from.size(), to);
+    INFO(from, " -> ", to);
+    std::istringstream input(corrupt);
+    CHECK_THROWS_WITH_AS(current = openGraph(input, primitiveCodecs()), reason.c_str(),
+                         std::invalid_argument);
+    CHECK(savedText(current, primitiveCodecs()) == before);
+  }
+}
+
+TEST_CASE("supernodes nest to the format's depth limit and no further") {
+  const auto nested = [](std::size_t depth) {
+    Workspace workspace;
+    Graph* graph = &workspace.graph();
+    for (std::size_t level = 0; level < depth; ++level)
+      graph = &innerOf(*graph, graph->addNode<Supernode>());
+    graph->addNode<ConstFloatNode>(0.5f);
+    return workspace;
+  };
+  const auto deepest = savedText(nested(256), primitiveCodecs());
+  auto reopened = openText(deepest, primitiveCodecs());
+  CHECK(savedText(reopened, primitiveCodecs()) == deepest);
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(saveGraph(nested(257), output, primitiveCodecs()),
+                       "save: supernodes nested too deeply", std::invalid_argument);
+  CHECK(output.str().empty());
+  // A hand-written file one level deeper fails Open the same way.
+  std::string text = "MODULAR_GRAPH 3\nNEXT 2\nNODES 1\n";
+  for (int level = 0; level < 257; ++level) text += "SUPERNODE 1\nNEXT 2\nNODES 1\n";
+  text.replace(text.rfind("NODES 1\n"), 8, "NODES 0\n");
+  for (int level = 0; level < 257; ++level) text += "WIRES 0\nEND_SUPERNODE\n";
+  text += "WIRES 0\nANNOTATIONS 0\nEND\n";
+  CHECK_THROWS_WITH_AS(openText(text, primitiveCodecs()),
+                       "open: supernodes nested too deeply", std::invalid_argument);
+}
+
+TEST_CASE("save refuses a boundary node in the top graph") {
+  Workspace workspace;
+  workspace.graph().addNode<BoundaryNode>(BoundaryDirection::Input, PortType::audio(1), "in");
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(saveGraph(workspace, output, primitiveCodecs()),
+                       "save: boundary node outside a supernode", std::invalid_argument);
+  CHECK(output.str().empty());
+}
+
+TEST_CASE("versions 1 and 2 hold no supernode or boundary records") {
+  for (const auto& record : {std::string("SUPERNODE 2\nNEXT 1\nNODES 0\nWIRES 0\nEND_SUPERNODE\n"),
+                             std::string("BOUNDARY 2 input\nPORT 1 1 3 0 \"x\"\n")}) {
+    const auto text = "MODULAR_GRAPH 2\nNEXT 3\nNODES 1\n" + record + "WIRES 0\nEND\n";
+    INFO(record);
+    CHECK_THROWS_WITH_AS(openText(text, primitiveCodecs()), "open: expected NODE",
+                         std::invalid_argument);
+  }
 }
