@@ -122,6 +122,8 @@ TEST_CASE("track plugin puts the plugin on the track and the views name its file
   CHECK(synth.run("tracks") == "1. Synth: plugin ModularTestSine.vst3, 0 clips\n");
   CHECK(synth.run("arrangement") ==
         "tempo 120\n1. Synth: plugin ModularTestSine.vst3\n   no clips\n");
+  // A plugin instrument has the Instrument shape the rules check.
+  CHECK(synth.run("problems") == "no problems\n");
 }
 
 TEST_CASE("a plugin that does not load prints one error line and leaves the track as it "
