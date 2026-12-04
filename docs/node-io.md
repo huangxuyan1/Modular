@@ -168,7 +168,7 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `length()` | How long the window is |
 | `offset()` | Where in the content the window begins |
 | `setWindow(start, length, offset)` | All three at once; edit-only |
-| `entries()` | `(beat in the content, MidiMsg)`, in beat order |
+| `entries()` / `setEntries(entries)` | `(beat in the content, MidiMsg)`, in beat order; the setter replaces the content whole and is edit-only |
 
 Status of the window: DAW GUI ticket 11
 (`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
@@ -181,11 +181,11 @@ Status of the window: DAW GUI ticket 11
   own frame; then every note still held is released on the end's frame, after them.
   Nothing past the end is sent. A clip made from a MIDI file has the whole file as
   its window, so the file's last note-offs, at its end, are sent as before.
-- **Edits.** `setStart()` and `setWindow()` are graph edits: no Engine may borrow the
+- **Edits.** `setStart()`, `setWindow()` and `setEntries()` are graph edits: no Engine may borrow the
   graph, and the next `prepare()` starts the clip afresh without sending note-offs, as
   `MidiBlockNode` does. A window moves without moving a message, so trimming an edge
   keeps every message, and moving it back gives the clip back.
-- **Content.** Construction and `setWindow()` refuse a start, a length, an offset or an
+- **Content.** Construction, `setWindow()` and `setEntries()` refuse a start, a length, an offset or an
   entry beat that is not finite or is below zero, entries out of beat order, and a
   message that is not a valid MIDI channel message, and change nothing. The clip never
   knows a tempo.

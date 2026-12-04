@@ -183,19 +183,8 @@ public:
 
   ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
            double offset = 0.0)
-      : Node(graph), entries_(std::move(entries)) {
+      : Node(graph), entries_(checkedEntries(std::move(entries))) {
     setWindow(start, length, offset);
-    double last = 0.0;
-    for (const Entry& entry : entries_) {
-      if (!std::isfinite(entry.beat) || entry.beat < 0)
-        throw std::invalid_argument(
-            "clip: an entry's beat must be finite, zero or later");
-      if (entry.beat < last)
-        throw std::invalid_argument("clip: entries must be in beat order");
-      if (!entry.message.isValidChannelMessage())
-        throw std::invalid_argument("clip: not a MIDI channel message");
-      last = entry.beat;
-    }
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
   }
@@ -232,6 +221,12 @@ public:
     start_ = start;
     length_ = length;
     offset_ = offset;
+  }
+
+  // Replaces the content whole, edit-only as setStart is: what a note edit
+  // writes. Throws, changing nothing, for entries a new clip refuses.
+  void setEntries(std::vector<Entry> entries) {
+    entries_ = checkedEntries(std::move(entries));
   }
 
   void prepare(const PrepareInfo& info) override {
@@ -293,6 +288,22 @@ private:
     entries.reserve(file.entries().size());
     for (std::size_t i = 0; i < file.entries().size(); ++i)
       entries.push_back({file.beats()[i], file.entries()[i].message});
+    return entries;
+  }
+
+  // Finite beats, zero or later, in order, each a MIDI channel message.
+  static std::vector<Entry> checkedEntries(std::vector<Entry> entries) {
+    double last = 0.0;
+    for (const Entry& entry : entries) {
+      if (!std::isfinite(entry.beat) || entry.beat < 0)
+        throw std::invalid_argument(
+            "clip: an entry's beat must be finite, zero or later");
+      if (entry.beat < last)
+        throw std::invalid_argument("clip: entries must be in beat order");
+      if (!entry.message.isValidChannelMessage())
+        throw std::invalid_argument("clip: not a MIDI channel message");
+      last = entry.beat;
+    }
     return entries;
   }
 

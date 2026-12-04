@@ -1168,6 +1168,35 @@ TEST_CASE("a clip refuses content it cannot play") {
   CHECK(clip->start() == 0.0);
 }
 
+TEST_CASE("a clip's content is replaced whole, refused as a new clip's is") {
+  Graph graph;
+  const auto clip = place<ClipNode>(graph, 0.0, 4.0, std::vector<ClipNode::Entry>{});
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const auto& bad : std::vector<std::vector<ClipNode::Entry>>{
+           {{-0.5, on(60)}}, {{nan, on(60)}}, {{1.0, on(60)}, {0.5, off(60)}},
+           {{0.0, MidiMsg{0x90, 128, 100}}}, {{0.0, MidiMsg{0xf0, 0, 0}}}}) {
+    CHECK_THROWS_AS(clip->setEntries(bad), std::invalid_argument);
+    CHECK(clip->entries().empty());
+  }
+  // Written into an empty clip, the notes play as a clip made with them.
+  for (const std::uint32_t block : {7u, 331u}) {
+    CAPTURE(block);
+    Graph played;
+    const auto transport = place<AnchorsAt>(
+        played, std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0}});
+    const auto written = place<ClipNode>(played, 8.0, 4.0, std::vector<ClipNode::Entry>{},
+                                         2.0);
+    written->setEntries(windowNotes());
+    CHECK(written->entries().size() == windowNotes().size());
+    const auto log = place<EventLogNode>(played, 1);
+    played.connect(transport.id, transport->out, written.id, written->transport());
+    played.connect(written.id, written->midi(), log.id, log->in(0));
+    Engine engine(played, 48000, block);
+    render(engine, 340000, block);
+    CHECK(arrivals(*log.node) == kWindowed);
+  }
+}
+
 TEST_CASE("a timer sends one anchor per change, at the start of the next block") {
   std::vector<AnchorRec> first;
   for (const std::uint32_t block : {7u, 64u, 331u}) {
