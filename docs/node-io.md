@@ -152,8 +152,9 @@ Nothing is added up block by block, so timing does not depend on block size.
 - **Refusals.** A tempo that is not finite and positive, and a position that is not
   finite or is below zero, throw `std::invalid_argument` and change nothing. `prepare()`
   refuses a sample rate that is not finite and positive.
-- **Not here.** No loop and no position output (ADR-0006). Saving is walking-skeleton
-  ticket 05: the tempo is authored and will be saved, the position will not.
+- **Not here.** No loop and no position output (ADR-0006).
+- **Saving.** `modular.timer/1` saves the tempo and not the position; see
+  [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### ClipNode
 
@@ -190,7 +191,34 @@ Nothing is added up block by block, so timing does not depend on block size.
   beat is not finite, or whose tempo is not finite and positive, is ignored.
 - **Several clips.** Each clip takes the timer's wire; an `EventMergeNode` of the MIDI
   subtype brings their outputs to one consumer, ties going by the merge's input order.
-- **Not here.** Saving and import from a MIDI file are walking-skeleton ticket 05.
+- **Saving.** `modular.clip/1` saves the start, the length and every entry; see
+  [the timeline representation](graph-persistence.md#timeline-representation).
+
+### A clip from a MIDI file
+
+Status: walking-skeleton ticket 05
+(`.scratch/walking-skeleton/issues/05-clips-come-from-midi-files-and-are-saved.md`).
+
+`MidiFile` hands out the same messages on a timeline of beats beside the seconds it
+already gives. The seconds, `MidiFileNode`, what it saves and the web render are
+unchanged and keep the file's own tempo.
+
+| Surface | Behavior |
+| --- | --- |
+| `beats()` | The beat of `entries()[i]` at index `i`: its tick divided by the file's division |
+| `durationBeats()` | The end of the last track to end, in beats |
+| `hasBeats()` | True for a parsed file; false for one rebuilt by `fromEntries`, which keeps no ticks |
+
+A beat is one quarter note, so a tick divided by the ticks per quarter is the beat, and
+tempo events do not move it. Files with SMPTE timing are refused when parsed, as before.
+
+`ClipNode(graph, start, file)` builds a clip of a parsed file: each message at its beat,
+simultaneous ones in the file's order, and the file's end as the clip's length. The
+file's tempo is ignored and the clip plays at its timer's, so two clips of one file
+under timers at 120 and 90 play the same notes at speeds four to three. The messages are
+copied into the clip, so the file can be moved or deleted afterwards, and a saved clip
+keeps them. A file rebuilt by `fromEntries` has no beats, and the constructor refuses
+it with `clip: the MIDI file has no beat positions`.
 
 ## EventMergeNode
 
