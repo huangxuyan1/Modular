@@ -184,10 +184,15 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # Its policy, the templates, views, bounce and the session, is a library, so
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
-  apps/daw/Session.cpp)
+  apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
+  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
-  modular_soundfont)
+  modular_soundfont modular_primitive_persistence)
+if(WIN32)
+  # Play's default device: the Windows audio output node in a private graph.
+  target_link_libraries(modular_daw PRIVATE modular_windows_audio)
+endif()
 
 add_executable(daw_cli apps/daw/main.cpp)
 target_link_libraries(daw_cli PRIVATE modular_daw)
@@ -325,6 +330,21 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+# The DAW's project file: save, open, linked soundfonts and unsaved changes.
+add_executable(daw_project_tests tests/test_daw_project_file.cpp)
+target_include_directories(daw_project_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_project_tests PRIVATE modular_daw)
+add_test(NAME daw_project_tests COMMAND daw_project_tests)
+# The real daw_cli run with a script. Native only, as the CLI smoke test is: it runs
+# the program itself.
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(daw_cli_tests tests/test_daw_cli.cpp)
+  target_include_directories(daw_cli_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_cli_tests PRIVATE modular_daw)
+  target_compile_definitions(daw_cli_tests PRIVATE "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+  add_dependencies(daw_cli_tests daw_cli)
+  add_test(NAME daw_cli_tests COMMAND daw_cli_tests)
+endif()
 
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
@@ -386,6 +406,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one-note.mid"
     "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/midi-cli-tests"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_midi_cli.cmake")
+  add_test(NAME daw_cli_open COMMAND "${CMAKE_COMMAND}"
+    "-DCLI=$<TARGET_FILE:daw_cli>"
+    "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/daw-cli-tests"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_daw_cli_open.cmake")
 endif()
 
 # Under Node, every doctest executable grows its memory as the module does, since the
@@ -393,10 +417,11 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests daw_tests)
+                 web_core_tests daw_tests daw_project_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
-  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests)
+  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
+                 daw_project_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()

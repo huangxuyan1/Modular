@@ -8,8 +8,9 @@ tracks is kept anywhere beside it. It is the walking skeleton of
 decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
-Status: walking-skeleton ticket 07 (the first song). Saving and opening, the rules and
-problems, Play and Stop, and the remaining commands and scripts are tickets 08 to 11.
+Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 10 (Play
+and Stop) and 11 (the remaining commands and scripts). The rules and problems are
+ticket 09.
 
 ## Layers
 
@@ -67,7 +68,8 @@ fraction, `9:2.5`, and lies from 1 to below 5.
 
 `Session` owns the project and runs one command given as text, returning the text to
 print. `daw_cli` is a prompt around it: one command per line, plain text back, ending
-with its input (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere). Tests drive the same
+at `quit` or with its input (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere).
+`daw_cli <project file>` opens that project first. Tests drive the same
 session with command text, so the prompt has no test-only command. A command that
 fails prints one line starting `error:` and changes nothing.
 
@@ -77,15 +79,107 @@ and nothing is escaped, so a Windows path reads as typed.
 | Command | What it does |
 | --- | --- |
 | `new` | Replaces the project with a new one |
+| `open <file>` | Replaces the project with the one saved in the file |
+| `save [file]` | Writes the project to the file, or to the one it was opened from or last saved to |
+| `quit` | Ends the program |
 | `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute |
 | `track add <name> <soundfont file> [preset]` | Adds a track playing the soundfont; the preset is `program` or `bank:program`, 0:0 by default |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
 | `arrangement` | Lists the tempo, the tracks and their clips |
+| `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
+| `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
+| `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
+| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays |
+| `clip move <track> <clip> <position>` | Sets the clip's start; nothing else changes |
+| `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
 | `bounce <WAV file>` | Writes the song to a WAV file |
+| `play` | Plays from the playhead and gives the prompt back at once |
+| `stop` | Stops playing; the playhead stays where it stopped |
+| `seek <position>` | Moves the playhead, stopped or playing |
+| `status` | Prints the playhead as bar and beat, the tempo, and playing or stopped |
+| `help` | Lists every command, one line each |
 
-A track is named by its name, or by the number the views print. A name that more than
-one track has is an error that lists their numbers.
+A track is named by its name, or by the number the views print. A clip is named the
+same way within its track: by its name, or by its number in the arrangement. A name is
+looked for first, so a number is used only when nothing has that name. A name that more
+than one track, or more than one clip of the track, has is an error that lists their
+numbers.
+
+`track remove` frees the mix input the track fed: trailing free inputs of the mix node
+go, down to the one input a new project has, and a free input left between wired ones
+is taken by the next `track add`. `track sound` repairs a track whose soundfont file
+was missing: once the new file is read, the node plays again and its warning goes. It
+reads and checks the file before it changes the track, so a file that does not parse
+or lacks the preset changes nothing.
+
+### Scripts
+
+`daw_cli --script <file> [project file]` runs each line of the file as a command,
+prints what the prompt would print, without the `daw> ` prompt, and exits. Blank lines
+and lines whose first character other than spaces and tabs is `#` are skipped. A
+failed command does not stop the script. The exit status is 1 when any command failed
+and 0 otherwise, also when there are violations, warnings or notices; a script that
+cannot be read prints one `error:` line and exits with 1, and other arguments print
+the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
+
+- **With a project file** the project is opened first, as at the prompt, and the
+  script runs on it. A project that does not open prints its `error:` line and runs
+  no script, so the script's commands never act on a project nobody asked for; the
+  exit status is 1.
+- **`quit`** ends the script. A script has nobody to answer the unsaved-changes notice,
+  so a `quit` that gets it is repeated: the notice prints and the script ends without
+  saving. A script that should keep its work says `save` first.
+- **`play`** starts playing and the script goes on at once, as the prompt gives itself
+  back; a script does not wait for the sound. `seek`, `tempo`, `status` and `stop`
+  work while it plays, and an edit answers `error: stop before editing`, as at the
+  prompt. When the script ends, at its last line or at `quit`, Play stops and the
+  program exits, so a `play` never leaves it running. A script that should be heard
+  to the end bounces instead.
+- **A UTF-8 byte order mark**, which some editors write at the start of a file, is
+  dropped from the first line of a script and of input piped to the prompt.
+`Session::failed()` says whether the last command failed, and `runScript` in
+`Script.h` is the loop the program runs, so tests run scripts without the program.
+
+## Save, Open and linked files
+
+The project file is an ordinary `MODULAR_GRAPH 3` file
+([graph-persistence.md](graph-persistence.md)): the graph part holds every node and
+wire, supernodes and their inner graphs included, and the app part holds the
+annotations, so a track's role, name and order, a clip's name and the instrument's
+role come back with it. The tempo is the timer's own setting; the playhead is where
+the user is, not what they authored, and is not saved. `ProjectFile.h` holds
+`saveProject` and `openProject`.
+
+- **Linked files.** A soundfont is linked, never held (ADR-0007): the project file
+  names it by its path relative to the project file's folder, with forward slashes,
+  in the `modular.soundfont-link/1` codec, and holds none of its bytes. Three tracks
+  on one soundfont name it three times. An absolute path is never written: where a
+  soundfont has no relative path from that folder, such as one on another drive on
+  Windows, Save refuses and names the file. The DAW passes only the link codec, so a
+  project never holds a soundfont whole.
+- **A missing soundfont.** Open reads each linked file once. A project whose file is
+  missing or unreadable still opens; Open prints one `warning:` line per such node,
+  naming its track (`warning: Bass: soundfont: cannot find .../sounds/bass.sf2`).
+  That track bounces as silence and the others sound. The node keeps its link and
+  preset, so Save writes them back unchanged and the track sounds again once the file
+  is back.
+- **`open <file>`** builds the opened project apart from the session's, so a failed
+  Open prints one `error:` line and keeps the project as it was. It prints `opened
+  <file>` and then the warnings.
+- **`save [file]`** writes the whole project, replacing the file only once it is
+  encoded. `save` alone writes to the file the project was opened from or last saved
+  to, and says so when there is none. It prints `saved <file>`.
+- **Unsaved changes.** The session keeps a snapshot of the project, as a save would
+  hold it, at each `new`, `open` and `save`. `new`, `open` and `quit` compare against
+  it: with unsaved changes they answer once with a `notice:` line, and act when the
+  same command comes as the very next line. Any other line between the two disarms
+  the notice. A change is anything a save would hold, annotations included; a view,
+  a failed command, a tempo set to the tempo it was and the playhead are not changes.
+
+The Windows graph editor refuses a DAW project as it refuses a soundfont graph: it has
+no presentation for the timer, the main output or supernodes, so Open names the first
+kind it cannot show and keeps the editor's graph.
 
 ## Views
 
@@ -131,6 +225,53 @@ and were clipped, how many. Without exactly one timer and one main output it doe
 run and says so. A song too long for a WAV file's 32-bit sizes is refused before it is
 rendered.
 
+## Play
+
+`play` runs the project's own graph, unchanged, in step with the sound card, and gives
+the prompt back at once; the sound runs on a worker thread. Each turn of the play loop
+runs the project's Engine for one block and copies the main output's block into a
+private graph of the app's own: a source node that hands on that block, wired into the
+existing Windows audio output node. That graph's Engine waits while the device's queue
+is full, and so sets the pace. The project graph gains no device node, and the private
+graph is never authored, never saved and holds nothing about the project. Play runs at
+48,000 Hz in 512-frame blocks.
+
+```
+daw> play
+playing from bar 1:1
+daw> seek 9
+at bar 9:1
+daw> tempo 140
+tempo 140
+daw> stop
+stopped at bar 10:2.375
+daw> status
+bar 10:2.375, tempo 140, stopped
+```
+
+- Play starts from the timer's position. Stop ends the loop, lets the few blocks
+  the device still queued play out (under a tenth of a second) and closes it, so held
+  notes fall silent and the playhead stays at the beat last heard: the next `play`
+  continues from there. A seek while playing releases held notes and
+  plays on from the new beat; a tempo change while playing moves later notes and cuts
+  no held note. Both act at the start of the next block (see the timer in
+  [node-io.md](node-io.md)).
+- **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
+  `arrangement`, `save` and `quit` run, and so will `problems` and `help` once tickets
+  09 and 11 add them, since none changes the project. `quit` stops the sound before
+  the program ends. Every other command, `new` and `open` included, and a mistyped
+  one, answers `error: stop before editing` and changes nothing: one check, in one
+  place, in the session. Editing while playing is the live editing that roadmap map
+  ticket 10 (prepare on recompile) has to make possible first; it is what lifts this
+  ban.
+- Without exactly one timer and one main output, `play` does not start and says so.
+- A device failure, or a node failure in the project, stops playback. The prompt has
+  nothing to print it with while it waits for a line, so the next command's reply
+  begins with `playback stopped:` and the node's failure message.
+- Real sound exists on Windows only. Elsewhere `play` answers
+  `error: play: there is no sound device`, and everything else works.
+- Bounce is refused while playing, and leaves the playhead where it was.
+
 ## Verification
 
 `daw_tests` (`tests/test_daw_session.cpp`) drives the session with command text and
@@ -139,4 +280,27 @@ project's and the track's shape node by node, the views character by character, 
 naming and position rules, that each failed command changes nothing at any depth, and
 the bounce: the WAV's format, the ring-out, the same bytes at four block sizes, the
 graph and the playhead left as they were, the clipped-sample count and an empty
-project. `main_output_tests` covers the main output node and its codec.
+project. It also drives each of ticket 11's commands: its effect on the views, the
+graph and the bounce (a renamed or moved track bounces the same bytes; a removed clip
+bounces as a song that never had it; a removed track leaves nothing in a saved file),
+each refusal changing nothing, the naming rules, `help` and scripts.
+`daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
+with a script that builds a song of three tracks and bounces it, and checks the exit
+status, the WAV and that the program prints and bounces what the session does.
+`main_output_tests` covers the main output node and its codec.
+
+Play is tested without a sound card: the tests give the session a device of their own
+and step the play loop by hand, one block at a time. Play, Stop and Play again match a
+bounce of the same passages sample for sample; a seek while playing falls silent and
+plays the new beat as the bounce does; a tempo change lands the next note on the frame
+the timer's anchor gives; each command that runs while playing, and each refusal, is
+checked, as are `quit` while playing, a failing device and the worker thread's start
+and stop. Real sound is checked by hand (walking-skeleton ticket 12).
+
+`daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
+saved and reopened prints the same `tracks` and `arrangement` and bounces the same
+bytes; with every annotation stripped the bounce is identical byte for byte; the file
+names each soundfont by a relative path and holds no bytes of it; `save` alone; a
+failed Open; the unsaved-changes notice; a missing soundfont; and, on Windows, a
+soundfont with no relative path. `daw_cli_open` (`tests/test_daw_cli_open.cmake`) runs
+the real program with a project file as its argument and checks that `quit` ends it.
