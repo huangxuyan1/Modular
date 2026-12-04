@@ -18,7 +18,7 @@ function(expect_check code verdict)
     if(result EQUAL 0)
       message(FATAL_ERROR "daw_gui check passed: ${code}")
     endif()
-    if(NOT error MATCHES "apps/daw_gui/Planted\.cpp:[0-9]+:")
+    if(NOT error MATCHES "apps/daw_gui/Planted\\.cpp:[0-9]+:")
       message(FATAL_ERROR
         "daw_gui check did not name apps/daw_gui/Planted.cpp:\n${error}")
     endif()
@@ -56,7 +56,19 @@ expect_check("namespace modular::daw_gui { int a = 0; }" fails)
 expect_check("void f(Session& s) { s.workspace().graph(); }" fails)
 expect_check("int a = 0;\nauto& project = session.workspace();" fails)
 
-# Comments are stripped before matching.
+expect_check("namespace m = modular; m::Graph graph;" fails)
+expect_check("namespace m = ::modular::daw;" fails)
+expect_check("#include \"imguiXh\"" fails)
+expect_check("modular::daw::SessionLike other;" fails)
+
+# Names inside the session's class are the session's.
+expect_check("modular::daw::Session::Options options;" passes)
+
+# Comments and the contents of literals are stripped before matching.
+expect_check("auto label = \"the workspace\";" passes)
+expect_check("auto path = \"modular::Graph\";" passes)
+expect_check("s.run(\"a/*b\");\nmodular::Graph graph;" fails)
+expect_check("char quote = '\"'; modular::Graph graph; auto s = \"x\";" fails)
 expect_check("int a = 0; // session.workspace() and modular::Graph" passes)
 expect_check("/* #include \"Project.h\" */ int a = 0;" passes)
 expect_check("/* one\n   modular::Graph */ int a = 0;" passes)

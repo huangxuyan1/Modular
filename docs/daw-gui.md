@@ -46,7 +46,11 @@ The window draws when a message arrives, such as input, a resize or the window b
 uncovered, and for two more frames after it, then rests until the next message. The
 text caret does not blink, since that would need frames while the window rests. Text
 is drawn in Segoe UI, read from the Windows fonts folder at run time; without it, Dear
-ImGui's built-in font stands in. The repository ships no font.
+ImGui's built-in font stands in. The repository ships no font. Since every message
+wakes it, not only input, the window also draws for a timer or a repaint; and since a
+resting window draws nothing, Dear ImGui's timed effects, such as a tooltip's delay,
+wait for the next message. The interface is scaled once, for the primary monitor's
+DPI at start; a window moved to a monitor of another DPI is not rescaled yet.
 
 ## Layers
 
@@ -76,7 +80,14 @@ comments are removed, a source fails on:
   header of `apps/daw/`;
 - a name qualified by `modular::` other than `modular::daw::Session`, or opening or
   using `namespace modular`, which would make the rest reachable unqualified;
+- a name qualified by an alias of `modular` (`namespace m = modular;`);
 - the word `workspace`, the session's accessor for the project itself.
+
+Character and string literals are emptied before matching, except an `#include`'s
+path, so a `/*` or a word inside a literal is not taken for code. A name inside the
+session's class, such as `modular::daw::Session::Options`, is allowed with it. The
+check allows every member of the session, not only `run()`: `failed()` and
+`quitting()` read its state, and `workspace()` is refused by the word rule.
 
 The structured view data's header and names join the allowed lists when that data
 lands (daw-gui ticket 01). `daw_gui_check` (`tests/test_daw_gui_check.cmake`) runs the

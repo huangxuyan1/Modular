@@ -43,7 +43,7 @@ function(violation code out)
     set(path "${CMAKE_MATCH_1}")
     get_filename_component(name "${path}" NAME)
     if(NOT (path STREQUAL name AND (name IN_LIST own_headers OR
-            name IN_LIST allowed_headers OR name MATCHES "^imgui[a-z0-9_]*\.h$")))
+            name IN_LIST allowed_headers OR name MATCHES "^imgui[a-z0-9_]*\\.h$")))
       set(reason "includes \"${path}\"")
     endif()
   elseif(code MATCHES "^[ \t]*#[ \t]*include[ \t]*<([^>]*)>")
@@ -59,6 +59,10 @@ function(violation code out)
   if(reason STREQUAL "" AND code MATCHES "${word_start}namespace[ \t]+modular${word_end}")
     set(reason "opens or uses namespace modular")
   endif()
+  # An alias of the namespace, `namespace m = modular;`, would reach the rest as m::.
+  if(reason STREQUAL "" AND code MATCHES "=[ \t]*(::[ \t]*)?modular${word_end}")
+    set(reason "aliases namespace modular")
+  endif()
   if(reason STREQUAL "")
     string(REGEX MATCHALL
            "(::[ \t]*)?modular[ \t]*::[ \t]*${identifier}([ \t]*::[ \t]*${identifier})*"
@@ -66,7 +70,16 @@ function(violation code out)
     foreach(name IN LISTS qualified)
       string(REGEX REPLACE "[ \t]" "" name "${name}")
       string(REGEX REPLACE "^::" "" name "${name}")
-      if(NOT name IN_LIST allowed_names)
+      # A name inside an allowed one, such as modular::daw::Session::Options, is
+      # allowed with it.
+      set(allowed FALSE)
+      foreach(allowed_name IN LISTS allowed_names)
+        string(FIND "${name}::" "${allowed_name}::" at)
+        if(at EQUAL 0)
+          set(allowed TRUE)
+        endif()
+      endforeach()
+      if(NOT allowed)
         set(reason "names ${name}")
         break()
       endif()
@@ -94,7 +107,13 @@ foreach(source IN LISTS sources)
       math(EXPR next "${newline} + 1")
       string(SUBSTRING "${remaining}" ${next} -1 remaining)
     endif()
-    # The comments go, as in the purity check.
+    # Character and string literals are emptied first, so a "/*" or a word inside one
+    # is not taken for code; an #include keeps its quoted path.
+    if(NOT line MATCHES "^[ \t]*#[ \t]*include")
+      string(REGEX REPLACE "'([^'\\\\]|\\\\.)*'" "''" line "${line}")
+      string(REGEX REPLACE "\"([^\"\\\\]|\\\\.)*\"" "\"\"" line "${line}")
+    endif()
+    # Then the comments go, as in the purity check.
     set(code "")
     while(NOT line STREQUAL "")
       if(in_block)

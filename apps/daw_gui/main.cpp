@@ -51,18 +51,21 @@ struct Graphics {
       if (D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0, levels, 2,
                                         D3D11_SDK_VERSION, &chain, &swapChain, &device,
                                         nullptr, &context) == S_OK) {
-        createTarget();
-        return true;
+        return createTarget();
       }
     }
     return false;
   }
 
-  void createTarget() {
+  // Makes the view of the back buffer that a frame draws into; without one, a
+  // frame is skipped.
+  bool createTarget() {
     ID3D11Texture2D* backBuffer = nullptr;
-    swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
-    device->CreateRenderTargetView(backBuffer, nullptr, &target);
+    if (FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) return false;
+    const HRESULT made = device->CreateRenderTargetView(backBuffer, nullptr, &target);
     backBuffer->Release();
+    if (FAILED(made)) target = nullptr;
+    return target != nullptr;
   }
 
   void releaseTarget() {
@@ -72,8 +75,9 @@ struct Graphics {
 
   void resize(UINT width, UINT height) {
     releaseTarget();
-    swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-    createTarget();
+    if (SUCCEEDED(swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0))) {
+      createTarget();
+    }
   }
 
   ~Graphics() {
@@ -207,11 +211,13 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
       ImGui::NewFrame();
       drawing.draw();
       ImGui::Render();
-      const float clear[4] = {0.1f, 0.1f, 0.11f, 1.0f};
-      graphics.context->OMSetRenderTargets(1, &graphics.target, nullptr);
-      graphics.context->ClearRenderTargetView(graphics.target, clear);
-      ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-      graphics.swapChain->Present(1, 0);
+      if (graphics.target) {
+        const float clear[4] = {0.1f, 0.1f, 0.11f, 1.0f};
+        graphics.context->OMSetRenderTargets(1, &graphics.target, nullptr);
+        graphics.context->ClearRenderTargetView(graphics.target, clear);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        graphics.swapChain->Present(1, 0);
+      }
       pacer.drew();
 
       // `quit` typed in the console ends the program as closing the window does.
