@@ -1,4 +1,5 @@
 #include "Project.h"
+#include "Rules.h"
 
 #include <algorithm>
 #include <charconv>
@@ -227,8 +228,10 @@ std::vector<NodeId> tracks(const Workspace& project) {
     std::optional<long long> order;
   };
   std::vector<Entry> found;
-  for (const auto id : nodesOf<Supernode>(project.graph()))
-    if (project.annotation(id, kRoleKey) == kTrackRole)
+  const auto& graph = project.graph();
+  for (const auto id : nodesOf<Supernode>(graph))
+    if (project.annotation(id, kRoleKey) == kTrackRole &&
+        hasTrackShape(static_cast<const Supernode&>(graph.node(id))))
       found.push_back({id, orderOf(project, id)});
   // Stable: equal numbers, and the unnumbered, keep the order of addition.
   std::stable_sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) {

@@ -15,6 +15,7 @@
 
 #include "Project.h"
 #include "ProjectFile.h"
+#include "Rules.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -191,6 +192,17 @@ Session::Session(Options options)
     : options_(options), project_(newProject()), saved_(projectSnapshot(project_)) {}
 
 std::string Session::run(const std::string& line) {
+  // The project's snapshot tells whether the command changed it.
+  const auto before = projectSnapshot(project_);
+  report_ = false;
+  auto said = command(line);
+  if (said.rfind("error: ", 0) != 0 &&
+      (std::exchange(report_, false) || projectSnapshot(project_) != before))
+    said += problemLines(project_, pathOf(file_));
+  return said;
+}
+
+std::string Session::command(const std::string& line) {
   // A notice arms its command for the very next line that is not blank only.
   const auto armed = std::exchange(pending_, {});
   try {
@@ -220,7 +232,13 @@ std::string Session::run(const std::string& line) {
       expect(words, 1, 1, "arrangement");
       return arrangementView(project_);
     }
-    if (command == "bounce") return bounce(project_, words, options_.blockFrames);
+    if (command == "problems") {
+      expect(words, 1, 1, "problems");
+      return problemsView(project_, pathOf(file_));
+    }
+    if (command == "bounce")
+      return problemLines(project_, pathOf(file_)) +
+             bounce(project_, words, options_.blockFrames);
     throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {
     return std::string("error: ") + error.what() + '\n';

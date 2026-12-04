@@ -75,7 +75,8 @@ NodeId importClip(Workspace& project, NodeId track, double start,
 
 // --- queries -----------------------------------------------------------------
 
-// Every top-level supernode that declares the Track role, sorted by its own
+// Every top-level supernode that declares the Track role and has its shape
+// (Rules.h), sorted by its own
 // order annotation: numbered tracks by number, unnumbered ones after them,
 // and equal numbers in the order the nodes were added. Asked of the graph on
 // every call.
