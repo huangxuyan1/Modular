@@ -47,7 +47,7 @@ void moveTrack(Workspace& project, NodeId track, std::size_t place) {
 
 void removeTrack(Workspace& project, NodeId track) {
   auto& graph = project.graph();
-  innerOf(project, track); // refuses anything but a supernode, before anything goes
+  innerOf(project, track); // refuses anything but a supernode
   // The mix nodes the track feeds, found before its wires go.
   std::vector<NodeId> mixes;
   for (const auto& wire : graph.connectionsOf(track))
@@ -55,32 +55,65 @@ void removeTrack(Workspace& project, NodeId track) {
       mixes.push_back(wire.dstNode);
   project.deleteNodeWithConnections(track);
   for (const auto mix : mixes) {
-    auto& node = static_cast<MixNode&>(graph.node(mix));
-    auto count = node.inputCount();
-    while (count > 1 && graph.connectionsOf(mix, node.in(count - 1)).empty()) --count;
-    if (count != node.inputCount()) node.configure(graph, mix, count, node.channels());
+    const auto& node = static_cast<const MixNode&>(graph.node(mix));
+    while (node.inputCount() > 1) {
+      const auto last = node.in(node.inputCount() - 1);
+      if (!graph.connectionsOf(mix, last).empty()) break;
+      project.removePort({}, mix, last);
+    }
   }
 }
 
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    std::span<const std::uint8_t> bytes, std::uint16_t bank,
                    std::uint16_t program) {
-  auto* font = soundFontOf(project, track);
-  if (!font)
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
-  {
-    // A trial on a node of its own: the file parses and holds the preset.
-    Graph trial;
-    auto& check = static_cast<SoundFontNode&>(trial.node(trial.addNode<SoundFontNode>()));
-    check.loadLinked(file, bytes);
-    check.setPreset(bank, program);
+  const auto& path = place->path;
+  const auto old = place->node;
+  auto& graph = project.graphAt(path);
+  const auto& font = static_cast<const SoundFontNode&>(graph.node(old));
+  // What the new node takes over, read before the old one goes.
+  const auto wires = graph.connectionsOf(old);
+  const auto oldMidi = font.midiIn();
+  const auto oldOut = font.out();
+  const auto voices = font.voiceLimit();
+
+  for (const auto& wire : wires) project.disconnect(path, wire.dstNode, wire.dstPort);
+  project.removeNode(path, old); // kept by the journal, with what it had loaded
+  // The file is read here, after the old node went: a file that does not
+  // parse or lacks the preset throws, and the command's batch puts it back.
+  const auto fresh = project.addNode(path, [&](Graph& inner) {
+    const auto id = inner.addNode<SoundFontNode>();
+    auto& node = static_cast<SoundFontNode&>(inner.node(id));
+    node.setVoiceLimit(voices);
+    node.loadLinked(file, bytes);
+    node.setPreset(bank, program);
+    return id;
+  });
+  // A soundfont node has one input and one output; the new node's ports are
+  // its own, so each wire end is mapped to its counterpart.
+  const auto& node = static_cast<const SoundFontNode&>(graph.node(fresh));
+  for (const auto& wire : wires) {
+    if (wire.dstNode == old && wire.dstPort == oldMidi)
+      project.connect(path, wire.srcNode, wire.srcPort, fresh, node.midiIn());
+    else if (wire.srcNode == old && wire.srcPort == oldOut)
+      project.connect(path, fresh, node.out(), wire.dstNode, wire.dstPort);
+    else
+      throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }
-  font->loadLinked(file, bytes);
-  font->setPreset(bank, program);
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {
-  requireClip(innerOf(project, track), clip).setStart(start);
+  const auto was = requireClip(innerOf(project, track), clip).start();
+  if (start == was) return; // no change, so no step of undo
+  const auto setStart = [](double beat) -> SettingStep {
+    return [beat](Graph& graph, NodeId node) {
+      static_cast<ClipNode&>(graph.node(node)).setStart(beat);
+    };
+  };
+  project.changeSetting({track}, clip, setStart(start), setStart(was));
 }
 
 void removeClip(Workspace& project, NodeId track, NodeId clip) {
@@ -91,15 +124,11 @@ void removeClip(Workspace& project, NodeId track, NodeId clip) {
   for (const auto& wire : inner.connectionsOf(clip))
     if (wire.srcNode == clip) fed.emplace_back(wire.dstNode, wire.dstPort);
   for (const auto& wire : inner.connectionsOf(clip))
-    inner.disconnect(wire.dstNode, wire.dstPort);
+    project.disconnect({track}, wire.dstNode, wire.dstPort);
   for (const auto& [merge, port] : fed)
     if (typeid(inner.node(merge)) == typeid(EventMergeNode))
-      inner.removePort(merge, port);
-  // A node removed from an inner graph directly keeps its annotations out of
-  // reach but present, so they go first.
-  for (const auto& entry : project.annotations({track}, clip))
-    project.removeAnnotation({track}, clip, entry.port, entry.key);
-  inner.removeNode(clip);
+      project.removePort({track}, merge, port);
+  project.removeNode({track}, clip); // its annotations go with it
 }
 
 } // namespace modular::daw

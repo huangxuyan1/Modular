@@ -111,6 +111,8 @@ constexpr HelpLine kHelp[] = {
     {"problems", "lists every violation and node warning"},
     {"view", "prints every view's data in one stable form"},
     {"bounce <WAV file>", "writes the song to a WAV file"},
+    {"undo", "takes back the last command that changed the project"},
+    {"redo", "makes the last command undone again"},
     {"help", "lists the commands"},
 };
 
@@ -331,11 +333,32 @@ std::string help(const Words& words) {
   return text;
 }
 
+// The step that sets the timer's tempo, for the journal.
+SettingStep setTempo(double tempo) {
+  return [tempo](Graph& graph, NodeId node) {
+    static_cast<TimerNode&>(graph.node(node)).setTempo(tempo);
+  };
+}
+
 std::string tempo(Workspace& project, const Words& words) {
   expect(words, 1, 2, "tempo [beats per minute]");
   auto& node = timer(project);
-  if (words.size() == 2) node.setTempo(parseTempo(words[1]));
+  if (words.size() == 2) {
+    // The tempo it already has is no change, so it is no step of undo.
+    const auto tempo = parseTempo(words[1]);
+    if (tempo != node.tempo())
+      project.changeSetting({}, *timerOf(project), setTempo(tempo),
+                            setTempo(node.tempo()));
+  }
   return "tempo " + formatNumber(node.tempo()) + '\n';
+}
+
+// The command line as the journal labels its batch: as typed, without the
+// spaces around it.
+std::string labelOf(const std::string& line) {
+  constexpr char kSpace[] = " \t\r\n";
+  const auto first = line.find_first_not_of(kSpace);
+  return line.substr(first, line.find_last_not_of(kSpace) - first + 1);
 }
 
 // --- the timeline: play, stop, seek, status (docs/daw.md, "Play") ---------
@@ -430,57 +453,93 @@ std::string Session::command(const std::string& line) {
       return {};
     }
     const auto& command = words[0];
-    const auto sub = words.size() > 1 ? words[1] : std::string();
     if (playback_.playing() && !runsWhilePlaying(command))
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
-    if (command == "tempo") return tempo(project_, words);
-    if (command == "track") {
-      if (sub == "add") return trackAdd(project_, words);
-      if (sub == "rename") return trackRename(project_, words);
-      if (sub == "move") return trackMove(project_, words);
-      if (sub == "remove") return trackRemove(project_, words);
-      if (sub == "sound") return trackSound(project_, words);
-      throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
+    if (command == "undo" || command == "redo") return walk(words);
+    // Every other command is one batch of the journal: it commits whole, or
+    // its rollback leaves the project as it was. One that changes nothing
+    // makes no step of undo.
+    project_.beginBatch(labelOf(line));
+    try {
+      auto reply = batched(words);
+      project_.commitBatch();
+      return reply;
+    } catch (...) {
+      rollBack();
+      throw;
     }
-    if (command == "clip") {
-      if (sub == "import") return clipImport(project_, words);
-      if (sub == "move") return clipMove(project_, words);
-      if (sub == "remove") return clipRemove(project_, words);
-      throw std::invalid_argument(std::string("usage: ") + kClipUsage);
-    }
-    if (command == "tracks") {
-      expect(words, 1, 1, "tracks");
-      return tracksView(view());
-    }
-    if (command == "arrangement") {
-      expect(words, 1, 1, "arrangement");
-      return arrangementView(view());
-    }
-    if (command == "problems") {
-      expect(words, 1, 1, "problems");
-      return problemsView(view());
-    }
-    if (command == "view") {
-      expect(words, 1, 1, "view");
-      return serializeView(view());
-    }
-    if (command == "play") return play(words);
-    if (command == "stop") return stop(words);
-    if (command == "seek") return seek(project_, words);
-    if (command == "status") {
-      expect(words, 1, 1, "status");
-      return statusView(view());
-    }
-    if (command == "bounce")
-      return problemLines(view()) + bounce(project_, words, options_.blockFrames);
-    if (command == "help") return help(words);
-    throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {
     failed_ = true;
     return std::string("error: ") + error.what() + '\n';
   }
+}
+
+void Session::rollBack() {
+  try {
+    project_.rollbackBatch();
+  } catch (...) {
+    // Only an edit made around the journal can refuse a rollback. The change
+    // is then kept as a step of undo, so the session can go on.
+    if (project_.batchOpen()) project_.commitBatch();
+  }
+}
+
+std::string Session::walk(const Words& words) {
+  const bool back = words[0] == "undo";
+  expect(words, 1, 1, back ? "undo" : "redo");
+  const auto label = back ? project_.undo() : project_.redo();
+  if (!label) return back ? "nothing to undo\n" : "nothing to redo\n";
+  report_ = true;
+  return (back ? "undid " : "redid ") + *label + '\n';
+}
+
+std::string Session::batched(const Words& words) {
+  const auto& command = words[0];
+  const auto sub = words.size() > 1 ? words[1] : std::string();
+  if (command == "tempo") return tempo(project_, words);
+  if (command == "track") {
+    if (sub == "add") return trackAdd(project_, words);
+    if (sub == "rename") return trackRename(project_, words);
+    if (sub == "move") return trackMove(project_, words);
+    if (sub == "remove") return trackRemove(project_, words);
+    if (sub == "sound") return trackSound(project_, words);
+    throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
+  }
+  if (command == "clip") {
+    if (sub == "import") return clipImport(project_, words);
+    if (sub == "move") return clipMove(project_, words);
+    if (sub == "remove") return clipRemove(project_, words);
+    throw std::invalid_argument(std::string("usage: ") + kClipUsage);
+  }
+  if (command == "tracks") {
+    expect(words, 1, 1, "tracks");
+    return tracksView(view());
+  }
+  if (command == "arrangement") {
+    expect(words, 1, 1, "arrangement");
+    return arrangementView(view());
+  }
+  if (command == "problems") {
+    expect(words, 1, 1, "problems");
+    return problemsView(view());
+  }
+  if (command == "view") {
+    expect(words, 1, 1, "view");
+    return serializeView(view());
+  }
+  if (command == "play") return play(words);
+  if (command == "stop") return stop(words);
+  if (command == "seek") return seek(project_, words);
+  if (command == "status") {
+    expect(words, 1, 1, "status");
+    return statusView(view());
+  }
+  if (command == "bounce")
+    return problemLines(view()) + bounce(project_, words, options_.blockFrames);
+  if (command == "help") return help(words);
+  throw std::invalid_argument("unknown command: " + command);
 }
 
 } // namespace modular::daw
