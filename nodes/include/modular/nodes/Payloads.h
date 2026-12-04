@@ -19,6 +19,7 @@ inline constexpr std::uint32_t Trigger = 1; // event: fire, no data
 inline constexpr std::uint32_t Midi = 2;    // event: MidiMsg
 inline constexpr std::uint32_t Float = 3;   // value: float
 inline constexpr std::uint32_t Text = 4;    // value: UTF-8 bytes, any length
+inline constexpr std::uint32_t Transport = 5; // event: TransportAnchor
 } // namespace subtype
 
 // Text is a value-domain convention: the slot's bytes are the string. The
@@ -47,6 +48,22 @@ struct MidiMsg {
   bool isNoteOff() const {
     return (status & 0xF0) == 0x80 || ((status & 0xF0) == 0x90 && data2 == 0);
   }
+};
+
+// What a transport wire carries. An anchor says: at this event's frame the
+// timeline is at `beat` and moves at `tempo`. A beat is one quarter note and
+// the tempo is beats per minute. Nothing is sent between anchors; a follower
+// works out every later frame from the last one (TimelineNodes.h).
+struct TransportAnchor {
+  enum class Kind : std::uint8_t {
+    PlayFrom, // the timeline jumped: release held notes, go on from `beat`
+    Tempo,    // the speed changed, the timeline did not jump
+    Stop,     // release held notes
+  };
+
+  Kind kind = Kind::Stop;
+  double beat = 0.0;
+  double tempo = 0.0;
 };
 
 } // namespace modular::nodes

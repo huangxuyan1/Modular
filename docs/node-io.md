@@ -82,6 +82,111 @@ bare MIDI blocks complete at their last entry. Seek and loop remain deferred.
 
 The file rules follow the [Standard MIDI Files specification](https://midi.org/standard-midi-files-specification).
 
+## TimerNode and ClipNode
+
+Status: walking-skeleton ticket 04
+(`.scratch/walking-skeleton/issues/04-a-timer-and-a-clip-play-a-timeline.md`). The
+decisions are in [ADR-0006](adr/0006-the-transport-is-a-timer-node-on-a-beat-timeline.md)
+and the walking-skeleton spec.
+
+Include `modular/nodes/TimelineNodes.h`; both nodes are header-only. They know musical
+time, a timeline in beats and a tempo, so they sit apart from the medium-neutral nodes in
+`BasicNodes.h`. The kernel is unchanged. A beat is one quarter note and the tempo is beats
+per minute. `MidiBlockNode` and `MidiFileNode` are unchanged and keep their trigger
+contract and the file's own tempo.
+
+### The transport message
+
+A transport wire is `event<transport>` (`subtype::Transport` in `Payloads.h`) and carries
+one payload, `TransportAnchor`: a kind, a beat and a tempo, 24 of the event's 32 bytes.
+An anchor says "at this event's frame the timeline is at beat B and moves at tempo T".
+
+| Kind | Meaning for a follower |
+| --- | --- |
+| `PlayFrom` | The timeline jumped, by Play or a seek: release held notes, go on from B |
+| `Tempo` | The speed changed and the timeline did not jump: keep held notes and your place |
+| `Stop` | Release held notes; B is the beat that was reached |
+
+Nothing is sent between anchors. A follower works out the frame of beat b from the last
+anchor, which arrived at stream frame F:
+
+```
+frame = F + round((b − B) × frames per beat)      frames per beat = sample rate × 60 ÷ T
+```
+
+Nothing is added up block by block, so timing does not depend on block size.
+
+### TimerNode
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `TimerNode(graph, tempo = 120)`; no inputs |
+| `transport()` output | `transport`, `event<transport>`: the anchors |
+| `play()` / `stop()` / `playing()` | What is wanted; safe beside `process()` |
+| `setPosition(beat)` / `position()` | The timeline position in beats; safe beside `process()` |
+| `setTempo(tempo)` / `tempo()` | Beats per minute; safe beside `process()` |
+
+- **When a call takes effect.** At the first frame of the next block, as
+  `ManualTriggerNode::press()` does. The calls set what is wanted; the block compares
+  that with what is running and sends at most one anchor.
+
+  | Wanted at the block | Sent |
+  | --- | --- |
+  | Play, while stopped | `PlayFrom` at the position |
+  | A new position, while playing | `PlayFrom` at the new position |
+  | A new tempo, while playing | `Tempo` at the beat reached |
+  | Stop, while playing | `Stop` at the beat reached |
+  | A new position or tempo, while stopped | nothing; the next Play uses them |
+
+  Calls made together before one block coalesce: Play then Stop sends nothing, Stop then
+  Play keeps playing, and a seek made with a tempo change is one `PlayFrom` carrying the
+  new tempo. A Stop made with a seek stops at the beat reached and then moves.
+- **Position.** After Stop it is the anchor's beat plus the frames since it divided by
+  frames per beat, and the next Play starts there. While playing, `position()` is the
+  beat at the end of the last block; after `setPosition()` it is the beat just set. Reset
+  is `setPosition(0)`.
+- **Across Engines.** The position, the tempo and a wanted Play are the node's own and
+  outlast an Engine. A new Engine is a new stream, so its first block sends `PlayFrom`
+  from the kept position when Play is still wanted, and nothing when it is not.
+- **Refusals.** A tempo that is not finite and positive, and a position that is not
+  finite or is below zero, throw `std::invalid_argument` and change nothing. `prepare()`
+  refuses a sample rate that is not finite and positive.
+- **Not here.** No loop and no position output (ADR-0006). Saving is walking-skeleton
+  ticket 05: the tempo is authored and will be saved, the position will not.
+
+### ClipNode
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `ClipNode(graph, start, length, entries)`, all in beats |
+| `transport()` input | `transport`, `event<transport>`: the anchors it follows |
+| `midi()` output | `midi`, `event<midi>`: its messages at sample offsets |
+| `start()` / `setStart(beat)` | Where the clip sits on the timeline; the setter is edit-only |
+| `length()` | For views; nothing heard depends on it |
+| `entries()` | `(beat from the clip's start, MidiMsg)`, in beat order |
+
+- **Content.** Construction refuses a start, a length or an entry beat that is not
+  finite or is below zero, entries out of beat order, and a message that is not a valid
+  MIDI channel message. The clip never knows a tempo.
+- **Play from.** It releases what it holds, then sends every message whose timeline beat,
+  the clip's start plus the entry's beat, is at or after the anchor's beat. A message due
+  on the anchor's own frame under the old anchor is not sent.
+- **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
+  sounded, and its note-off is not sent.
+- **Tempo.** Messages before the anchor's beat leave under the old anchor and the rest
+  under the new one. The choice is made by beat, not by frame, so no message is sent
+  twice or lost at the change, and held notes stay held. A tempo anchor before any
+  `PlayFrom`, or after a `Stop`, is ignored.
+- **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
+- **Held notes.** Counted per channel and key. A release sends one note-off per count,
+  so two of one key are both released, by channel and then by key. A note-off with
+  nothing to release is not sent, whatever the reason its note-on was not.
+- **Unusable anchors.** `process()` does not throw. A `PlayFrom` or `Tempo` anchor whose
+  beat is not finite, or whose tempo is not finite and positive, is ignored.
+- **Several clips.** Each clip takes the timer's wire; an `EventMergeNode` of the MIDI
+  subtype brings their outputs to one consumer, ties going by the merge's input order.
+- **Not here.** Saving and import from a MIDI file are walking-skeleton ticket 05.
+
 ## EventMergeNode
 
 Status: event-merge-node ticket 01
