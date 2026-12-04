@@ -96,7 +96,7 @@ Decisions made here, as the ticket delegates them:
   "no soundfont bytes" check (now a header search, since a project with strips is no
   longer smaller than the test font) changed.
 
-Proof: `daw_mixer_tests` (19 cases): the strip's and the solo node's shape; solo inputs
+Proof: `daw_mixer_tests` (18 cases): the strip's and the solo node's shape; solo inputs
 kept in step; the commands, `mixer` and the view data; refusals changing nothing; -6 dB
 halves the samples; pan, mute and solo by samples, solo leaving mute alone; the bounce
 using the mix through Save and Open and with every annotation stripped; undo of each
