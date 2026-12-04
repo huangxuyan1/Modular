@@ -21,7 +21,7 @@ whole project, returning **violations** that name the nodes concerned. A **role*
 DAW's Track is an annotation plus a check: a supernode fulfils it only while it declares it
 and passes the check. A project with violations opens, plays and shows them. For an edit, the
 workspace reports the violations it would add, and the app decides whether to refuse it or
-warn. Kernel rules are not constraints: the kernel refuses a mismatched connection always.
+only report them. Kernel rules are not constraints: the kernel refuses a mismatched connection always.
 
 Map ticket 06 asked which supernode is a track when nothing in the graph says so, how a view
 finds its tracks without a list held beside the graph, and what happens to a project that
@@ -79,11 +79,11 @@ when it opens a project, and keeps the annotations it does not understand.
 **Who refuses an edit that would add a violation.**
 
 - **The workspace, always.** Rejected. Refusing is policy, and the workspace hosts mechanism.
-- **Nobody; warnings only.** Rejected as the default. Map ticket 06 exists so that scripts
+- **Nobody; reports only.** Rejected as the default. Map ticket 06 exists so that scripts
   and agents editing through the API cannot break the DAW's invariants unnoticed, and a
-  warning printed to a script is easily missed.
+  report printed to a script is easily missed.
 - **The workspace reports, and the app decides.** Chosen. The DAW refuses by default, and a
-  setting kept with the app's preferences, not in the project, switches it to warn.
+  setting kept with the app's preferences, not in the project, switches it to report only.
 
 ## Consequences
 
@@ -92,9 +92,9 @@ when it opens a project, and keeps the annotations it does not understand.
   template.
 - Map ticket 06's premise that constraints keep the projection total is corrected. Views are
   total by themselves; constraints protect edits.
-- A track is a supernode that declares Track and passes its check: outer ports (transport
-  inputs, one audio output), the roles Track requires, and the clip nodes inside that feed its
-  output. A clip is one primitive node, known by its type.
+- A track is a supernode that declares Track and passes its check: outer ports (one
+  transport input, one audio output), the roles Track requires, and the clip nodes inside
+  that feed its output. A clip is one primitive node, known by its type.
 - The arrangement asks the graph for its tracks each time and sorts them by each track's own
   order annotation. Ties and missing numbers fall back to the order nodes were added.
 - Node positions are graph-editor annotations. They move into the app part in the same format
@@ -103,5 +103,9 @@ when it opens a project, and keeps the annotations it does not understand.
 - Annotations are authored data saved with the project. Stripping them all leaves a
   byte-identical bounce.
 - Refusing an edit needs a batch of edits checked as one, so it waits for map ticket 07's
-  atomic batches. Until then the walking skeleton warns only.
+  atomic batches. Until then the walking skeleton only reports.
 - Port groups use the same keys, since ports share their graph's id space.
+- "One file" means the graph part and the app part together. Source material a node links
+  to, such as a soundfont, sits outside it (ADR-0007).
+- "Warning" now names what a node reports about itself (ADR-0008), so this record says an
+  app *reports* a violation it does not refuse.

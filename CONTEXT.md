@@ -116,8 +116,14 @@ Saving and reconstructing an authored graph, its settings and stored node conten
 Modular's shared facilities. Generated signals and in-flight processing are transient.
 
 **Stored node content**:
-Data a node retains as part of the authored graph, such as a MIDI block or an audio block.
-It is saved with the node.
+Data a node retains as part of the authored graph, such as a clip's notes. It is saved with
+the node. Source material is not stored: see linked file.
+
+**Linked file**:
+A file a node reads its source material from, such as a soundfont or recorded audio. The
+project names it by a path relative to the project file and never copies it in. What the
+user authors, such as a clip's notes, is stored node content instead.
+_Avoid_: asset, external content, embedded file
 
 **Generated signal**:
 The transient events, audio samples or values emitted while a graph runs.
@@ -183,3 +189,44 @@ _Avoid_: sample position, transport time, playhead
 Where in a project the user is reading; jumps on seek, wraps on loop. User-space — a
 projection nodes compute, not a kernel quantity. The draggable playhead displays it.
 _Avoid_: playhead (that's the UI widget), song position
+
+**Beat**:
+One quarter note. The unit of a timeline position, a clip's start and a note's time. It does
+not change with the time signature.
+_Avoid_: tick, pulse, count
+
+**Tempo**:
+How many beats pass in a minute. It decides when each beat is heard, so it is authored data
+of the project, never an annotation.
+_Avoid_: BPM (as the concept's name), speed
+
+**Bar**:
+A group of beats that a view shows and a user types. Never stored: a position is kept in
+beats.
+_Avoid_: measure
+
+**Transport**:
+The part of a project that says when the timeline runs and from where. It is ordinary nodes
+in the authored graph, not a kernel service.
+_Avoid_: playback engine, sequencer
+
+**Timer node**:
+The node that holds a project's timeline position and tempo and tells the tracks when to
+play from a beat and when to stop. An app sets it; nothing in the kernel knows it.
+_Avoid_: clock (the kernel's stream time is the only clock), playhead
+
+**Main output**:
+The node where a project's sound leaves the graph. It holds no device: whatever runs the
+engine takes each block from it, for the sound card or for a file.
+_Avoid_: master, audio device, speaker node
+
+**Instrument**:
+The DAW role of a supernode that turns MIDI events into audio. A track holds one between its
+clips and its output.
+_Avoid_: synth, sound source, plugin (each is one kind of instrument)
+
+**Node warning**:
+Something a node reports about itself that the user should know and that does not stop it
+running, such as a linked file it cannot find. Derived, never saved.
+_Avoid_: violation (an app's rule broken), error or failure (a node that cannot go on, which
+stops the run)

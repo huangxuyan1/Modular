@@ -212,9 +212,36 @@ new container version would break such a comparison; neither edit reaches the ke
 
 ## Next claim
 
-*Open since 2026-11-28.* The audio subtype claim headed this section until it closed (see
-Proven), and nothing has been chosen to follow it. Choosing the next claim is a planning
-decision for the user, so the ticket that closed this one leaves the section empty.
+*Chosen 2026-12-04.* The walking skeleton, the DAW's first claim:
+
+> **Claim.** A project that is nothing but an authored graph holds a few tracks of MIDI
+> clips on a timeline, plays and stops, and bounces to WAV through the soundfont node,
+> driven from a command line with text views.
+>
+> **Falsified by:** a track or clip concept forced into the kernel or the workspace, or a
+> track list held anywhere but the graph.
+
+The spec is `.scratch/walking-skeleton/spec.md`, with twelve tickets beside it. What the
+grilling settled, in brief:
+
+- **Transport.** One timer node holds the timeline position and the tempo and sends anchors
+  down one wire per track. The timeline is in beats, and a clip keeps its start and notes in
+  beats (ADR-0006). No loop, tempo changes inside a song or time signatures yet; none is
+  locked out.
+- **Shape.** A new project is a timer, a mix node and a main output that holds no device. A
+  track is a supernode with the Track role holding its clips, a merge node and an
+  instrument. Instrument is a role for anything that turns MIDI into audio; the soundfont is
+  the only one so far.
+- **Files.** Format version 3 saves supernodes and the app part. Soundfonts are linked by
+  relative path, and a clip's notes are stored in the project (ADR-0007).
+- **Trouble.** The DAW checks four rules and only reports. Any node can raise a warning
+  about itself (ADR-0008), which is the one addition to the kernel.
+- **Proof.** A `daw_cli` prompt driven by tests with no sound card; the media-word check
+  extended to the workspace; a test that deletes a track through the plain graph calls and
+  finds no trace of it in any view; and one check of real sound on Windows by hand.
+
+The Windows editor behaves as before and does not open DAW projects yet; the user's
+direction is that it will open almost any graph later.
 
 ## Tail — ordered, unsized
 

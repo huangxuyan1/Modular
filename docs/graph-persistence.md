@@ -201,7 +201,9 @@ Imports become owned content immediately. The original path is not required or
 saved. A failed replacement import retains previous content; an empty node stays
 not ready and offers Load MIDI. Transient import errors are not saved. Output
 device failures remain node errors, with the app explaining default-device
-repair and allowing another Run. No universal external-file policy was added.
+repair and allowing another Run. No universal external-file policy was added here.
+ADR-0007 has since set one, not yet built: what the user authors stays owned content
+as above, and source material such as a soundfont becomes a linked file.
 
 Saving during Run reads only the authored MIDI file or block and configuration.
 Prepared frame schedules, cursors, held notes, synth phases, allocator state,
@@ -243,6 +245,11 @@ container caps an encoded file at 256 MiB, so a soundfont over about 128 MiB can
 in a graph: Save fails with `save: graph exceeds 256 MiB format limit`. The node
 itself sets no limit. A denser
 encoding, or sharing one soundfont between nodes, would be a container decision.
+
+**A linked form is decided and not yet built.** ADR-0007 adds a second codec kind that
+saves a soundfont node as a path relative to the graph file, with no bytes, and keeps
+this owned form for clients that want one self-contained file. The walking skeleton's
+spec (`.scratch/walking-skeleton/spec.md`) holds the details.
 
 ### Owned event-merge representation
 
