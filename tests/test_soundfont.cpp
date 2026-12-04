@@ -1242,6 +1242,80 @@ TEST_CASE("a failed load throws and keeps the previous soundfont and preset") {
   CHECK(steadyLevel(rig.run()) == doctest::Approx(2000));
 }
 
+TEST_CASE("a linked load remembers its file and a failed one keeps content and link") {
+  Rig rig(kOneNote);
+  CHECK_FALSE(rig.node().linked());
+  CHECK_THROWS_WITH_AS(rig.node().linkedFile(), "soundfont: no linked file",
+                       std::invalid_argument);
+  rig.node().setVoiceLimit(7);
+  rig.node().loadLinked("sounds/three.sf2", threePresets());
+  CHECK(rig.node().ready());
+  CHECK(rig.node().linked());
+  CHECK(rig.node().linkedFile() == std::filesystem::path("sounds/three.sf2"));
+  CHECK(rig.node().program() == 3); // the lowest preset, as a load selects
+  CHECK(rig.node().voiceLimit() == 7);
+  CHECK(rig.node().warnings().empty());
+  rig.node().setPreset(0, 5);
+  auto truncated = threePresets();
+  truncated.pop_back();
+  CHECK_THROWS_AS(rig.node().loadLinked("other.sf2", truncated), std::invalid_argument);
+  CHECK(rig.node().linkedFile() == std::filesystem::path("sounds/three.sf2"));
+  CHECK(rig.node().program() == 5);
+  CHECK(steadyLevel(rig.run()) == doctest::Approx(2000));
+  // A whole load ends the link.
+  rig.node().load(threePresets());
+  CHECK_FALSE(rig.node().linked());
+}
+
+TEST_CASE("a restored link plays its preset or renders silence with one warning") {
+  const auto silent = [](const Stereo& out) {
+    const auto zero = [](float sample) { return sample == 0; };
+    return std::all_of(out.left.begin(), out.left.end(), zero) &&
+           std::all_of(out.right.begin(), out.right.end(), zero);
+  };
+  using Warnings = std::vector<std::string>;
+  const auto font = threePresets();
+  Rig rig(kOneNote);
+  rig.node().restoreLink("sounds/three.sf2", std::span<const std::uint8_t>(font), 0, 5);
+  CHECK(rig.node().ready());
+  CHECK(rig.node().program() == 5);
+  CHECK(rig.node().warnings().empty());
+  CHECK(steadyLevel(rig.run()) == doctest::Approx(2000));
+
+  // A lost file replaces what played: the link and the wanted preset stay.
+  rig.node().restoreLink("sounds/three.sf2", std::nullopt, 1, 0);
+  CHECK_FALSE(rig.node().ready());
+  CHECK(rig.node().linked());
+  CHECK(rig.node().bank() == 1);
+  CHECK(rig.node().program() == 0);
+  CHECK(rig.node().ignored().empty());
+  CHECK(rig.node().warnings() == Warnings{"soundfont: cannot find sounds/three.sf2"});
+  const auto lost = rig.run();
+  CHECK(lost.left.size() == Run{}.frames);
+  CHECK(silent(lost));
+  CHECK_THROWS_WITH_AS(rig.node().setPreset(0, 5), "soundfont: load a soundfont first",
+                       std::invalid_argument);
+
+  // A file the preset is missing from, and one that does not parse.
+  rig.node().restoreLink("sounds/three.sf2", std::span<const std::uint8_t>(font), 0, 4);
+  CHECK(rig.node().warnings() == Warnings{
+      "soundfont: cannot use sounds/three.sf2: no preset at bank 0 program 4"});
+  CHECK(rig.node().program() == 4);
+  CHECK(silent(rig.run()));
+  auto renamed = font;
+  renamed[3] = 'X';
+  rig.node().restoreLink("sounds/three.sf2", std::span<const std::uint8_t>(renamed), 0,
+                         5);
+  CHECK(rig.node().warnings() == Warnings{
+      "soundfont: cannot use sounds/three.sf2: missing RIFF header"});
+  CHECK(silent(rig.run()));
+
+  // Linking again, by an edit or the next Open, repairs the node.
+  rig.node().loadLinked("sounds/three.sf2", font);
+  CHECK(rig.node().warnings().empty());
+  CHECK(steadyLevel(rig.run()) == doctest::Approx(1000));
+}
+
 TEST_CASE("the preset setting chooses another preset and throws for one the file lacks") {
   Rig rig(kOneNote, threePresets());
   rig.node().setPreset(1, 0);

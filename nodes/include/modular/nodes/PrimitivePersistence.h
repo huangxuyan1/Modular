@@ -1,5 +1,13 @@
 #pragma once
 
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
 #include "modular/GraphPersistence.h"
 
 namespace modular::nodes {
@@ -9,12 +17,41 @@ namespace modular::nodes {
 // or prepared/runtime activity is serialized.
 std::span<const NodeCodec> primitiveCodecs();
 
-// The soundfont node's codec, modular.soundfont/1: the loaded file's bytes,
-// whole, and its preset and voice limit. It stays out of primitiveCodecs(), so
+// The soundfont node's whole-file codec, modular.soundfont/1: the loaded file's
+// bytes, whole, and its preset and voice limit. It saves a linked node whole
+// too, and refuses one whose file is missing. It stays out of primitiveCodecs(), so
 // a client with no presentation for the node, such as the Windows editor,
 // refuses a graph holding one at Open with the ordinary unsupported-kind error.
 // A client that saves soundfont nodes passes it beside primitiveCodecs().
 std::span<const NodeCodec> soundFontCodecs();
+
+// How a link codec reaches the linked files a graph names (ADR-0007). A graph
+// file names each by a path relative to its own folder, in UTF-8 with forward
+// slashes. Nothing here knows what kind of file is linked.
+struct LinkedFiles {
+  using Bytes = std::vector<std::uint8_t>;
+  // The folder of the graph file being saved or opened. Save writes each link
+  // relative to it; Open tells each node its file is at this folder plus the
+  // saved path. Paths are compared as text, after both are made absolute, and
+  // the folder is never read through this field.
+  std::filesystem::path folder;
+  // The bytes of the file at a relative path, or nothing when it is missing or
+  // cannot be read. Open calls it once per link; Save never does.
+  std::function<std::optional<Bytes>(const std::string& relativePath)> load;
+};
+
+// Linked files read from disk, from the folder holding `graphFile`.
+LinkedFiles linkedFilesBeside(const std::filesystem::path& graphFile);
+
+// The soundfont node's link codec, modular.soundfont-link/1: the linked file's
+// relative path, the preset and the voice limit, and no soundfont bytes. Built
+// per Save or Open, for that graph file's folder. A client passes it instead of
+// soundFontCodecs(), not beside it: both match the node. Open hands the node
+// what `files.load` returns, so a missing or broken file opens as a silent node
+// with a warning (SoundFontNode::restoreLink). Save refuses a file with no
+// relative path from the folder, such as one on another drive, and a node
+// loaded whole with no link. Throws if `files.load` is empty.
+std::vector<NodeCodec> soundFontLinkCodecs(LinkedFiles files);
 
 // The event-merge node's codec, modular.event-merge/1: its subtype, and its
 // inputs through the saved port list. It stays out of primitiveCodecs() for the
