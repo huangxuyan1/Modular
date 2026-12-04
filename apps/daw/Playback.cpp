@@ -20,9 +20,11 @@ using nodes::TimerNode;
 
 struct Playback::Loop {
   Loop(Graph& graph, TimerNode& timer, LoopNode* loop, const MainOutputNode& output,
-       std::unique_ptr<SoundDevice> device, std::uint32_t blockFrames)
+       std::unique_ptr<SoundDevice> device, std::uint32_t blockFrames,
+       std::function<void()> afterBlock)
       : timer(timer), loop(loop), output(output), device(std::move(device)),
-        engine(graph, kPlayRate, blockFrames), blockFrames(blockFrames) {}
+        engine(graph, kPlayRate, blockFrames), blockFrames(blockFrames),
+        afterBlock(std::move(afterBlock)) {}
 
   // One block through the project and out to the device. On a failure it
   // keeps the message and marks the loop done.
@@ -30,6 +32,7 @@ struct Playback::Loop {
     engine.process(blockFrames);
     // A node reports a failure rather than throwing while it processes.
     auto message = engine.errorMessage();
+    if (message.empty() && afterBlock) afterBlock();
     if (message.empty()) message = device->write(output.left(), output.right());
     if (message.empty()) return true;
     fail(std::move(message));
@@ -47,6 +50,7 @@ struct Playback::Loop {
   std::unique_ptr<SoundDevice> device;
   Engine engine;
   std::uint32_t blockFrames;
+  std::function<void()> afterBlock;
   std::atomic<bool> quit{false};
   std::atomic<bool> done{false};
   std::string failure; // written by the loop before `done`
@@ -58,7 +62,7 @@ Playback::Playback(OpenDevice open, std::uint32_t blockFrames, bool stepByHand)
 
 Playback::~Playback() { stop(); }
 
-double Playback::start(Workspace& project) {
+double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (loop_) throw std::logic_error("play: already playing");
   const auto transport = transportNodes(project);
   const auto outputId = mainOutputOf(project);
@@ -76,7 +80,7 @@ double Playback::start(Workspace& project) {
   if (!device) throw std::invalid_argument("play: there is no sound device");
   auto loop =
       std::make_unique<Loop>(graph, timer, loopNode, output, std::move(device),
-                             blockFrames_);
+                             blockFrames_, std::move(afterBlock));
   const double from = timer.position();
   // What is heard until the first block runs.
   if (loopNode) loopNode->setPosition(from);

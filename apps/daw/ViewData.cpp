@@ -4,6 +4,7 @@
 #include <charconv>
 #include <typeinfo>
 
+#include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
 #include "Transport.h"
@@ -35,12 +36,15 @@ std::string instrumentOfTrack(const Workspace& project, NodeId track) {
 }
 
 // Whether a top-level node is one the views know: a track, a transport, a
-// main output, or a mix node feeding a main output. A transport is a bare
-// timer or a supernode declaring the role with the transport's shape. Rule 3
-// reports more than one transport or main output; the views still know them.
-bool known(const Workspace& project, NodeId id, const std::vector<NodeId>& shown) {
+// main output, a mix node feeding a main output, or the solo node. A
+// transport is a bare timer or a supernode declaring the role with the
+// transport's shape. Rule 3 reports more than one transport or main output;
+// the views still know them.
+bool known(const Workspace& project, NodeId id, const std::vector<NodeId>& shown,
+           std::optional<NodeId> solo) {
   const auto& graph = project.graph();
   const auto& node = graph.node(id);
+  if (solo == id) return true;
   if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
     return true;
   if (const auto* supernode = dynamic_cast<const Supernode*>(&node);
@@ -68,6 +72,8 @@ std::string number(double value) {
 std::string number(std::optional<double> value) {
   return value ? number(*value) : "none";
 }
+
+const char* onOff(bool set) { return set ? "on" : "off"; }
 
 std::string quoted(const std::string& text) {
   std::string out = "\"";
@@ -104,12 +110,17 @@ ViewData readView(const Workspace& project, bool playing,
     const auto track = all[i];
     TrackView shown{track, i + 1, nameOf(project, {}, track),
                     instrumentOfTrack(project, track), {}};
+    const auto strip = stripValuesOf(project, track);
+    shown.volume = strip.volume;
+    shown.pan = strip.pan;
+    shown.mute = strip.mute;
+    shown.solo = strip.solo;
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
       const auto& clip = static_cast<const ClipNode&>(inner.node(clips[c]));
       shown.clips.push_back({clips[c], c + 1, nameOf(project, {track}, clips[c]),
-                             clip.start(), clip.length()});
+                             clip.start(), clip.length(), clip.offset()});
     }
     view.tracks.push_back(std::move(shown));
   }
@@ -117,8 +128,9 @@ ViewData readView(const Workspace& project, bool playing,
   // A generic entry for each top-level node the views do not know, such as a
   // supernode declaring Track without the track's shape or a clip outside any
   // track, so nothing in the project goes unseen.
+  const auto solo = soloNodeOf(project);
   for (const auto node : graph.nodeIds()) {
-    if (known(project, node, all)) continue;
+    if (known(project, node, all, solo)) continue;
     const auto& held = graph.node(node);
     std::string kind;
     if (dynamic_cast<const Supernode*>(&held)) kind = "supernode";
@@ -136,17 +148,23 @@ std::string serializeView(const ViewData& view) {
           " position " + number(view.transport.position);
   if (const auto& loop = view.transport.loop)
     text += std::string(" loop ") + (loop->on ? "on" : "off") + " start " +
-            number(loop->start) + " end " + number(loop->end) + '\n';
+            number(loop->start) + " end " + number(loop->end);
   else
-    text += " loop none\n";
+    text += " loop none";
+  if (view.transport.level) text += " level " + number(*view.transport.level);
+  text += '\n';
+  for (const auto& meter : view.transport.levels)
+    text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {
     text += "track " + idText(track.id) + " number " + std::to_string(track.number) +
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
-            '\n';
+            " volume " + number(track.volume) + " pan " + number(track.pan) + " mute " +
+            onOff(track.mute) + " solo " + onOff(track.solo) + '\n';
     for (const auto& clip : track.clips)
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +
-              " length " + number(clip.length) + '\n';
+              " length " + number(clip.length) + " offset " + number(clip.offset) +
+              '\n';
   }
   for (const auto& other : view.others) {
     text += "other " + idText(other.id);

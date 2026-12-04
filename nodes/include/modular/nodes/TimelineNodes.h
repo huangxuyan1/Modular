@@ -151,10 +151,20 @@ private:
   double anchor_tempo_ = 0.0;
 };
 
-// MIDI on a timeline. A clip keeps its start, its length and its messages in
-// beats, each message at a beat counted from the clip's start, and never knows
-// a tempo: it follows the anchors on its transport input.
+// MIDI on a timeline. A clip keeps its messages in beats, each at a beat
+// counted from the start of its content, and plays a window of them: from
+// its offset into the content, for its length, placed at its start on the
+// timeline. A message at content beat b is due at timeline beat
 //
+//   start + b - offset
+//
+// The clip never knows a tempo: it follows the anchors on its transport input.
+//
+// - the window: a message before the offset is not sent, so a note begun
+//   before the window is not sounded. At the window's end, the messages there
+//   are sent but a note-on, and then every note still held is released.
+//   Messages past the end are not sent. Trimming moves an edge of the window
+//   and keeps every message.
 // - play from: release what is held, then send the messages at or after the
 //   anchor's beat. A note that began earlier is not sounded.
 // - tempo: messages before the anchor's beat leave under the old anchor and
@@ -163,8 +173,7 @@ private:
 // - stop: release what is held.
 //
 // Held notes are counted per channel and key, so two of one key are both
-// released, and a note-off with nothing to release is not sent. The length is
-// for views; nothing heard depends on it.
+// released, and a note-off with nothing to release is not sent.
 class ClipNode : public Node {
 public:
   struct Entry {
@@ -172,11 +181,10 @@ public:
     MidiMsg message;
   };
 
-  ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries)
-      : Node(graph), start_(checkedStart(start)), length_(length),
-        entries_(std::move(entries)) {
-    if (!std::isfinite(length) || length < 0)
-      throw std::invalid_argument("clip: length must be finite beats, zero or more");
+  ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
+           double offset = 0.0)
+      : Node(graph), entries_(std::move(entries)) {
+    setWindow(start, length, offset);
     double last = 0.0;
     for (const Entry& entry : entries_) {
       if (!std::isfinite(entry.beat) || entry.beat < 0)
@@ -193,7 +201,8 @@ public:
   }
 
   // A clip of a parsed MIDI file: each message at its beat, simultaneous ones
-  // in the file's order, and the file's end as the length. The file's own
+  // in the file's order, and the whole file as the window: the file's end is
+  // the length and the offset is zero. The file's own
   // tempo is ignored; the clip plays at its timer's. The messages are copied,
   // so the file is not needed afterwards. Building a clip needs only the
   // header: MidiFile's accessors are inline.
@@ -205,11 +214,25 @@ public:
 
   double start() const { return start_; }
   double length() const { return length_; }
+  double offset() const { return offset_; }
   const std::vector<Entry>& entries() const { return entries_; }
 
   // Where on the timeline the clip sits. Edit-only, as every graph edit is:
   // no Engine may borrow the graph, and the next prepare() starts it afresh.
   void setStart(double beat) { start_ = checkedStart(beat); }
+
+  // The window as a whole, edit-only as setStart is. Throws, changing
+  // nothing, unless each is finite beats, zero or more.
+  void setWindow(double start, double length, double offset) {
+    checkedStart(start);
+    if (!std::isfinite(length) || length < 0)
+      throw std::invalid_argument("clip: length must be finite beats, zero or more");
+    if (!std::isfinite(offset) || offset < 0)
+      throw std::invalid_argument("clip: offset must be finite beats, zero or more");
+    start_ = start;
+    length_ = length;
+    offset_ = offset;
+  }
 
   void prepare(const PrepareInfo& info) override {
     if (!std::isfinite(info.sampleRate) || info.sampleRate <= 0)
@@ -217,6 +240,7 @@ public:
     sample_rate_ = info.sampleRate;
     following_ = false;
     cursor_ = 0;
+    ended_ = false;
     held_ = {};
   }
 
@@ -235,12 +259,15 @@ public:
         if (!usable) break;
         emitDueBefore(out, at);
         releaseHeld(out, event.offset);
-        cursor_ = static_cast<std::size_t>(
-            std::partition_point(entries_.begin(), entries_.end(),
-                                 [&](const Entry& entry) {
-                                   return start_ + entry.beat < anchor.beat;
-                                 }) -
-            entries_.begin());
+        cursor_ = std::max(
+            firstInWindow(),
+            static_cast<std::size_t>(
+                std::partition_point(entries_.begin(), entries_.end(),
+                                     [&](const Entry& entry) {
+                                       return timelineBeat(entry.beat) < anchor.beat;
+                                     }) -
+                entries_.begin()));
+        ended_ = timelineBeat(offset_ + length_) < anchor.beat;
         follow(at, anchor);
         break;
       case TransportAnchor::Kind::Tempo:
@@ -282,39 +309,86 @@ private:
     following_ = true;
   }
 
-  // Frames after the anchor at which an entry is due. The one place the
-  // formula is spelled.
-  double framesAfterAnchor(const Entry& entry) const {
-    return std::round((start_ + entry.beat - anchor_beat_) * frames_per_beat_);
+  // The timeline beat of a content beat. The one place the formula is
+  // spelled; with no offset it is start + b, exactly.
+  double timelineBeat(double contentBeat) const {
+    return start_ + contentBeat - offset_;
   }
 
-  // Sends every entry due before `end` under the current anchor.
+  // Frames after the anchor at which a content beat is due.
+  double framesAfterAnchor(double contentBeat) const {
+    return std::round((timelineBeat(contentBeat) - anchor_beat_) * frames_per_beat_);
+  }
+
+  // The first entry at or after the offset, and one past the last at or before
+  // the window's end.
+  std::size_t firstInWindow() const {
+    return static_cast<std::size_t>(
+        std::partition_point(entries_.begin(), entries_.end(),
+                             [&](const Entry& entry) { return entry.beat < offset_; }) -
+        entries_.begin());
+  }
+  std::size_t endOfWindow() const {
+    const double end = offset_ + length_;
+    return static_cast<std::size_t>(
+        std::partition_point(entries_.begin(), entries_.end(),
+                             [&](const Entry& entry) { return entry.beat <= end; }) -
+        entries_.begin());
+  }
+
+  // Sends every entry due before `end` under the current anchor, and the
+  // window's end when it is due.
   void emitDueBefore(EventBuffer& out, std::uint64_t end) {
     if (!following_) return;
     const double limit = static_cast<double>(end - anchor_frame_);
-    while (cursor_ < entries_.size()) {
-      const double after = framesAfterAnchor(entries_[cursor_]);
-      if (!(after < limit)) break; // not yet due, or no frame at all
+    const auto last = endOfWindow();
+    while (cursor_ < last) {
+      const double after = framesAfterAnchor(entries_[cursor_].beat);
+      if (!(after < limit)) return; // not yet due, or no frame at all
       emit(out, entries_[cursor_], after, end);
       ++cursor_;
     }
+    const double after = framesAfterAnchor(offset_ + length_);
+    if (!ended_ && after < limit) endWindow(out, after, end);
   }
 
   // Sends every entry before `beat` under the current anchor, none later than
-  // `end`: what a tempo anchor at that beat and frame leaves to the old tempo.
+  // `end`, and the window's end if it is before `beat`: what a tempo anchor at
+  // that beat and frame leaves to the old tempo.
   void emitBeatsBefore(EventBuffer& out, double beat, std::uint64_t end) {
-    while (cursor_ < entries_.size() && start_ + entries_[cursor_].beat < beat) {
-      emit(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_]), end);
+    const auto last = endOfWindow();
+    while (cursor_ < last && timelineBeat(entries_[cursor_].beat) < beat) {
+      emit(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_].beat), end);
       ++cursor_;
     }
+    if (cursor_ >= last && !ended_ && timelineBeat(offset_ + length_) < beat)
+      endWindow(out, framesAfterAnchor(offset_ + length_), end);
   }
 
-  // An offset must lie in this block, so a frame is held between its start
-  // and `latest`. A timer's anchors never need that; an inconsistent source
-  // might.
+  // Releases every held note at the window's end.
+  void endWindow(EventBuffer& out, double framesAfter, std::uint64_t latest) {
+    releaseHeld(out, offsetOf(framesAfter, latest));
+    ended_ = true;
+  }
+
+  // The offset in this block of a frame `framesAfter` the anchor. An offset
+  // must lie in this block, so a frame is held between its start and
+  // `latest`. A timer's anchors never need that; an inconsistent source might.
+  std::uint32_t offsetOf(double framesAfter, std::uint64_t latest) const {
+    std::uint64_t frame = latest;
+    if (framesAfter < static_cast<double>(latest - anchor_frame_))
+      frame = anchor_frame_ +
+              (framesAfter > 0 ? static_cast<std::uint64_t>(framesAfter) : 0);
+    frame = std::max(frame, block_start_);
+    return static_cast<std::uint32_t>(frame - block_start_);
+  }
+
+  // Sends one entry, at the offset offsetOf gives. A note-on at the window's
+  // end is not sent: it would be released on its own frame.
   void emit(EventBuffer& out, const Entry& entry, double framesAfter,
             std::uint64_t latest) {
     const MidiMsg message = entry.message;
+    if (message.isNoteOn() && entry.beat >= offset_ + length_) return;
     if (message.isNoteOn() || message.isNoteOff()) {
       auto& count = held_[message.status & 15][message.data1];
       if (message.isNoteOn()) {
@@ -325,12 +399,7 @@ private:
         --count;
       }
     }
-    std::uint64_t frame = latest;
-    if (framesAfter < static_cast<double>(latest - anchor_frame_))
-      frame = anchor_frame_ +
-              (framesAfter > 0 ? static_cast<std::uint64_t>(framesAfter) : 0);
-    frame = std::max(frame, block_start_);
-    out.push(Event::make(static_cast<std::uint32_t>(frame - block_start_), message));
+    out.push(Event::make(offsetOf(framesAfter, latest), message));
   }
 
   void releaseHeld(EventBuffer& out, std::uint32_t offset) {
@@ -342,9 +411,10 @@ private:
   }
 
   PortId transport_ = kNoPort, midi_ = kNoPort;
-  double start_;
-  double length_;
-  std::vector<Entry> entries_; // in beat order
+  double start_ = 0.0;
+  double length_ = 0.0;
+  double offset_ = 0.0;
+  std::vector<Entry> entries_; // in beat order, in content beats
 
   double sample_rate_ = 48000.0;
   bool following_ = false;
@@ -352,6 +422,7 @@ private:
   double anchor_beat_ = 0.0;
   double frames_per_beat_ = 0.0;
   std::size_t cursor_ = 0; // the next entry to send
+  bool ended_ = false;     // the window's end has released what it held
   std::uint64_t block_start_ = 0;
   std::array<std::array<std::uint16_t, 128>, 16> held_{};
 };

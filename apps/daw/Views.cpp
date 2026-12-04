@@ -1,5 +1,6 @@
 #include "Views.h"
 
+#include <cmath>
 #include <stdexcept>
 
 #include "Project.h"
@@ -50,11 +51,28 @@ std::string arrangementView(const ViewData& view) {
               clip.name + ": bar " + formatPosition(clip.start);
       if (tempo > 0)
         text += " at " + formatThousandths(clip.start * 60.0 / tempo) + " s";
-      text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars") +
-              '\n';
+      text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars");
+      // Where in its content the window begins, when not at the start.
+      if (clip.offset != 0) text += ", content from " + formatPosition(clip.offset);
+      text += '\n';
     }
   }
   return text + otherLines(view);
+}
+
+std::string volumeText(double decibels) {
+  return (std::isfinite(decibels) ? formatNumber(decibels) : std::string("-inf")) + " dB";
+}
+
+std::string mixerView(const ViewData& view) {
+  if (view.tracks.empty()) return "no tracks\n";
+  std::string text;
+  for (const auto& track : view.tracks)
+    text += std::to_string(track.number) + ". " + idText(track.id) + ' ' + track.name +
+            ": volume " + volumeText(track.volume) + ", pan " + formatNumber(track.pan) +
+            ", mute " + (track.mute ? "on" : "off") + ", solo " +
+            (track.solo ? "on" : "off") + '\n';
+  return text;
 }
 
 std::string statusView(const ViewData& view) {

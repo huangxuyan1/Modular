@@ -185,12 +185,19 @@ TEST_CASE("the timer saves its tempo and not its position, with all 17 digits") 
   CHECK(timer.transport() == authored.timerNode().transport());
 }
 
-TEST_CASE("the clip saves its start, its length and its notes, and they reopen exactly") {
+TEST_CASE("the clip saves its start, its length, its offset and its notes, and they "
+          "reopen exactly") {
   TimelineGraph authored;
+  static_cast<ClipNode&>(authored.workspace.graph().node(authored.second))
+      .setWindow(1.5, 1.25, kThird);
   const auto text = saved(authored.workspace);
+  CHECK(text.find("NODE " + std::to_string(authored.first) + " \"modular.clip/2\"\n") !=
+        std::string::npos);
+  CHECK(contentOf(text, authored.second).second.starts_with(
+      "1.5 1.25 0.33333333333333331 5\n"));
   const auto [settings, content] = contentOf(text, authored.first);
   CHECK(settings.empty());
-  CHECK(content == "0.33333333333333331 4.2999999999999998 4\n"
+  CHECK(content == "0.33333333333333331 4.2999999999999998 0 4\n"
                    "0 144 60 100\n"
                    "0.33333333333333331 144 64 90\n"
                    "1.3 128 60 0\n"
@@ -204,6 +211,7 @@ TEST_CASE("the clip saves its start, its length and its notes, and they reopen e
     REQUIRE(typeid(after) == typeid(ClipNode));
     CHECK(after.start() == before.start());
     CHECK(after.length() == before.length());
+    CHECK(after.offset() == before.offset());
     REQUIRE(after.entries().size() == before.entries().size());
     for (std::size_t i = 0; i < after.entries().size(); ++i) {
       CAPTURE(i);
@@ -220,7 +228,7 @@ TEST_CASE("the clip saves its start, its length and its notes, and they reopen e
   const auto id =
       empty.graph().addNode<ClipNode>(0.0, 0.0, std::vector<ClipNode::Entry>{});
   const auto emptyText = saved(empty);
-  CHECK(contentOf(emptyText, id).second == "0 0 0\n");
+  CHECK(contentOf(emptyText, id).second == "0 0 0 0\n");
   auto reopenedEmpty = reopen(emptyText);
   CHECK(static_cast<const ClipNode&>(reopenedEmpty.graph().node(id)).entries().empty());
 }
@@ -255,7 +263,7 @@ TEST_CASE("the primitive codecs alone refuse a graph holding a timer or a clip")
   clipOnly.graph().addNode<ClipNode>(0.0, 1.0, std::vector<ClipNode::Entry>{});
   for (auto* authored : {&timerOnly, &clipOnly}) {
     const auto text = saved(*authored);
-    const auto kind = authored == &timerOnly ? "modular.timer/1" : "modular.clip/1";
+    const auto kind = authored == &timerOnly ? "modular.timer/1" : "modular.clip/2";
     Workspace current;
     const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
     std::istringstream input(text);
@@ -300,35 +308,82 @@ TEST_CASE("malformed saved clip content fails open and keeps the current graph")
   const auto text = saved(authored.workspace);
   {
     std::istringstream input(
-        withContent(text, authored.first, "", "0 1 1\n0.5 144 60 100\n"));
+        withContent(text, authored.first, "", "0 1 0.25 1\n0.5 144 60 100\n"));
     CHECK_NOTHROW(openGraph(input, savingCodecs()));
   }
   Workspace current;
   const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
   for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
-       // Settings, and missing or malformed start, length and count.
-       {"x", "0 1 0"}, {"", ""}, {"", "0"}, {"", "0 1"}, {"", "x 1 0"}, {"", "0 x 0"},
-       {"", "-1 1 0"}, {"", "nan 1 0"}, {"", "inf 1 0"}, {"", "0 -1 0"}, {"", "0 inf 0"},
-       {"", "0 1 -1"}, {"", "0 1 x"}, {"", "0 1 99999999999"},
-       {"", "0 1 18446744073709551616"},
+       // Settings, and missing or malformed start, length, offset and count.
+       {"x", "0 1 0 0"}, {"", ""}, {"", "0"}, {"", "0 1"}, {"", "x 1 0 0"},
+       {"", "0 x 0 0"}, {"", "-1 1 0 0"}, {"", "nan 1 0 0"}, {"", "inf 1 0 0"},
+       {"", "0 -1 0 0"}, {"", "0 inf 0 0"},
+       {"", "0 1 0 -1"}, {"", "0 1 0 x"}, {"", "0 1 0 99999999999"},
+       {"", "0 1 0 18446744073709551616"},
+       {"", "0 1 0"}, {"", "0 1 x 0"}, {"", "0 1 -0.5 0"}, {"", "0 1 nan 0"},
+       {"", "0 1 inf 0"},
        // Counts that the entries do not fill.
-       {"", "0 1 1"}, {"", "0 1 2 0 144 60 100"}, {"", "0 1 1 0 144 60"},
+       {"", "0 1 0 1"}, {"", "0 1 0 2 0 144 60 100"}, {"", "0 1 0 1 0 144 60"},
        // Malformed beats and numbers.
-       {"", "0 1 1 x 144 60 100"}, {"", "0 1 1 -0.5 144 60 100"},
-       {"", "0 1 1 nan 144 60 100"}, {"", "0 1 1 inf 144 60 100"},
-       {"", "0 1 1 0 x 60 100"}, {"", "0 1 1 0 144 60 1e2"},
+       {"", "0 1 0 1 x 144 60 100"}, {"", "0 1 0 1 -0.5 144 60 100"},
+       {"", "0 1 0 1 nan 144 60 100"}, {"", "0 1 0 1 inf 144 60 100"},
+       {"", "0 1 0 1 0 x 60 100"}, {"", "0 1 0 1 0 144 60 1e2"},
        // Messages that are not MIDI channel messages.
-       {"", "0 1 1 0 256 60 100"}, {"", "0 1 1 0 240 60 100"}, {"", "0 1 1 0 127 60 100"},
-       {"", "0 1 1 0 144 128 100"}, {"", "0 1 1 0 144 60 128"}, {"", "0 1 1 0 192 9 1"},
+       {"", "0 1 0 1 0 256 60 100"}, {"", "0 1 0 1 0 240 60 100"},
+       {"", "0 1 0 1 0 127 60 100"}, {"", "0 1 0 1 0 144 128 100"},
+       {"", "0 1 0 1 0 144 60 128"}, {"", "0 1 0 1 0 192 9 1"},
        // Unordered beats, and trailing content.
-       {"", "0 1 2 0.5 144 60 100 0.25 128 60 0"},
-       {"", "0 1 0 junk"}, {"", "0 1 1 0 144 60 100 0"}}) {
+       {"", "0 1 0 2 0.5 144 60 100 0.25 128 60 0"},
+       {"", "0 1 0 0 junk"}, {"", "0 1 0 1 0 144 60 100 0"}}) {
     CAPTURE(settings);
     CAPTURE(content);
     std::istringstream input(withContent(text, authored.first, settings, content));
     CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
     CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
     CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+}
+
+TEST_CASE("a clip saved before the offset existed opens with none and plays the same") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  // What version 1 of the clip's kind saved: no offset.
+  auto old = text;
+  for (const auto id : {authored.first, authored.second}) {
+    const auto kind = "NODE " + std::to_string(id) + " \"modular.clip/";
+    const auto at = old.find(kind + "2\"");
+    REQUIRE(at != std::string::npos);
+    old.replace(at + kind.size(), 1, "1");
+    auto content = contentOf(old, id).second;
+    const auto offset = content.find(" 0 ");
+    REQUIRE(offset != std::string::npos);
+    content.erase(offset, 2);
+    old = withContent(old, id, "", content);
+  }
+  CHECK(old.find("modular.clip/2") == std::string::npos);
+  CHECK(contentOf(old, authored.first).second.starts_with(
+      "0.33333333333333331 4.2999999999999998 4\n"));
+  auto reopened = reopen(old);
+  for (const auto id : {authored.first, authored.second}) {
+    const auto& clip = static_cast<const ClipNode&>(reopened.graph().node(id));
+    CHECK(clip.offset() == 0);
+  }
+  // It saves as version 2, as the original did.
+  CHECK(saved(reopened) == text);
+  for (const std::uint32_t block : {17u, 64u, 509u}) {
+    CAPTURE(block);
+    auto original = reopen(text);
+    auto older = reopen(old);
+    CHECK(render(older, authored, block) == render(original, authored, block));
+  }
+  // Version 1 refuses what it always refused.
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& content : {"0 1 1", "0 1 0 0", "0 -1 0"}) {
+    CAPTURE(content);
+    std::istringstream input(withContent(old, authored.first, "", content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
   }
 }
 

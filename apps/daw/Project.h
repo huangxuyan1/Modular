@@ -13,6 +13,7 @@
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
+#include "modular/nodes/TimelineNodes.h"
 
 // The DAW's project policy: what a project, a track, an instrument and a clip
 // are in graph terms, the templates that build them, and the queries the views
@@ -22,7 +23,8 @@
 //   top level:   transport -+-> Bass -+-> mix --> main output
 //                           +-> Keys -+
 //   inside the transport: timer --> loop node --> transport out (Transport.h)
-//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
+//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
+//                                                                  --> audio out
 //   inside an instrument: MIDI in --> soundfont node --> audio out
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
@@ -61,11 +63,13 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 
-// Adds a track named `name` holding the instrument the template builds, after
-// every numbered track in the order. Wires the transport into it and it into
-// a free input of the mix node feeding the main output, adding an input when
-// none is free. Throws, changing nothing, without exactly one transport
-// (transportOf), without such a mix node, or when the template throws.
+// Adds a track named `name` holding the instrument the template builds and a
+// mixer strip after it (Mixer.h), after every numbered track in the order.
+// Wires the transport into it, it into a free input of the mix node feeding
+// the main output, adding an input when none is free, and its solo flag
+// through the solo node. Throws, changing nothing, without exactly one
+// transport (transportOf), without such a mix node, or when the template
+// throws.
 //
 // This and importClip change the project through the workspace's edit calls,
 // so inside a batch each is one step of undo, which gives back the same
@@ -79,6 +83,13 @@ NodeId makeTrack(Workspace& project, const std::string& name,
 // transport input and one MIDI merge node, or for a start the clip refuses.
 NodeId importClip(Workspace& project, NodeId track, double start,
                   const nodes::MidiFile& file, const std::string& name);
+
+// Adds a clip of the entries, in content beats, playing the window from
+// `offset` into them, `length` long, at `start`: wired, named and refused as
+// importClip's clip is, and refused for a window the clip refuses.
+NodeId addClip(Workspace& project, NodeId track, double start, double length,
+               std::vector<nodes::ClipNode::Entry> entries, double offset,
+               const std::string& name);
 
 // --- queries -----------------------------------------------------------------
 

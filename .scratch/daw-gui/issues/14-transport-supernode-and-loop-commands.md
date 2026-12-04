@@ -138,3 +138,24 @@ origin/main...HEAD` at `b883415`, Standards and Spec in parallel.
   the loop on against its bounce, and the session-level wrap is now checked at four
   block sizes and two tempos. Scope beyond the ticket, each small and recorded above:
   the fourth `loop` form, `LoopNode::setPosition`, `loop` alone while playing.
+
+**2026-12-04 — main merged.** `origin/main` at `7ce78c7` (tickets 08, 11 and 13)
+merged in, no rebase.
+
+- *Ids.* Ticket 13's solo node and strips moved a new project's ids again: tracks
+  are now `#7`, `#12`, `#15` (main's `#8`, `#13`, `#16`, one lower for the transport
+  supernode); clip ids are main's. Tests and `docs/daw.md` follow.
+- *Not mechanical.* The view data's transport record carries both the loop and,
+  while playing, the meter level: `transport playing position 4 loop off start 0
+  end 16 level …`. The views know the transport and the solo node. Play's
+  `afterBlock` (the meters) and the loop node travel together into the play loop.
+  A mixer test that counted top-level supernodes as tracks now reads the tracks
+  from the view.
+- *The fixture's bytes.* Save now writes the clip's window (ticket 11), so an old
+  project saved again no longer gives the fixture's very bytes. The tests that undo
+  back to the bare timer now compare with the project saved as opened, as ticket
+  13's old-project test does; the bounces are still the same bytes.
+- *Both upgrades.* A new test opens the fixture (before the transport and before
+  strips) and runs the first mixer command and the first `loop`, in either order:
+  each upgrade goes with its own command, one step of undo each, the bounce stays
+  the same bytes, and undoing both saves the as-opened bytes.

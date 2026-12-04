@@ -13,7 +13,7 @@ This configures the `windows` preset, builds Debug, and runs the full CTest suit
 The headless tests cover the kernel, nodes, authoring, MIDI files, soundfonts and
 web render core with its golden clips (`web_core_tests`), the main output node
 (`main_output_tests`), the mixer nodes (`mixer_node_tests`) and the command-line
-DAW's session (`daw_tests`), project file
+DAW's session (`daw_tests`), mixer (`daw_mixer_tests`), project file
 (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), plus the CLI smoke tests

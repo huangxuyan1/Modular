@@ -20,6 +20,7 @@
 #include "modular/Workspace.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
+#include "modular/nodes/MixerNodes.h"
 #include "modular/nodes/TimelineNodes.h"
 
 #include "MidiTestFiles.h"
@@ -561,6 +562,10 @@ TEST_CASE("a project saved by the walking skeleton opens, plays and bounces as b
   Session session;
   CHECK(run(session, "open " + file) ==
         "opened " + file.substr(1, file.size() - 2) + '\n');
+  // As opened: Save writes today's format, which has moved on since the
+  // fixture (the clip's window), so this is what an undone edit saves again.
+  run(session, "save " + folder.quoted("opened.mg"));
+  const auto opened = folder.read("opened.mg");
   CHECK(nodesOf<TimerNode>(session.workspace().graph()).size() == 1);
   CHECK(run(session, "problems") == "no problems\n");
   CHECK(run(session, "tracks") ==
@@ -587,12 +592,13 @@ TEST_CASE("a project saved by the walking skeleton opens, plays and bounces as b
   CHECK(run(session, "tempo 90") == "tempo 90\n");
   CHECK(run(session, "seek 2") == "at bar 2:1\n");
   CHECK(run(session, "status") == "bar 2:1, tempo 90, stopped\n");
-  // Undone and saved again, it is the same bytes: still a bare timer.
+  // Undone and saved again, it is the bytes it saved as opened: still a bare
+  // timer.
   CHECK(run(session, "undo").rfind("undid tempo 90", 0) == 0);
   CHECK(run(session, "undo").rfind("undid track add Pad", 0) == 0);
   CHECK(run(session, "undo").rfind("nothing to undo", 0) == 0);
   run(session, "save " + folder.quoted("again.mg"));
-  CHECK(folder.read("again.mg") == fixtureBytes());
+  CHECK(folder.read("again.mg") == opened);
 }
 
 TEST_CASE("a project saved by the walking skeleton plays as its bounce") {
@@ -622,6 +628,8 @@ TEST_CASE("the first loop command upgrades a project saved before it, in one ste
   const auto before = bounceBytes(session, folder, "before.wav");
   const auto tracksBefore = run(session, "tracks");
   CHECK(run(session, "seek 3:2") == "at bar 3:2\n");
+  run(session, "save " + folder.quoted("opened.mg"));
+  const auto opened = folder.read("opened.mg");
 
   CHECK(run(session, "loop 5 9") == "loop bar 5:1 to bar 9:1, off\n");
   const auto& graph = session.workspace().graph();
@@ -648,7 +656,7 @@ TEST_CASE("the first loop command upgrades a project saved before it, in one ste
   CHECK(bounceBytes(reopened, folder, "reopened.wav") == before);
 
   // Undo takes the switch back, then the upgrade: the same timer returns and
-  // the project saves as the walking skeleton saved it.
+  // the project saves as it did before the upgrade.
   CHECK(run(session, "undo") == "undid loop on\n");
   const auto* timer = &timerIn(session);
   CHECK(run(session, "undo") == "undid loop 5 9\n");
@@ -656,7 +664,7 @@ TEST_CASE("the first loop command upgrades a project saved before it, in one ste
   REQUIRE(nodesOf<TimerNode>(graph).size() == 1);
   CHECK(run(session, "status") == "bar 3:2, tempo 128, stopped\n");
   run(session, "save " + folder.quoted("undone.mg"));
-  CHECK(folder.read("undone.mg") == fixtureBytes());
+  CHECK(folder.read("undone.mg") == opened);
   CHECK(run(session, "redo") == "redid loop 5 9\n");
   CHECK(&timerIn(session) == timer);
   CHECK(run(session, "loop") == "loop bar 5:1 to bar 9:1, off\n");
@@ -704,4 +712,52 @@ TEST_CASE("a project saved by the walking skeleton, upgraded with the loop on, p
   for (std::size_t pass = 0; pass < 3; ++pass)
     CHECK(same(*heard, 8 * beat + pass * 4 * beat, bounce, 4 * beat, 4 * beat));
   run(player, "stop");
+}
+
+TEST_CASE("a project saved before the transport and the strips gains each at its first "
+          "command, each one step of undo, in either order") {
+  for (const bool mixerFirst : {true, false}) {
+    CAPTURE(mixerFirst);
+    Folder folder;
+    const auto file = oldProject(folder);
+    Session session;
+    run(session, "open " + file);
+    // As opened: what an undone pair of upgrades must save again.
+    run(session, "save " + folder.quoted("opened.mg"));
+    const auto opened = folder.read("opened.mg");
+    const auto before = bounceBytes(session, folder, "before.wav");
+    const auto& graph = session.workspace().graph();
+    const auto bareTimer = [&] { return nodesOf<TimerNode>(graph).size() == 1; };
+    const auto strips = [&] { return nodesOf<AnySetNode>(graph).size() == 1; };
+    REQUIRE(bareTimer());
+    REQUIRE_FALSE(strips());
+
+    const std::string mixer = "track volume Keys 0", loop = "loop 5 9";
+    const auto& first = mixerFirst ? mixer : loop;
+    const auto& second = mixerFirst ? loop : mixer;
+    run(session, first);
+    CHECK(bareTimer() == mixerFirst);
+    CHECK(strips() == mixerFirst);
+    run(session, second);
+    CHECK_FALSE(bareTimer());
+    CHECK(strips());
+    CHECK(run(session, "problems") == "no problems\n");
+    CHECK(run(session, "loop") == "loop bar 5:1 to bar 9:1, off\n");
+    CHECK(bounceBytes(session, folder, "both.wav") == before);
+
+    // Each upgrade goes with the command that made it.
+    CHECK(run(session, "undo") == "undid " + second + "\n");
+    CHECK(bareTimer() == mixerFirst);
+    CHECK(strips() == mixerFirst);
+    CHECK(run(session, "undo") == "undid " + first + "\n");
+    CHECK(bareTimer());
+    CHECK_FALSE(strips());
+    run(session, "save " + folder.quoted("undone.mg"));
+    CHECK(folder.read("undone.mg") == opened);
+    run(session, "redo");
+    run(session, "redo");
+    CHECK_FALSE(bareTimer());
+    CHECK(strips());
+    CHECK(bounceBytes(session, folder, "redone.wav") == before);
+  }
 }

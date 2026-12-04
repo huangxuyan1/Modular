@@ -161,27 +161,44 @@ Nothing is added up block by block, so timing does not depend on block size.
 
 | Surface | Behavior |
 | --- | --- |
-| Construction | `ClipNode(graph, start, length, entries)`, all in beats |
+| Construction | `ClipNode(graph, start, length, entries, offset = 0)`, all in beats |
 | `transport()` input | `transport`, `event<transport>`: the anchors it follows |
 | `midi()` output | `midi`, `event<midi>`: its messages at sample offsets |
-| `start()` / `setStart(beat)` | Where the clip sits on the timeline; the setter is edit-only |
-| `length()` | For views; nothing heard depends on it |
-| `entries()` | `(beat from the clip's start, MidiMsg)`, in beat order |
+| `start()` / `setStart(beat)` | Where the window sits on the timeline; the setter is edit-only |
+| `length()` | How long the window is |
+| `offset()` | Where in the content the window begins |
+| `setWindow(start, length, offset)` | All three at once; edit-only |
+| `entries()` | `(beat in the content, MidiMsg)`, in beat order |
 
-- **Edits.** `setStart()` is a graph edit: no Engine may borrow the graph, and the next
-  `prepare()` starts the clip afresh without sending note-offs, as `MidiBlockNode` does.
-- **Content.** Construction refuses a start, a length or an entry beat that is not
-  finite or is below zero, entries out of beat order, and a message that is not a valid
-  MIDI channel message. The clip never knows a tempo.
-- **Play from.** It releases what it holds, then sends every message whose timeline beat,
-  the clip's start plus the entry's beat, is at or after the anchor's beat. A message due
-  on the anchor's own frame under the old anchor is not sent.
+Status of the window: DAW GUI ticket 11
+(`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
+
+- **The window.** A clip plays a window of its content: from `offset()` into it, for
+  `length()`, placed at `start()`. A message at content beat b has the timeline beat
+  `start + b − offset`, which with no offset is `start + b` exactly. A message before
+  the offset is not sent, so a note begun before the window is not sounded. At the
+  window's end the messages there are sent, but not a note-on, which would end on its
+  own frame; then every note still held is released on the end's frame, after them.
+  Nothing past the end is sent. A clip made from a MIDI file has the whole file as
+  its window, so the file's last note-offs, at its end, are sent as before.
+- **Edits.** `setStart()` and `setWindow()` are graph edits: no Engine may borrow the
+  graph, and the next `prepare()` starts the clip afresh without sending note-offs, as
+  `MidiBlockNode` does. A window moves without moving a message, so trimming an edge
+  keeps every message, and moving it back gives the clip back.
+- **Content.** Construction and `setWindow()` refuse a start, a length, an offset or an
+  entry beat that is not finite or is below zero, entries out of beat order, and a
+  message that is not a valid MIDI channel message, and change nothing. The clip never
+  knows a tempo.
+- **Play from.** It releases what it holds, then sends every message of the window
+  whose timeline beat is at or after the anchor's beat. A message due on the anchor's
+  own frame under the old anchor is not sent. From past the window's end it sends
+  nothing.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
   sounded, and its note-off is not sent. The count below decides that, so where two notes
   of one key overlap and only the second is sounded, the first note-off to come releases
   it.
 - **Tempo.** Messages before the anchor's beat leave under the old anchor and the rest
-  under the new one. The choice is made by beat, not by frame, so no message is sent
+  under the new one, and so does the window's end. The choice is made by beat, not by frame, so no message is sent
   twice or lost at the change, and held notes stay held. A tempo anchor before any
   `PlayFrom`, or after a `Stop`, is ignored.
 - **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
@@ -192,7 +209,8 @@ Nothing is added up block by block, so timing does not depend on block size.
   beat is not finite, or whose tempo is not finite and positive, is ignored.
 - **Several clips.** Each clip takes the timer's wire; an `EventMergeNode` of the MIDI
   subtype brings their outputs to one consumer, ties going by the merge's input order.
-- **Saving.** `modular.clip/1` saves the start, the length and every entry; see
+- **Saving.** `modular.clip/2` saves the window and every entry, and `modular.clip/1`,
+  saved before the offset, opens with none; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### A clip from a MIDI file
