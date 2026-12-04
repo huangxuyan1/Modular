@@ -36,8 +36,8 @@ byte.
 without a GUI, through scripts and text views. The milestone needs both: the DAW system
 passing the task, and a GUI good enough for the user and others to make music in. The GUI is
 planned as its own effort, and which app carries it is decided there. The features arrive one
-claim at a time, starting with the walking skeleton in the tail. Ticket 05 has the full
-answer.
+claim at a time, starting with the walking skeleton, which is the next claim below. Ticket 05
+has the full answer.
 
 Two sharpenings, both from resolved map tickets. **"On Modular", not "on the engine"** —
 "engine" as a product word retired with ticket 02; `Engine` is the class, and Modular is the
@@ -286,21 +286,10 @@ unprobed, in the map's fog. The rate rule and its two constraints are now part o
 contract in `docs/project-foundations.md`.
 
 **Ticket 05 gave the DAW its first claim and an order for the rest.** The first DAW claim
-is a walking skeleton:
-
-> **Claim.** A project that is nothing but an authored graph holds a few tracks of MIDI
-> clips on a timeline, plays and stops, and bounces to WAV through the soundfont node,
-> driven from a command line with text views.
->
-> **Falsified by:** a track or clip concept forced into the kernel or the workspace, or a
-> track list held anywhere but the graph.
-
-It is coarse and unsized, like the rest of the tail. Its text views must find their tracks
-in the graph, so it meets ticket 06's question (which supernode is a track) first; ticket 06
-is now unblocked. After it, each remaining feature of the milestone's task is one claim,
-riskiest first: live editing (the command/edit API and the realtime probe), automation,
-sends and buses, plugin hosting, undo. The user sets the exact order claim by claim, so this
-entry orders the DAW claims among themselves and does not displace the next claim above.
+is the walking skeleton, which now stands under Next claim above. After it, each remaining
+feature of the milestone's task is one claim, riskiest first: live editing (the command/edit
+API and the realtime probe), automation, sends and buses, plugin hosting, undo. The user sets
+the exact order claim by claim, so this entry orders the DAW claims among themselves.
 
 **Ticket 06 said how the DAW finds its tracks, and what the skeleton still lacks.** A track
 is a supernode that declares the DAW's Track role and passes the DAW's check. The
