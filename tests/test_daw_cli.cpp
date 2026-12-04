@@ -148,9 +148,9 @@ TEST_CASE("daw_cli --script builds a song of several tracks, bounces it and exit
   CHECK(out.find("error:") == std::string::npos);
   CHECK(out.find("saved " + (folder.path / "song.modular").string() + '\n') !=
         std::string::npos);
-  CHECK(out.find("1. #12 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+  CHECK(out.find("1. #16 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
                  "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-                 "3. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
+                 "3. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
         std::string::npos);
 
   const auto wav = readTestWav(folder.path / "song.wav");
@@ -252,9 +252,9 @@ TEST_CASE("daw_cli --script with a project file opens the project, then runs the
                            folder.quoted("song.modular")) == 0);
   CHECK(folder.text("out.txt") ==
         "opened " + (folder.path / "song.modular").string() + '\n' +
-            "1. #12 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "1. #16 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
             "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-            "3. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "3. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
             "tempo 132\n");
 
   // A project that does not open runs no script.
@@ -277,7 +277,7 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   const auto at = built.find("tempo 132\ntransport ");
   REQUIRE(at != std::string::npos);
   const auto printed = built.substr(at);
-  CHECK(printed.find("track #12 number 1 name \"Lead\"") != std::string::npos);
+  CHECK(printed.find("track #16 number 1 name \"Lead\"") != std::string::npos);
   CHECK(printed.find("  clip ") != std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));
