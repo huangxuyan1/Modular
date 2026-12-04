@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <span>
 #include <string>
@@ -19,11 +20,13 @@ struct NodeContent {
   std::vector<std::byte> stored;
 };
 
+// The three functions may hold what their client built the codec with, such as
+// the way to reach files a graph names; most hold nothing.
 struct NodeCodec {
   std::string kind; // stable, versioned name, e.g. "modular.gain/1"
-  bool (*matches)(const Node&);
-  NodeContent (*save)(const Node&);
-  NodeId (*restore)(Graph&, NodeId, const NodePorts&, const NodeContent&);
+  std::function<bool(const Node&)> matches;
+  std::function<NodeContent(const Node&)> save;
+  std::function<NodeId(Graph&, NodeId, const NodePorts&, const NodeContent&)> restore;
 };
 
 // The key of the graph editor's layout annotation on a node. Its value is the

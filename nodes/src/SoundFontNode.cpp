@@ -171,10 +171,57 @@ SoundFontNode::SoundFontNode(Graph& graph, SoundFont soundFont) : SoundFontNode(
 
 void SoundFontNode::load(std::span<const std::uint8_t> bytes) {
   adopt(SoundFont::parse(bytes));
+  link_.reset();
 }
 
 void SoundFontNode::load(const std::filesystem::path& path) {
   adopt(SoundFont::read(path));
+  link_.reset();
+}
+
+void SoundFontNode::loadLinked(std::filesystem::path file,
+                               std::span<const std::uint8_t> bytes) {
+  adopt(SoundFont::parse(bytes));
+  link_ = Link{std::move(file), {}};
+}
+
+void SoundFontNode::restoreLink(std::filesystem::path file,
+                                std::optional<std::span<const std::uint8_t>> bytes,
+                                std::uint16_t bank, std::uint16_t program) {
+  const SoundFont::PresetNumber preset{bank, program};
+  // The file's name as a warning spells it: UTF-8, with forward slashes.
+  const auto spelled = file.generic_u8string();
+  const std::string name(spelled.begin(), spelled.end());
+  std::string trouble;
+  if (!bytes) {
+    trouble = "soundfont: cannot find " + name;
+  } else {
+    try {
+      auto soundFont = SoundFont::parse(*bytes);
+      auto selection = prepareSelection(soundFont.zones(preset));
+      sound_font_ = std::move(soundFont);
+      select(preset, std::move(selection));
+      link_ = Link{std::move(file), {}};
+      return;
+    } catch (const std::invalid_argument& error) {
+      // The reader's own message, "soundfont: truncated chunk", without its
+      // context, which the warning already gives.
+      std::string why = error.what();
+      const std::string context = "soundfont: ";
+      if (why.rfind(context, 0) == 0) why.erase(0, context.size());
+      trouble = "soundfont: cannot use " + name + ": " + why;
+    }
+  }
+  // Nothing to play: no file and no zones, so prepare() sizes an idle pool and
+  // every note-on matches nothing.
+  sound_font_.reset();
+  select(preset, Selection{{}, 0});
+  link_ = Link{std::move(file), std::move(trouble)};
+}
+
+std::vector<std::string> SoundFontNode::warnings() const {
+  if (!link_ || link_->trouble.empty()) return {};
+  return {link_->trouble};
 }
 
 void SoundFontNode::adopt(SoundFont soundFont) {
@@ -245,7 +292,10 @@ void SoundFontNode::select(SoundFont::PresetNumber preset, Selection&& selection
 }
 
 void SoundFontNode::prepare(const PrepareInfo& info) {
-  if (!ready()) throw std::invalid_argument("soundfont: load a soundfont first");
+  // A node never given a file is an authoring mistake. A linked node whose
+  // file cannot be played prepares and renders silence (ADR-0007).
+  if (!ready() && !linked())
+    throw std::invalid_argument("soundfont: load a soundfont first");
   const double rate = info.sampleRate;
   if (!std::isfinite(rate) || rate <= 0)
     throw std::invalid_argument("soundfont: invalid sample rate");

@@ -103,10 +103,12 @@ not settled by the feature spec.
   saved by format version 3 and dropped with their node or port
   (`docs/graph-persistence.md`). Node positions are the graph editor's. Constraint
   checks, and annotations inside supernodes, are not built yet.
-- Two more decisions are accepted and not yet built. Source material such as a
+- Two more decisions are built. Source material such as a
   soundfont is a linked file named by a relative path, while what the user authors is
-  stored in the project (ADR-0007). A node reports warnings about itself through one
-  call on `Node` that the kernel never reads (ADR-0008).
+  stored in the project (ADR-0007); the soundfont node's link codec is the first use
+  (`docs/graph-persistence.md`). A node reports warnings about itself through one
+  call on `Node`, `warnings()`, that the kernel never reads (ADR-0008); the workspace's
+  `nodeWarnings()` collects them.
 
 A MIDI clip demonstrates the distinction: a clip node keeps its start and its notes in
 beats, follows the anchors a timer node sends on one event wire ("at this frame the

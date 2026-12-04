@@ -4,12 +4,17 @@
 #include <array>
 #include <charconv>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <locale>
 #include <optional>
 #include <sstream>
+#include <system_error>
 #include <typeinfo>
+#include <vector>
 
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MidiFileNode.h"
@@ -114,6 +119,43 @@ void requirePorts(const Node& node, std::span<const PortType> inputs,
   check(node.outputs(), outputs);
 }
 
+// Reads one codec's SETTINGS text token by token in the classic locale. Every
+// failure throws the one error its codec names.
+class SettingsReader {
+public:
+  SettingsReader(const std::string& text, const char* error)
+      : input_(text), error_(error) {
+    input_.imbue(std::locale::classic());
+  }
+  std::invalid_argument invalid() const { return std::invalid_argument(error_); }
+  // The next token, or an empty string at the end.
+  std::string word() {
+    std::string token;
+    input_ >> token;
+    return token;
+  }
+  template <class T> void number(T& value) {
+    const auto token = word();
+    const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
+    if (token.empty() || result.ec != std::errc{} ||
+        result.ptr != token.data() + token.size())
+      throw invalid();
+  }
+  std::string quoted() {
+    std::string text;
+    input_ >> std::ws;
+    if (input_.peek() != '"' || !(input_ >> std::quoted(text))) throw invalid();
+    return text;
+  }
+  void end() {
+    input_ >> std::ws;
+    if (!input_.eof()) throw invalid();
+  }
+private:
+  std::istringstream input_;
+  const char* error_;
+};
+
 // modular.soundfont/1 SETTINGS: "loaded bank program voiceLimit", or "empty
 // voiceLimit" for a node with no soundfont, in classic-locale decimal.
 struct SoundFontSettings {
@@ -122,32 +164,97 @@ struct SoundFontSettings {
 };
 
 SoundFontSettings soundFontSettings(const std::string& text) {
-  const auto invalid = [] {
-    return std::invalid_argument("open: invalid soundfont settings");
-  };
-  std::istringstream input(text);
-  input.imbue(std::locale::classic());
-  const auto read = [&](auto& value) {
-    std::string token;
-    if (!(input >> token)) throw invalid();
-    const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
-    if (result.ec != std::errc{} || result.ptr != token.data() + token.size())
-      throw invalid();
-  };
+  SettingsReader input(text, "open: invalid soundfont settings");
   SoundFontSettings settings;
-  std::string state;
-  input >> state;
+  const auto state = input.word();
   if (state == "loaded") {
     settings.preset.emplace();
-    read(settings.preset->bank);
-    read(settings.preset->program);
+    input.number(settings.preset->bank);
+    input.number(settings.preset->program);
   } else if (state != "empty") {
-    throw invalid();
+    throw input.invalid();
   }
-  read(settings.voiceLimit);
-  input >> std::ws;
-  if (!input.eof()) throw invalid();
+  input.number(settings.voiceLimit);
+  input.end();
   return settings;
+}
+
+// modular.soundfont-link/1 SETTINGS: `linked "path" bank program voiceLimit`,
+// or `empty voiceLimit` for a node never given a file. The path is the linked
+// file's, relative to the graph file's folder, in UTF-8 with forward slashes
+// and std::quoted escaping; the numbers are classic-locale decimal.
+struct SoundFontLinkSettings {
+  std::optional<std::string> link; // none for an empty node
+  SoundFont::PresetNumber preset;
+  std::uint32_t voiceLimit = 0;
+};
+
+// A saved link is a relative path as Save writes one, on every platform: not
+// empty, no backslash, no leading slash and no drive.
+bool isSavedLink(const std::string& link) {
+  return !link.empty() && link.find('\\') == std::string::npos && link[0] != '/' &&
+         !(link.size() >= 2 && link[1] == ':');
+}
+
+SoundFontLinkSettings soundFontLinkSettings(const std::string& text) {
+  SettingsReader input(text, "open: invalid soundfont link settings");
+  SoundFontLinkSettings settings;
+  const auto state = input.word();
+  if (state == "linked") {
+    settings.link = input.quoted();
+    input.number(settings.preset.bank);
+    input.number(settings.preset.program);
+  } else if (state != "empty") {
+    throw input.invalid();
+  }
+  input.number(settings.voiceLimit);
+  input.end();
+  if (settings.link && !isSavedLink(*settings.link))
+    throw std::invalid_argument("open: soundfont link is not a relative path");
+  return settings;
+}
+
+std::string utf8(const std::filesystem::path& path) {
+  const auto text = path.generic_u8string();
+  return std::string(text.begin(), text.end());
+}
+
+// A path made absolute and tidy as text, with no trailing separator, so two of
+// them compare element by element. An empty path is the current folder.
+std::filesystem::path anchored(const std::filesystem::path& path,
+                               std::error_code& error) {
+  auto result = std::filesystem::absolute(path.empty() ? "." : path, error)
+                    .lexically_normal();
+  if (!result.has_filename() && result.has_parent_path()) result = result.parent_path();
+#ifdef _WIN32
+  // Windows spells one drive two ways, c: and C:, which compare unequal as text.
+  auto text = result.native();
+  if (text.size() >= 2 && text[1] == L':' && text[0] >= L'a' && text[0] <= L'z') {
+    text[0] = static_cast<wchar_t>(text[0] - L'a' + L'A');
+    result = std::filesystem::path(std::move(text));
+  }
+#endif
+  return result;
+}
+
+// The link Save writes for a file: its path relative to the graph file's
+// folder. Never an absolute path; where there is no relative one it refuses.
+std::string relativeLink(const std::filesystem::path& file,
+                         const std::filesystem::path& folder) {
+  std::error_code error;
+  const auto target = anchored(file, error);
+  const auto base = error ? std::filesystem::path{} : anchored(folder, error);
+  const auto relative = error ? std::filesystem::path{} : target.lexically_relative(base);
+  const auto link = utf8(relative);
+  if (!isSavedLink(link) || relative.has_root_path())
+    throw std::invalid_argument("save: no relative path to linked file " + utf8(file));
+  return link;
+}
+
+void requireSoundFontPorts(const Node& node) {
+  const std::array inputs{PortType::event(subtype::Midi)};
+  const std::array outputs{PortType::audio(2)};
+  requirePorts(node, inputs, outputs);
 }
 
 } // namespace
@@ -361,9 +468,10 @@ std::span<const NodeCodec> soundFontCodecs() {
      [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
      [](const Node& n) {
        const auto& node = static_cast<const SoundFontNode&>(n);
-       const std::array inputs{PortType::event(subtype::Midi)};
-       const std::array outputs{PortType::audio(2)};
-       requirePorts(node, inputs, outputs);
+       requireSoundFontPorts(node);
+       // "empty" would drop the link and the preset the node still remembers.
+       if (!node.ready() && node.linked())
+         throw std::invalid_argument("save: linked soundfont file cannot be played");
        std::ostringstream settings;
        settings.imbue(std::locale::classic());
        if (!node.ready()) {
@@ -396,6 +504,72 @@ std::span<const NodeCodec> soundFontCodecs() {
      }},
   };
   return codecs;
+}
+
+LinkedFiles linkedFilesBeside(const std::filesystem::path& graphFile) {
+  std::error_code error;
+  auto folder = std::filesystem::absolute(graphFile, error).parent_path();
+  if (error) throw std::invalid_argument("persistence: invalid graph file path");
+  auto load = [folder](const std::string& relativePath)
+      -> std::optional<LinkedFiles::Bytes> {
+    const auto file = folder / std::filesystem::u8path(relativePath);
+    // A folder of that name opens on some systems and has no size to read.
+    std::error_code missing;
+    if (!std::filesystem::is_regular_file(file, missing)) return std::nullopt;
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
+    if (!input) return std::nullopt;
+    const auto size = input.tellg();
+    if (size < 0) return std::nullopt;
+    LinkedFiles::Bytes bytes(static_cast<std::size_t>(size));
+    input.seekg(0);
+    input.read(reinterpret_cast<char*>(bytes.data()),
+               static_cast<std::streamsize>(bytes.size()));
+    if (!input) return std::nullopt;
+    return bytes;
+  };
+  return {std::move(folder), std::move(load)};
+}
+
+std::vector<NodeCodec> soundFontLinkCodecs(LinkedFiles files) {
+  if (!files.load)
+    throw std::invalid_argument("persistence: a link codec needs a loader");
+  return {
+    {"modular.soundfont-link/1",
+     [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
+     [folder = files.folder](const Node& n) {
+       const auto& node = static_cast<const SoundFontNode&>(n);
+       requireSoundFontPorts(node);
+       std::ostringstream settings;
+       settings.imbue(std::locale::classic());
+       if (node.linked()) {
+         // The link and the wanted preset, also while the file cannot be played.
+         settings << "linked " << std::quoted(relativeLink(node.linkedFile(), folder))
+                  << ' ' << node.bank() << ' ' << node.program() << ' '
+                  << node.voiceLimit();
+       } else if (node.ready()) {
+         throw std::invalid_argument("save: soundfont node has no linked file");
+       } else {
+         settings << "empty " << node.voiceLimit();
+       }
+       return NodeContent{settings.str(), {}};
+     },
+     [files](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto settings = soundFontLinkSettings(content.settings);
+       if (!content.stored.empty())
+         throw std::invalid_argument("open: soundfont link has stored content");
+       g.restoreNode<SoundFontNode>(id, ports);
+       auto& node = static_cast<SoundFontNode&>(g.node(id));
+       if (settings.link) {
+         const auto bytes = files.load(*settings.link);
+         node.restoreLink(
+             (files.folder / std::filesystem::u8path(*settings.link)).lexically_normal(),
+             bytes ? std::optional<std::span<const std::uint8_t>>(*bytes) : std::nullopt,
+             settings.preset.bank, settings.preset.program);
+       }
+       node.setVoiceLimit(settings.voiceLimit);
+       return id;
+     }},
+  };
 }
 
 std::span<const NodeCodec> eventMergeCodecs() {

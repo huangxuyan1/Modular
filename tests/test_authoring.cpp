@@ -9,6 +9,9 @@
 #include <sstream>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <optional>
 #include <tuple>
 
 #include "modular/Engine.h"
@@ -16,6 +19,7 @@
 #include "modular/GraphExecution.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/GraphPersistence.h"
+#include "modular/NodeWarnings.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/PrimitivePersistence.h"
@@ -906,6 +910,412 @@ TEST_CASE("the soundfont codec saves only an exact soundfont node with its own p
                        "save: unsupported primitive port configuration",
                        std::invalid_argument);
   CHECK(output.str().empty());
+}
+
+namespace {
+// Linked files served from memory: the bytes for each relative path, and every
+// path a codec asked for.
+struct MemoryFiles {
+  std::map<std::string, sf2test::Bytes> files;
+  std::vector<std::string> asked;
+};
+
+// What a client that links soundfonts passes: the primitives' codecs and the
+// link codec, built for the folder its graph file is in and a loader.
+std::vector<NodeCodec> linkClientCodecs(std::shared_ptr<MemoryFiles> memory,
+                                        std::filesystem::path folder = "project") {
+  std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
+  const auto link = soundFontLinkCodecs({std::move(folder),
+      [memory](const std::string& relative) -> std::optional<std::vector<std::uint8_t>> {
+        memory->asked.push_back(relative);
+        const auto at = memory->files.find(relative);
+        if (at == memory->files.end()) return std::nullopt;
+        return at->second;
+      }});
+  codecs.insert(codecs.end(), link.begin(), link.end());
+  return codecs;
+}
+
+// A graph whose soundfont node is linked to project/sounds/piano.sf2 and plays
+// the sine preset with one voice, so the second note meets a full pool.
+struct LinkedGraph : SoundFontGraph {
+  LinkedGraph() {
+    synthNode().loadLinked("project/sounds/piano.sf2", twoPresetSoundFont());
+    synthNode().setPreset(1, 5);
+    synthNode().setVoiceLimit(1);
+  }
+  std::string saved(const std::vector<NodeCodec>& codecs) const {
+    std::stringstream text;
+    saveGraph(workspace, text, codecs);
+    return text.str();
+  }
+};
+
+const char* const kLinkRecord = "\"modular.soundfont-link/1\"\n"
+    "SETTINGS \"linked \\\"sounds/piano.sf2\\\" 1 5 1\"\nCONTENT \"\"\n";
+
+} // namespace
+
+TEST_CASE("a linked soundfont node saves its relative path and settings and no bytes") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  LinkedGraph authored;
+  CHECK(authored.synthNode().linked());
+  CHECK(authored.synthNode().linkedFile() ==
+        std::filesystem::path("project/sounds/piano.sf2"));
+  CHECK(authored.synthNode().warnings().empty());
+  const auto text = authored.saved(linkClientCodecs(memory));
+  CHECK(text.find(kLinkRecord) != std::string::npos);
+  CHECK(memory->asked.empty()); // Save reads no file
+
+  // The path is relative to the folder of the file being written.
+  CHECK(authored.saved(linkClientCodecs(memory, "project/songs"))
+            .find("linked \\\"../sounds/piano.sf2\\\" 1 5 1") != std::string::npos);
+  CHECK(authored.saved(linkClientCodecs(memory, "elsewhere/deep"))
+            .find("linked \\\"../../project/sounds/piano.sf2\\\" 1 5 1") !=
+        std::string::npos);
+  CHECK(authored.saved(linkClientCodecs(memory, "project/sounds"))
+            .find("linked \\\"piano.sf2\\\" 1 5 1") != std::string::npos);
+  // An absolute file and an absolute folder give the same relative path.
+  const auto root = std::filesystem::temp_directory_path() / "modular-linked";
+  authored.synthNode().loadLinked(root / "sounds" / "piano.sf2", twoPresetSoundFont());
+  const auto absolute = authored.saved(linkClientCodecs(memory, root / "songs"));
+  CHECK(absolute.find("linked \\\"../sounds/piano.sf2\\\" 0 0 1") != std::string::npos);
+  CHECK(absolute.find(root.generic_string()) == std::string::npos);
+}
+
+#ifdef _WIN32
+TEST_CASE("a linked soundfont on another drive refuses to save and names the file") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  LinkedGraph authored;
+  authored.synthNode().loadLinked("D:\\sounds\\piano.sf2", twoPresetSoundFont());
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(
+      saveGraph(authored.workspace, output, linkClientCodecs(memory, "C:\\project")),
+      "save: no relative path to linked file D:/sounds/piano.sf2", std::invalid_argument);
+  CHECK(output.str().empty());
+  // Backslashes in a path on the same drive are written as forward slashes.
+  authored.synthNode().loadLinked("C:\\project\\sounds\\piano.sf2", twoPresetSoundFont());
+  saveGraph(authored.workspace, output, linkClientCodecs(memory, "C:\\project"));
+  CHECK(output.str().find("linked \\\"sounds/piano.sf2\\\" 0 0 1") != std::string::npos);
+  // One drive spelled in both cases is still one drive.
+  std::ostringstream lower;
+  saveGraph(authored.workspace, lower, linkClientCodecs(memory, "c:\\project\\songs"));
+  CHECK(lower.str().find("linked \\\"../sounds/piano.sf2\\\" 0 0 1") !=
+        std::string::npos);
+}
+#endif
+
+TEST_CASE("the link codec refuses a soundfont node holding a file it was not linked to") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  SoundFontGraph authored;
+  authored.synthNode().load(twoPresetSoundFont());
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(saveGraph(authored.workspace, output, linkClientCodecs(memory)),
+                       "save: soundfont node has no linked file", std::invalid_argument);
+  CHECK(output.str().empty());
+  // A whole load replaces a link.
+  LinkedGraph linked;
+  linked.synthNode().load(twoPresetSoundFont());
+  CHECK(!linked.synthNode().linked());
+  CHECK_THROWS_WITH_AS(linked.synthNode().linkedFile(), "soundfont: no linked file",
+                       std::invalid_argument);
+}
+
+TEST_CASE("a reopened linked soundfont renders the same samples as one saved whole") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
+  LinkedGraph authored;
+  const auto linkCodecs = linkClientCodecs(memory);
+  const auto linkedText = authored.saved(linkCodecs);
+  const auto wholeText = authored.saved(soundFontClientCodecs());
+  CHECK(linkedText.size() < 4096);
+  for (const double rate : {44100.0, 48000.0}) {
+    std::istringstream wholeFile(wholeText);
+    auto whole = openGraph(wholeFile, soundFontClientCodecs());
+    const auto expected = renderSoundFont(whole, authored, rate, 17);
+    REQUIRE(sounds(expected));
+    for (const std::uint32_t block : {1u, 17u, 127u, 512u}) {
+      CAPTURE(rate);
+      CAPTURE(block);
+      memory->asked.clear();
+      std::istringstream linkedFile(linkedText);
+      auto reopened = openGraph(linkedFile, linkCodecs);
+      CHECK(memory->asked == std::vector<std::string>{"sounds/piano.sf2"});
+      auto& node = static_cast<SoundFontNode&>(reopened.graph().node(authored.synth));
+      REQUIRE(node.ready());
+      CHECK(node.linked());
+      CHECK(node.linkedFile() == std::filesystem::path("project/sounds/piano.sf2"));
+      CHECK(node.bank() == 1);
+      CHECK(node.program() == 5);
+      CHECK(node.voiceLimit() == 1);
+      CHECK(node.warnings().empty());
+      CHECK(authored.saved(linkCodecs) == linkedText);
+      CHECK(renderSoundFont(reopened, authored, rate, block) == expected);
+    }
+  }
+}
+
+TEST_CASE("a linked soundfont whose file is missing opens silent and keeps its link") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  LinkedGraph authored;
+  const auto codecs = linkClientCodecs(memory);
+  const auto text = authored.saved(codecs);
+  const auto frames = renderSoundFont(authored.workspace, authored, 48000, 17).size();
+  for (const double rate : {44100.0, 48000.0}) {
+    for (const std::uint32_t block : {1u, 127u, 512u}) {
+      CAPTURE(rate);
+      CAPTURE(block);
+      std::istringstream file(text);
+      auto reopened = openGraph(file, codecs);
+      auto& node = static_cast<SoundFontNode&>(reopened.graph().node(authored.synth));
+      CHECK(!node.ready());
+      CHECK(node.linked());
+      CHECK(node.bank() == 1);
+      CHECK(node.program() == 5);
+      CHECK(node.voiceLimit() == 1);
+      CHECK(node.warnings() == std::vector<std::string>{
+          "soundfont: cannot find project/sounds/piano.sf2"});
+      const auto found = nodeWarnings(reopened.graph());
+      REQUIRE(found.size() == 1);
+      CHECK(found[0].path.empty());
+      CHECK(found[0].node == authored.synth);
+      CHECK(found[0].text == "soundfont: cannot find project/sounds/piano.sf2");
+      // Saving again writes the same link and preset.
+      std::stringstream again;
+      saveGraph(reopened, again, codecs);
+      CHECK(again.str() == text);
+      const auto rendered = renderSoundFont(reopened, authored, rate, block);
+      CHECK(rendered.size() == frames);
+      CHECK(!sounds(rendered));
+    }
+  }
+  // Putting the file back repairs the graph at its next Open.
+  memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
+  std::istringstream file(text);
+  auto repaired = openGraph(file, codecs);
+  CHECK(nodeWarnings(repaired.graph()).empty());
+  CHECK(sounds(renderSoundFont(repaired, authored, 48000, 127)));
+}
+
+TEST_CASE("a linked file that is broken or lacks the preset opens silent and says why") {
+  auto truncated = twoPresetSoundFont();
+  truncated.pop_back();
+  using namespace sf2test;
+  File onePreset;
+  onePreset.samples.push_back({"steady", std::vector<std::int16_t>(1500, 3000), 32000});
+  onePreset.instruments.push_back({"steady", {{{set(gen::kSampleId, 0)}}}});
+  onePreset.presets.push_back({"steady", 0, 0, {{{set(gen::kInstrument, 0)}}}});
+  struct Broken {
+    sf2test::Bytes bytes;
+    std::string warning;
+  };
+  for (const auto& broken : std::vector<Broken>{
+       {truncated, "soundfont: cannot use project/sounds/piano.sf2: truncated chunk"},
+       {{}, "soundfont: cannot use project/sounds/piano.sf2: truncated chunk"},
+       {build(onePreset), "soundfont: cannot use project/sounds/piano.sf2: "
+                          "no preset at bank 1 program 5"}}) {
+    CAPTURE(broken.warning);
+    const auto memory = std::make_shared<MemoryFiles>();
+    memory->files["sounds/piano.sf2"] = broken.bytes;
+    LinkedGraph authored;
+    const auto codecs = linkClientCodecs(memory);
+    const auto text = authored.saved(codecs);
+    std::istringstream file(text);
+    auto reopened = openGraph(file, codecs);
+    auto& node = static_cast<SoundFontNode&>(reopened.graph().node(authored.synth));
+    CHECK(!node.ready());
+    CHECK(node.bank() == 1);
+    CHECK(node.program() == 5);
+    CHECK(node.warnings() == std::vector<std::string>{broken.warning});
+    std::stringstream again;
+    saveGraph(reopened, again, codecs);
+    CHECK(again.str() == text);
+    CHECK(!sounds(renderSoundFont(reopened, authored, 48000, 127)));
+  }
+}
+
+TEST_CASE("a soundfont node never given a file saves empty as a link and stays unready") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  SoundFontGraph authored;
+  authored.synthNode().setVoiceLimit(9);
+  const auto codecs = linkClientCodecs(memory);
+  std::stringstream saved;
+  saveGraph(authored.workspace, saved, codecs);
+  CHECK(saved.str().find("\"modular.soundfont-link/1\"\nSETTINGS \"empty 9\"\n"
+                         "CONTENT \"\"\n") != std::string::npos);
+  auto reopened = openGraph(saved, codecs);
+  auto& node = static_cast<SoundFontNode&>(reopened.graph().node(authored.synth));
+  CHECK(!node.ready());
+  CHECK(!node.linked());
+  CHECK(node.voiceLimit() == 9);
+  CHECK(node.warnings().empty());
+  CHECK(memory->asked.empty());
+  CHECK_THROWS_WITH_AS(Engine(reopened.graph(), 48000, 17),
+                       "soundfont: load a soundfont first", std::invalid_argument);
+}
+
+TEST_CASE("the whole-file codec refuses a linked soundfont whose file is missing") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  LinkedGraph authored;
+  const auto codecs = linkClientCodecs(memory);
+  std::istringstream file(authored.saved(codecs));
+  auto reopened = openGraph(file, codecs);
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(saveGraph(reopened, output, soundFontClientCodecs()),
+                       "save: linked soundfont file cannot be played",
+                       std::invalid_argument);
+  CHECK(output.str().empty());
+}
+
+TEST_CASE("malformed soundfont link settings fail open and keep the current graph") {
+  const auto encoded = [](const std::string& settings, const std::string& content = "") {
+    std::ostringstream text;
+    text << "MODULAR_GRAPH 1\nNEXT 4\nNODES 1\nNODE 3 \"modular.soundfont-link/1\"\n"
+            "SETTINGS " << std::quoted(settings) << "\nCONTENT \"" << content << "\"\n"
+            "POSITION 0 0\nINPUTS 1\nPORT 1 2 2 \"midi\"\nOUTPUTS 1\nPORT 2 0 2 \"out\"\n"
+            "WIRES 0\nEND\n";
+    return text.str();
+  };
+  const auto memory = std::make_shared<MemoryFiles>();
+  memory->files["piano.sf2"] = twoPresetSoundFont();
+  const auto codecs = linkClientCodecs(memory);
+  for (const auto& settings : {"linked \"piano.sf2\" 1 5 7",
+                               "linked \"gone.sf2\" 9 9 65535",
+                               "linked \"../a b/piano.sf2\" 0 0 1", "empty 1"}) {
+    std::istringstream input(encoded(settings));
+    CHECK_NOTHROW(openGraph(input, codecs));
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  struct Corrupt {
+    std::string settings;
+    std::string error;
+    std::string content;
+  };
+  const std::string invalid = "open: invalid soundfont link settings";
+  const std::string notRelative = "open: soundfont link is not a relative path";
+  for (const auto& corrupt : std::vector<Corrupt>{
+       {"", invalid},
+       {"linked", invalid},
+       {"linked piano.sf2 1 5 256", invalid},
+       {"linked \"piano.sf2", invalid},
+       {"linked \"piano.sf2\"", invalid},
+       {"linked \"piano.sf2\" 1 5", invalid},
+       {"linked \"piano.sf2\" 1 x 256", invalid},
+       {"linked \"piano.sf2\" -1 5 256", invalid},
+       {"linked \"piano.sf2\" 65536 5 256", invalid},
+       {"linked \"piano.sf2\" 1 5 2.5", invalid},
+       {"linked \"piano.sf2\" 1 5 256 junk", invalid},
+       {"loaded 1 5 256", invalid},
+       {"empty", invalid},
+       {"empty 0 0 256", invalid},
+       {"linked \"\" 1 5 256", notRelative},
+       {"linked \"/sounds/piano.sf2\" 1 5 256", notRelative},
+       {"linked \"C:/sounds/piano.sf2\" 1 5 256", notRelative},
+       {"linked \"C:piano.sf2\" 1 5 256", notRelative},
+       {"linked \"sounds\\\\piano.sf2\" 1 5 256", notRelative},
+       {"linked \"piano.sf2\" 1 5 0", "soundfont: voice limit must be 1 to 65535"},
+       {"linked \"piano.sf2\" 1 5 65536", "soundfont: voice limit must be 1 to 65535"},
+       {"empty 0", "soundfont: voice limit must be 1 to 65535"},
+       {"linked \"piano.sf2\" 1 5 256", "open: soundfont link has stored content", "00"},
+       {"empty 256", "open: soundfont link has stored content", "00"}}) {
+    CAPTURE(corrupt.settings);
+    std::istringstream input(encoded(corrupt.settings, corrupt.content));
+    CHECK_THROWS_WITH_AS(current = openGraph(input, codecs), corrupt.error.c_str(),
+                         std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+  CHECK_THROWS_WITH_AS(soundFontLinkCodecs({"project", nullptr}),
+                       "persistence: a link codec needs a loader", std::invalid_argument);
+}
+
+TEST_CASE("linked files beside a graph file are read from disk and a deleted one warns") {
+  GraphFiles files;
+  const auto font = twoPresetSoundFont();
+  std::filesystem::create_directory(files.directory / "sounds");
+  const auto source = files.directory / "sounds" / "piano.sf2";
+  std::ofstream(source, std::ios::binary)
+      .write(reinterpret_cast<const char*>(font.data()),
+             static_cast<std::streamsize>(font.size()));
+  const auto saved = files.directory / "song.modular";
+  std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
+  const auto link = soundFontLinkCodecs(linkedFilesBeside(saved));
+  codecs.insert(codecs.end(), link.begin(), link.end());
+
+  SoundFontGraph authored;
+  authored.synthNode().loadLinked(source, font);
+  saveGraphFile(authored.workspace, saved, codecs);
+  std::stringstream text;
+  text << std::ifstream(saved, std::ios::binary).rdbuf();
+  CHECK(text.str().find("SETTINGS \"linked \\\"sounds/piano.sf2\\\" 0 0 256\"\n"
+                        "CONTENT \"\"\n") != std::string::npos);
+  CHECK(text.str().find(files.directory.filename().string()) == std::string::npos);
+
+  auto reopened = openGraphFile(saved, codecs);
+  CHECK(nodeWarnings(reopened.graph()).empty());
+  CHECK(sounds(renderSoundFont(reopened, authored, 48000, 127)));
+
+  REQUIRE(std::filesystem::remove(source));
+  auto silent = openGraphFile(saved, codecs);
+  const auto found = nodeWarnings(silent.graph());
+  REQUIRE(found.size() == 1);
+  CHECK(found[0].text == "soundfont: cannot find " +
+        std::filesystem::absolute(source).lexically_normal().generic_string());
+  CHECK(!sounds(renderSoundFont(silent, authored, 48000, 127)));
+
+  // Something of that name that is not a file to read is not found either.
+  std::filesystem::create_directory(source);
+  CHECK(nodeWarnings(openGraphFile(saved, codecs).graph()).size() == 1);
+}
+
+namespace {
+// A node with something to say about itself, which changes nothing it plays.
+class ComplainingNode : public Node {
+public:
+  ComplainingNode(Graph& graph, std::vector<std::string> complaints)
+      : Node(graph), complaints_(std::move(complaints)) {}
+  std::vector<std::string> warnings() const override { return complaints_; }
+  void process(ProcessContext&) override {}
+private:
+  std::vector<std::string> complaints_;
+};
+} // namespace
+
+TEST_CASE("the warnings query finds a warning two supernodes down with its graph path") {
+  Workspace workspace;
+  auto& top = workspace.graph();
+  const auto quiet = top.addNode<ConstFloatNode>(0.5f);
+  CHECK(top.node(quiet).warnings().empty());
+  CHECK(nodeWarnings(top).empty());
+
+  const auto outerId = top.addNode<Supernode>();
+  auto& outer = static_cast<Supernode&>(top.node(outerId)).inner();
+  outer.addNode<ConstFloatNode>(0.25f);
+  const auto innerId = outer.addNode<Supernode>();
+  auto& inner = static_cast<Supernode&>(outer.node(innerId)).inner();
+  inner.addNode<BoundaryNode>(BoundaryDirection::Output, PortType::audio(2), "out");
+  const auto deep = inner.addNode<ComplainingNode>(
+      std::vector<std::string>{"test: first trouble", "test: second trouble"});
+  const auto shallow =
+      top.addNode<ComplainingNode>(std::vector<std::string>{"test: top trouble"});
+
+  const auto found = nodeWarnings(top);
+  REQUIRE(found.size() == 3);
+  // Graph order, an inner graph's warnings where its supernode stands.
+  CHECK(found[0].path == std::vector<NodeId>{outerId, innerId});
+  CHECK(found[0].node == deep);
+  CHECK(found[0].text == "test: first trouble");
+  CHECK(found[1].path == std::vector<NodeId>{outerId, innerId});
+  CHECK(found[1].node == deep);
+  CHECK(found[1].text == "test: second trouble");
+  CHECK(found[2].path.empty());
+  CHECK(found[2].node == shallow);
+  CHECK(found[2].text == "test: top trouble");
+  // Asking changes nothing and saves nothing: the query is derived each time.
+  CHECK(nodeWarnings(top).size() == 3);
+  CHECK(nodeWarnings(outer).size() == 2);
+  CHECK(nodeWarnings(outer)[0].path == std::vector<NodeId>{innerId});
 }
 
 namespace {
