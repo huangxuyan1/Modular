@@ -12,7 +12,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1
 This configures the `windows` preset, builds Debug, and runs the full CTest suite.
 The headless tests cover the kernel, nodes, authoring, MIDI files, soundfonts and
 web render core with its golden clips (`web_core_tests`), the main output node
-(`main_output_tests`) and the command-line DAW's session (`daw_tests`), project file
+(`main_output_tests`), the mixer nodes (`mixer_node_tests`) and the command-line
+DAW's session (`daw_tests`), project file
 (`daw_project_tests`) and program (`daw_cli_tests`), plus the CLI smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
