@@ -105,8 +105,9 @@ std::optional<TransportPlace> transportOf(const Workspace& project) {
   const auto node = all[0];
   const auto& graph = project.graph();
   if (typeid(graph.node(node)) == typeid(TimerNode))
-    return TransportPlace{node, static_cast<const TimerNode&>(graph.node(node)).transport(),
-                          {}, node, kNoNode};
+    return TransportPlace{
+        node, static_cast<const TimerNode&>(graph.node(node)).transport(), {}, node,
+        kNoNode};
   const auto& transport = *asTransport(project, node);
   if (!transportProblems(transport).empty()) return std::nullopt;
   const auto outputs = transport.outputs();
@@ -162,7 +163,8 @@ double heardPosition(const Workspace& project, const TransportPlace& place,
 
 TransportPlace upgradeTransport(Workspace& project) {
   const auto place = transportOf(project);
-  if (!place) throw std::invalid_argument("loop: the project needs exactly one transport");
+  if (!place)
+    throw std::invalid_argument("loop: the project needs exactly one transport");
   if (place->loop != kNoNode) return *place;
 
   // What the supernode takes over, read before the timer goes.

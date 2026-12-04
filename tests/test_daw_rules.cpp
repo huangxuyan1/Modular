@@ -203,7 +203,8 @@ NodeId transportNode(const Workspace& project) {
 }
 
 Graph& transportGraph(Song& song) {
-  return static_cast<Supernode&>(song.graph().node(transportNode(song.project()))).inner();
+  auto& graph = song.graph();
+  return static_cast<Supernode&>(graph.node(transportNode(song.project()))).inner();
 }
 
 // A view's text with each "#12 " id taken out.

@@ -240,8 +240,8 @@ struct Player {
 };
 
 // Whether heard[at, at + count) is the bounce's [from, from + count).
-bool same(const std::vector<float>& heard, std::size_t at, const std::vector<float>& bounce,
-          std::size_t from, std::size_t count) {
+bool same(const std::vector<float>& heard, std::size_t at,
+          const std::vector<float>& bounce, std::size_t from, std::size_t count) {
   REQUIRE(at + count <= heard.size());
   REQUIRE(from + count <= bounce.size());
   return std::equal(heard.begin() + static_cast<std::ptrdiff_t>(at),
@@ -537,11 +537,13 @@ TEST_CASE("a project saved by the walking skeleton opens, plays and bounces as b
   Folder folder;
   const auto file = oldProject(folder);
   Session session;
-  CHECK(run(session, "open " + file) == "opened " + file.substr(1, file.size() - 2) + '\n');
+  CHECK(run(session, "open " + file) ==
+        "opened " + file.substr(1, file.size() - 2) + '\n');
   CHECK(nodesOf<TimerNode>(session.workspace().graph()).size() == 1);
   CHECK(run(session, "problems") == "no problems\n");
-  CHECK(run(session, "tracks") == "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-                                  "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+  CHECK(run(session, "tracks") ==
+        "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
   CHECK(run(session, "status") == "bar 1:1, tempo 128, stopped\n");
   CHECK(run(session, "loop") == "no loop\n");
   CHECK(run(session, "view").find("transport stopped position 0 loop none\n") !=

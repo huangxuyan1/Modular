@@ -184,9 +184,10 @@ void describe(const Workspace& workspace, const Graph& graph, const GraphPath& p
 
 // The top-level supernode holding the timer: the transport (Transport.h).
 NodeId transportNode(const Graph& graph) {
-  for (const auto id : nodesOf<Supernode>(graph))
-    if (!nodesOf<TimerNode>(static_cast<const Supernode&>(graph.node(id)).inner()).empty())
-      return id;
+  for (const auto id : nodesOf<Supernode>(graph)) {
+    const auto& inner = static_cast<const Supernode&>(graph.node(id)).inner();
+    if (!nodesOf<TimerNode>(inner).empty()) return id;
+  }
   throw std::logic_error("no transport supernode");
 }
 
@@ -915,7 +916,8 @@ TEST_CASE("track remove takes the track, its wires and annotations, and frees it
   CHECK(mixNode.inputCount() == 1);
   CHECK(graph.nodeCount() == 3);
   CHECK(graph.connections().size() == 1);
-  CHECK(annotationsOf(song.session) == std::vector<std::string>{"0 1 daw.role=transport"});
+  CHECK(annotationsOf(song.session) ==
+        std::vector<std::string>{"0 1 daw.role=transport"});
   CHECK(trackNodes(graph).empty());
   CHECK(song.run("tracks") == "no tracks\n");
   Song again;
