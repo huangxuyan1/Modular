@@ -88,7 +88,8 @@ public:
 
   void process(ProcessContext& ctx) override {
     bool any = false;
-    for (const PortId port : ins_) any = any || isSet(ctx.valueIn(port).valueAt<float>(0));
+    for (const PortId port : ins_)
+      any = any || isSet(ctx.valueIn(port).valueAt<float>(0));
     ctx.valueOut(out_).set(any ? 1.0f : 0.0f);
   }
 
@@ -119,7 +120,9 @@ public:
   PortId sounds() const { return sounds_; }
 
   void process(ProcessContext& ctx) override {
-    const auto flag = [&](PortId port) { return isSet(ctx.valueIn(port).valueAt<float>(0)); };
+    const auto flag = [&](PortId port) {
+      return isSet(ctx.valueIn(port).valueAt<float>(0));
+    };
     const bool sounds = !flag(mute_) && (!flag(anySolo_) || flag(solo_));
     ctx.valueOut(sounds_).set(sounds ? 1.0f : 0.0f);
   }
@@ -135,8 +138,10 @@ private:
 // never saved. A non-number sample does not raise it.
 class LevelMeterNode : public Node {
 public:
-  LevelMeterNode(Graph& graph, std::uint32_t channels) : Node(graph), channels_(channels) {
-    if (channels == 0) throw std::invalid_argument("level meter: needs at least one channel");
+  LevelMeterNode(Graph& graph, std::uint32_t channels)
+      : Node(graph), channels_(channels) {
+    if (channels == 0)
+      throw std::invalid_argument("level meter: needs at least one channel");
     in_ = addInput(PortType::audio(channels), "in");
     out_ = addOutput(PortType::audio(channels), "out");
   }

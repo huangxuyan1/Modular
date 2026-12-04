@@ -524,6 +524,8 @@ TEST_CASE("the level meter refuses no channels and starts each Engine at zero") 
 
 namespace {
 
+using Contents = std::vector<std::pair<std::string, std::string>>;
+
 std::vector<NodeCodec> mixerClientCodecs() {
   std::vector<NodeCodec> codecs(primitiveCodecs().begin(), primitiveCodecs().end());
   codecs.insert(codecs.end(), mixerCodecs().begin(), mixerCodecs().end());
@@ -685,7 +687,7 @@ TEST_CASE("malformed saved mixer content fails open and keeps the current graph"
   const auto text = saved(authored.workspace);
   // Settings or content on the nodes that have none.
   for (const auto id : {authored.pan, authored.any, authored.gate}) {
-    for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+    for (const auto& [settings, content] : Contents{
              {"x", ""}, {"0", ""}, {"", "x"}, {"", " "}}) {
       CAPTURE(id);
       CAPTURE(settings);
@@ -694,7 +696,7 @@ TEST_CASE("malformed saved mixer content fails open and keeps the current graph"
     }
   }
   // The meter's channel count: missing, malformed, zero, trailing, or content.
-  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+  for (const auto& [settings, content] : Contents{
            {"", ""}, {"x", ""}, {"0", ""}, {"-2", ""}, {"2x", ""}, {"2 2", ""},
            {" 2", ""}, {"1", ""}, {"3", ""}, {"4294967296", ""}, {"2", "x"}}) {
     CAPTURE(settings);
