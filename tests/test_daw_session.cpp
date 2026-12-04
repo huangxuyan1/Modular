@@ -1408,7 +1408,8 @@ TEST_CASE("while playing, ticket 11's edits answer stop before editing") {
   const auto before = fingerprint(player.session);
   for (const auto& edit : std::vector<std::string>{
            "track rename Steady Other", "track move Steady 1", "track remove Steady",
-           "track sound Steady " + font, "clip move Steady 1 2", "clip remove Steady 1"}) {
+           "track sound Steady " + font, "clip move Steady 1 2",
+           "clip remove Steady 1"}) {
     CAPTURE(edit);
     CHECK(player.session.run(edit) == "error: stop before editing\n");
     CHECK(player.session.failed());
@@ -1450,8 +1451,8 @@ TEST_CASE("a script that ends while playing on a real play thread ends") {
   const auto midi = folder.write("song.mid", notes(4));
   {
     Session session{Session::Options{500, testDevice(heard), false}};
-    std::istringstream script("track add Steady " + font + "\nclip import Steady " + midi +
-                              "\nplay\n");
+    std::istringstream script("track add Steady " + font + "\nclip import Steady " +
+                              midi + "\nplay\n");
     std::ostringstream out;
     CHECK(daw::runScript(session, script, out));
     CHECK(out.str().ends_with("playing from bar 1:1\n"));
