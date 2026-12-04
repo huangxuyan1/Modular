@@ -736,8 +736,10 @@ change of its own (research decision D4), not made here.
 
 **Not built.** Saving and opening (the node has no codec), editor windows, effects and
 audio inputs, scanning installed plugins, params as ports, tempo or musical position
-(`ppqPosition` is 0), a component handler for the plugin's own param edits, and any
-use in `apps/`.
+(`ppqPosition` is 0) and a component handler for the plugin's own param edits. The
+DAW's provisional plugin tracks ([daw.md](daw.md#plugin-tracks)) use the node from
+an `Engine` built on the command thread, so there every call but `process()` stays on
+one thread.
 
 ## MainOutputNode
 

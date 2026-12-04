@@ -184,10 +184,16 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # Its policy, the templates, views, bounce and the session, is a library, so
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
-  apps/daw/Session.cpp)
+  apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
+  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
+  apps/daw/Rules.cpp apps/daw/PluginInstrument.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
-  modular_soundfont)
+  modular_soundfont modular_primitive_persistence)
+if(WIN32)
+  # Play's default device: the Windows audio output node in a private graph.
+  target_link_libraries(modular_daw PRIVATE modular_windows_audio)
+endif()
 
 add_executable(daw_cli apps/daw/main.cpp)
 target_link_libraries(daw_cli PRIVATE modular_daw)
@@ -325,6 +331,26 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+# The DAW's project file: save, open, linked soundfonts and unsaved changes.
+add_executable(daw_project_tests tests/test_daw_project_file.cpp)
+target_include_directories(daw_project_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_project_tests PRIVATE modular_daw)
+add_test(NAME daw_project_tests COMMAND daw_project_tests)
+# The DAW's rules and problems: each rule broken through the plain graph calls.
+add_executable(daw_rules_tests tests/test_daw_rules.cpp)
+target_include_directories(daw_rules_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_rules_tests PRIVATE modular_daw)
+add_test(NAME daw_rules_tests COMMAND daw_rules_tests)
+# The real daw_cli run with a script. Native only, as the CLI smoke test is: it runs
+# the program itself.
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(daw_cli_tests tests/test_daw_cli.cpp)
+  target_include_directories(daw_cli_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_cli_tests PRIVATE modular_daw)
+  target_compile_definitions(daw_cli_tests PRIVATE "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+  add_dependencies(daw_cli_tests daw_cli)
+  add_test(NAME daw_cli_tests COMMAND daw_cli_tests)
+endif()
 
 add_executable(web_core_tests tests/test_web_core.cpp tests/test_web_golden.cpp)
 target_include_directories(web_core_tests PRIVATE third_party/doctest)
@@ -386,6 +412,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     "-DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one-note.mid"
     "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/midi-cli-tests"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_midi_cli.cmake")
+  add_test(NAME daw_cli_open COMMAND "${CMAKE_COMMAND}"
+    "-DCLI=$<TARGET_FILE:daw_cli>"
+    "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/daw-cli-tests"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_daw_cli_open.cmake")
 endif()
 
 # Under Node, every doctest executable grows its memory as the module does, since the
@@ -393,10 +423,11 @@ endif()
 # link Node's raw file system, so they see the host's files as the native tests do.
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
-                 web_core_tests daw_tests)
+                 web_core_tests daw_tests daw_project_tests daw_rules_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
-  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests)
+  foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
+                 daw_project_tests daw_rules_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()
@@ -438,4 +469,16 @@ if(MODULAR_VST3)
     MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   add_dependencies(plugin_instrument_tests modular_plugin_fixtures)
   add_test(NAME plugin_instrument_tests COMMAND plugin_instrument_tests)
+
+  # The DAW's plugin tracks (docs/daw.md#plugin-tracks): `track plugin` and the
+  # instrument it builds. Without the option the command says the build has none.
+  target_link_libraries(modular_daw PRIVATE modular_plugin_instrument)
+  target_compile_definitions(modular_daw PRIVATE MODULAR_DAW_PLUGINS=1)
+  add_executable(daw_plugin_tests tests/test_daw_plugin.cpp)
+  target_include_directories(daw_plugin_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_plugin_tests PRIVATE modular_daw)
+  target_compile_definitions(daw_plugin_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(daw_plugin_tests modular_plugin_fixtures)
+  add_test(NAME daw_plugin_tests COMMAND daw_plugin_tests)
 endif()

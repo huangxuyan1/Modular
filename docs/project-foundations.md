@@ -105,7 +105,9 @@ not settled by the feature spec.
   Annotations are built: prefixed keys with opaque text values on nodes and ports,
   saved by format version 3 and dropped with their node or port
   (`docs/graph-persistence.md`). Node positions are the graph editor's. Constraint
-  checks, and annotations inside supernodes, are not built yet.
+  checks are built too: `checkConstraints()` in `modular/Constraints.h` runs the
+  checks an app supplies over the whole project and returns violations naming the
+  nodes concerned. The DAW's four rules are the first (`docs/daw.md`).
 - Two more decisions are built. Source material such as a
   soundfont is a linked file named by a relative path, while what the user authors is
   stored in the project (ADR-0007); the soundfont node's link codec is the first use

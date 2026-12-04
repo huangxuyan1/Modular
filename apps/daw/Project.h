@@ -7,8 +7,10 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -21,7 +23,7 @@
 //   top level:   timer -+-> Bass -+-> mix --> main output
 //                       +-> Keys -+
 //   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
-//   inside an instrument: MIDI in --> soundfont node --> audio out
+//   inside an instrument: MIDI in --> soundfont or plugin node --> audio out
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
 namespace modular::daw {
@@ -33,6 +35,9 @@ inline constexpr char kNameKey[] = "daw.name";
 inline constexpr char kOrderKey[] = "daw.order";
 inline constexpr char kTrackRole[] = "track";
 inline constexpr char kInstrumentRole[] = "instrument";
+// On a plugin instrument's supernode: the plugin file it was loaded from, as a
+// whole path (provisional: docs/daw.md#plugin-tracks; nothing saves it yet).
+inline constexpr char kPluginKey[] = "daw.plugin";
 
 // A new project: a timer at 120 beats per minute, a stereo mix node with one
 // free input, and the main output, wired mix to output.
@@ -47,6 +52,8 @@ struct InstrumentPorts {
   NodeId node = kNoNode;
   PortId midiIn = kNoPort;
   PortId audioOut = kNoPort;
+  // Annotations, key and value, for the caller to write on the supernode.
+  std::vector<std::pair<std::string, std::string>> annotations;
 };
 using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 
@@ -58,6 +65,17 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 
+// A plugin instrument: a supernode around one VST3 instrument node loaded
+// from `file`, a bundle folder or a single .vst3 file, annotated with the
+// file's whole path under kPluginKey. A file that does not load throws with
+// the node's "vst3: ..." message. In a build without plugin hosting
+// (MODULAR_VST3 off) it throws "track: this build has no plugin hosting".
+// Defined in PluginInstrument.cpp.
+InstrumentTemplate pluginInstrument(std::filesystem::path file);
+
+// Whether this build hosts plugins: MODULAR_VST3 was on.
+bool pluginHosting();
+
 // Adds a track named `name` holding the instrument the template builds, after
 // every numbered track in the order. Wires the timer into it and it into a
 // free input of the mix node feeding the main output, adding an input when
@@ -65,6 +83,11 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
 // such a mix node, or when the template throws.
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument);
+
+// Writes the Instrument role, and the template's own annotations, on the
+// instrument the template built inside the track. Throws on an annotation key
+// the workspace refuses.
+void declareInstrument(Workspace& project, NodeId track, const InstrumentPorts& ports);
 
 // Adds a clip of the file's notes at `start` beats inside the track, wired
 // from the track's transport input to a new input of its merge node, and
@@ -75,10 +98,16 @@ NodeId importClip(Workspace& project, NodeId track, double start,
 
 // --- queries -----------------------------------------------------------------
 
-// Every top-level supernode that declares the Track role, sorted by its own
-// order annotation: numbered tracks by number, unnumbered ones after them,
-// and equal numbers in the order the nodes were added. Asked of the graph on
-// every call.
+// Whether the supernode has the Track role's shape, the DAW's first rule
+// (Rules.h): exactly one transport event input and exactly one audio output.
+// Other ports are not checked. A supernode declaring Track fulfils the role
+// only while it has this shape.
+bool hasTrackShape(const Supernode& supernode);
+
+// Every top-level supernode that declares the Track role and has its shape,
+// sorted by its own order annotation: numbered tracks by number, unnumbered
+// ones after them, and equal numbers in the order the nodes were added. Asked
+// of the graph on every call.
 std::vector<NodeId> tracks(const Workspace& project);
 
 // The name annotation of the node at `path` and `node`, or empty.
@@ -93,6 +122,12 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
 
 // The soundfont node inside the track's instrument, if it has one.
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
+nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
+
+// The plugin file the track's instrument was loaded from, if it is a plugin
+// instrument: its kPluginKey annotation.
+std::optional<std::filesystem::path> pluginFileOf(const Workspace& project,
+                                                  NodeId track);
 
 // The top level's one node of each kind, or nothing when there is none or
 // more than one.

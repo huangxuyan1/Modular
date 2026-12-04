@@ -86,7 +86,23 @@ std::optional<long long> orderOf(const Workspace& project, NodeId track) {
   return order;
 }
 
+bool isTransportPort(PortType type) {
+  return type == PortType::event(subtype::Transport);
+}
+bool isAudioPort(PortType type) { return type.domain == Domain::Audio; }
+
+template <class Keep>
+std::size_t countPorts(std::span<const PortSpec> ports, Keep keep) {
+  return static_cast<std::size_t>(std::count_if(
+      ports.begin(), ports.end(), [&](const PortSpec& port) { return keep(port.type); }));
+}
+
 } // namespace
+
+bool hasTrackShape(const Supernode& supernode) {
+  return countPorts(supernode.inputs(), isTransportPort) == 1 &&
+         countPorts(supernode.outputs(), isAudioPort) == 1;
+}
 
 Workspace newProject() {
   Workspace project;
@@ -175,7 +191,7 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     project.setAnnotation(*track, kRoleKey, kTrackRole);
     project.setAnnotation(*track, kNameKey, name);
     project.setAnnotation(*track, kOrderKey, std::to_string(order + 1));
-    project.setAnnotation({*track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+    declareInstrument(project, *track, ports);
   } catch (...) {
     if (track) project.deleteNodeWithConnections(*track);
     if (mixNode.inputCount() != inputs)
@@ -183,6 +199,12 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     throw;
   }
   return *track;
+}
+
+void declareInstrument(Workspace& project, NodeId track, const InstrumentPorts& ports) {
+  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  for (const auto& [key, value] : ports.annotations)
+    project.setAnnotation({track}, ports.node, kNoPort, key, value);
 }
 
 NodeId importClip(Workspace& project, NodeId track, double start,
@@ -227,8 +249,10 @@ std::vector<NodeId> tracks(const Workspace& project) {
     std::optional<long long> order;
   };
   std::vector<Entry> found;
-  for (const auto id : nodesOf<Supernode>(project.graph()))
-    if (project.annotation(id, kRoleKey) == kTrackRole)
+  const auto& graph = project.graph();
+  for (const auto id : nodesOf<Supernode>(graph))
+    if (project.annotation(id, kRoleKey) == kTrackRole &&
+        hasTrackShape(static_cast<const Supernode&>(graph.node(id))))
       found.push_back({id, orderOf(project, id)});
   // Stable: equal numbers, and the unnumbered, keep the order of addition.
   std::stable_sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) {
@@ -269,6 +293,21 @@ const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
   const auto fonts = nodesOf<SoundFontNode>(inner);
   if (fonts.empty()) return nullptr;
   return &static_cast<const SoundFontNode&>(inner.node(fonts[0]));
+}
+
+SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
+  // The same node the const query finds; the project it is in is not const.
+  return const_cast<SoundFontNode*>(
+      soundFontOf(static_cast<const Workspace&>(project), track));
+}
+
+std::optional<std::filesystem::path> pluginFileOf(const Workspace& project,
+                                                  NodeId track) {
+  const auto instrument = instrumentOf(project, track);
+  if (!instrument) return std::nullopt;
+  const auto file = project.annotation({track}, *instrument, kNoPort, kPluginKey);
+  if (!file) return std::nullopt;
+  return std::filesystem::u8path(*file);
 }
 
 std::optional<NodeId> timerOf(const Workspace& project) {
