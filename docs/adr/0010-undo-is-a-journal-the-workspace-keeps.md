@@ -39,3 +39,21 @@ workspace. Higher-level operations such as "add a track" stay templates in the a
   what refusing an edit that would add a violation (ADR-0005) was waiting for.
 - A batch may carry a merge key, so a run of commands from one gesture is one undo step.
 - The workspace still learns no media word.
+
+## Built (2026-12-04)
+
+Building the journal (`.scratch/daw-gui/issues/02-the-workspace-journal.md`) settled
+three things this record left open.
+
+- **The kernel changes too, slightly.** A graph owned its nodes with no way to take one
+  out alive, so `Graph` now hands back what it removes and takes it back: a node, a
+  port and a wire's place. None of it names a medium.
+- **Undo sets the id counter back.** A graph's next id is part of the saved project, and
+  the spec asks for the same saved bytes after an undo. So undo and rollback set the
+  counter back, and an id is minted again once the batch that first minted it has been
+  undone and dropped, or rolled back. That is a second exception to never-reused ids,
+  beside the one above. Nothing in the project can still name such an id, since the
+  journal took out everything that batch made. The other choice, a counter that only
+  grows, would have made every undone addition read as an unsaved change.
+- **An edit call outside a batch empties the journal.** It is applied and not recorded,
+  and the steps the journal held no longer describe the project.

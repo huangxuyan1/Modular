@@ -129,12 +129,16 @@ public:
   // it added no node, or more than one.
   NodeId addNode(const GraphPath& path, const std::function<NodeId(Graph&)>& build);
 
-  // RESTRICT, as Graph::removeNode(): throws if a wire still names the node.
-  // It also refuses a boundary node whose exposed port is still wired in the
-  // graph that holds its supernode, which the inner graph cannot see. The
-  // node's annotations, its ports' and those of everything inside a supernode
-  // go with it and return with it.
-  void removeNode(const GraphPath& path, NodeId node);
+  // RESTRICT, as Graph::removeNode(): throws if a wire in the node's own graph
+  // still names it. The node's annotations, its ports' and those of everything
+  // inside a supernode go with it and return with it.
+  //
+  // Removing a boundary node takes a port off its supernode's face, and the
+  // inner graph cannot see the wires on that port in the graph holding the
+  // supernode. They are cut in the same edit and returned, so one undo brings
+  // back the port and its wires (ADR-0004, 2026-11-15). For any other node the
+  // result is empty.
+  std::vector<Connection> removeNode(const GraphPath& path, NodeId node);
 
   // Graph::connect() and Graph::disconnect() in the graph at `path`. An
   // undone cut puts the wire back at its place among the graph's wires.
@@ -165,9 +169,8 @@ public:
   void changeSetting(const GraphPath& path, NodeId node, SettingStep apply,
                      SettingStep revert);
 
-  // Unwires the node, then removes it: the opt-in a client asks for by name,
-  // while removeNode() stays RESTRICT. For a boundary node the wires on the
-  // port it exposes, in the graph holding its supernode, are cut too.
+  // Unwires the node in its own graph, then removes it with removeNode(): the
+  // opt-in a client asks for by name, while removeNode() stays RESTRICT.
   void deleteNodeWithConnections(NodeId node);
   void deleteNodeWithConnections(const GraphPath& path, NodeId node);
 

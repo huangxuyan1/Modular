@@ -1795,7 +1795,8 @@ TEST_CASE("a cut wire says where it was and can be made again at that place") {
   Graph g;
   const auto synth = addSource(g);
   const auto sum = place<WeightedSumNode>(g, std::vector<float>{1.0f, 2.0f, 4.0f});
-  for (std::size_t i = 0; i < 3; ++i) g.connect(synth.id, synth->out(), sum.id, sum->in(i));
+  for (std::size_t i = 0; i < 3; ++i)
+    g.connect(synth.id, synth->out(), sum.id, sum->in(i));
   const auto before = wireEnds(g);
 
   const std::size_t position = g.disconnect(sum.id, sum->in(1));

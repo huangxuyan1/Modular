@@ -3106,7 +3106,9 @@ struct Journaled {
     }
   }
   Graph& bottom() { return workspace.graphAt(path); }
-  Lanes& mixer() { return lanesAt(innerOf(innerOf(workspace.graph(), outer), deep), lanes); }
+  Lanes& mixer() {
+    return lanesAt(innerOf(innerOf(workspace.graph(), outer), deep), lanes);
+  }
   PortId sourceOut() {
     return static_cast<StoredAudio&>(
         innerOf(innerOf(workspace.graph(), outer), deep).node(source)).output;
@@ -3576,26 +3578,36 @@ TEST_CASE("a render is the same before a batch and after its undo") {
   }
 }
 
-TEST_CASE("a boundary node wired outside is not removed until that wire is cut") {
+TEST_CASE("removing a boundary node cuts the wires on the port it exposed, in one "
+          "edit") {
   Journaled project;
   auto& workspace = project.workspace;
   const auto before = project.saved();
-  // The bottom graph's own RESTRICT cannot see the wire on the face it backs.
-  project.bottom().disconnect(project.deepOut,
-                              project.bottom().node(project.deepOut).inputs()[0].id);
-  const auto unwiredInside = project.saved();
+  const auto exposed =
+      static_cast<BoundaryNode&>(project.bottom().node(project.deepOut)).port();
+  // Its own graph's RESTRICT comes first, and nothing outside is cut for it.
   CHECK_THROWS_AS(workspace.removeNode(project.path, project.deepOut),
                   std::invalid_argument);
-  CHECK(project.saved() == unwiredInside);
+  CHECK(project.saved() == before);
 
+  workspace.beginBatch("drop the face");
+  workspace.disconnect(project.path, project.deepOut, exposed);
+  // The bottom graph cannot see the wire on the face it backs; the workspace can.
+  const auto cut = workspace.removeNode(project.path, project.deepOut);
+  workspace.commitBatch();
+  REQUIRE(cut.size() == 1);
+  CHECK(cut[0].srcNode == project.deep);
+  CHECK(cut[0].srcPort == exposed);
+  CHECK(workspace.graphAt({project.outer}).connectionsOf(project.deep).empty());
+  CHECK_NOTHROW(Engine(workspace.graph(), 48000, 16)); // no wire names a lost port
+  CHECK(workspace.removeNode(project.path, project.spare).empty());
+
+  workspace = openText(before, journalCodecs());
   workspace.beginBatch("drop the face");
   workspace.deleteNodeWithConnections(project.path, project.deepOut);
   workspace.commitBatch();
-  CHECK(workspace.graphAt({project.outer}).connectionsOf(project.deep).empty());
-  CHECK_NOTHROW(Engine(workspace.graph(), 48000, 16)); // no wire names a lost port
   CHECK(workspace.undo() == "drop the face");
-  CHECK(project.saved() == unwiredInside);
-  (void)before;
+  CHECK(project.saved() == before);
 }
 
 TEST_CASE("batch calls out of turn throw and change nothing") {

@@ -353,19 +353,22 @@ NodeId Workspace::addNode(const GraphPath& path,
   return id;
 }
 
-void Workspace::removeNode(const GraphPath& path, NodeId node) {
+std::vector<Connection> Workspace::removeNode(const GraphPath& path, NodeId node) {
   Graph& graph = graphAt(path);
+  // Asked first, so a refusal comes before any wire outside has been cut.
+  if (!graph.connectionsOf(node).empty())
+    throw std::invalid_argument("removeNode: node is still wired; disconnect first");
+  std::vector<Connection> outside;
   const PortId exposed = exposedBy(graph.node(node));
   if (exposed != kNoPort && !path.empty()) {
     const GraphPath holder(path.begin(), path.end() - 1);
-    if (!graphAt(holder).connectionsOf(path.back(), exposed).empty())
-      throw std::invalid_argument(
-          "removeNode: the port this boundary node exposes is still wired; "
-          "disconnect first");
+    outside = graphAt(holder).connectionsOf(path.back(), exposed);
+    for (const auto& wire : outside) disconnect(holder, wire.dstNode, wire.dstPort);
   }
   Journal::Step step{Journal::Kind::RemoveNode, path, node};
   Journal::takeNode(*this, step);
   Journal::record(*this, std::move(step));
+  return outside;
 }
 
 void Workspace::connect(const GraphPath& path, NodeId srcNode, PortId srcPort,
@@ -465,12 +468,6 @@ void Workspace::deleteNodeWithConnections(const GraphPath& path, NodeId node) {
   Graph& graph = graphAt(path);
   const auto wires = graph.connectionsOf(node);
   for (const auto& wire : wires) disconnect(path, wire.dstNode, wire.dstPort);
-  const PortId exposed = exposedBy(graph.node(node));
-  if (exposed != kNoPort && !path.empty()) {
-    const GraphPath holder(path.begin(), path.end() - 1);
-    const auto outside = graphAt(holder).connectionsOf(path.back(), exposed);
-    for (const auto& wire : outside) disconnect(holder, wire.dstNode, wire.dstPort);
-  }
   removeNode(path, node);
 }
 
