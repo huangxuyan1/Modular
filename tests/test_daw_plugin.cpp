@@ -348,4 +348,3 @@ TEST_CASE("track sound puts a soundfont back on a plugin track") {
   CHECK(synth.run("save " + quoted(synth.folder.path / "song.mg")).rfind("saved ", 0) ==
         0);
 }
-

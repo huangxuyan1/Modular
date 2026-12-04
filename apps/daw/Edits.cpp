@@ -103,7 +103,8 @@ void replaceInstrument(Workspace& project, NodeId track,
   for (const auto& entry : project.annotations({track}, *old))
     project.removeAnnotation({track}, *old, entry.port, entry.key);
   inner.removeNode(*old);
-  for (const auto& [node, port] : feeds) inner.connect(node, port, ports.node, ports.midiIn);
+  for (const auto& [node, port] : feeds)
+    inner.connect(node, port, ports.node, ports.midiIn);
   for (const auto& [node, port] : fed)
     inner.connect(ports.node, ports.audioOut, node, port);
   project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
