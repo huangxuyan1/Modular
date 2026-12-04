@@ -13,6 +13,7 @@
 #include "modular/Graph.h"
 #include "modular/Node.h"
 #include "Payloads.h"
+#include "ValueRamp.h"
 
 // The medium-agnostic half of the node library: sources, level, summing, and
 // a sink. Nothing here knows what it is carrying — grep this file for "midi"
@@ -57,8 +58,10 @@ private:
   std::uint64_t atFrame_;
 };
 
-// Authored constant, editable only when no Engine borrows the graph.
-// This setter is not a thread-safe runtime input.
+// Authored constant, and the value source a control is: it writes its value
+// every block, so a value set between two blocks, with or without an Engine,
+// is what the next block reads. The setter is not thread-safe; whoever runs
+// the block loop calls it between blocks, never beside process().
 class ConstFloatNode : public Node {
 public:
   ConstFloatNode(Graph& graph, float v) : Node(graph), v_(v) {
@@ -85,6 +88,8 @@ private:
 // --- processors ----------------------------------------------------------
 
 // out = in * gain. Gain is a value input, read through the valueAt() contract.
+// A change of gain is smoothed over ValueRamp's few milliseconds from the frame
+// it lands on, so moving it never clicks; an Engine starts it at its value.
 class GainNode : public Node {
 public:
   GainNode(Graph& graph, std::uint32_t channels) : Node(graph), channels_(channels) {
@@ -110,18 +115,23 @@ public:
     channels_ = channels;
   }
 
+  void prepare(const PrepareInfo& info) override { ramp_.prepare(info.sampleRate); }
+
   void process(ProcessContext& ctx) override {
     const auto in = ctx.audioIn(in_);
     const auto out = ctx.audioOut(out_);
-    const float g = ctx.valueIn(gain_).valueAt<float>(0);
-    for (std::uint32_t c = 0; c < channels_; ++c)
-      for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+    ramp_.target(ctx.valueIn(gain_).valueAt<float>(0));
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i) {
+      const float g = ramp_.next();
+      for (std::uint32_t c = 0; c < channels_; ++c)
         out.channels[c][i] = in.channels[c][i] * g;
+    }
   }
 
 private:
   PortId in_ = kNoPort, gain_ = kNoPort, out_ = kNoPort;
   std::uint32_t channels_;
+  ValueRamp ramp_; // execution state, started again by each prepare()
 };
 
 // Sums audio inputs into one. The graph rejects fan-in — exactly one

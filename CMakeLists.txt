@@ -274,6 +274,13 @@ target_link_libraries(timeline_persistence_tests PRIVATE modular_nodes modular_w
   modular_primitive_persistence)
 add_test(NAME timeline_persistence_tests COMMAND timeline_persistence_tests)
 
+# The mixer's nodes and their codecs, behind mixerCodecs(), and the gain's smoothing.
+add_executable(mixer_node_tests tests/test_mixer_nodes.cpp)
+target_include_directories(mixer_node_tests PRIVATE third_party/doctest)
+target_link_libraries(mixer_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME mixer_node_tests COMMAND mixer_node_tests)
+
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
 target_include_directories(main_output_tests PRIVATE third_party/doctest)

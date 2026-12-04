@@ -72,4 +72,11 @@ std::span<const NodeCodec> timelineCodecs();
 // presentation for the node.
 std::span<const NodeCodec> mainOutputCodecs();
 
+// The mixer nodes' codecs (MixerNodes.h): modular.pan/1,
+// modular.any-set/1, modular.mute-solo-gate/1 and modular.level-meter/1. They
+// stay out of primitiveCodecs() for the soundfont codec's reason: the Windows
+// editor has no presentation for them. The gain and the value source a mixer
+// strip also uses are primitives, saved by primitiveCodecs().
+std::span<const NodeCodec> mixerCodecs();
+
 } // namespace modular::nodes
