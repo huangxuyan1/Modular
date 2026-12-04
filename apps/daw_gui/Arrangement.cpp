@@ -1,0 +1,133 @@
+#include "Arrangement.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+
+namespace daw_gui {
+
+namespace {
+
+// The parts' sizes, in lines of text: the headers' width, the ruler's height
+// and a row's height. The headers take at most a third of the arrangement.
+constexpr float kHeaderLines = 10.0f;
+constexpr float kRulerLines = 1.3f;
+constexpr float kRowLines = 2.4f;
+
+bool inside(const Area& area, float x, float y) {
+  return x >= area.x && x < area.x + area.width && y >= area.y &&
+         y < area.y + area.height;
+}
+
+// The row under y in the lanes or the headers, which share their rows.
+std::size_t rowAt(const ArrangementView& view, float y) {
+  return static_cast<std::size_t>(
+      std::floor((y - view.frame.lanes.y + view.rowScroll) / view.frame.rowHeight));
+}
+
+} // namespace
+
+float Timeline::x(double beat) const {
+  return left + static_cast<float>((beat - scroll) * pixelsPerBeat);
+}
+
+double Timeline::beat(float x) const { return scroll + (x - left) / pixelsPerBeat; }
+
+void zoomAt(Timeline& timeline, float x, float factor) {
+  const double under = timeline.beat(x);
+  timeline.pixelsPerBeat = std::clamp(timeline.pixelsPerBeat * factor,
+                                      kFewestPixelsPerBeat, kMostPixelsPerBeat);
+  timeline.scroll = std::max(0.0, under - (x - timeline.left) / timeline.pixelsPerBeat);
+}
+
+void scrollBy(Timeline& timeline, float pixels) {
+  timeline.scroll = std::max(0.0, timeline.scroll + pixels / timeline.pixelsPerBeat);
+}
+
+void place(ArrangementView& view, const Area& area, float line) {
+  const float width = std::max(area.width, 0.0f);
+  const float height = std::max(area.height, 0.0f);
+  const float headers = std::min(line * kHeaderLines, width / 3);
+  const float ruler = std::min(line * kRulerLines, height);
+  ArrangementFrame& frame = view.frame;
+  frame.ruler = {area.x + headers, area.y, width - headers, ruler};
+  frame.headers = {area.x, area.y + ruler, headers, height - ruler};
+  frame.lanes = {area.x + headers, area.y + ruler, width - headers, height - ruler};
+  frame.rowHeight = line * kRowLines;
+  view.timeline.left = frame.lanes.x;
+}
+
+void scrollRows(ArrangementView& view, float pixels, std::size_t rows) {
+  const float most = std::max(
+      0.0f, static_cast<float>(rows) * view.frame.rowHeight - view.frame.lanes.height);
+  view.rowScroll = std::clamp(view.rowScroll + pixels, 0.0f, most);
+}
+
+Area rowArea(const ArrangementView& view, std::size_t row) {
+  const ArrangementFrame& frame = view.frame;
+  return {frame.lanes.x,
+          frame.lanes.y - view.rowScroll + static_cast<float>(row) * frame.rowHeight,
+          frame.lanes.width, frame.rowHeight};
+}
+
+Area clipArea(const ArrangementView& view, std::size_t row,
+              const modular::daw::ClipView& clip) {
+  const Area strip = rowArea(view, row);
+  const float left = view.timeline.x(clip.start);
+  return {left, strip.y, view.timeline.x(clip.start + clip.length) - left, strip.height};
+}
+
+Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, float x,
+            float y) {
+  const ArrangementFrame& frame = view.frame;
+  Hit hit;
+  if (frame.rowHeight <= 0) return hit;
+  if (inside(frame.ruler, x, y)) {
+    hit.kind = Hit::Kind::Ruler;
+    hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  const bool lane = inside(frame.lanes, x, y);
+  if (!lane && !inside(frame.headers, x, y)) return hit;
+  const std::size_t row = rowAt(view, y);
+  if (row >= data.tracks.size()) return hit;
+  hit.track = row;
+  if (!lane) {
+    hit.kind = Hit::Kind::Header;
+    return hit;
+  }
+  hit.beat = view.timeline.beat(x);
+  const auto& clips = data.tracks[row].clips;
+  for (std::size_t i = clips.size(); i-- > 0;) {
+    const Area area = clipArea(view, row, clips[i]);
+    if (x >= area.x && x < area.x + area.width) {
+      hit.kind = Hit::Kind::Clip;
+      hit.clip = i;
+      return hit;
+    }
+  }
+  hit.kind = Hit::Kind::Lane;
+  return hit;
+}
+
+std::string numberText(double value) {
+  const double rounded = static_cast<double>(std::llround(value * 1000.0)) / 1000.0;
+  char text[32];
+  const auto result = std::to_chars(text, text + sizeof text, rounded);
+  return std::string(text, result.ptr);
+}
+
+std::string positionText(double beat) {
+  // To a thousandth of a beat before splitting, so 3.9999 reads 2:1, not 1:5.
+  const long long thousandths = std::llround(std::max(beat, 0.0) * 1000.0);
+  const long long perBar = static_cast<long long>(kBeatsPerBar) * 1000;
+  const long long bar = thousandths / perBar + 1;
+  return std::to_string(bar) + ':' +
+         numberText(static_cast<double>(thousandths % perBar + 1000) / 1000.0);
+}
+
+std::string seekLine(double beat) {
+  return "seek " + positionText(std::floor(std::max(beat, 0.0)));
+}
+
+} // namespace daw_gui
