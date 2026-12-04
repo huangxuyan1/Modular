@@ -26,7 +26,8 @@ public:
   }
 
   // The value input's value for this block. A new value starts a ramp from
-  // wherever the last one reached, over the whole ramp time again.
+  // wherever the last one reached, over the whole ramp time again. A value
+  // that is not finite, or a change away from one, is taken with no ramp.
   void target(float value) {
     if (!started_) {
       started_ = true;
@@ -38,6 +39,12 @@ public:
     if (std::bit_cast<std::uint32_t>(value) == std::bit_cast<std::uint32_t>(target_))
       return;
     target_ = value;
+    // No line runs to or from a value that is not finite: it is taken at once.
+    if (!std::isfinite(value) || !std::isfinite(current_)) {
+      current_ = value;
+      remaining_ = 0;
+      return;
+    }
     step_ = (static_cast<double>(value) - current_) / frames_;
     remaining_ = frames_;
   }

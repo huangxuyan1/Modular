@@ -21,7 +21,7 @@
 
 namespace modular::nodes {
 
-inline bool isSet(float flag) { return flag >= 0.5f; }
+inline bool flagIsSet(float flag) { return flag >= 0.5f; }
 
 // Stereo in, stereo out, a balance on the `pan` value input from -1, full
 // left, through 0, the centre, to 1, full right. Left of centre the right
@@ -89,7 +89,7 @@ public:
   void process(ProcessContext& ctx) override {
     bool any = false;
     for (const PortId port : ins_)
-      any = any || isSet(ctx.valueIn(port).valueAt<float>(0));
+      any = any || flagIsSet(ctx.valueIn(port).valueAt<float>(0));
     ctx.valueOut(out_).set(any ? 1.0f : 0.0f);
   }
 
@@ -121,7 +121,7 @@ public:
 
   void process(ProcessContext& ctx) override {
     const auto flag = [&](PortId port) {
-      return isSet(ctx.valueIn(port).valueAt<float>(0));
+      return flagIsSet(ctx.valueIn(port).valueAt<float>(0));
     };
     const bool sounds = !flag(mute_) && (!flag(anySolo_) || flag(solo_));
     ctx.valueOut(sounds_).set(sounds ? 1.0f : 0.0f);

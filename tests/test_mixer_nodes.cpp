@@ -263,6 +263,41 @@ TEST_CASE("a fresh Engine starts a gain at its value with no ramp") {
   for (std::uint64_t i = 0; i < 64; ++i) CHECK(out[64 + i] == wave(i, 0) * 0.5f);
 }
 
+TEST_CASE("a gain jumps to and from a value that is not finite, with no ramp") {
+  // A value wire may carry anything; the value source refuses it, others may not.
+  class RawValue : public Node {
+  public:
+    explicit RawValue(Graph& graph) : Node(graph) {
+      out = addOutput(PortType::value(subtype::Float), "value");
+    }
+    void process(ProcessContext& ctx) override { ctx.valueOut(out).set(value); }
+    PortId out;
+    float value = 1.0f;
+  };
+  Graph graph;
+  const auto source = graph.addNode<SignalSource>(1);
+  const auto gain = graph.addNode<GainNode>(1);
+  const auto value = graph.addNode<RawValue>();
+  const auto capture = graph.addNode<CaptureSinkNode>(1);
+  graph.connect(source, nodeAt<SignalSource>(graph, source).out, gain,
+                nodeAt<GainNode>(graph, gain).in());
+  graph.connect(value, nodeAt<RawValue>(graph, value).out, gain,
+                nodeAt<GainNode>(graph, gain).gain());
+  graph.connect(gain, nodeAt<GainNode>(graph, gain).out(), capture,
+                nodeAt<CaptureSinkNode>(graph, capture).in());
+  Engine engine(graph, kRate, 64);
+  engine.process(50);
+  nodeAt<RawValue>(graph, value).value = std::numeric_limits<float>::infinity();
+  engine.process(50);
+  nodeAt<RawValue>(graph, value).value = 0.5f;
+  engine.process(50);
+  const auto& out = nodeAt<CaptureSinkNode>(graph, capture).samples();
+  REQUIRE(out.size() == 150);
+  for (std::uint64_t i = 50; i < 100; ++i)
+    CHECK(out[i] == wave(i, 0) * std::numeric_limits<float>::infinity());
+  for (std::uint64_t i = 100; i < 150; ++i) CHECK(out[i] == wave(i, 0) * 0.5f);
+}
+
 // --- the pan node ----------------------------------------------------------
 
 TEST_CASE("the pan node is a stereo balance from full left to full right") {

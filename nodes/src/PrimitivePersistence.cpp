@@ -680,12 +680,11 @@ std::span<const NodeCodec> mixerCodecs() {
   // are their ports; the any-set node's saved input list supplies its arity,
   // order, ids and names, as the event merge's does. Ramps and peaks are
   // execution state and are not saved.
-  const auto value = PortType::value(subtype::Float);
   static const NodeCodec codecs[]{
     {"modular.pan/1",
      [](const Node& n) { return typeid(n) == typeid(PanNode); },
-     [value](const Node& node) {
-       const std::array inputs{PortType::audio(2), value};
+     [](const Node& node) {
+       const std::array inputs{PortType::audio(2), PortType::value(subtype::Float)};
        const std::array outputs{PortType::audio(2)};
        requirePorts(node, inputs, outputs);
        return NodeContent{};
@@ -696,8 +695,9 @@ std::span<const NodeCodec> mixerCodecs() {
      }},
     {"modular.any-set/1",
      [](const Node& n) { return typeid(n) == typeid(AnySetNode); },
-     [value](const Node& n) {
+     [](const Node& n) {
        const auto& node = static_cast<const AnySetNode&>(n);
+       const auto value = PortType::value(subtype::Float);
        const std::vector inputs(node.inputCount(), value);
        const std::array outputs{value};
        requirePorts(node, inputs, outputs);
@@ -710,7 +710,8 @@ std::span<const NodeCodec> mixerCodecs() {
      }},
     {"modular.mute-solo-gate/1",
      [](const Node& n) { return typeid(n) == typeid(MuteSoloGateNode); },
-     [value](const Node& node) {
+     [](const Node& node) {
+       const auto value = PortType::value(subtype::Float);
        const std::array inputs{value, value, value};
        const std::array outputs{value};
        requirePorts(node, inputs, outputs);

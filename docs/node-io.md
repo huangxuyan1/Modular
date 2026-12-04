@@ -680,7 +680,9 @@ in the node, and a value change never needs a compile.
   frame at a time, so a render depends on the frames the changes land on and never on
   the block size. Each `prepare()`, so each new Engine, starts at the input's value
   with no ramp. At rest the node multiplies by the value itself, so a render through a
-  constant gain is what it was before smoothing existed, bit for bit.
+  constant gain is what it was before smoothing existed, bit for bit. A value that is
+  not finite, and the first change away from one, is taken at once with no ramp; the
+  value source refuses one, so only another driver can send it.
 - **Pan.** From -1, full left, through 0, the centre, to 1, full right. Left of centre
   the right channel falls linearly to silence and the left passes untouched; right of
   centre the reverse. The centre passes both channels bit for bit. A value past either
