@@ -111,6 +111,13 @@ and nothing is escaped, so a Windows path reads as typed.
 | `clip split <track> <clip> <position>` | Cuts the clip in two at a position inside it: a copy plays from there to the end and the clip itself now ends there |
 | `clip trim <track> <clip> start\|end <position>` | Moves the window's start or end edge to the position and keeps every message |
 | `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
+| `notes <track> <clip>` | Lists the clip's notes by number and counts its other messages (see [Notes](#notes)) |
+| `note add <track> <clip> <position> <beats> <key> [velocity] [channel]` | Adds a note, velocity 100 and channel 1 by default |
+| `note move <track> <clip> <notes> <position> [key]` | Moves the notes together: the first to the position and, if given, the key |
+| `note resize <track> <clip> <notes> [+\|-]<beats>` | Sets each note's length, or changes it by the beats after `+` or `-` |
+| `note velocity <track> <clip> <notes> <velocity>` | Sets each note's velocity |
+| `note remove <track> <clip> <notes>` | Removes the notes |
+| `audition <track> <key> [velocity]` | Sounds the key on the track's instrument; changes nothing |
 | `bounce <WAV file>` | Writes the song to a WAV file |
 | `play` | Plays from the playhead and gives the prompt back at once |
 | `stop` | Stops playing; the playhead stays where it stopped |
@@ -174,6 +181,64 @@ goes. The old node leaves with what it had loaded, so `undo` gives it back witho
 reading its file. A file that does not parse or lacks the preset fails the command
 after the old node is out, and the rollback puts it back.
 
+### Notes
+
+A **note** is a start, a length, a key, a velocity and a channel. A clip keeps MIDI
+messages at beats of its content, and its notes are read from them each time
+(`Notes.h`): a note-on is paired with the next note-off of its channel and key, the
+oldest note-on first when several of one key wait, as a soundfont plays them; a
+note-on with no note-off ends at the end of the content, which is its last message or
+the window's end, whichever is later. Every other message, a pedal, a pitch bend or a
+note-off that ends nothing, is counted, kept where it is and never touched by a note
+command. A note has no id: `notes` numbers a clip's notes by start, then key, and the
+note commands name them by those numbers, one (`3`), several (`1,4`), a range (`2-5`)
+or a mix (`1,3-5`).
+
+```
+daw> notes Bass riff
+1. bar 9:1, 1 beat, key 60, velocity 100, channel 1
+2. bar 9:1, 1.5 beats, key 64, velocity 90, channel 1
+3. bar 9:3, 0.5 beats, key 67, velocity 80, channel 2
+4. bar 9:4, 1 beat, key 72, velocity 70, channel 1, not heard
+4 other messages
+daw> note move Bass riff 1,2 9:2 62
+moved 2 notes of riff on Bass to 9:2, key 62
+daw> note resize Bass riff 3 +0.5
+resized note 3 of riff on Bass
+```
+
+- A note's place prints as its bar and beat on the timeline and is typed so; it is
+  kept relative to the clip's content and must not start before the content begins.
+  A length is in beats, more than 0, with a fraction if wanted. Key 0 to 127,
+  velocity 1 to 127, channel 1 to 16, with 1 the default.
+- A note that does not start inside the clip's window is listed with `not heard`;
+  it is kept and comes back when the window is trimmed over it.
+- `note move` moves the first named note, by number, to the position and key, and
+  the others with it, each keeping its distance in time and key. `note resize` keeps
+  each start; `note velocity` changes only the note-on's velocity, in place.
+- An edited note is written as a note-on and a note-off: one that had no note-off gains
+  one, and a moved note keeps its own messages' other bytes. A new note-on goes after
+  the messages at its beat and a new note-off before them, so a note ending where
+  another of its key begins stays apart from it.
+- **The content grows.** A note that comes to end past the content's end extends the
+  content. The window follows only when it ended at the content's end, as an imported
+  clip's and an empty clip's do; a window trimmed short of its content stays where it
+  ends.
+- Each command checks everything before it changes the clip, and a refusal (a number
+  that names no note, a key, velocity, channel or length out of range, a note before
+  the content) changes nothing. A note command that changes nothing, such as a velocity
+  a note already has, is no step of undo.
+
+**Audition.** `audition <track> <key> [velocity]` sounds one key on the track's
+instrument, for the piano roll's keyboard, and changes nothing: it is no batch, no step
+of undo and no change, and it runs while playing. The key is rendered apart from the
+project (`Audition.h`): a private project holding a track with the same soundfont and
+preset plays one note of the key, held for a beat at 120 beats per minute (half a
+second), and rings out by the bounce's rule; its samples go to a sound device of their
+own, beside Play's, and a new key cuts the one still sounding. Only a soundfont
+instrument can be auditioned, and only one whose file is loaded. Without a sound
+device it answers `error: audition: there is no sound device`.
+
 ### Undo and redo
 
 Each command that changes the project is one batch of the workspace's journal
@@ -193,8 +258,8 @@ daw> redo
 nothing to redo
 ```
 
-- **What is a step.** Every command but `new`, `open`, `save`, `quit`, `undo` and
-  `redo` runs inside a batch; one that changes nothing a save would hold makes no
+- **What is a step.** Every command but `new`, `open`, `save`, `quit`, `undo`,
+  `redo` and `audition` runs inside a batch; one that changes nothing a save would hold makes no
   step, so views, a failed command, a tempo set to the tempo it was, `seek` and Play
   are not undone and drop nothing that could be redone. Any other command does drop it.
 - **What comes back.** A removed track or clip returns as the same node, with its ids,
@@ -391,8 +456,9 @@ by character.
 return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, and the playhead in beats); each track with its id, number, name and
 instrument description, and below it each clip with its id, number, name and window:
-its start, length and offset in beats; one entry for each top-level node the DAW does not recognize; and the
-violations and node warnings. `tracks`, `arrangement`, `status` and `problems` print it,
+its start, length and offset in beats, its notes, each with its number, start in the
+content's beats, length, key, velocity and channel, and the count of its other messages; one entry for each top-level node the DAW does not recognize; and the
+violations and node warnings. `tracks`, `arrangement`, `notes`, `status` and `problems` print it,
 and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
 the timer and whether the session plays do not. Later fields are added as new members,
 so code reading the members it knows is unchanged.
@@ -405,15 +471,19 @@ daw> view
 tempo 128
 transport stopped position 0
 track #8 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
-  clip #10 number 1 name "riff" start 0 length 16 offset 0
-  clip #14 number 2 name "riff" start 32 length 16 offset 0
+  clip #10 number 1 name "riff" start 0 length 16 offset 0 others 0
+    note number 1 start 0 length 0.5 key 40 velocity 100 channel 1
+    note number 2 start 1 length 0.5 key 40 velocity 100 channel 1
+  clip #14 number 2 name "riff" start 32 length 16 offset 0 others 2
+    note number 1 start 0 length 1 key 45 velocity 80 channel 1
 track #10 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0"
-  clip #10 number 1 name "chorus" start 18 length 6 offset 0
+  clip #10 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #12 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
-Each record is a keyword and then pairs of a key and a value. Numbers are written in
+A clip's notes follow its line, by number, each indented by four spaces. Each record is a
+keyword and then pairs of a key and a value. Numbers are written in
 their shortest exact form; text is quoted, with `"` and `\` escaped by a backslash and
 a line feed written `\n`. A missing tempo or position is `none`; an `other` node of no
 known kind has no `kind`, and a problem that concerns no track has no `track`. A later
@@ -470,8 +540,8 @@ bar 10:2.375, tempo 140, stopped
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement`, `problems`, `view`, `help`, `save` and `quit` run, since none changes the
-  project. `quit` stops the sound before the program ends. Every other command, `new`,
+  `arrangement`, `problems`, `view`, `notes`, `audition`, `help`, `save` and `quit` run,
+  since none changes the project. `quit` stops the sound before the program ends. Every other command, `new`,
   `open`, `undo` and `redo` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
   place, in the session. Editing while playing is the live editing that roadmap map
@@ -513,12 +583,22 @@ copy bounces as the same file imported there and stays as it was when its source
 trimmed or removed; a trimmed clip bounces as the notes inside its window imported
 there, and trimming back gives the saved bytes and the bounce from before; a split
 clip bounces the same bytes, but for a note crossing the split, which ends there; each
-refusal changes nothing; and undo and redo of each.
+refusal changes nothing; and undo and redo of each. For the notes it checks the notes
+view and the view data of an imported part with a pedal, a pitch bend, a note-on with no
+note-off and a note-off that ends nothing; that two note-ons of one key pair oldest
+first; that notes written into an empty clip read and bounce as the same notes imported
+there, on the frames the clip formula gives; that each of move, resize, velocity and
+remove, of one note and of several, reads and bounces as the expected notes imported;
+that every message that is not a note stays in place through each note command; when
+the content and the window grow; that each refusal changes nothing; undo and redo of
+each; and that `audition` sounds a one-note bounce of the key on the test's device,
+changes nothing, is no step of undo and runs while playing.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also
 runs a script that builds and saves a song and prints `view`, then a second program
-that opens the file and prints `view` again, and compares the two byte for byte.
+that opens the file and prints `view` again, and compares the two byte for byte; the
+script writes and edits notes first, so the comparison covers them.
 `main_output_tests` covers the main output node and its codec.
 
 Play is tested without a sound card: the tests give the session a device of their own

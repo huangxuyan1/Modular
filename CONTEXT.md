@@ -277,9 +277,17 @@ _Avoid_: region, crop (the content is not cut); window alone (the DAW's window i
 
 **Note**:
 What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity
-and a channel. A clip keeps it as the MIDI messages that start and end it.
+and a channel. A clip keeps it as the MIDI messages that start and end it: a note-on
+paired with the next note-off of its channel and key, the oldest waiting note-on first;
+one with no note-off ends at the end of the clip's content. A note has no id: it is named
+by its number in its clip's notes view, by start and then key.
 _Avoid_: event (the kernel's word for anything at an instant), MIDI note (for the pair
 of messages)
+
+**Audition**:
+Sounding one key on a track's instrument so the user hears it, as the piano roll's
+keyboard does. It changes nothing in the project and is no step of undo.
+_Avoid_: preview (the GUI's word for a drag shown before its command is sent)
 
 **DAW session**:
 One open project together with what runs DAW commands on it, given as text. The command
