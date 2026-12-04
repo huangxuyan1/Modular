@@ -658,4 +658,3 @@ TEST_CASE("a loop that only prints does not upgrade, and every loop that sets so
     CHECK(nodesOf<TimerNode>(session.workspace().graph()).size() == 1);
   }
 }
-
