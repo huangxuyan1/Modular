@@ -77,8 +77,8 @@ std::pair<std::uint16_t, std::uint16_t> parsePreset(const std::string& text) {
   const auto bank = colon == std::string::npos
                         ? std::optional<std::uint16_t>(0)
                         : wholeNumber<std::uint16_t>(text.substr(0, colon));
-  const auto program =
-      wholeNumber<std::uint16_t>(colon == std::string::npos ? text : text.substr(colon + 1));
+  const auto programText = colon == std::string::npos ? text : text.substr(colon + 1);
+  const auto program = wholeNumber<std::uint16_t>(programText);
   if (!bank || !program)
     throw std::invalid_argument("preset: must be a program, or bank:program: " + text);
   return {*bank, *program};

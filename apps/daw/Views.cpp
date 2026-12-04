@@ -68,7 +68,8 @@ std::string arrangementView(const Workspace& project) {
       const double bars = clip.length() / kBeatsPerBar;
       text += "   " + std::to_string(c + 1) + ". " + nameOf(project, {track}, clips[c]) +
               ": bar " + formatPosition(clip.start());
-      if (tempo > 0) text += " at " + formatThousandths(clip.start() * 60.0 / tempo) + " s";
+      if (tempo > 0)
+        text += " at " + formatThousandths(clip.start() * 60.0 / tempo) + " s";
       text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars") +
               '\n';
     }
