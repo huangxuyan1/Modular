@@ -133,6 +133,27 @@ LoopNode* loopAt(Workspace& project, const TransportPlace& place) {
   return &static_cast<LoopNode&>(project.graphAt(place.path).node(place.loop));
 }
 
+std::optional<TransportNodes> transportNodes(Workspace& project) {
+  auto& graph = project.graph();
+  std::vector<TransportNodes> found;
+  for (const auto id : graph.nodeIds()) {
+    auto& node = graph.node(id);
+    if (typeid(node) == typeid(TimerNode)) {
+      found.push_back({&static_cast<TimerNode&>(node), nullptr});
+    } else if (auto* supernode = dynamic_cast<Supernode*>(&node)) {
+      auto& inner = supernode->inner();
+      const auto loops = nodesOf<LoopNode>(inner);
+      for (const auto timer : nodesOf<TimerNode>(inner))
+        found.push_back({&static_cast<TimerNode&>(inner.node(timer)),
+                         loops.size() == 1
+                             ? &static_cast<LoopNode&>(inner.node(loops[0]))
+                             : nullptr});
+    }
+  }
+  if (found.size() != 1) return std::nullopt;
+  return found[0];
+}
+
 double heardPosition(const Workspace& project, const TransportPlace& place,
                      bool playing) {
   if (const auto* loop = loopAt(project, place); playing && loop) return loop->position();

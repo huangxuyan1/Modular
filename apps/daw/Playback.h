@@ -55,10 +55,10 @@ public:
   bool playing() const { return loop_ != nullptr; }
 
   // Starts Play from the timer's position and returns that beat. Throws,
-  // starting nothing, without exactly one transport (Transport.h) and one
-  // main output, without a sound device, when the device or the Engine cannot
-  // be made, or when no thread can be started to play on. The graph must not
-  // change shape until stop().
+  // starting nothing, without exactly one timer (transportNodes, Transport.h)
+  // and one main output, without a sound device, when the device or the
+  // Engine cannot be made, or when no thread can be started to play on. The
+  // graph must not change shape until stop().
   double start(Workspace& project);
   // Ends Play: the device plays out what it queued and closes, and the timer
   // stops at the beat its last block reached, or, where the transport has a

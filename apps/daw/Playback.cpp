@@ -60,16 +60,16 @@ Playback::~Playback() { stop(); }
 
 double Playback::start(Workspace& project) {
   if (loop_) throw std::logic_error("play: already playing");
-  const auto transport = transportOf(project);
+  const auto transport = transportNodes(project);
   const auto outputId = mainOutputOf(project);
   if (!transport || !outputId)
     throw std::invalid_argument(
-        "play: the project needs exactly one transport and one main output");
+        "play: the project needs exactly one timer and one main output");
   if (!open_) throw std::invalid_argument("play: there is no sound device");
   if (blockFrames_ == 0) throw std::invalid_argument("play: block size must be positive");
   auto& graph = project.graph();
-  auto& timer = timerAt(project, *transport);
-  auto* loopNode = loopAt(project, *transport);
+  auto& timer = *transport->timer;
+  auto* loopNode = transport->loop;
   const auto& output = static_cast<const MainOutputNode&>(graph.node(*outputId));
 
   auto device = open_(kPlayRate, blockFrames_);

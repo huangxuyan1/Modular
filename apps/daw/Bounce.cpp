@@ -79,15 +79,15 @@ private:
 } // namespace
 
 Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
-  const auto transport = transportOf(project);
+  const auto transport = transportNodes(project);
   const auto outputId = mainOutputOf(project);
   if (!transport || !outputId)
     throw std::invalid_argument(
-        "bounce: the project needs exactly one transport and one main output");
+        "bounce: the project needs exactly one timer and one main output");
   if (blockFrames == 0)
     throw std::invalid_argument("bounce: block size must be positive");
   auto& graph = project.graph();
-  auto& timer = timerAt(project, *transport);
+  auto& timer = *transport->timer;
   const auto& output = static_cast<const MainOutputNode&>(graph.node(*outputId));
 
   // A 16-bit stereo WAV counts its data in 32 bits: refuse a longer song
@@ -105,7 +105,7 @@ Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
 
   {
     TimerRestore restore(timer);
-    LoopRestore loop(loopAt(project, *transport));
+    LoopRestore loop(transport->loop);
     timer.stop();
     timer.setPosition(0.0);
     timer.play();

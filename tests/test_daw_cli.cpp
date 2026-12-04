@@ -148,9 +148,9 @@ TEST_CASE("daw_cli --script builds a song of several tracks, bounces it and exit
   CHECK(out.find("error:") == std::string::npos);
   CHECK(out.find("saved " + (folder.path / "song.modular").string() + '\n') !=
         std::string::npos);
-  CHECK(out.find("1. #12 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
-                 "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-                 "3. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
+  CHECK(out.find("1. #11 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+                 "2. #7 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+                 "3. #9 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
         std::string::npos);
 
   const auto wav = readTestWav(folder.path / "song.wav");
@@ -252,9 +252,9 @@ TEST_CASE("daw_cli --script with a project file opens the project, then runs the
                            folder.quoted("song.modular")) == 0);
   CHECK(folder.text("out.txt") ==
         "opened " + (folder.path / "song.modular").string() + '\n' +
-            "1. #12 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
-            "2. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
-            "3. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "1. #11 Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "2. #7 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+            "3. #9 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
             "tempo 132\n");
 
   // A project that does not open runs no script.
@@ -270,15 +270,17 @@ TEST_CASE("daw_cli --script with a project file opens the project, then runs the
 TEST_CASE("the view data a script prints is printed again, byte for byte, by a fresh "
           "daw_cli that opens the saved project") {
   Folder folder;
-  // The song is built, saved and bounced, and its view data printed last.
-  folder.write("song.txt", songScript(folder) + "view\n");
+  // The song is built, saved and bounced, given a loop and saved again, and its
+  // view data printed last.
+  folder.write("song.txt", songScript(folder) + "loop 2 4:3 on\nsave\nview\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
   const auto at = built.find("tempo 132\ntransport ");
   REQUIRE(at != std::string::npos);
   const auto printed = built.substr(at);
-  CHECK(printed.find("track #12 number 1 name \"Lead\"") != std::string::npos);
+  CHECK(printed.find("track #11 number 1 name \"Lead\"") != std::string::npos);
   CHECK(printed.find("  clip ") != std::string::npos);
+  CHECK(printed.find(" loop on start 4 end 14\n") != std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));
   REQUIRE(runCli(folder, "--script " + folder.quoted("view.txt") + ' ' +

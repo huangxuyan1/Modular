@@ -26,8 +26,8 @@ struct Rendering {
 // stopped and set back to where it was, playing or not; the loop node, where
 // the transport has one, is switched off for the render and back as it was,
 // so a bounce ignores the loop; nothing else is touched. Throws without
-// exactly one transport (Transport.h) and one main output, and when a node
-// reports a failure. The result does not depend on `blockFrames`.
+// exactly one timer (transportNodes, Transport.h) and one main output, and
+// when a node reports a failure. The result does not depend on `blockFrames`.
 Rendering renderSong(Workspace& project, std::uint32_t blockFrames = kBounceBlockFrames);
 
 } // namespace modular::daw
