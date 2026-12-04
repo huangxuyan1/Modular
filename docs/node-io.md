@@ -152,7 +152,8 @@ Nothing is added up block by block, so timing does not depend on block size.
 - **Refusals.** A tempo that is not finite and positive, and a position that is not
   finite or is below zero, throw `std::invalid_argument` and change nothing. `prepare()`
   refuses a sample rate that is not finite and positive.
-- **Not here.** No loop and no position output (ADR-0006).
+- **Not here.** No loop and no position output (ADR-0006). The loop is
+  [its own node](#loopnode), after the timer.
 - **Saving.** `modular.timer/1` saves the tempo and not the position; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
@@ -219,6 +220,59 @@ under timers at 120 and 90 play the same notes at speeds four to three. The mess
 copied into the clip, so the file can be moved or deleted afterwards, and a saved clip
 keeps them. A file rebuilt by `fromEntries` has no beats, and the constructor refuses
 it with `clip: the MIDI file has no beat positions`.
+
+## LoopNode
+
+Status: DAW GUI ticket 06 (`.scratch/daw-gui/issues/06-the-loop-node.md`). The design
+is in the DAW GUI spec, "The loop and the transport"; the user accepted it as one that
+"might work", and the ticket records what the tests found.
+
+Include `modular/nodes/TimelineNodes.h`; the node is header-only. It sits between a
+timer and the clips: the timer feeds it, it feeds every clip, and no wire runs back to
+the timer, so there is no cycle and the kernel is unchanged.
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `LoopNode(graph, start, end, on = false)`, the range in beats |
+| `transportIn()` input | `transport`, `event<transport>`: the timer's anchors |
+| `transportOut()` output | `transport`, `event<transport>`: the anchors the clips follow |
+| `start()` / `end()` / `setRange(start, end)` | The range, half-open: `end` is not inside |
+| `on()` / `setOn(on)` | Whether it loops; off by default |
+| `position()` | The beat heard at the end of the last block, or where the last stop left it |
+| `kShortestRange` | 1/16 beat, the shortest range |
+
+- **Off.** Every anchor passes through unchanged, so a graph with the loop off renders
+  the same bytes as the same graph without it.
+- **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
+  the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
+  frame on which a clip would send a note at the end's beat. Each pass starts from the
+  wrap before it, so every pass is the same whole number of frames at one tempo, and
+  wraps do not depend on block size. A clip releases its held notes on that frame and
+  strikes the notes at the start; a message at the end's beat, or one that rounds onto
+  the wrap's frame, is not sent.
+- **Where it loops.** A position before the start plays into the range and loops. One at
+  or beyond the end plays on without looping, and so does one the range was moved
+  behind or that was beyond the end when the loop was switched on. A seek inside the
+  range loops from there.
+- **The heard position.** The timer counts straight on and does not know the loop. After
+  a wrap, until the timer's next `PlayFrom`, the node sends the timer's `Tempo` and
+  `Stop` anchors at the beat heard rather than the timer's beat, so a tempo change keeps
+  the music where it is and switching the loop off goes on from what is heard, with no
+  jump. `position()` publishes that beat for views; an app that stops sets the timer to
+  it, so the next Play continues from what was heard.
+- **The shortest range.** 1/16 beat, a 64th note. Several wraps may fall in one block,
+  each computed from the last, so the shortest range is about meaning, not exactness. A
+  pass is at least one frame whatever the tempo, so the node always moves on; that floor
+  matters only where the range is shorter than a frame.
+- **Edits.** The range and the switch are authored and set between blocks, as every edit
+  is; the next block uses them.
+- **Across Engines.** A new Engine is a new stream, as for the timer: the node follows
+  again from the next `PlayFrom`. `position()` outlasts the Engine.
+- **Refusals.** A range that does not start at a finite beat from zero, or whose end is
+  not at least 1/16 beat after its start, throws `std::invalid_argument` and changes
+  nothing. `process()` does not throw; an unusable anchor passes through unchanged.
+- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position;
+  see [the timeline representation](graph-persistence.md#timeline-representation).
 
 ## EventMergeNode
 

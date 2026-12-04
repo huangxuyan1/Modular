@@ -383,3 +383,128 @@ TEST_CASE("the timeline codecs save only an exact timer or clip with its own por
                        std::invalid_argument);
   CHECK(output.str().empty());
 }
+
+// --- the loop node ----------------------------------------------------------
+
+namespace {
+
+// A timer, a loop node with a range only 17 digits recover, and a clip behind
+// it.
+struct LoopGraph {
+  Workspace workspace;
+  NodeId timer = kNoNode, loop = kNoNode, clip = kNoNode;
+  LoopGraph() {
+    auto& graph = workspace.graph();
+    timer = graph.addNode<TimerNode>(kTempo);
+    loop = graph.addNode<LoopNode>(kThird, 2.0 + kThird, true);
+    clip = graph.addNode<ClipNode>(0.0, 2.0, std::vector<ClipNode::Entry>{
+        {0.5, {0x90, 60, 100}}, {1.0, {0x80, 60, 0}}, {1.25, {0x90, 62, 100}}});
+    graph.connect(timer, static_cast<TimerNode&>(graph.node(timer)).transport(), loop,
+                  loopNode().transportIn());
+    graph.connect(loop, loopNode().transportOut(), clip,
+                  static_cast<ClipNode&>(graph.node(clip)).transport());
+  }
+  LoopNode& loopNode() { return static_cast<LoopNode&>(workspace.graph().node(loop)); }
+};
+
+// Plays from beat zero for several passes and logs the clip's output.
+std::vector<Arrival> renderLoop(Workspace& workspace, const LoopGraph& ids,
+                                std::uint32_t block) {
+  auto& graph = workspace.graph();
+  const auto logId = graph.addNode<MidiArrivals>();
+  auto& log = static_cast<MidiArrivals&>(graph.node(logId));
+  graph.connect(ids.clip, static_cast<ClipNode&>(graph.node(ids.clip)).midi(), logId,
+                log.in);
+  static_cast<TimerNode&>(graph.node(ids.timer)).play();
+  Engine engine(graph, 48000, block);
+  while (engine.streamTime() < 600000)
+    engine.process(static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(block, 600000 - engine.streamTime())));
+  return log.seen;
+}
+
+} // namespace
+
+TEST_CASE("the loop node saves its range and its switch, and they reopen exactly") {
+  LoopGraph authored;
+  const auto text = saved(authored.workspace);
+  CHECK(contentOf(text, authored.loop) ==
+        std::pair<std::string, std::string>{"", "0.33333333333333331 2.3333333333333335 1\n"});
+  auto reopened = reopen(text);
+  const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
+  REQUIRE(typeid(loop) == typeid(LoopNode));
+  CHECK(loop.start() == kThird);
+  CHECK(loop.end() == 2.0 + kThird);
+  CHECK(loop.on());
+  CHECK(loop.transportIn() == authored.loopNode().transportIn());
+  CHECK(loop.transportOut() == authored.loopNode().transportOut());
+
+  authored.loopNode().setOn(false);
+  authored.loopNode().setRange(0.0, 4.0);
+  CHECK(contentOf(saved(authored.workspace), authored.loop).second == "0 4 0\n");
+}
+
+TEST_CASE("a reopened loop plays what the original plays, at any block size") {
+  LoopGraph authored;
+  const auto text = saved(authored.workspace);
+  const auto original = renderLoop(authored.workspace, authored, 331);
+  REQUIRE(original.size() > 6); // several passes
+  for (const std::uint32_t block : {1u, 64u, 331u, 4096u}) {
+    CAPTURE(block);
+    auto reopened = reopen(text);
+    CHECK(renderLoop(reopened, authored, block) == original);
+  }
+}
+
+TEST_CASE("malformed saved loop content fails open and keeps the current graph") {
+  LoopGraph authored;
+  const auto text = saved(authored.workspace);
+  {
+    std::istringstream input(withContent(text, authored.loop, "", "2 6 0\n"));
+    const auto reopened = openGraph(input, savingCodecs());
+    const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
+    CHECK(loop.start() == 2.0);
+    CHECK(loop.end() == 6.0);
+    CHECK_FALSE(loop.on());
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       {"x", "0 4 1"}, {"", ""}, {"", "0"}, {"", "0 4"}, {"", "x 4 1"}, {"", "0 x 1"},
+       {"", "0 4 x"}, {"", "0 4 2"}, {"", "0 4 -1"}, {"", "-1 4 1"}, {"", "nan 4 1"},
+       {"", "0 inf 1"}, {"", "4 4 1"}, {"", "4 2 1"}, {"", "0 0.0625 1 0"},
+       {"", "0 0.06 1"}}) {
+    CAPTURE(settings);
+    CAPTURE(content);
+    std::istringstream input(withContent(text, authored.loop, settings, content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+  }
+}
+
+namespace {
+class DerivedLoopNode : public LoopNode {
+public:
+  using LoopNode::LoopNode;
+};
+} // namespace
+
+TEST_CASE("the loop codec saves only an exact loop node with its own ports") {
+  const auto codecs = timelineClientCodecs();
+  std::ostringstream output;
+  Workspace derived;
+  derived.graph().addNode<DerivedLoopNode>(0.0, 4.0);
+  CHECK_THROWS_WITH_AS(saveGraph(derived, output, codecs),
+                       "save: unsupported node kind; graph was not saved",
+                       std::invalid_argument);
+  Workspace deaf;
+  const auto id = deaf.graph().addNode<LoopNode>(0.0, 4.0);
+  deaf.graph().removePort(id, static_cast<LoopNode&>(deaf.graph().node(id)).transportIn());
+  CHECK_THROWS_WITH_AS(saveGraph(deaf, output, codecs),
+                       "save: unsupported primitive port configuration",
+                       std::invalid_argument);
+  Workspace bare; // the primitive codecs alone do not know it
+  bare.graph().addNode<LoopNode>(0.0, 4.0);
+  CHECK_THROWS_AS(saveGraph(bare, output, primitiveCodecs()), std::invalid_argument);
+  CHECK(output.str().empty());
+}

@@ -1419,7 +1419,8 @@ TEST_CASE("a position that starts at or beyond the end plays on without looping"
     render(engine, 101, 331);
     rig.timer->play();
     render(engine, 100000, 331);
-    CHECK(rig.anchors->seen == std::vector<AnchorRec>{{101, Kind::PlayFrom, from, 120.0}});
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, from, 120.0}});
     CHECK(rig.loop->position() == from + (100000 - 101) / 24000.0);
   }
 }
@@ -1524,7 +1525,9 @@ TEST_CASE("no note sticks or sounds twice when a change lands beside a wrap") {
         render(engine, at, block);
         switch (change) {
         case Change::Tempo: rig.timer->setTempo(400.0); break;
-        case Change::SeekBeforeEnd: rig.timer->setPosition(std::nextafter(kLoopEnd, 0.0)); break;
+        case Change::SeekBeforeEnd:
+          rig.timer->setPosition(std::nextafter(kLoopEnd, 0.0));
+          break;
         case Change::SeekToEnd: rig.timer->setPosition(kLoopEnd); break;
         case Change::LoopOff: rig.loop->setOn(false); break;
         case Change::RangeBehind: rig.loop->setRange(0.0, 1.0); break;

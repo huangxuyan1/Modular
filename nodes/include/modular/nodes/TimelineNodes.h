@@ -452,7 +452,8 @@ private:
         out.push(event);
         return;
       }
-      out.push(Event::make(event.offset, TransportAnchor{anchor.kind, beat, anchor.tempo}));
+      out.push(Event::make(event.offset,
+                           TransportAnchor{anchor.kind, beat, anchor.tempo}));
     };
     switch (anchor.kind) {
     case TransportAnchor::Kind::PlayFrom:

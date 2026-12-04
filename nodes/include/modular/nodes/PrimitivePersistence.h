@@ -62,8 +62,9 @@ std::span<const NodeCodec> eventMergeCodecs();
 // timer's tempo and not its position, which is where the user is.
 // modular.clip/1 saves the clip's start, its length and its messages, each at
 // its beat from the clip's start, so a clip imported from a MIDI file needs the
-// file no longer. They stay out of primitiveCodecs() for the soundfont codec's
-// reason: the Windows editor has no presentation for either node.
+// file no longer. modular.loop/1 saves the loop node's range and whether it is
+// on, and not the position it heard. They stay out of primitiveCodecs() for
+// the soundfont codec's reason: the Windows editor has no presentation for them.
 std::span<const NodeCodec> timelineCodecs();
 
 // The main output's codec, modular.main-output/1: no settings and no content,

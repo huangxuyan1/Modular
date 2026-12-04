@@ -475,8 +475,9 @@ editor has no presentation for the node, so its Open refuses such a graph with
 
 ### Timeline representation
 
-`timelineCodecs()` holds the codecs of the two nodes in `TimelineNodes.h` (see
-[TimerNode and ClipNode](node-io.md#timernode-and-clipnode)). Numbers are
+`timelineCodecs()` holds the codecs of the three nodes in `TimelineNodes.h` (see
+[TimerNode and ClipNode](node-io.md#timernode-and-clipnode) and
+[LoopNode](node-io.md#loopnode)). Numbers are
 classic-locale decimal, and every beat and tempo is a `double` written with 17
 significant digits, so it reopens exactly:
 
@@ -484,27 +485,32 @@ significant digits, so it reopens exactly:
 | --- | --- | --- |
 | `modular.timer/1` | The tempo in beats per minute | Empty |
 | `modular.clip/1` | Empty | `start length count`, then `beat status data1 data2` per entry |
+| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
 
 A clip's start, length and entry beats are in beats, each entry's beat counted from
 the clip's start; nothing saved is in seconds or bars. The timer's position is where
 the user is and not what they authored, so it is not saved, and a reopened timer
-starts at beat zero, stopped. Anchors, held notes and cursors are execution state, so
-saving during Run writes the same bytes as saving idle. A clip imported from a MIDI
-file is saved as its entries; the file is not named or needed again.
+starts at beat zero, stopped. Nor is a loop node's heard position. Anchors, held notes
+and cursors are execution state, so saving during Run writes the same bytes as saving
+idle. A clip imported from a MIDI file is saved as its entries; the file is not named
+or needed again.
 
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length or
-a beat that is not finite or is below zero; entries out of beat order; and a message
-that is not a MIDI channel message. Malformed or missing numbers, a count the content
-cannot hold, settings on a clip, content on a timer and trailing content also fail. Each
-is an explicit error, and the caller's graph stays as it was. Save matches the exact
-concrete type and refuses a node whose ports are not its own: the timer's `transport`
-output and the clip's `transport` input and `midi` output.
+a beat that is not finite or is below zero; entries out of beat order; a message that
+is not a MIDI channel message; and a loop range that does not start at a finite beat
+from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
+or missing numbers, a count the content cannot hold, settings on a clip or a loop,
+content on a timer and trailing content also fail. Each is an explicit error, and the
+caller's graph stays as it was. Save matches the exact concrete type and refuses a node whose ports are not its own: the timer's `transport`
+output, the clip's `transport` input and `midi` output, and the loop's `transport`
+input and output.
 
 The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
-Windows editor has no presentation for either node, so its Open refuses such a graph
-with `open: unsupported node kind modular.timer/1` or `modular.clip/1`. A client that
-saves timelines passes `timelineCodecs()` beside the others.
+Windows editor has no presentation for these nodes, so its Open refuses such a graph
+with `open: unsupported node kind modular.timer/1`, `modular.clip/1` or
+`modular.loop/1`. A client that saves timelines passes `timelineCodecs()` beside the
+others.
 
 ### Main output representation
 
