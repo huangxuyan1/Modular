@@ -145,9 +145,9 @@ and are saved), 06 (Node warnings and linked soundfonts).
 
 **Ticket 03 dependency.** The clip's name and the instrument's role are annotations on
 nodes inside a track, which needs the path-keyed annotations of ticket 03 (PR 55),
-not yet on `main` when this ticket was built. This branch merges that PR's branch to
-build; once PR 55 is squash-merged, `origin/main` is merged here and the net diff is
-this ticket's alone.
+not yet on `main` when this ticket was built. This branch merged that PR's branch to
+build; PR 55 then landed on `main` as `08a453c`, `origin/main` was merged here, and the
+net diff is this ticket's alone.
 
 **Red and green, honestly.** The main output tests ran red against a stub first (an
 out-of-range span assertion) and then green. The session tests were written before the
