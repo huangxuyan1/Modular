@@ -385,3 +385,10 @@ add_test(NAME purity_check COMMAND "${CMAKE_COMMAND}"
 add_test(NAME soundfont_portable_maths
          COMMAND "${CMAKE_COMMAND}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_soundfont_maths.cmake")
+
+# PROTOTYPE, throwaway: hosting a VST3 instrument as a node (.scratch/plugin-hosting/).
+# OFF by default, so the normal build fetches and builds nothing of it.
+option(MODULAR_PROTOTYPE_VST3 "Build the throwaway VST3 hosting prototype" OFF)
+if(MODULAR_PROTOTYPE_VST3 AND WIN32 AND NOT EMSCRIPTEN)
+  add_subdirectory(prototypes/vst3)
+endif()
