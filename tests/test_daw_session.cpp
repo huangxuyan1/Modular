@@ -1047,7 +1047,8 @@ TEST_CASE("help lists every command with one line each") {
   for (const auto* expected :
        {"new", "open", "save", "quit", "play", "stop", "seek", "status", "tempo",
         "track add", "track rename",
-        "track move", "track remove", "track sound", "clip import", "clip move",
+        "track move", "track remove", "track sound", "track plugin", "clip import",
+        "clip move",
         "clip remove", "tracks", "arrangement", "bounce", "help"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
@@ -1055,10 +1056,19 @@ TEST_CASE("help lists every command with one line each") {
   CHECK(session.run("help me") == "error: usage: help\n");
 }
 
+#ifndef MODULAR_DAW_PLUGINS
+TEST_CASE("without plugin hosting, track plugin says so and changes nothing") {
+  Song song;
+  checkRefused(song, {"track plugin Bass " + song.folder.quoted("Synth.vst3")});
+  CHECK(song.session.run("track plugin Bass " + song.folder.quoted("Synth.vst3")) ==
+        "error: track: this build has no plugin hosting\n");
+}
+#endif
+
 TEST_CASE("track and clip list their commands when the second word is not one") {
   Session session;
   CHECK(session.run("track fly") ==
-        "error: usage: track add|rename|move|remove|sound ...\n");
+        "error: usage: track add|rename|move|remove|sound|plugin ...\n");
   CHECK(session.run("clip") == "error: usage: clip import|move|remove ...\n");
 }
 

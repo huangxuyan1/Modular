@@ -23,9 +23,22 @@
 //
 // It refuses to set up processing at 11025 Hz, so a test can see a plugin refuse a
 // rate, and it reports MODULAR_FIXTURE_TAIL frames of tail, which nothing reads yet.
+//
+// A thread probe for research ticket 5 (prototype-notes.md, Q4): the processor notes
+// the thread of setupProcessing, setActive(true), its first process and
+// setActive(false), and on setActive(true) sends its controller a text message, as
+// real plugins commonly do; the controller notes the thread it arrived on. A test
+// reads them through the exported ModularFixtureThreads; nothing in the sound
+// depends on them.
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -64,6 +77,16 @@ const FUID kControllerUID(0x6D6F6475, 0x54657374, MODULAR_FIXTURE_VARIANT, 2);
 #define FIXTURE_CATEGORY "Instrument|Synth"
 #endif
 
+// What the thread probe saw, for this module: each a Windows thread id, 0 for none.
+struct Threads {
+  std::atomic<unsigned long> setup{0}, activate{0}, process{0}, deactivate{0},
+      notified{0};
+  std::atomic<int> messages{0};
+};
+Threads seen;
+
+constexpr char kActivated[] = "modular.activated";
+
 constexpr ParamID kVolume = 1;
 constexpr int kVoices = 16;
 constexpr SampleRate kRefusedRate = 11025;
@@ -99,20 +122,26 @@ public:
   }
 
   tresult PLUGIN_API setupProcessing(ProcessSetup& setup) override {
+    seen.setup = GetCurrentThreadId();
     if (setup.sampleRate == kRefusedRate) return kResultFalse;
     rate_ = setup.sampleRate;
     return AudioEffect::setupProcessing(setup);
   }
 
   tresult PLUGIN_API setActive(TBool state) override {
+    (state ? seen.activate : seen.deactivate) = GetCurrentThreadId();
     for (auto& voice : voices_) voice = {};
-    return AudioEffect::setActive(state);
+    const tresult result = AudioEffect::setActive(state);
+    if (state) sendTextMessage(kActivated);
+    return result;
   }
 
   uint32 PLUGIN_API getLatencySamples() override { return MODULAR_FIXTURE_LATENCY; }
   uint32 PLUGIN_API getTailSamples() override { return MODULAR_FIXTURE_TAIL; }
 
   tresult PLUGIN_API process(ProcessData& data) override {
+    unsigned long none = 0;
+    seen.process.compare_exchange_strong(none, GetCurrentThreadId());
     IParamValueQueue* volume = volumeQueue(data.inputParameterChanges);
     const int32 points = volume ? volume->getPointCount() : 0;
     if (data.numOutputs < 1 || data.outputs[0].numChannels < 2) return kResultOk;
@@ -216,6 +245,14 @@ public:
     return kResultOk;
   }
 
+  tresult receiveText(const char8* text) override {
+    if (std::string_view(text) == kActivated) {
+      seen.notified = GetCurrentThreadId();
+      ++seen.messages;
+    }
+    return kResultOk;
+  }
+
   tresult PLUGIN_API getMidiControllerAssignment(int32 busIndex, int16 /*channel*/,
                                                  CtrlNumber controller,
                                                  ParamID& id) override {
@@ -232,6 +269,24 @@ public:
 };
 
 } // namespace
+
+// The thread probe's report, as test_daw_plugin.cpp reads it; with `reset` set it
+// clears the record after reporting it.
+struct ModularFixtureThreadReport {
+  unsigned long setup, activate, process, deactivate, notified;
+  int messages;
+};
+
+extern "C" __declspec(dllexport) void ModularFixtureThreads(ModularFixtureThreadReport* out,
+                                                            int reset) {
+  *out = {seen.setup, seen.activate, seen.process, seen.deactivate, seen.notified,
+          seen.messages};
+  if (!reset) return;
+  for (auto* thread : {&seen.setup, &seen.activate, &seen.process, &seen.deactivate,
+                       &seen.notified})
+    *thread = 0;
+  seen.messages = 0;
+}
 
 bool InitModule() { return true; }
 bool DeinitModule() { return true; }

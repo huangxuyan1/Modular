@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -11,8 +12,13 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 #include "Bounce.h"
 #include "ProjectFile.h"
@@ -200,6 +206,7 @@ namespace {
 // A sound device that keeps every block it is handed.
 struct Kept {
   std::vector<float> left;
+  std::atomic<std::size_t> blocks{0};
 };
 
 class KeepingDevice : public daw::SoundDevice {
@@ -207,6 +214,7 @@ public:
   explicit KeepingDevice(std::shared_ptr<Kept> kept) : kept_(std::move(kept)) {}
   std::string write(std::span<const float> left, std::span<const float>) override {
     kept_->left.insert(kept_->left.end(), left.begin(), left.end());
+    ++kept_->blocks;
     return {};
   }
 
@@ -243,6 +251,63 @@ TEST_CASE("play sounds the plugin as the bounce does, and track plugin waits for
   for (std::size_t i = 0; i < kept->left.size(); ++i)
     if (kept->left[i] != (i < 12000 ? sineAt(i, daw::kPlayRate) : 0.0f)) ++wrong;
   CHECK(wrong == 0);
+}
+
+namespace {
+
+// The threads the fixture saw (TestInstrument.cpp, ModularFixtureThreads), read from
+// the bundle's library while the session still holds it loaded.
+struct FixtureThreads {
+  unsigned long setup, activate, process, deactivate, notified;
+  int messages;
+};
+
+FixtureThreads threadsSeen(const char* name, bool reset = false) {
+  const auto library = bundle(name) / "Contents" / "x86_64-win" / name;
+  const HMODULE module = GetModuleHandleW(library.wstring().c_str());
+  REQUIRE(module != nullptr);
+  const auto report = reinterpret_cast<void (*)(FixtureThreads*, int)>(
+      GetProcAddress(module, "ModularFixtureThreads"));
+  REQUIRE(report != nullptr);
+  FixtureThreads seen{};
+  report(&seen, reset ? 1 : 0);
+  return seen;
+}
+
+} // namespace
+
+// Research ticket 5's known problem (.scratch/plugin-hosting/prototype-notes.md, Q4):
+// VST3 wants every call but process() on one thread. The DAW's play loop builds and
+// destroys its Engine on the command thread, so only process() runs on the worker,
+// and the processor's message to its controller arrives, on the command thread.
+TEST_CASE("under play, the plugin is set up and torn down on the command thread and "
+          "processes on the play thread") {
+  Folder folder;
+  const auto kept = std::make_shared<Kept>();
+  Session session(Session::Options{256, keeping(kept)});
+  session.run("track add Synth " + folder.write("quiet.sf2", quietFont()));
+  session.run("track plugin Synth " + quoted(bundle("ModularTestSine.vst3")));
+  session.run("clip import Synth " + folder.write("a.mid", oneNote()));
+  REQUIRE_FALSE(session.failed());
+  threadsSeen("ModularTestSine.vst3", true);
+
+  REQUIRE(session.run("play") == "playing from bar 1:1\n");
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (kept->blocks < 20 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  REQUIRE(kept->blocks >= 20);
+  session.run("stop");
+
+  const auto seen = threadsSeen("ModularTestSine.vst3");
+  const unsigned long command = GetCurrentThreadId();
+  CHECK(seen.setup == command);
+  CHECK(seen.activate == command);
+  CHECK(seen.deactivate == command);
+  CHECK(seen.process != 0);
+  CHECK(seen.process != command);
+  // The processor tells its controller it activated: delivered, on the same thread.
+  CHECK(seen.messages == 1);
+  CHECK(seen.notified == command);
 }
 
 TEST_CASE("save refuses a project with a plugin track and leaves the file untouched") {
