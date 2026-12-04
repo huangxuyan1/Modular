@@ -367,11 +367,16 @@ if(EMSCRIPTEN)
   endforeach()
 endif()
 
-# The layering rule the kernel exists to keep: it names no media concept.
-# Checked on the source, so it is a script rather than a doctest case.
+# The layering rule the kernel and the workspace exist to keep: they name no
+# media concept. Checked on the source, so it is a script rather than a doctest
+# case; purity_check runs the same script on planted sources.
 add_test(NAME kernel_purity
          COMMAND "${CMAKE_COMMAND}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_kernel_purity.cmake")
+add_test(NAME purity_check COMMAND "${CMAKE_COMMAND}"
+  "-DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_kernel_purity.cmake"
+  "-DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/purity-check-tests"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_purity_check.cmake")
 
 # The soundfont node's portable maths: its sources call no maths-library
 # transcendental, only the portable ones in nodes/src/SoundFontMaths.h, so native

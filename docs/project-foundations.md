@@ -28,7 +28,7 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   and, under Emscripten only, the web module (`modular_web`), its loader and declarations.
 - `tests/`: doctest suites for kernel, nodes, authoring, MIDI files, soundfonts, the web
   render core and the real editor app, and the web module's Node smoke test.
-  `scripts/check_kernel_purity.cmake` enforces media-free kernel code.
+  `scripts/check_kernel_purity.cmake` enforces media-free kernel and workspace code.
 
 Everything commonly called a DAW feature—tracks, mixers, buses, clips, transport,
 playhead and arrangements—is user-space node wiring or a view of the authored graph,
@@ -165,8 +165,11 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
 - Test observable invariants with doctest, one layer per test file; name tests as
   sentences stating those invariants. Use odd or prime frame offsets that cannot
   accidentally align with blocks. Keep helper nodes in test files. Build fresh
-  graphs for independent renders: nodes hold state. The kernel purity test strips
-  comments before checking for media vocabulary.
+  graphs for independent renders: nodes hold state. The purity test (`kernel_purity`)
+  covers the kernel and the workspace with one word list. It strips comments, splits
+  code into whole words at punctuation, digits and camelCase boundaries, and fails on
+  a listed word or its plural: `MidiBlock` fails, `temporary` does not. The
+  `purity_check` test runs it on planted sources in both layers.
 
 ## Related contracts
 

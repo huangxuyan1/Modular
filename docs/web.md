@@ -18,8 +18,8 @@ configuring to list the registered tests. The suite covers:
 
 - the kernel, node, authoring, MIDI-file and soundfont tests, graph persistence included;
   the soundfont tests' golden clips give the same bits under Node as natively;
-- kernel purity and the soundfont node's portable-maths check
-  (`soundfont_portable_maths`), which read the source;
+- the kernel and workspace purity check with its self-test, and the soundfont node's
+  portable-maths check (`soundfont_portable_maths`), which read the source;
 - the render core's tests (`web_core_tests`), the [golden clips](#golden-clips) among them,
   and the module's smoke test (`web_smoke`). Its fixtures, its soundfont and the golden
   preview, are written by the build, with `web_smoke_fixture`, which the build runs under
