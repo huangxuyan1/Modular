@@ -9,12 +9,15 @@
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
 // `clip move` and `clip remove`. Each checks what can fail before it changes
-// anything, so a refused edit leaves the project as it was.
+// anything, so a refused edit leaves the project as it was. The steps after
+// the checks cannot be refused: removing a free merge or mix input, and a node
+// with no wires left, is always allowed.
 namespace modular::daw {
 
 // Puts the track at `place`, counted from 1, among tracks() by rewriting every
 // track's order annotation to its new place. Nothing else changes, so nothing
-// heard does. Throws on a place outside 1 to the number of tracks.
+// heard does. Throws on a place outside 1 to the number of tracks, or on a
+// node that is not one of them.
 void moveTrack(Workspace& project, NodeId track, std::size_t place);
 
 // Deletes the track's supernode with its wires and every annotation on it or

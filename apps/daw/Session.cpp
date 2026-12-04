@@ -134,48 +134,55 @@ TimerNode& timer(Workspace& project) {
   return static_cast<TimerNode&>(project.graph().node(*id));
 }
 
+// How a lookup by name or number words its refusals: "track: no track 4",
+// "clip: 2 clips on Bass are named riff: 1, 2".
+struct Naming {
+  std::string context;   // "track: "
+  std::string shared;    // "tracks are named "
+  std::string none;      // "no track "
+  std::string noneNamed; // "no track named "
+};
+
+// The one of `ids` that `word` names: by its name, or else by its number,
+// counted from 1. A name that more than one has is refused with their numbers.
+NodeId pick(const std::vector<NodeId>& ids, const std::vector<std::string>& names,
+            const std::string& word, const Naming& naming) {
+  std::string numbers;
+  std::size_t count = 0, found = 0;
+  for (std::size_t i = 0; i < names.size(); ++i)
+    if (names[i] == word) {
+      numbers += (count++ == 0 ? "" : ", ") + std::to_string(i + 1);
+      found = i;
+    }
+  if (count == 1) return ids[found];
+  if (count > 1)
+    throw std::invalid_argument(naming.context + std::to_string(count) + ' ' +
+                                naming.shared + word + ": " + numbers);
+  if (const auto number = wholeNumber<std::size_t>(word)) {
+    if (*number >= 1 && *number <= ids.size()) return ids[*number - 1];
+    throw std::invalid_argument(naming.context + naming.none + word);
+  }
+  throw std::invalid_argument(naming.context + naming.noneNamed + word);
+}
+
 // A track by its name, or by the number the views print.
 NodeId findTrack(const Workspace& project, const std::string& word) {
   const auto all = tracks(project);
-  std::vector<std::size_t> named;
-  for (std::size_t i = 0; i < all.size(); ++i)
-    if (nameOf(project, {}, all[i]) == word) named.push_back(i + 1);
-  if (named.size() == 1) return all[named[0] - 1];
-  if (named.size() > 1) {
-    std::string numbers;
-    for (const auto number : named)
-      numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
-    throw std::invalid_argument("track: " + std::to_string(named.size()) +
-                                " tracks are named " +
-                                word + ": " + numbers);
-  }
-  if (const auto number = wholeNumber<std::size_t>(word)) {
-    if (*number >= 1 && *number <= all.size()) return all[*number - 1];
-    throw std::invalid_argument("track: no track " + word);
-  }
-  throw std::invalid_argument("track: no track named " + word);
+  std::vector<std::string> names;
+  for (const auto track : all) names.push_back(nameOf(project, {}, track));
+  return pick(all, names, word,
+              {"track: ", "tracks are named ", "no track ", "no track named "});
 }
 
 // A clip of the track by its name, or by the number the arrangement prints.
 NodeId findClip(const Workspace& project, NodeId track, const std::string& word) {
   const auto all = clipsOf(project, track);
+  std::vector<std::string> names;
+  for (const auto clip : all) names.push_back(nameOf(project, {track}, clip));
   const auto trackName = nameOf(project, {}, track);
-  std::vector<std::size_t> named;
-  for (std::size_t i = 0; i < all.size(); ++i)
-    if (nameOf(project, {track}, all[i]) == word) named.push_back(i + 1);
-  if (named.size() == 1) return all[named[0] - 1];
-  if (named.size() > 1) {
-    std::string numbers;
-    for (const auto number : named)
-      numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
-    throw std::invalid_argument("clip: " + std::to_string(named.size()) + " clips on " +
-                                trackName + " are named " + word + ": " + numbers);
-  }
-  if (const auto number = wholeNumber<std::size_t>(word)) {
-    if (*number >= 1 && *number <= all.size()) return all[*number - 1];
-    throw std::invalid_argument("clip: " + trackName + " has no clip " + word);
-  }
-  throw std::invalid_argument("clip: " + trackName + " has no clip named " + word);
+  return pick(all, names, word,
+              {"clip: ", "clips on " + trackName + " are named ",
+               trackName + " has no clip ", trackName + " has no clip named "});
 }
 
 void expect(const Words& words, std::size_t least, std::size_t most, const char* usage) {

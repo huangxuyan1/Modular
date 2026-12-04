@@ -785,6 +785,8 @@ TEST_CASE("track remove takes the track, its wires and annotations, and frees it
   CHECK(graph.connections().size() == 3); // timer, Keys to mix, mix to output
   const auto text = saved(song);
   CHECK(text.find("Bass") == std::string::npos);
+  CHECK(text.find("riff") == std::string::npos); // Bass's clips' names
+  CHECK(text.find("chorus") != std::string::npos);
   CHECK(text.find("Keys") != std::string::npos);
   CHECK(annotationsOf(song.session).size() == 5); // Keys: 3, its instrument and clip
 

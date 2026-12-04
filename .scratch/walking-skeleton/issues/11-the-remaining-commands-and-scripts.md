@@ -63,7 +63,7 @@ violations or warnings.
 - *Scripts.* New `apps/daw/Script.{h,cpp}`: `runScript(session, in, out)`, the loop
   `daw_cli --script` runs. `main.cpp` takes `--script <file>` (wide arguments on
   Windows, as `midi_cli` does) and keeps the prompt otherwise.
-- *Tests.* `daw_tests` gains 12 cases (now 32). New `daw_cli_tests`
+- *Tests.* `daw_tests` gains 11 cases (now 31). New `daw_cli_tests`
   (`tests/test_daw_cli.cpp`, native builds only, as `midi_cli_smoke` is) runs the real
   program through `std::system` with the path CMake gives it. `daw_tests` links
   `modular_primitive_persistence` to save a project in one case; ticket 08 links it
@@ -116,3 +116,39 @@ covers it once it lands.
 command answered with the old usage error and the checks on it failed. One test bug was fixed on the way (a refusal checked through the helper that
 requires success). The program test then ran red against the old `main.cpp` (3 of 4
 cases; the prompt case passed, as it should) and green after it.
+
+**Checks.** On `b36f03e`: `scripts/build_windows.ps1` in Debug and in Release, 17 of 17
+each (`daw_tests` 31 cases, `daw_cli_tests` 4). `python scripts/check_docs.py`,
+`check_line_length.py`, `check_public_content.py` and `git diff --check` pass. After
+the review fixes, `daw_tests` and `daw_cli_tests` again, and the full suite once more
+after merging `origin/main` (see the PR).
+
+## Review
+
+**2026-12-04, `/code-review`** over `git diff origin/main...HEAD` at `b36f03e`, on its
+two axes.
+
+*Standards.* No breach of a documented standard; every new error has a context prefix
+and the kernel and workspace are untouched. Fixed: `findClip` copied `findTrack`, so
+both now go through one `pick` with the wording of each; `setTrackSound` used a
+`const_cast` on `soundFontOf`, which now has a non-const overload in `Project`;
+`moveTrack` repeated the session's user-facing range message, and now throws its own
+precondition text; a check-only call is named `requireClip`; the `Edits.h` comment now
+says why the steps after its checks cannot be refused. Declined: one table for
+dispatch, usage and help (it would rewrite ticket 07's dispatch, which tickets 08 and
+10 edit at the same time); the session's soundfont check in `track sound`, which it
+needs before it reads the preset to keep; a helper for the `u8string` conversion
+(it predates this ticket in `Views.cpp`); refusing a track name another track has or
+a bare number (the spec lets names repeat and looks names up first).
+
+*Spec.* No missing behaviour beyond what the Record hands to other tickets. Fixed: the
+saved-file check of `track remove` now also looks for the removed track's clip names.
+Noted: the exit status's "zero with violations or warnings alone" has no test, since
+no command can raise either yet; ticket 09 should add one when warnings print after
+commands. `help` cannot yet list the commands of 08, 09 and 10.
+
+**Left open.**
+
+- `help` lines for `open`, `save`, `quit`, `play`, `stop`, `seek`, `status` and
+  `problems`, and the `save` line in the program test, for whichever ticket lands second.
+- A script test with a warning or violation and exit status 0, for ticket 09.

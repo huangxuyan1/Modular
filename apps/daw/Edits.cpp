@@ -27,7 +27,7 @@ Graph& innerOf(Workspace& project, NodeId track) {
   return found->inner();
 }
 
-ClipNode& clipNode(Graph& inner, NodeId clip) {
+ClipNode& requireClip(Graph& inner, NodeId clip) {
   auto* found = dynamic_cast<ClipNode*>(&inner.node(clip));
   if (!found) throw std::invalid_argument("clip: not a clip node");
   return *found;
@@ -38,9 +38,7 @@ ClipNode& clipNode(Graph& inner, NodeId clip) {
 void moveTrack(Workspace& project, NodeId track, std::size_t place) {
   auto order = tracks(project);
   if (place < 1 || place > order.size())
-    throw std::invalid_argument("track: a place must be from 1 to " +
-                                std::to_string(order.size()) + ": " +
-                                std::to_string(place));
+    throw std::invalid_argument("track: no place " + std::to_string(place));
   if (std::erase(order, track) != 1) throw std::invalid_argument("track: not a track");
   order.insert(order.begin() + static_cast<std::ptrdiff_t>(place - 1), track);
   for (std::size_t i = 0; i < order.size(); ++i)
@@ -49,7 +47,7 @@ void moveTrack(Workspace& project, NodeId track, std::size_t place) {
 
 void removeTrack(Workspace& project, NodeId track) {
   auto& graph = project.graph();
-  innerOf(project, track); // a supernode, or refused before anything goes
+  innerOf(project, track); // refuses anything but a supernode, before anything goes
   // The mix nodes the track feeds, found before its wires go.
   std::vector<NodeId> mixes;
   for (const auto& wire : graph.connectionsOf(track))
@@ -67,8 +65,7 @@ void removeTrack(Workspace& project, NodeId track) {
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    std::span<const std::uint8_t> bytes, std::uint16_t bank,
                    std::uint16_t program) {
-  // soundFontOf gives a read-only view; the node is the same one.
-  auto* font = const_cast<SoundFontNode*>(soundFontOf(project, track));
+  auto* font = soundFontOf(project, track);
   if (!font)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
   {
@@ -83,12 +80,12 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {
-  clipNode(innerOf(project, track), clip).setStart(start);
+  requireClip(innerOf(project, track), clip).setStart(start);
 }
 
 void removeClip(Workspace& project, NodeId track, NodeId clip) {
   auto& inner = innerOf(project, track);
-  clipNode(inner, clip);
+  requireClip(inner, clip);
   // The merge inputs it feeds, found before its wires go.
   std::vector<std::pair<NodeId, PortId>> fed;
   for (const auto& wire : inner.connectionsOf(clip))
