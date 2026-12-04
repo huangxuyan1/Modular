@@ -212,6 +212,13 @@ public:
 private:
   static constexpr int kFree = -1;
   void portRemoved(PortId port) override { std::erase(voices_, port); }
+  // Every output is a voice, in list order. prepare() sizes the rest.
+  void portRestored(PortId port) override {
+    const auto ports = outputs();
+    for (std::size_t i = 0; i < ports.size(); ++i)
+      if (ports[i].id == port)
+        voices_.insert(voices_.begin() + static_cast<std::ptrdiff_t>(i), port);
+  }
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
   std::size_t assign(std::uint8_t note) {
