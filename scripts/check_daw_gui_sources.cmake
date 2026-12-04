@@ -66,8 +66,8 @@ function(violation code out)
     set(reason "opens or uses namespace modular")
   endif()
   # An alias of the namespace, `namespace m = modular;`, would reach the rest as m::.
-  if(reason STREQUAL "" AND code MATCHES
-     "${word_start}namespace[ \t]+${identifier}[ \t]*=[ \t]*(::[ \t]*)?modular${word_end}")
+  set(alias "namespace[ \t]+${identifier}[ \t]*=[ \t]*(::[ \t]*)?modular")
+  if(reason STREQUAL "" AND code MATCHES "${word_start}${alias}${word_end}")
     set(reason "aliases namespace modular")
   endif()
   if(reason STREQUAL "")
