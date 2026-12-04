@@ -51,7 +51,16 @@ inside the instrument: MIDI in ──► soundfont node ──► audio out
   input to a new input of the merge node, and named by its `daw.name` annotation.
   `importClip` takes a parsed MIDI file and a start in beats; the clip holds the
   file's notes in beats, so the file is not needed afterwards, and plays at the
-  project's tempo, not the file's.
+  project's tempo, not the file's. `addClip` takes the messages and the window
+  itself; `clip new`, `clip copy` and `clip split` use it.
+- **A clip plays a window of its content**: from its offset into the content, for
+  its length, placed at its start (ClipNode in [node-io.md](node-io.md#timernode-and-clipnode)).
+  A note that starts before the window is not sounded, and a note still held at the
+  window's end is released there. An imported clip's window is its whole file, so a
+  project made before windows bounces the same bytes. Trimming moves an edge and
+  keeps every message: the content stays where it is on the timeline, so trimming
+  back gives the clip back exactly. A copy shares nothing with its source; linked
+  clips are out of scope. Clips on one track may overlap.
 
 A template builds what can fail, such as reading the soundfont, apart from the project
 and only then adds it. The templates and the edits change the project only through the
@@ -95,7 +104,12 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
 | `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
 | `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays |
-| `clip move <track> <clip> <position>` | Sets the clip's start; nothing else changes |
+| `clip new <track> <position> [bars] [name]` | Adds an empty clip, 4 bars long and named `clip` by default; bars may have a fraction, up to 1000000 |
+| `clip move <track> <clip> <position>` | Sets the clip's start; its window and notes move with it |
+| `clip rename <track> <clip> <name>` | Changes the clip's name annotation; nothing heard changes |
+| `clip copy <track> <clip> <position> [to track]` | Adds a copy of the clip, its whole content, window and name, at the position, on its own track or the one named |
+| `clip split <track> <clip> <position>` | Cuts the clip in two at a position inside it: a copy plays from there to the end and the clip itself now ends there |
+| `clip trim <track> <clip> start\|end <position>` | Moves the window's start or end edge to the position and keeps every message |
 | `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
 | `bounce <WAV file>` | Writes the song to a WAV file |
 | `play` | Plays from the playhead and gives the prompt back at once |
@@ -117,13 +131,39 @@ undo also takes back the ids its command minted (see [Undo and redo](#undo-and-r
 A word of the id
 form, `#` and digits only, is always read as an id, and one that names no track, or no
 clip of the track, is an error that changes nothing: `error: track: no track #99`. A
-name of that form is refused by `track add`, `track rename` and `clip import`, so an id
+name of that form is refused by `track add`, `track rename`, `clip import`, `clip new`
+and `clip rename`, so an id
 always means an id; `#1-bass` is a name. Otherwise a name is looked for first, so a
 number is used only when nothing has that name. A name that more than one track, or
 more than one clip of the track, has is an error that lists their numbers.
 
 Ids come from a counter each graph keeps, so the same commands on a new project mint
 the same ids, and a script that names ids replays exactly.
+
+### Clip editing
+
+A clip's window is edited by position, as everything else is typed. The start edge
+goes no earlier than where the clip's content begins, and stays before the end; the
+end edge stays after the start and may go past the content's last message, which
+plays silence. A split must fall inside the clip, after its start and before its end:
+both halves keep the whole content and each plays its own side, so the two sound as
+the one did, except that a note crossing the split ends there. Each refusal says
+where the edges may go and changes nothing:
+
+```
+daw> clip trim Bass 2 start 8
+error: clip: the start edge must be from 9:1, where its content begins, and before 13:1: 8
+daw> clip split Bass 1 3
+split clip riff on Bass at 3:1
+daw> clip trim Bass 1 start 2
+trimmed clip riff on Bass: 2:1 to 3:1
+daw> clip copy Bass 3 13 Keys
+copied clip riff on Bass to Keys at 13:1
+```
+
+A copy, and each half of a split, is named as its source is. Trimming an edge to
+where it is, or renaming a clip to its own name, changes nothing and is no step of
+undo.
 
 `track remove` frees the mix input the track fed: trailing free inputs of the mix node
 go, down to the one input a new project has, and a free input left between wired ones
@@ -340,7 +380,9 @@ other: node 15
 
 A clip's start prints as its bar and beat and the seconds it falls at under the
 current tempo, to the millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
-128 and 30 at tempo 64, with no clip changed. `daw_tests` holds this layout character
+128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
+start of its content says where it begins, counted in the content from 1:1:
+`2. #16 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
 by character.
 
 ### View data
@@ -348,8 +390,8 @@ by character.
 `readView` in `apps/daw/ViewData.h`, and `Session::view()` for the session's project,
 return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, and the playhead in beats); each track with its id, number, name and
-instrument description, and below it each clip with its id, number, name, start and
-length in beats; one entry for each top-level node the DAW does not recognize; and the
+instrument description, and below it each clip with its id, number, name and window:
+its start, length and offset in beats; one entry for each top-level node the DAW does not recognize; and the
 violations and node warnings. `tracks`, `arrangement`, `status` and `problems` print it,
 and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
 the timer and whether the session plays do not. Later fields are added as new members,
@@ -363,10 +405,10 @@ daw> view
 tempo 128
 transport stopped position 0
 track #8 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
-  clip #10 number 1 name "riff" start 0 length 16
-  clip #14 number 2 name "riff" start 32 length 16
+  clip #10 number 1 name "riff" start 0 length 16 offset 0
+  clip #14 number 2 name "riff" start 32 length 16 offset 0
 track #10 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0"
-  clip #10 number 1 name "chorus" start 18 length 6
+  clip #10 number 1 name "chorus" start 18 length 6 offset 0
 other #12 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
@@ -465,7 +507,13 @@ that an undone `track remove` returns the same node with the same ids while its
 soundfont file is gone from disk; what each prints; what is and is not a step; that a
 command failing halfway leaves the saved bytes and the journal as they were; that
 `new` and `open` empty the journal; that undoing back to the saved state reads as
-saved; and that the problems print after both.
+saved; and that the problems print after both. For the clip commands it checks each
+one's effect on the views, the saved file and the bounce: a new clip sounds nothing; a
+copy bounces as the same file imported there and stays as it was when its source is
+trimmed or removed; a trimmed clip bounces as the notes inside its window imported
+there, and trimming back gives the saved bytes and the bounce from before; a split
+clip bounces the same bytes, but for a note crossing the split, which ends there; each
+refusal changes nothing; and undo and redo of each.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also

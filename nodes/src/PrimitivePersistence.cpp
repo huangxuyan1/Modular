@@ -12,6 +12,7 @@
 #include <locale>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 #include <typeinfo>
 #include <vector>
@@ -597,6 +598,30 @@ std::span<const NodeCodec> eventMergeCodecs() {
   return codecs;
 }
 
+namespace {
+
+// A clip from its saved content: version 2 has an offset after the length,
+// version 1 none.
+NodeId restoreClip(Graph& g, NodeId id, const NodePorts& ports,
+                   const NodeContent& content, bool hasOffset) {
+  if (!content.settings.empty())
+    throw std::invalid_argument("open: unexpected clip settings");
+  ContentReader input(content);
+  const auto start = input.number<double>();
+  const auto length = input.number<double>();
+  const auto offset = hasOffset ? input.number<double>() : 0.0;
+  const auto count = input.count();
+  std::vector<ClipNode::Entry> entries;
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto beat = input.number<double>();
+    entries.push_back({beat, input.message()});
+  }
+  input.end();
+  return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries), offset);
+}
+
+} // namespace
+
 std::span<const NodeCodec> timelineCodecs() {
   static const NodeCodec codecs[]{
     // SETTINGS is the tempo in beats per minute with 17 significant digits;
@@ -616,10 +641,11 @@ std::span<const NodeCodec> timelineCodecs() {
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
      }},
-    // CONTENT is "start length count", then "beat status data1 data2" per
-    // entry, beats with 17 significant digits. The clip's constructor checks
-    // what it would refuse from any caller: beats and order, and messages.
-    {"modular.clip/1",
+    // CONTENT is "start length offset count", then "beat status data1 data2"
+    // per entry, beats with 17 significant digits. The clip's constructor
+    // checks what it would refuse from any caller: the window, beats and
+    // order, and messages.
+    {"modular.clip/2",
      [](const Node& n) { return typeid(n) == typeid(ClipNode); },
      [](const Node& n) {
        const auto& node = static_cast<const ClipNode&>(n);
@@ -629,8 +655,8 @@ std::span<const NodeCodec> timelineCodecs() {
        std::ostringstream text;
        text.imbue(std::locale::classic());
        text << std::setprecision(std::numeric_limits<double>::max_digits10)
-            << node.start() << ' ' << node.length() << ' ' << node.entries().size()
-            << '\n';
+            << node.start() << ' ' << node.length() << ' ' << node.offset() << ' '
+            << node.entries().size() << '\n';
        for (const auto& entry : node.entries()) {
          text << entry.beat;
          writeMessage(text, entry.message);
@@ -638,19 +664,18 @@ std::span<const NodeCodec> timelineCodecs() {
        return storedText("", text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       if (!content.settings.empty())
-         throw std::invalid_argument("open: unexpected clip settings");
-       ContentReader input(content);
-       const auto start = input.number<double>();
-       const auto length = input.number<double>();
-       const auto count = input.count();
-       std::vector<ClipNode::Entry> entries;
-       for (std::size_t i = 0; i < count; ++i) {
-         const auto beat = input.number<double>();
-         entries.push_back({beat, input.message()});
-       }
-       input.end();
-       return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries));
+       return restoreClip(g, id, ports, content, true);
+     }},
+    // Version 1, saved before a clip had an offset: "start length count" and
+    // the entries. It opens with no offset, so the window is the clip's start
+    // and length as before. Nothing saves it: Save writes version 2.
+    {"modular.clip/1",
+     [](const Node&) { return false; },
+     [](const Node&) -> NodeContent {
+       throw std::logic_error("save: modular.clip/1 is only opened");
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return restoreClip(g, id, ports, content, false);
      }},
     // CONTENT is "start end on": the range in beats with 17 significant digits
     // and 1 or 0. The position is what was heard, not what was authored.
