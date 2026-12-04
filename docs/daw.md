@@ -8,9 +8,9 @@ tracks is kept anywhere beside it. It is the walking skeleton of
 decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
-Status: walking-skeleton tickets 07 (the first song) and 11 (the remaining commands and
-scripts). Saving and opening, the rules and problems, and Play and Stop are tickets 08
-to 10.
+Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open) and 11
+(the remaining commands and scripts). The rules and problems, and Play and Stop, are
+tickets 09 and 10.
 
 ## Layers
 
@@ -68,7 +68,8 @@ fraction, `9:2.5`, and lies from 1 to below 5.
 
 `Session` owns the project and runs one command given as text, returning the text to
 print. `daw_cli` is a prompt around it: one command per line, plain text back, ending
-with its input (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere). Tests drive the same
+at `quit` or with its input (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere).
+`daw_cli <project file>` opens that project first. Tests drive the same
 session with command text, so the prompt has no test-only command. A command that
 fails prints one line starting `error:` and changes nothing.
 
@@ -78,6 +79,9 @@ and nothing is escaped, so a Windows path reads as typed.
 | Command | What it does |
 | --- | --- |
 | `new` | Replaces the project with a new one |
+| `open <file>` | Replaces the project with the one saved in the file |
+| `save [file]` | Writes the project to the file, or to the one it was opened from or last saved to |
+| `quit` | Ends the program |
 | `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute |
 | `track add <name> <soundfont file> [preset]` | Adds a track playing the soundfont; the preset is `program` or `bank:program`, 0:0 by default |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
@@ -107,14 +111,65 @@ or lacks the preset changes nothing.
 
 ### Scripts
 
-`daw_cli --script <file>` runs each line of the file as a command, prints what the
-prompt would print, without the `daw> ` prompt, and exits. Blank lines and lines whose
-first character other than spaces and tabs is `#` are skipped. A failed command does
-not stop the script. The exit status is 1 when any command failed and 0 otherwise,
-also when there are violations or warnings; a script that cannot be read prints one
-`error:` line and exits with 1, and other arguments print the usage and exit with 2.
+`daw_cli --script <file> [project file]` runs each line of the file as a command,
+prints what the prompt would print, without the `daw> ` prompt, and exits. Blank lines
+and lines whose first character other than spaces and tabs is `#` are skipped. A
+failed command does not stop the script. The exit status is 1 when any command failed
+and 0 otherwise, also when there are violations, warnings or notices; a script that
+cannot be read prints one `error:` line and exits with 1, and other arguments print
+the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
+
+- **With a project file** the project is opened first, as at the prompt, and the
+  script runs on it. A project that does not open prints its `error:` line and runs
+  no script, so the script's commands never act on a project nobody asked for; the
+  exit status is 1.
+- **`quit`** ends the script. A script has nobody to answer the unsaved-changes notice,
+  so a `quit` that gets it is repeated: the notice prints and the script ends without
+  saving. A script that should keep its work says `save` first.
+- **A UTF-8 byte order mark**, which some editors write at the start of a file, is
+  dropped from the first line of a script and of input piped to the prompt.
 `Session::failed()` says whether the last command failed, and `runScript` in
 `Script.h` is the loop the program runs, so tests run scripts without the program.
+
+## Save, Open and linked files
+
+The project file is an ordinary `MODULAR_GRAPH 3` file
+([graph-persistence.md](graph-persistence.md)): the graph part holds every node and
+wire, supernodes and their inner graphs included, and the app part holds the
+annotations, so a track's role, name and order, a clip's name and the instrument's
+role come back with it. The tempo is the timer's own setting; the playhead is where
+the user is, not what they authored, and is not saved. `ProjectFile.h` holds
+`saveProject` and `openProject`.
+
+- **Linked files.** A soundfont is linked, never held (ADR-0007): the project file
+  names it by its path relative to the project file's folder, with forward slashes,
+  in the `modular.soundfont-link/1` codec, and holds none of its bytes. Three tracks
+  on one soundfont name it three times. An absolute path is never written: where a
+  soundfont has no relative path from that folder, such as one on another drive on
+  Windows, Save refuses and names the file. The DAW passes only the link codec, so a
+  project never holds a soundfont whole.
+- **A missing soundfont.** Open reads each linked file once. A project whose file is
+  missing or unreadable still opens; Open prints one `warning:` line per such node,
+  naming its track (`warning: Bass: soundfont: cannot find .../sounds/bass.sf2`).
+  That track bounces as silence and the others sound. The node keeps its link and
+  preset, so Save writes them back unchanged and the track sounds again once the file
+  is back.
+- **`open <file>`** builds the opened project apart from the session's, so a failed
+  Open prints one `error:` line and keeps the project as it was. It prints `opened
+  <file>` and then the warnings.
+- **`save [file]`** writes the whole project, replacing the file only once it is
+  encoded. `save` alone writes to the file the project was opened from or last saved
+  to, and says so when there is none. It prints `saved <file>`.
+- **Unsaved changes.** The session keeps a snapshot of the project, as a save would
+  hold it, at each `new`, `open` and `save`. `new`, `open` and `quit` compare against
+  it: with unsaved changes they answer once with a `notice:` line, and act when the
+  same command comes as the very next line. Any other line between the two disarms
+  the notice. A change is anything a save would hold, annotations included; a view,
+  a failed command, a tempo set to the tempo it was and the playhead are not changes.
+
+The Windows graph editor refuses a DAW project as it refuses a soundfont graph: it has
+no presentation for the timer, the main output or supernodes, so Open names the first
+kind it cannot show and keeps the editor's graph.
 
 ## Views
 
@@ -176,3 +231,11 @@ each refusal changing nothing, the naming rules, `help` and scripts.
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does.
 `main_output_tests` covers the main output node and its codec.
+
+`daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
+saved and reopened prints the same `tracks` and `arrangement` and bounces the same
+bytes; with every annotation stripped the bounce is identical byte for byte; the file
+names each soundfont by a relative path and holds no bytes of it; `save` alone; a
+failed Open; the unsaved-changes notice; a missing soundfont; and, on Windows, a
+soundfont with no relative path. `daw_cli_open` (`tests/test_daw_cli_open.cmake`) runs
+the real program with a project file as its argument and checks that `quit` ends it.

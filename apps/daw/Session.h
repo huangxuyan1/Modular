@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "Bounce.h"
 #include "modular/Workspace.h"
@@ -31,15 +32,25 @@ public:
   // Whether the last command run failed: its reply was an "error: " line.
   // False before any command and after a blank line.
   bool failed() const { return failed_; }
+  // Whether `quit` has ended the session.
+  bool quitting() const { return quitting_; }
 
   // The project, for tests and later commands: a graph and its annotations.
   Workspace& workspace() { return project_; }
   const Workspace& workspace() const { return project_; }
 
 private:
+  // new, open, save and quit: the project as a whole (ProjectFile.h).
+  std::string projectCommand(const std::vector<std::string>& words,
+                             const std::string& armed);
+
   Options options_;
   Workspace project_;
   bool failed_ = false;
+  std::string file_;     // where save alone writes, as typed; empty for none
+  std::string saved_;    // the project's snapshot at its last new, open or save
+  std::string pending_;  // the command a notice asked to have repeated
+  bool quitting_ = false;
 };
 
 } // namespace modular::daw

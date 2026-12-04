@@ -502,6 +502,8 @@ TEST_CASE("tempo prints the tempo and sets it") {
 
 TEST_CASE("new replaces the project with an empty one") {
   Song song;
+  // The song is unsaved, so the first new only says so (test_daw_project_file).
+  CHECK(song.run("new").rfind("notice:", 0) == 0);
   CHECK(song.run("new") == "new project\n");
   CHECK(song.run("tracks") == "no tracks\n");
   CHECK(song.run("tempo") == "tempo 120\n");
@@ -892,7 +894,8 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   Song without;
   without.run("clip remove Bass 1");
   Song made;
-  made.run("new");
+  made.run("new"); // the unsaved-changes notice
+  REQUIRE(made.run("new") == "new project\n");
   made.run("tempo 128");
   made.run("track add Bass " + made.font + " 33");
   made.run("track add Keys " + made.font);
@@ -949,8 +952,8 @@ TEST_CASE("help lists every command with one line each") {
     CHECK(Session().run(command).find("unknown command") == std::string::npos);
   }
   for (const auto* expected :
-       {"new", "tempo", "track add", "track rename", "track move", "track remove",
-        "track sound", "clip import", "clip move", "clip remove", "tracks",
+       {"new", "open", "save", "quit", "tempo", "track add", "track rename",
+        "track move", "track remove", "track sound", "clip import", "clip move", "clip remove", "tracks",
         "arrangement", "bounce", "help"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
@@ -1005,4 +1008,44 @@ TEST_CASE("the session says whether the last command failed") {
   CHECK(session.failed());
   session.run("");
   CHECK_FALSE(session.failed());
+}
+
+
+TEST_CASE("a byte order mark before a script's first line does not reach the command") {
+  Session session;
+  std::istringstream script("\xEF\xBB\xBFtempo 90\n");
+  std::ostringstream out;
+  CHECK(daw::runScript(session, script, out));
+  CHECK(out.str() == "tempo 90\n");
+  // Before a comment, too; and only at the very start.
+  std::istringstream commented("\xEF\xBB\xBF# a song\ntempo 91\n\xEF\xBB\xBFtempo 92\n");
+  std::ostringstream again;
+  CHECK_FALSE(daw::runScript(session, commented, again));
+  CHECK(again.str().rfind("tempo 91\nerror: unknown command: ", 0) == 0);
+
+  std::string line = "\xEF\xBB\xBF";
+  daw::dropByteOrderMark(line);
+  CHECK(line.empty());
+  line = "tempo \xEF\xBB\xBF";
+  daw::dropByteOrderMark(line);
+  CHECK(line == "tempo \xEF\xBB\xBF");
+}
+
+TEST_CASE("quit ends a script, also with unsaved changes, after the notice") {
+  Session session;
+  std::istringstream script("tempo 90\nquit\ntempo 50\n");
+  std::ostringstream out;
+  CHECK(daw::runScript(session, script, out));
+  CHECK(out.str() ==
+        "tempo 90\nnotice: unsaved changes; repeat quit to quit without saving\n");
+  CHECK(session.quitting());
+  CHECK(session.run("tempo") == "tempo 90\n");
+
+  Session saved;
+  std::istringstream clean("quit\ntempo 50\n");
+  std::ostringstream quiet;
+  CHECK(daw::runScript(saved, clean, quiet));
+  CHECK(quiet.str().empty());
+  CHECK(saved.quitting());
+  CHECK(saved.run("tempo") == "tempo 120\n");
 }

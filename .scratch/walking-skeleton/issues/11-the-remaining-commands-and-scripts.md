@@ -37,9 +37,7 @@ violations or warnings.
       failed.
 - [x] One test runs the real program with a script that builds a song with several tracks,
       saves it and bounces it, and checks the exit status and the WAV.
-      *Open:* the script does not save yet: `save` is ticket 08's, built at the same
-      time. Whichever of 08 and 11 reaches `main` second adds a `save` line to
-      `songScript` in `tests/test_daw_cli.cpp`.
+      The `save` line came with the merge of ticket 08 (see Integration below).
 
 **Tests and docs**
 
@@ -152,3 +150,32 @@ commands. `help` cannot yet list the commands of 08, 09 and 10.
 - `help` lines for `open`, `save`, `quit`, `play`, `stop`, `seek`, `status` and
   `problems`, and the `save` line in the program test, for whichever ticket lands second.
 - A script test with a warning or violation and exit status 0, for ticket 09.
+
+## Integration
+
+**2026-12-04, merging ticket 08** (`0cc8ea0`, PR 60) into this branch. Ticket 11 lands
+last, so it does the integration the planning hub assigned:
+
+- *Overlaps* in `Session.*`, `main.cpp`, `CMakeLists.txt`, `docs/daw.md` and
+  `docs/windows.md` were resolved by keeping both sides. `daw_tests` links only
+  `modular_daw` again, since 08 links the persistence library into it. A test that
+  started a fresh song with `new` now repeats `new`, because 08's notice answers the
+  first one.
+- *`help`* gains `open`, `save` and `quit`; the help test expects them.
+- *The program test* saves the song (`save song.modular`) before it bounces, and a new
+  case opens that file with `daw_cli --script <file> <project file>`.
+- *A byte order mark* (ticket 08's hand-over): `dropByteOrderMark` in `Script.h` drops a
+  UTF-8 one from the first line of a script and of piped input at the prompt.
+- *`--script` with a project file* (decided here): `daw_cli [--script <file>] [project
+  file]`. The project opens first; one that does not open prints its error and runs
+  no script, exit status 1.
+- *`quit` in a script* (decided here): it ends the script. With unsaved changes the
+  notice prints and `runScript` repeats the `quit`, since nobody can answer it, so the
+  script ends without saving and without reading on. A notice is not a failure.
+
+Each item ran red first: the BOM and `quit` cases in `daw_tests` and `daw_cli_tests`
+and the help test failed against a stub `dropByteOrderMark` and the old loop, then
+passed.
+
+Still open: ticket 10's commands (`play`, `stop`, `seek`, `status`) join `help` when PR
+59 lands and `main` is merged again; ticket 09's `problems` likewise.

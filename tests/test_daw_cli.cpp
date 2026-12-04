@@ -129,6 +129,7 @@ std::string songScript(const Folder& folder) {
          "clip import Lead " + folder.quoted("hook.mid") + " 4\n"
          "track move Lead 1\n"
          "tracks\n"
+         "save " + folder.quoted("song.modular") + "\n"
          "bounce " + folder.quoted("song.wav") + "\n";
 }
 
@@ -143,6 +144,8 @@ TEST_CASE("daw_cli --script builds a song of several tracks, bounces it and exit
   CAPTURE(out);
   CHECK(out.find("daw>") == std::string::npos);
   CHECK(out.find("error:") == std::string::npos);
+  CHECK(out.find("saved " + (folder.path / "song.modular").string() + '\n') !=
+        std::string::npos);
   CHECK(out.find("1. Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
                  "2. Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
                  "3. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n") !=
@@ -181,10 +184,15 @@ TEST_CASE("daw_cli refuses a script it cannot read and arguments it does not kno
   CHECK(runCli(folder, "--script " + folder.quoted("missing.txt")) != 0);
   CHECK(folder.text("out.txt") ==
         "error: file: cannot read " + (folder.path / "missing.txt").string() + '\n');
+  const std::string usage = "usage: daw_cli [--script <file>] [project file]\n";
   CHECK(runCli(folder, "--script") != 0);
-  CHECK(folder.text("out.txt") == "usage: daw_cli [--script <file>]\n");
-  CHECK(runCli(folder, "--loud") != 0);
-  CHECK(folder.text("out.txt") == "usage: daw_cli [--script <file>]\n");
+  CHECK(folder.text("out.txt") == usage);
+  CHECK(runCli(folder, "one two") != 0);
+  CHECK(folder.text("out.txt") == usage);
+  CHECK(runCli(folder, "--script a.txt one two") != 0);
+  CHECK(folder.text("out.txt") == usage);
+  CHECK(runCli(folder, "--script a.txt --script b.txt") != 0);
+  CHECK(folder.text("out.txt") == usage);
 }
 
 TEST_CASE("daw_cli at the prompt still prints the prompt") {
@@ -192,4 +200,47 @@ TEST_CASE("daw_cli at the prompt still prints the prompt") {
   folder.write("in.txt", std::string("tempo 90\n"));
   CHECK(runCli(folder, "< " + folder.quoted("in.txt")) == 0);
   CHECK(folder.text("out.txt") == "daw> tempo 90\ndaw> \n");
+}
+
+TEST_CASE("daw_cli --script with a project file opens the project, then runs the "
+          "script") {
+  Folder folder;
+  folder.write("song.txt", songScript(folder));
+  REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
+  folder.write("read.txt", std::string("tracks\ntempo\n"));
+  CHECK(runCli(folder, "--script " + folder.quoted("read.txt") + ' ' +
+                           folder.quoted("song.modular")) == 0);
+  CHECK(folder.text("out.txt") ==
+        "opened " + (folder.path / "song.modular").string() + '\n' +
+            "1. Lead: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "2. Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+            "3. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+            "tempo 132\n");
+
+  // A project that does not open runs no script.
+  folder.write("change.txt", "tempo 90\nsave " + folder.quoted("other.modular") + "\n");
+  CHECK(runCli(folder, "--script " + folder.quoted("change.txt") + ' ' +
+                           folder.quoted("missing.modular")) != 0);
+  const auto out = folder.text("out.txt");
+  CHECK(out.rfind("error: ", 0) == 0);
+  CHECK(std::count(out.begin(), out.end(), '\n') == 1);
+  CHECK_FALSE(std::filesystem::exists(folder.path / "other.modular"));
+}
+
+TEST_CASE("daw_cli --script ends at quit, unsaved changes or not") {
+  Folder folder;
+  folder.write("song.txt", std::string("tempo 90\nquit\ntempo 50\ntempo\n"));
+  CHECK(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
+  CHECK(folder.text("out.txt") ==
+        "tempo 90\nnotice: unsaved changes; repeat quit to quit without saving\n");
+}
+
+TEST_CASE("a byte order mark before piped input does not reach the first command") {
+  Folder folder;
+  folder.write("in.txt", std::string("\xEF\xBB\xBFtempo 90\n"));
+  CHECK(runCli(folder, "< " + folder.quoted("in.txt")) == 0);
+  CHECK(folder.text("out.txt") == "daw> tempo 90\ndaw> \n");
+  folder.write("song.txt", std::string("\xEF\xBB\xBFtempo 90\n"));
+  CHECK(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
+  CHECK(folder.text("out.txt") == "tempo 90\n");
 }
