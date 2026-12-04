@@ -1692,8 +1692,9 @@ TEST_CASE("while playing, the timeline commands and views work and an edit answe
   CHECK(player.run("seek 2") == "at bar 2:1\n");
   CHECK(player.run("tempo 90") == "tempo 90\n");
   CHECK(player.run("status") == "bar 2:1, tempo 90, playing\n");
-  CHECK(player.run("view").find(
-            "tempo 90\ntransport playing position 4 loop off start 0 end 16 level ") == 0);
+  CHECK(player.run("view").find("tempo 90\n"
+                                "transport playing position 4 loop off start 0 end 16 "
+                                "level ") == 0);
   CHECK(player.session.view().transport.playing);
   player.steps(3);
   player.run("stop");
