@@ -99,11 +99,18 @@ not settled by the feature spec.
   App data and app rules are settled (ADR-0005): the workspace holds each app's
   annotations beside the graph, in the project file's app part, and runs the app's
   constraint checks; neither touches the kernel or changes what is heard.
+- Two more decisions are accepted and not yet built. Source material such as a
+  soundfont is a linked file named by a relative path, while what the user authors is
+  stored in the project (ADR-0007). A node reports warnings about itself through one
+  call on `Node` that the kernel never reads (ADR-0008).
 
-A MIDI clip demonstrates the distinction: a clip node keeps its start with its notes,
-consumes a transport-start event and a position value, and emits its notes at the right
-frames. Map ticket 06 made a clip one primitive node rather than a supernode. Delay,
-seek and tempo-follow can follow from ordinary wiring; no kernel transport is needed.
+A MIDI clip demonstrates the distinction: a clip node keeps its start and its notes in
+beats, follows the anchors a timer node sends on one event wire ("at this frame the
+timeline is at beat B and moves at tempo T"), and emits its notes at the right frames.
+Map ticket 06 made a clip one primitive node rather than a supernode. Seek and
+tempo-follow are more anchors on the same wire; no kernel transport is needed. See
+ADR-0006. The timer and clip nodes are specified in `.scratch/walking-skeleton/spec.md`
+and not yet built.
 
 ## Supernodes and history
 
