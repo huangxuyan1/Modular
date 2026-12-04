@@ -766,17 +766,18 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   REQUIRE(player.heard->left.size() == 165000);
   REQUIRE(left.size() > 165000);
   CHECK(sounding(player.heard->left, 100, 12000));
-  CHECK(std::equal(player.heard->left.begin(), player.heard->left.end(), left.begin()));
-  CHECK(std::equal(player.heard->right.begin(), player.heard->right.end(), right.begin()));
+  const auto& heard = *player.heard;
+  CHECK(std::equal(heard.left.begin(), heard.left.end(), left.begin()));
+  CHECK(std::equal(heard.right.begin(), heard.right.end(), right.begin()));
 }
 
 TEST_CASE("a seek while playing releases the held note and plays on from the new beat") {
   Player player;
   // A note held for eight beats, and one at beat 16.
-  player.song(miditest::midiFile({miditest::noteOn(0, 60, 127), miditest::noteOff(3840, 60),
-                                  miditest::noteOn(7680, 64, 127),
-                                  miditest::noteOff(7920, 64)},
-                                 480 * 17));
+  player.song(miditest::midiFile(
+      {miditest::noteOn(0, 60, 127), miditest::noteOff(3840, 60),
+       miditest::noteOn(7680, 64, 127), miditest::noteOff(7920, 64)},
+      480 * 17));
   player.run("play");
   player.steps(50);
   REQUIRE(sounding(player.heard->left, 100, 25000));
@@ -790,7 +791,8 @@ TEST_CASE("a seek while playing releases the held note and plays on from the new
   const auto left = bounced(player.session, 0);
   // The second note and its release, as the bounce plays them.
   REQUIRE(left.size() > 16 * 24000 + 20000);
-  CHECK(std::equal(heard.begin() + 85000, heard.begin() + 105000, left.begin() + 16 * 24000));
+  CHECK(std::equal(heard.begin() + 85000, heard.begin() + 105000,
+                   left.begin() + 16 * 24000));
   CHECK(sounding(heard, 85000 + 100, 85000 + 5000));
 }
 
