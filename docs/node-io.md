@@ -674,7 +674,7 @@ one `audio<2>` output, `out`.
 | destructor, or the next `load()` | Terminates the plugin and unloads its library |
 | `latencySamples()` | What the plugin reported in the last `prepare()`; 0 before one, or after a refusal. Nothing consumes it yet |
 | `warnings()` | One warning while no plugin is loaded, or while the plugin refused the last `prepare()` |
-| `droppedEvents()` | Events the last run could not hand over: more than 512 in one block |
+| `droppedEvents()` | Events the last run could not hand over: more than 512 in one block, or more than 1025 points of one param in one block |
 
 **MIDI.** Each valid channel message reaches the plugin at its own frame:
 
@@ -683,13 +683,14 @@ one `audio<2>` output, `out`.
 | note-on, velocity above 0 | a note-on, velocity / 127, no tuning, note id -1 |
 | note-off, or note-on at velocity 0 | a note-off, release velocity / 127 |
 | poly pressure | a poly pressure event, pressure / 127 |
-| control change, channel pressure, pitch bend | a step of the param the plugin maps it to through `IMidiMapping`, value / 127 (pitch bend / 16383); nothing when it maps none |
+| control change, channel pressure, pitch bend | a step of the param the plugin maps it to through `IMidiMapping`, value / 127 (pitch bend scaled so its centre, 0x2000, is exactly 0.5); nothing when it maps none |
 | program change | nothing |
 
 A plugin reads a param's points in a block as a line from the previous point, so the
 node sends a step at frame *k* as the param's previous value at *k* - 1 and its new
 value at *k*. (Two points on one frame would not do: the SDK's parameter queue keeps
-one point per frame.) Each run starts every mapped param at the value it had when the
+one point per frame.) Each param's queue is sized in `prepare()` for 1025 points a block,
+so `process()` allocates nothing. Each run starts every mapped param at the value it had when the
 plugin was loaded, so a fresh Engine renders what the last one did.
 
 **Block sizes.** The node forwards the Engine's blocks as they come and adds no

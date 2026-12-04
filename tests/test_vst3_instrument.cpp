@@ -301,6 +301,25 @@ TEST_CASE("of two CC 7 values on one frame the later holds and earlier frames ke
         }));
 }
 
+TEST_CASE("every CC 7 step of a sweep within one block lands on its frame") {
+  // Far more points than the SDK's queue reserves (5), all in one 512-frame block.
+  const std::vector<Played> note = {{3, 3000, 69, 127}};
+  auto midi = midiFor(note);
+  for (std::uint64_t frame = 601; frame < 1001; frame += 2)
+    midi.push_back({frame, control(0, 7, static_cast<int>((frame - 601) / 4 % 128))});
+  std::stable_sort(midi.begin(), midi.end(),
+                   [](const Timed& a, const Timed& b) { return a.frame < b.frame; });
+  Rig rig(midi);
+  rig.node().load(fixture("ModularTestSine.vst3"));
+  const auto got = rig.run(1100, {512});
+  CHECK(rig.node().droppedEvents() == 0);
+  CHECK(got.left == expected(note, 1100, [](std::uint64_t i) {
+          if (i < 601) return 1.0;
+          const auto last = std::min<std::uint64_t>(i, 999);
+          return static_cast<double>((last - 601) / 2 * 2 / 4 % 128) / 127.0;
+        }));
+}
+
 TEST_CASE("a control the plugin maps to nothing changes nothing") {
   const std::vector<Played> note = {{3, 3000, 69, 127}};
   auto midi = midiFor(note);
@@ -323,7 +342,7 @@ TEST_CASE("a second Engine on the same graph starts the volume where loading lef
   CHECK(second.left == first.left);
 }
 
-TEST_CASE("a node never loaded prepares renders silence and says so once") {
+TEST_CASE("a node never loaded renders silence and gives exactly one warning") {
   Rig rig(midiFor(kTune));
   using Warnings = std::vector<std::string>;
   CHECK(rig.node().warnings() == Warnings{"vst3: no plugin loaded"});
@@ -387,6 +406,15 @@ TEST_CASE("a failed load names the file alone and keeps the plugin the node had"
   CHECK(rig.node().ready());
   CHECK(rig.node().className() == "Modular Test Sine");
   CHECK(rig.run(1500).left == expected({{211, 1009, 60, 127}}, 1500));
+}
+
+TEST_CASE("a bundle path ending in a separator loads the same bundle") {
+  Graph graph;
+  auto& node = static_cast<Vst3InstrumentNode&>(
+      graph.node(graph.addNode<Vst3InstrumentNode>()));
+  node.load(fixture("ModularTestSine.vst3") / "");
+  CHECK(node.className() == "Modular Test Sine");
+  CHECK(loadError(fixture("Missing.vst3") / "") == "vst3: cannot find Missing.vst3");
 }
 
 TEST_CASE("each kind of file that is not an instrument gives its own load error") {

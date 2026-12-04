@@ -153,6 +153,21 @@ bool isInstrument(const Steinberg::PClassInfo2& info) {
 constexpr int kControllers = sv::kCountCtrlNumber;
 constexpr int kChannels = 16;
 constexpr std::int16_t kNotMapped = -1;
+// The most points one param takes in a block: a step for every event the block could
+// hand over, each two points, and the reset at a run's start.
+constexpr Steinberg::int32 kPointCapacity =
+    2 * static_cast<Steinberg::int32>(Vst3InstrumentNode::kEventCapacity) + 1;
+
+// Silence on every channel of `out` for the block.
+void silence(const AudioView& out, std::uint32_t frames) {
+  for (std::uint32_t c = 0; c < out.numChannels; ++c)
+    std::fill_n(out.channels[c], frames, 0.0f);
+}
+
+// A 14-bit pitch bend as a normalized value with its centre, 0x2000, exactly 0.5.
+double normalizedBend(int bend) {
+  return bend <= 0x2000 ? bend / 16384.0 : 0.5 + (bend - 0x2000) / 16382.0;
+}
 
 } // namespace
 
@@ -186,7 +201,7 @@ struct Vst3InstrumentNode::Plugin {
   sv::ProcessData data{};
   std::vector<sv::AudioBusBuffers> inputs, outputs;
   std::vector<float*> pointers;  // the channel pointers every bus above points into
-  std::vector<float> silence;    // what every audio input reads
+  std::vector<float> quiet;      // what every audio input reads, zeroed each block
   std::vector<float> discard;    // where every output but the main one writes
   std::uint64_t block = 0;
   bool startRun = false;
@@ -317,12 +332,12 @@ struct Vst3InstrumentNode::Plugin {
     for (const auto& bus : inputs) channels += bus.numChannels;
     for (const auto& bus : outputs) channels += bus.numChannels;
     pointers.assign(channels, nullptr);
-    silence.assign(frames, 0.0f);
+    quiet.assign(frames, 0.0f);
     discard.assign(frames, 0.0f);
     float** next = pointers.data();
     for (auto& bus : inputs) {
       bus.channelBuffers32 = next;
-      for (Steinberg::int32 c = 0; c < bus.numChannels; ++c) *next++ = silence.data();
+      for (Steinberg::int32 c = 0; c < bus.numChannels; ++c) *next++ = quiet.data();
     }
     for (auto& bus : outputs) {
       bus.channelBuffers32 = next;
@@ -340,18 +355,35 @@ struct Vst3InstrumentNode::Plugin {
     data.processContext = &context;
   }
 
-  // Hands `value` to a mapped param as a step at `offset`. The SDK's queue keeps one
-  // point per frame (a second at the same frame replaces the first), and a plugin
-  // reads its points as a line from the previous one, so a step at k is the old value
-  // at k - 1 then the new value at k.
+  // Gives each mapped param's queue room for kPointCapacity points, so no block's
+  // points allocate: the SDK's queue reserves 5, and clearing it keeps what it grew to.
+  void reservePoints() {
+    params.setMaxParameters(static_cast<Steinberg::int32>(mapped.size()));
+    for (const auto& param : mapped) {
+      Steinberg::int32 slot = 0, point = 0;
+      auto* queue = params.addParameterData(param.id, slot);
+      for (Steinberg::int32 i = 0; queue && i < kPointCapacity; ++i)
+        queue->addPoint(i, 0, point);
+    }
+    params.clearQueue();
+  }
+
+  // Hands `value` to a mapped param as a step at `offset`; false when its queue is
+  // full. The SDK's queue keeps one point per frame (a second at the same frame
+  // replaces the first), and a plugin reads its points as a line from the previous
+  // one, so a step at k is the old value at k - 1 then the new value at k.
   bool step(Mapped& param, std::int32_t offset, double value) {
-    Steinberg::int32 index = 0;
-    auto* queue = params.addParameterData(param.id, index);
+    Steinberg::int32 slot = 0, point = 0;
+    auto* queue = params.addParameterData(param.id, slot);
     if (!queue) return false;
-    const bool pointThisBlock = param.block == block;
-    if (offset > 0 && !(pointThisBlock && param.offset == offset))
-      queue->addPoint(offset - 1, param.current, index);
-    queue->addPoint(offset, value, index);
+    const bool thisBlock = param.block == block;
+    const bool replaces = thisBlock && param.offset == offset;
+    const bool anchor = offset > 0 && !replaces;
+    const bool anchorReplaces = anchor && thisBlock && param.offset == offset - 1;
+    const int added = (anchor && !anchorReplaces ? 1 : 0) + (replaces ? 0 : 1);
+    if (queue->getPointCount() + added > kPointCapacity) return false;
+    if (anchor) queue->addPoint(offset - 1, param.current, point);
+    queue->addPoint(offset, value, point);
     param.current = value;
     param.block = block;
     param.offset = offset;
@@ -366,7 +398,9 @@ Vst3InstrumentNode::Vst3InstrumentNode(Graph& graph) : Node(graph) {
 
 Vst3InstrumentNode::~Vst3InstrumentNode() = default;
 
-void Vst3InstrumentNode::load(const std::filesystem::path& path) {
+void Vst3InstrumentNode::load(const std::filesystem::path& given) {
+  // "Name.vst3\" names the same bundle as "Name.vst3".
+  const auto path = given.has_filename() ? given : given.parent_path();
   const std::string shown = utf8(path.filename());
   auto plugin = std::make_unique<Plugin>();
   plugin->library = std::make_unique<Library>(path, shown);
@@ -414,7 +448,7 @@ void Vst3InstrumentNode::prepare(const PrepareInfo& info) {
   }
   // Everything process() touches is sized here.
   p.events.setMaxSize(static_cast<Steinberg::int32>(kEventCapacity));
-  p.params.setMaxParameters(static_cast<Steinberg::int32>(p.mapped.size()));
+  p.reservePoints();
   p.buses(info.maxBlockFrames);
   p.context = {};
   p.context.sampleRate = info.sampleRate;
@@ -439,11 +473,12 @@ void Vst3InstrumentNode::process(ProcessContext& ctx) {
   const AudioView out = ctx.audioOut(out_);
   const auto frames = ctx.numFrames();
   if (!active_) {
-    for (std::uint32_t c = 0; c < out.numChannels; ++c)
-      std::fill_n(out.channels[c], frames, 0.0f);
+    silence(out, frames);
     return;
   }
   auto& p = *plugin_;
+  // A plugin may write to its inputs; each block they read silence again.
+  if (!p.inputs.empty()) std::fill_n(p.quiet.begin(), frames, 0.0f);
   ++p.block;
   p.events.clear();
   p.params.clearQueue();
@@ -490,7 +525,7 @@ void Vst3InstrumentNode::process(ProcessContext& ctx) {
       break;
     case 0xe0:
       controllerNumber = sv::kPitchBend;
-      value = ((msg.data2 << 7) | msg.data1) / 16383.0;
+      value = normalizedBend((msg.data2 << 7) | msg.data1);
       break;
     default: // program change: not handed over (docs/node-io.md)
       continue;
@@ -510,9 +545,7 @@ void Vst3InstrumentNode::process(ProcessContext& ctx) {
   p.context.projectTimeSamples = static_cast<Steinberg::int64>(ctx.blockStartFrame());
   p.context.continousTimeSamples = static_cast<Steinberg::int64>(ctx.blockStartFrame());
   p.context.state = sv::ProcessContext::kPlaying | sv::ProcessContext::kContTimeValid;
-  if (p.processor->process(p.data) != kResultOk)
-    for (std::uint32_t c = 0; c < out.numChannels; ++c)
-      std::fill_n(out.channels[c], frames, 0.0f);
+  if (p.processor->process(p.data) != kResultOk) silence(out, frames);
 }
 
 std::vector<std::string> Vst3InstrumentNode::warnings() const {

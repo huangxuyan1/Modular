@@ -68,7 +68,8 @@ public:
   // "vst3: no plugin loaded", or the plugin's refusal in the last prepare().
   std::vector<std::string> warnings() const override;
 
-  // Events the last run could not hand over, beyond kEventCapacity in a block.
+  // Events the last run could not hand over: beyond kEventCapacity in a block, or
+  // controller steps beyond 2 * kEventCapacity + 1 points of one param in a block.
   std::uint64_t droppedEvents() const { return dropped_.load(); }
 
 private:

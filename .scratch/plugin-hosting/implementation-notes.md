@@ -81,10 +81,15 @@ Node-level choices made here, as AGENTS.md lets a phase decide node policy:
    yet). Poly pressure goes as an event.
 8. **Capacities**: 512 events per block (`kEventCapacity`), the rest dropped and counted
    in `droppedEvents()`, not a warning (ADR-0008: warnings read authored state). One
-   parameter queue per mapped param. The SDK's queue reserves 5 points; a block with more
-   than two steps of one param allocates on the audio thread.
+   parameter queue per mapped param. The SDK's queue reserves only 5 points, so
+   `prepare()` grows each queue to 1025 (two per possible event, plus the run's reset)
+   and empties it, which keeps its capacity; a step that would pass that is dropped and
+   counted. The memory is 16 bytes a point per mapped param, about 16 KB each.
 9. **Errors** throw `std::invalid_argument` with `vst3:` messages, as the house rule for
-   authoring errors asks. Prepare-time refusals (32-bit samples, setup, activation) are
+   authoring errors asks. The brief asked for "the bundle's file name and an error
+   number"; only a failed `LoadLibraryExW` has a number (Windows' own), so the other
+   cases (missing, empty bundle, no factory, no instrument class) are told apart by
+   their wording instead. A path ending in a separator names the bundle before it. Prepare-time refusals (32-bit samples, setup, activation) are
    a warning and silence. A `process()` error result is silence for that block and
    nothing else, as research §2.6 recommends.
 10. **Thread-safety of warnings**: the refusal and the latency are atomics, since under
@@ -97,7 +102,7 @@ Node-level choices made here, as AGENTS.md lets a phase decide node policy:
 
 ## What the tests cover
 
-`plugin_instrument_tests`, 14 cases, Debug and Release:
+`plugin_instrument_tests`, 16 cases, Debug and Release:
 
 - loading the fixture by bundle folder and reading its class name;
 - the exact formula at six block patterns (1, 7, 64, 512, 6000, and 1, 7, 64, 512, 100,
@@ -105,7 +110,8 @@ Node-level choices made here, as AGENTS.md lets a phase decide node policy:
   note-off and a note-on on one frame;
 - silence before the first note-on and after the last note-off;
 - a CC 7 step at frames 0, 1, 1009 and 1024 under four block patterns, and two CC 7
-  values on one frame; an unmapped CC, pitch bend and program change changing nothing;
+  values on one frame; a sweep of 200 steps in one block; an unmapped CC, pitch bend
+  and program change changing nothing;
 - a second Engine rendering the same after a CC moved the volume;
 - a node never loaded: silence, one warning, a sibling playing; a refused rate: silence,
   a warning, a sibling playing, and the warning gone once a later prepare succeeds;
@@ -124,7 +130,10 @@ the prototype before most tests were written, so those checks stand in for red-f
   one that checks its thread, needs a COM apartment, or refuses stereo were not seen.
 - **The SDK validator** on the fixture.
 - **CMake 3.20**: only 4.0 is installed here. The commands used exist in 3.20.
-- **The `windows-2022` runner's** fetch and build times.
+- **The `windows-2022` runner's** fetch and build times. CI has no cache step, so none
+  was added (`.github/` is outside this branch's own sections); each Windows job pays the
+  fetch, about 10 s. A cache keyed on the tag is a small later change.
+- **That `process()` allocates nothing** is argued from the SDK's source, not measured.
 - **The web presets**: the option is never defined under Emscripten, but no web
   configure was run here (CI's `web` job runs one).
 - **Under `GraphExecution`**: no test runs the node on its worker. The prototype's
