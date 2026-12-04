@@ -315,7 +315,7 @@ void EditorWindow::resizeControls() {
 void EditorWindow::updateSelectionLabel() {
   std::wstring text;
   if (selected_ != kNoNode) {
-    const auto position = workspace_.position(selected_);
+    const auto position = nodePosition(workspace_, selected_);
     text = presentation(workspace_.graph().node(selected_)).name;
     text += L" #" + std::to_wstring(selected_) + L"\r\n(" +
         std::to_wstring(static_cast<int>(position.x)) + L", " +
@@ -486,7 +486,7 @@ NodePosition EditorWindow::worldPoint(POINT point) const {
 
 RECT EditorWindow::nodeRect(NodeId id) const {
   const auto& node = workspace_.graph().node(id);
-  const auto position = workspace_.position(id);
+  const auto position = nodePosition(workspace_, id);
   const LONG x = static_cast<LONG>(position.x + pan_.x) + kSidebar;
   const LONG y = static_cast<LONG>(position.y + pan_.y) + kTop;
   const LONG rows = static_cast<LONG>(std::max(node.inputs().size(), node.outputs().size()));
@@ -577,7 +577,7 @@ void EditorWindow::leftDown(POINT point) {
   refreshInspector();
   if (selected_ != kNoNode) {
     drag_ = Drag::Move;
-    drag_origin_ = workspace_.position(selected_);
+    drag_origin_ = nodePosition(workspace_, selected_);
     SetCapture(window_);
   }
 }
@@ -593,13 +593,13 @@ void EditorWindow::leftUp(POINT point) {
     requireEdit();
     const auto& entry = palette()[palette_index_];
     selected_ = entry.create(workspace_.graph(), creation_settings_[palette_index_]);
-    workspace_.setPosition(selected_, worldPoint(point));
+    setNodePosition(workspace_, selected_, worldPoint(point));
     authoredChange();
     refreshInspector();
     updateSummary();
     status(L"Placed " + std::wstring(entry.name) + L". Drag the header to move it.");
   } else if (previous == Drag::Move) {
-    if (workspace_.position(selected_) != drag_origin_) authoredChange();
+    if (nodePosition(workspace_, selected_) != drag_origin_) authoredChange();
     status(L"Moved node. Its wires follow its ports.");
   } else if (wire_start_ && (std::abs(point.x - drag_start_.x) > 5 ||
                             std::abs(point.y - drag_start_.y) > 5)) {
@@ -610,8 +610,9 @@ void EditorWindow::leftUp(POINT point) {
 void EditorWindow::mouseMove(POINT point) {
   pointer_ = point;
   if (drag_ == Drag::Move && selected_ != kNoNode) {
-    workspace_.setPosition(selected_, {drag_origin_.x + point.x - drag_start_.x,
-                                      drag_origin_.y + point.y - drag_start_.y});
+    setNodePosition(workspace_, selected_,
+                    {drag_origin_.x + point.x - drag_start_.x,
+                     drag_origin_.y + point.y - drag_start_.y});
     updateSelectionLabel();
   } else if (drag_ == Drag::Pan) {
     pan_ = {drag_origin_.x + point.x - drag_start_.x,
@@ -622,7 +623,7 @@ void EditorWindow::mouseMove(POINT point) {
 
 void EditorWindow::cancelGesture() {
   if (drag_ == Drag::Move && selected_ != kNoNode)
-    workspace_.setPosition(selected_, drag_origin_);
+    setNodePosition(workspace_, selected_, drag_origin_);
   if (drag_ == Drag::Pan) pan_ = drag_origin_;
   drag_ = Drag::None;
   wire_start_.reset();

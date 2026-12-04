@@ -94,9 +94,12 @@ growth appends fresh ports; shrinking removes trailing unwired inputs under
 RESTRICT. Invalid settings and incompatible wiring leave the prior configuration
 and graph intact. Release an Engine borrowing the graph before calling these APIs.
 
-`Workspace` in `workspace/include/modular/Workspace.h` owns the graph and positions
-associated by NodeId. `graph()` exposes the authoritative graph; `position()` and
-`setPosition()` expose authored layout independently of execution. Graph moves
+`Workspace` in `workspace/include/modular/Workspace.h` owns the graph and the
+annotations apps keep on its nodes and ports. `graph()` exposes the authoritative
+graph. A node's position is the editor's own annotation, `graph-editor.position`,
+which `nodePosition()` and `setNodePosition()` in `apps/graph_editor/NodeLayout.h`
+read and write independently of execution; the workspace keeps no position store
+(see [graph-persistence.md](graph-persistence.md#the-app-part)). Graph moves
 retain identity and layout. `deleteNodeWithConnections()` is the reusable explicit
 delete operation. Primitive `Graph::removeNode` and `Graph::removePort` retain
 RESTRICT. Deleted identities are never reused. No GUI library enters the kernel.
