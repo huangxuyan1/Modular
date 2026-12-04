@@ -1,7 +1,7 @@
 # What does `prepare()` mean when a node is rewired, not restarted?
 
 Type: grilling
-Status: open
+Status: resolved
 
 ## Question
 
@@ -43,6 +43,34 @@ the cost of the fix, which is the same argument the ticket-01 research made abou
 Related but separate: PDC delay lines are Engine-owned storage, so a latency change
 discards their contents mid-stream even when node state survives. That is ticket 08's
 probe, not this ticket.
+
+## Answer
+
+*Grilled 2026-12-04, inside the DAW GUI grilling; spec at
+[`.scratch/daw-gui/spec.md`](../../daw-gui/spec.md), decision in
+[ADR-0011](../../../docs/adr/0011-a-recompile-carries-running-nodes-over.md).*
+
+**Neither a flag nor two calls: a running node gets no call at all.** A node is prepared
+once when it starts running and released once when it stops. A recompile builds the next
+Engine from the edited graph and the running Engine.
+
+- **A node in both** is carried over: not prepared again, not released, state kept.
+- **A newly added node** takes the cold path: prepared once, before its first block.
+- **A removed node** is released once, after its last block. That is the handover the
+  ticket-08 note asked for: a continuing node is released by neither Engine.
+- **A node whose own ports changed** is told so before its next block, so it can size
+  per-port storage and keep the rest. The call's shape is left to the implementing
+  ticket.
+- **The stream clock** carries across.
+- **`PrepareInfo`** is unchanged, so the node library does not churn.
+- **The thread question** is answered by where the swap happens: between two blocks, by
+  whoever runs the block loop, so no prepare runs beside `process()`. The DAW's play loop
+  is a buffered worker, and the user accepted about a tenth of a second for a structural
+  edit. A lock-free swap under a device callback is a later claim that keeps this
+  contract.
+
+Left open: allocations on a new Engine's first blocks and the quadratic flatten, both
+from ticket 08's probe, and PDC delay lines, which do not exist yet.
 
 ## Comments
 

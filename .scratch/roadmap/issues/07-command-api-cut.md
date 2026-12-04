@@ -1,7 +1,7 @@
 # How is the command/edit API cut?
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: 02, 03
 
 ## Question
@@ -34,3 +34,30 @@ The work is entangled, so the decision is mostly about where to cut:
 
 Ticket 03's ruling matters here: if ports can grow after graph-add, "reconfigure a node" is
 an API operation; if not, it's delete-and-recreate, which needs deletion to exist first.
+
+## Answer
+
+*Grilled 2026-12-04, inside the DAW GUI grilling; spec at
+[`.scratch/daw-gui/spec.md`](../../daw-gui/spec.md), decision in
+[ADR-0010](../../../docs/adr/0010-undo-is-a-journal-the-workspace-keeps.md).*
+
+**The cut is a journal in the workspace.** The workspace offers edit calls for every
+change to an authored graph and its annotations, and records them while a batch is open.
+
+- **Ids.** Persistence-grade from day one. Ticket 03 delivered them, so nothing waits.
+- **Atomicity.** A command is one batch that commits whole or rolls back whole. The
+  edit-then-recompile step is not the unit: a batch can fail before any compile.
+- **Undo and redo.** A property of the command layer, as the question supposed, and in
+  this cut. Undo plays a batch backwards. A removed node stays alive in the journal, so
+  it returns as the same object with its ids. A snapshot per command and app-written
+  inverses were both rejected.
+- **Offline and live.** Not cut apart. Live editing arrives with the same work, because
+  ticket 10 was ruled alongside: an edit is applied between two blocks.
+- **Graph edits or higher-level operations.** Graph edits. "Add a track" stays a
+  template in the app that issues them, so the workspace learns no media word.
+- **Reconfiguring a node** is an edit call like the others: a setting change recorded as
+  an apply step and a revert step.
+
+What the user ruled around it: a GUI reaches the project only through command text
+([ADR-0009](../../../docs/adr/0009-a-gui-changes-the-project-through-command-text-only.md)),
+so the app's command lines sit above this journal and `undo` is one of them.

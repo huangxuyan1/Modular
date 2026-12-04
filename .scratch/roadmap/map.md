@@ -190,6 +190,22 @@ Concede cleanly when a generalization adds a concept without adding information.
   For an edit the workspace reports new violations and the app decides: the DAW refuses by
   default, with a setting to warn. Kernel rules always refuse. ADR-0005.
 
+- [How is the command/edit API cut?](issues/07-command-api-cut.md)
+  — a **journal in the workspace**: edit calls for every change to a graph and its
+  annotations, recorded while a batch is open. A command is one batch, whole or not at
+  all; undo plays it backwards and a removed node returns as the same object with its ids.
+  Graph edits, not higher-level operations, so the workspace learns no media word.
+  Snapshots and app-written inverses rejected. Ruled inside the DAW GUI grilling, with the
+  rule that a GUI reaches a project only through command text. ADR-0009, ADR-0010.
+
+- [What does `prepare()` mean when a node is rewired, not restarted?](issues/10-prepare-on-recompile.md)
+  — nothing: **a recompile carries running nodes over**. Prepared once when a node starts
+  running, released once when it stops; a node in both graphs gets no call and keeps its
+  state, and the stream clock goes on. The swap is made between two blocks, so no prepare
+  runs beside `process()`. The DAW's buffered play loop gives that today at about a tenth
+  of a second for a structural edit, which the user accepted; a lock-free swap under a
+  callback is a later claim on the same contract. ADR-0011.
+
 ## Not yet specified
 
 In scope, not yet sharp enough to ticket. Graduates as the frontier advances.
