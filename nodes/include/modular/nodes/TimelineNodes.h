@@ -356,4 +356,192 @@ private:
   std::array<std::array<std::uint16_t, 128>, 16> held_{};
 };
 
+// Sends the timeline round a range of beats. It sits between a timer and the
+// clips: one transport wire in, one out, and no wire back to the timer.
+//
+// Off, every anchor passes through unchanged. On, when the position reaches
+// the range's end the node sends "play from the range's start" on that frame,
+// and again each time round. The position is the one the clips hear: its last
+// anchor out, read by the formula above. So the wrap falls on
+//
+//   frame = F + round((end - B) * frames per beat)
+//
+// for its last anchor out (F, B), the frame on which a clip would send a note
+// at the end's beat. The range is half-open: a message at the end's beat, or
+// one that rounds onto the wrap's frame, is not sent.
+//
+// - A position at or beyond the end plays on without looping, and so does one
+//   the range was moved behind or the loop was switched on beyond. A position
+//   before the start plays into the range and loops.
+// - The timer counts straight on and does not know the loop. After a wrap,
+//   until the next play-from, the node sends the timer's tempo and stop
+//   anchors at the beat heard instead of the timer's beat, so switching the
+//   loop off goes on from what is heard. position() publishes that beat.
+// - Several wraps may fall in one block; each is computed from the last.
+//
+// The range and the switch are authored, and set between blocks, as every
+// edit is. A new Engine is a new stream, as for the timer.
+class LoopNode : public Node {
+public:
+  // A 64th note. A pass is at least one frame whatever the tempo, so the node
+  // always moves on; at any tempo where that matters, the range is shorter
+  // than a frame and nothing it holds can sound.
+  static constexpr double kShortestRange = 1.0 / 16;
+
+  LoopNode(Graph& graph, double start, double end, bool on = false)
+      : Node(graph), on_(on) {
+    setRange(start, end);
+    in_ = addInput(PortType::event(subtype::Transport), "transport");
+    out_ = addOutput(PortType::event(subtype::Transport), "transport");
+  }
+
+  PortId transportIn() const { return in_; }
+  PortId transportOut() const { return out_; }
+
+  double start() const { return start_; }
+  double end() const { return end_; }
+  bool on() const { return on_; }
+
+  void setRange(double start, double end) {
+    if (!std::isfinite(start) || start < 0 || !std::isfinite(end) ||
+        !(end - start >= kShortestRange))
+      throw std::invalid_argument(
+          "loop: the range must be finite beats from zero, at least 1/16 beat long");
+    start_ = start;
+    end_ = end;
+  }
+  void setOn(bool on) { on_ = on; }
+
+  // The beat heard at the end of the last block, or where the last stop left
+  // it. A wrap due on the next block's first frame is counted, so a stop
+  // there finds the same beat.
+  double position() const noexcept { return position_.load(); }
+
+  void prepare(const PrepareInfo& info) override {
+    if (!std::isfinite(info.sampleRate) || info.sampleRate <= 0)
+      throw std::invalid_argument("loop: invalid sample rate");
+    sample_rate_ = info.sampleRate;
+    running_ = false;
+    jumped_ = false;
+  }
+
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t blockStart = ctx.blockStartFrame();
+    const std::uint64_t blockEnd = blockStart + ctx.numFrames();
+    EventBuffer& out = ctx.eventsOut(out_);
+    for (const Event& event : ctx.eventsIn(in_)) {
+      const std::uint64_t at = blockStart + event.offset;
+      wrapBefore(out, at + 1, blockStart); // a wrap on this frame comes first
+      pass(out, event, at);
+    }
+    wrapBefore(out, blockEnd, blockStart);
+    if (running_)
+      position_.store(nextWrap(blockStart) == blockEnd ? start_ : beatAt(blockEnd));
+  }
+
+private:
+  static constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
+
+  void pass(EventBuffer& out, const Event& event, std::uint64_t at) {
+    const auto anchor = event.as<TransportAnchor>();
+    const bool usable = std::isfinite(anchor.beat) && std::isfinite(anchor.tempo) &&
+                        anchor.tempo > 0;
+    // Until the first wrap, what is heard is what the timer sends.
+    const auto send = [&](double beat) {
+      if (!jumped_) {
+        out.push(event);
+        return;
+      }
+      out.push(Event::make(event.offset, TransportAnchor{anchor.kind, beat, anchor.tempo}));
+    };
+    switch (anchor.kind) {
+    case TransportAnchor::Kind::PlayFrom:
+      out.push(event);
+      if (!usable) return;
+      jumped_ = false;
+      follow(at, anchor.beat, anchor.tempo, false);
+      running_ = true;
+      return;
+    case TransportAnchor::Kind::Tempo: {
+      if (!usable || !running_) {
+        out.push(event);
+        return;
+      }
+      const double beat = jumped_ ? beatAt(at) : anchor.beat;
+      send(beat);
+      follow(at, beat, anchor.tempo, false);
+      return;
+    }
+    case TransportAnchor::Kind::Stop: {
+      if (!running_) {
+        out.push(event);
+        return;
+      }
+      const double beat = jumped_ ? beatAt(at) : anchor.beat;
+      send(beat);
+      position_.store(beat);
+      running_ = false;
+      return;
+    }
+    }
+    out.push(event);
+  }
+
+  // The frame of the next wrap from the last anchor out, or kNever: the loop
+  // is off, nothing runs, or the position is at or beyond the end (one the
+  // range was moved behind before `blockStart` included).
+  std::uint64_t nextWrap(std::uint64_t blockStart) const {
+    if (!on_ || !running_ || !(anchor_beat_ < end_)) return kNever;
+    double ahead = std::round((end_ - anchor_beat_) * frames_per_beat_);
+    if (from_wrap_ && ahead < 1) ahead = 1; // a pass shorter than a frame
+    // Far enough ahead to be never, compared before converting.
+    if (!(ahead < static_cast<double>(kNever - anchor_frame_) / 2)) return kNever;
+    const std::uint64_t frame = anchor_frame_ + static_cast<std::uint64_t>(ahead);
+    return frame < blockStart ? kNever : frame;
+  }
+
+  // Sends every wrap before `limit`.
+  void wrapBefore(EventBuffer& out, std::uint64_t limit, std::uint64_t blockStart) {
+    for (std::uint64_t frame = nextWrap(blockStart); frame < limit;
+         frame = nextWrap(blockStart)) {
+      out.push(Event::make(static_cast<std::uint32_t>(frame - blockStart),
+                           TransportAnchor{TransportAnchor::Kind::PlayFrom, start_,
+                                           anchor_tempo_}));
+      follow(frame, start_, anchor_tempo_, true);
+      jumped_ = true;
+    }
+  }
+
+  void follow(std::uint64_t frame, double beat, double tempo, bool wrap) {
+    anchor_frame_ = frame;
+    anchor_beat_ = beat;
+    anchor_tempo_ = tempo;
+    frames_per_beat_ = framesPerBeat(sample_rate_, tempo);
+    from_wrap_ = wrap;
+  }
+
+  // As the timer counts: straight from the last anchor out.
+  double beatAt(std::uint64_t frame) const {
+    return anchor_beat_ + static_cast<double>(frame - anchor_frame_) /
+                              framesPerBeat(sample_rate_, anchor_tempo_);
+  }
+
+  PortId in_ = kNoPort, out_ = kNoPort;
+  // Authored.
+  double start_ = 0.0;
+  double end_ = 0.0;
+  bool on_;
+  // Written by process() and kept across Engines.
+  std::atomic<double> position_{0.0};
+  // The last anchor out, while running.
+  double sample_rate_ = 48000.0;
+  bool running_ = false;
+  bool jumped_ = false;   // a wrap since the last play-from the timer sent
+  bool from_wrap_ = false; // the last anchor out is a wrap
+  std::uint64_t anchor_frame_ = 0;
+  double anchor_beat_ = 0.0;
+  double anchor_tempo_ = 0.0;
+  double frames_per_beat_ = 0.0;
+};
+
 } // namespace modular::nodes
