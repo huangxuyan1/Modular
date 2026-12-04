@@ -1,15 +1,27 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <system_error>
+#include <vector>
 
+#include "Arrangement.h"
 #include "Console.h"
+#include "FileMenu.h"
 #include "Layout.h"
 #include "Pacer.h"
 #include "Session.h"
 
 // The window's plain C++ layer, with no toolkit: the console onto the session,
-// the frame's layout and when the window draws. It builds on every platform.
+// the frame's layout, the arrangement's geometry, the File menu's lines and when
+// the window draws. It builds on every platform.
 namespace {
 
 modular::daw::Session::Options quietSession() {
@@ -18,6 +30,62 @@ modular::daw::Session::Options quietSession() {
   options.stepByHand = true;
   return options;
 }
+
+// A sound device that takes every block and plays nothing, for a session whose
+// play loop the test steps by hand.
+class SilentDevice : public modular::daw::SoundDevice {
+public:
+  std::string write(std::span<const float>, std::span<const float>) override {
+    return {};
+  }
+};
+
+modular::daw::Session::Options steppedSession() {
+  modular::daw::Session::Options options;
+  options.device = [](double,
+                      std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+    return std::make_unique<SilentDevice>();
+  };
+  options.stepByHand = true;
+  return options;
+}
+
+// A folder of the test's own, removed afterwards.
+struct Folder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() /
+      ("modular-daw-gui-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  Folder() {
+    if (!std::filesystem::create_directory(path))
+      throw std::runtime_error("could not reserve test directory");
+  }
+  ~Folder() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+  std::string file(const std::string& name) const { return (path / name).string(); }
+};
+
+std::vector<std::string> linesOf(const daw_gui::Console& console) {
+  std::vector<std::string> lines;
+  for (const auto& entry : console.entries()) lines.push_back(entry.line);
+  return lines;
+}
+
+using Lines = std::vector<std::string>;
+
+// File choosers that answer from the test: each returns its path, or nothing
+// for a chooser the user cancelled, and counts how often one was shown.
+struct Choosers {
+  std::optional<std::string> open, save, bounce;
+  int shown = 0;
+  daw_gui::FileChoosers make() {
+    return {[this] { ++shown; return open; }, [this] { ++shown; return save; },
+            [this] { ++shown; return bounce; }};
+  }
+};
+
+std::string quoted(const std::string& path) { return '"' + path + '"'; }
 
 } // namespace
 
@@ -128,4 +196,495 @@ TEST_CASE("the window draws after input and rests otherwise") {
   }
   CHECK(woken == settling + 1);
   CHECK_FALSE(pacer.shouldDraw());
+}
+
+TEST_CASE("the window keeps drawing while live and rests once it is not") {
+  daw_gui::Pacer pacer;
+  pacer.setLive(true);
+  for (int frame = 0; frame < 20; ++frame) {
+    REQUIRE(pacer.shouldDraw());
+    pacer.drew();
+  }
+  pacer.setLive(false);
+  int settling = 0;
+  while (pacer.shouldDraw()) {
+    pacer.drew();
+    REQUIRE(++settling < 10);
+  }
+  CHECK_FALSE(pacer.shouldDraw());
+}
+
+// --- the arrangement's geometry -------------------------------------------------
+
+TEST_CASE("beats and pixels map both ways at several zooms and scrolls") {
+  for (const float pixelsPerBeat : {2.0f, 24.0f, 100.5f})
+    for (const double scroll : {0.0, 7.25, 1000.0})
+      for (const float left : {0.0f, 133.0f}) {
+        daw_gui::Timeline timeline;
+        timeline.left = left;
+        timeline.scroll = scroll;
+        timeline.pixelsPerBeat = pixelsPerBeat;
+        CHECK(timeline.x(scroll) == doctest::Approx(left));
+        CHECK(timeline.x(scroll + 1) == doctest::Approx(left + pixelsPerBeat));
+        CHECK(timeline.x(scroll - 2) == doctest::Approx(left - 2 * pixelsPerBeat));
+        for (const double beat : {0.0, 3.5, 17.0, 1000.25})
+          CHECK(timeline.beat(timeline.x(beat)) == doctest::Approx(beat).epsilon(1e-6));
+      }
+}
+
+TEST_CASE("zooming keeps the beat under the pointer, within limits, from beat 0 on") {
+  daw_gui::Timeline timeline;
+  timeline.left = 100;
+  timeline.scroll = 40;
+  timeline.pixelsPerBeat = 24;
+  const double under = timeline.beat(400);
+  daw_gui::zoomAt(timeline, 400, 2);
+  CHECK(timeline.pixelsPerBeat == doctest::Approx(48));
+  CHECK(timeline.beat(400) == doctest::Approx(under));
+  daw_gui::zoomAt(timeline, 400, 0.25f);
+  CHECK(timeline.pixelsPerBeat == doctest::Approx(12));
+  CHECK(timeline.beat(400) == doctest::Approx(under));
+
+  daw_gui::zoomAt(timeline, 400, 1e6f);
+  CHECK(timeline.pixelsPerBeat == doctest::Approx(daw_gui::kMostPixelsPerBeat));
+  daw_gui::zoomAt(timeline, 400, 1e-6f);
+  CHECK(timeline.pixelsPerBeat == doctest::Approx(daw_gui::kFewestPixelsPerBeat));
+  CHECK(timeline.scroll >= 0);
+
+  // Zooming out at the start would put beat 0 right of the edge; it stays there.
+  daw_gui::Timeline start;
+  start.left = 50;
+  start.pixelsPerBeat = 24;
+  daw_gui::zoomAt(start, 300, 0.5f);
+  CHECK(start.scroll == 0);
+  CHECK(start.pixelsPerBeat == doctest::Approx(12));
+}
+
+TEST_CASE("scrolling moves through time by pixels and stops at beat 0") {
+  daw_gui::Timeline timeline;
+  timeline.pixelsPerBeat = 24;
+  daw_gui::scrollBy(timeline, 48);
+  CHECK(timeline.scroll == doctest::Approx(2));
+  daw_gui::scrollBy(timeline, -12);
+  CHECK(timeline.scroll == doctest::Approx(1.5));
+  daw_gui::scrollBy(timeline, -1000);
+  CHECK(timeline.scroll == 0);
+}
+
+namespace {
+
+modular::daw::ClipView clip(modular::NodeId id, double start, double length) {
+  modular::daw::ClipView view;
+  view.id = id;
+  view.start = start;
+  view.length = length;
+  return view;
+}
+
+// Two tracks: Bass with clips at beats 0 to 16, 32 to 36 and 34 to 38, the
+// last two overlapping; Keys with one clip at beats 18 to 24.
+modular::daw::ViewData twoTracks() {
+  modular::daw::ViewData view;
+  modular::daw::TrackView bass;
+  bass.id = 8;
+  bass.name = "Bass";
+  bass.clips = {clip(9, 0, 16), clip(10, 32, 4), clip(11, 34, 4)};
+  modular::daw::TrackView keys;
+  keys.id = 12;
+  keys.name = "Keys";
+  keys.clips = {clip(9, 18, 6)};
+  view.tracks = {bass, keys};
+  return view;
+}
+
+float middleOf(const daw_gui::Area& area) { return area.y + area.height / 2; }
+
+} // namespace
+
+TEST_CASE("the arrangement lays out a ruler above the lanes and headers on their left") {
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {10, 30, 800, 400}, 20);
+  const auto& frame = view.frame;
+  CHECK(frame.headers.x == 10);
+  CHECK(frame.ruler.x == frame.headers.x + frame.headers.width);
+  CHECK(frame.lanes.x == frame.ruler.x);
+  CHECK(frame.ruler.y == 30);
+  CHECK(frame.lanes.y == frame.ruler.y + frame.ruler.height);
+  CHECK(frame.headers.y == frame.lanes.y);
+  CHECK(frame.lanes.x + frame.lanes.width == doctest::Approx(810));
+  CHECK(frame.lanes.y + frame.lanes.height == doctest::Approx(430));
+  CHECK(frame.rowHeight >= 40);
+  CHECK(view.timeline.left == frame.lanes.x);
+  // Placed again in a smaller area, time keeps its scroll and zoom.
+  view.timeline.scroll = 6;
+  view.timeline.pixelsPerBeat = 50;
+  daw_gui::place(view, {0, 0, 300, 100}, 20);
+  CHECK(view.timeline.scroll == 6);
+  CHECK(view.timeline.pixelsPerBeat == 50);
+  CHECK(view.timeline.left == view.frame.lanes.x);
+  daw_gui::place(view, {0, 0, 5, 5}, 20);
+  for (const auto& area : {view.frame.ruler, view.frame.headers, view.frame.lanes}) {
+    CHECK(area.width >= 0);
+    CHECK(area.height >= 0);
+  }
+}
+
+TEST_CASE("what is under the pointer: the ruler, a header, a clip or a lane") {
+  using Kind = daw_gui::Hit::Kind;
+  const auto data = twoTracks();
+  for (const double scroll : {0.0, 5.5})
+    for (const float pixelsPerBeat : {6.0f, 24.0f, 61.0f}) {
+      daw_gui::ArrangementView view;
+      daw_gui::place(view, {0, 0, 4000, 400}, 20);
+      view.timeline.scroll = scroll;
+      view.timeline.pixelsPerBeat = pixelsPerBeat;
+      const auto& frame = view.frame;
+      const float bass = middleOf(daw_gui::rowArea(view, 0));
+      const float keys = middleOf(daw_gui::rowArea(view, 1));
+      const auto& timeline = view.timeline;
+
+      auto hit = daw_gui::hitTest(view, data, timeline.x(9.5), frame.ruler.y + 1);
+      CHECK(hit.kind == Kind::Ruler);
+      CHECK(hit.beat == doctest::Approx(9.5));
+
+      // A clip's left edge is on it, its right edge is not.
+      const auto first = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+      CHECK(first.x == doctest::Approx(timeline.x(0)));
+      CHECK(first.width == doctest::Approx(16 * pixelsPerBeat));
+      if (first.x >= frame.lanes.x) {
+        hit = daw_gui::hitTest(view, data, first.x, bass);
+        CHECK(hit.kind == Kind::Clip);
+        CHECK(hit.track == 0);
+        CHECK(hit.clip == 0);
+      }
+      hit = daw_gui::hitTest(view, data, timeline.x(16) - 0.5f, bass);
+      CHECK(hit.kind == Kind::Clip);
+      CHECK(hit.clip == 0);
+      hit = daw_gui::hitTest(view, data, timeline.x(16), bass);
+      CHECK(hit.kind == Kind::Lane);
+      CHECK(hit.track == 0);
+      CHECK(hit.beat == doctest::Approx(16));
+
+      // Overlapping clips: the one drawn last, on top, is under the pointer.
+      hit = daw_gui::hitTest(view, data, timeline.x(35), bass);
+      CHECK(hit.kind == Kind::Clip);
+      CHECK(hit.clip == 2);
+      hit = daw_gui::hitTest(view, data, timeline.x(33), bass);
+      CHECK(hit.clip == 1);
+
+      hit = daw_gui::hitTest(view, data, timeline.x(20), keys);
+      CHECK(hit.kind == Kind::Clip);
+      CHECK(hit.track == 1);
+      CHECK(hit.clip == 0);
+      hit = daw_gui::hitTest(view, data, timeline.x(20), bass);
+      CHECK(hit.kind == Kind::Lane);
+      CHECK(hit.track == 0);
+
+      hit = daw_gui::hitTest(view, data, frame.headers.x + 1, keys);
+      CHECK(hit.kind == Kind::Header);
+      CHECK(hit.track == 1);
+
+      // Below the last track, and outside the arrangement.
+      const auto below = daw_gui::rowArea(view, 2);
+      CHECK(daw_gui::hitTest(view, data, timeline.x(20), middleOf(below)).kind ==
+            Kind::Nothing);
+      CHECK(daw_gui::hitTest(view, data, -5, bass).kind == Kind::Nothing);
+      CHECK(daw_gui::hitTest(view, data, timeline.x(20), 401).kind == Kind::Nothing);
+    }
+}
+
+TEST_CASE("rows scroll within what the tracks need, and the pointer follows them") {
+  const auto data = twoTracks();
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 800, 400}, 20);
+  // Two rows fit in 400 pixels: nothing to scroll.
+  daw_gui::scrollRows(view, 1000, data.tracks.size());
+  CHECK(view.rowScroll == 0);
+
+  // Room for one row and a half: the rows scroll by what does not fit.
+  const float rowHeight = view.frame.rowHeight;
+  daw_gui::place(view, {0, 0, 800, view.frame.ruler.height + rowHeight * 1.5f}, 20);
+  daw_gui::scrollRows(view, 1000, data.tracks.size());
+  CHECK(view.rowScroll == doctest::Approx(rowHeight / 2));
+  CHECK(daw_gui::rowArea(view, 0).y ==
+        doctest::Approx(view.frame.lanes.y - rowHeight / 2));
+  const float bottom = view.frame.lanes.y + view.frame.lanes.height - 1;
+  auto hit = daw_gui::hitTest(view, data, view.timeline.x(20), bottom);
+  CHECK(hit.kind == daw_gui::Hit::Kind::Clip);
+  CHECK(hit.track == 1);
+  // A row scrolled up behind the ruler is not under the pointer there.
+  hit = daw_gui::hitTest(view, data, view.timeline.x(2), view.frame.ruler.y + 1);
+  CHECK(hit.kind == daw_gui::Hit::Kind::Ruler);
+  daw_gui::scrollRows(view, -1000, data.tracks.size());
+  CHECK(view.rowScroll == 0);
+}
+
+TEST_CASE("positions are written as bar and beat, and a ruler click seeks to a beat") {
+  CHECK(daw_gui::positionText(0) == "1:1");
+  CHECK(daw_gui::positionText(9.5) == "3:2.5");
+  CHECK(daw_gui::positionText(4) == "2:1");
+  CHECK(daw_gui::positionText(3.9999) == "2:1");
+  CHECK(daw_gui::positionText(10.125) == "3:3.125");
+  CHECK(daw_gui::seekLine(0) == "seek 1:1");
+  CHECK(daw_gui::seekLine(9.7) == "seek 3:2");
+  CHECK(daw_gui::seekLine(4) == "seek 2:1");
+  CHECK(daw_gui::seekLine(3.9999) == "seek 1:4");
+  CHECK(daw_gui::seekLine(-3) == "seek 1:1");
+  CHECK(daw_gui::numberText(128) == "128");
+  CHECK(daw_gui::numberText(92.5) == "92.5");
+
+  // The session reads the seek as the beat the click was on.
+  modular::daw::Session session(quietSession());
+  session.run(daw_gui::seekLine(9.7));
+  REQUIRE(session.view().transport.position);
+  CHECK(*session.view().transport.position == 9);
+}
+
+// --- the console's reading of the session ----------------------------------------
+
+TEST_CASE("the console reads the file, unsaved changes and view data after each line") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  CHECK(console.file().empty());
+  CHECK_FALSE(console.unsaved());
+  REQUIRE(console.view().tempo);
+
+  console.send("tempo 90");
+  CHECK(console.unsaved());
+  CHECK(*console.view().tempo == 90);
+  const auto song = folder.file("song.modular");
+  console.send("save " + quoted(song));
+  CHECK(console.file() == song);
+  CHECK_FALSE(console.unsaved());
+  CHECK(std::filesystem::exists(song));
+}
+
+TEST_CASE("a batch of lines stops at the first that fails") {
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  console.send(Lines{"tempo 90", "tempo 0", "tempo 95"});
+  CHECK(linesOf(console) == Lines{"tempo 90", "tempo 0"});
+  CHECK(*console.view().tempo == 90);
+}
+
+TEST_CASE("the window's title names the project's file and marks unsaved changes") {
+  CHECK(daw_gui::windowTitle("", false) == "Untitled - daw_gui");
+  CHECK(daw_gui::windowTitle("", true) == "Untitled* - daw_gui");
+  CHECK(daw_gui::windowTitle("C:\\songs\\a.modular", true) == "a.modular* - daw_gui");
+  CHECK(daw_gui::windowTitle("songs/b.modular", false) == "b.modular - daw_gui");
+}
+
+// --- the File menu ---------------------------------------------------------------
+
+TEST_CASE("New, Open and closing without unsaved changes send their line at once") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  const auto song = folder.file("song.modular");
+  console.send("save " + quoted(song));
+
+  files.request(daw_gui::FileAction::New);
+  CHECK_FALSE(files.asking());
+  choosers.open = song;
+  files.request(daw_gui::FileAction::Open);
+  CHECK_FALSE(files.asking());
+  files.request(daw_gui::FileAction::Close);
+  CHECK(linesOf(console) ==
+        Lines{"save " + quoted(song), "new", "open " + quoted(song), "quit"});
+  CHECK(console.quitting());
+}
+
+TEST_CASE("New with unsaved changes asks Save, Discard or Cancel") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  console.send("tempo 90");
+  files.request(daw_gui::FileAction::New);
+  REQUIRE(files.asking());
+  CHECK(linesOf(console) == Lines{"tempo 90"});
+
+  SUBCASE("Cancel sends nothing") {
+    files.answer(daw_gui::Answer::Cancel);
+    CHECK_FALSE(files.asking());
+    CHECK(linesOf(console) == Lines{"tempo 90"});
+    CHECK(console.unsaved());
+  }
+  SUBCASE("Discard repeats new, as the session's notice asks") {
+    files.answer(daw_gui::Answer::Discard);
+    CHECK(linesOf(console) == Lines{"tempo 90", "new", "new"});
+    CHECK_FALSE(console.unsaved());
+    CHECK(*console.view().tempo != 90);
+  }
+  SUBCASE("Save without a file asks where, saves, then makes the new project") {
+    const auto song = folder.file("song.modular");
+    choosers.save = song;
+    files.answer(daw_gui::Answer::Save);
+    CHECK(linesOf(console) == Lines{"tempo 90", "save " + quoted(song), "new"});
+    CHECK(std::filesystem::exists(song));
+    CHECK_FALSE(console.unsaved());
+    CHECK(console.file().empty());
+  }
+  SUBCASE("Save with a cancelled file chooser sends nothing") {
+    files.answer(daw_gui::Answer::Save);
+    CHECK(choosers.shown == 1);
+    CHECK(linesOf(console) == Lines{"tempo 90"});
+    CHECK(console.unsaved());
+    CHECK_FALSE(files.asking());
+  }
+  SUBCASE("a Save that fails keeps the project") {
+    choosers.save = folder.file("no such folder/song.modular");
+    files.answer(daw_gui::Answer::Save);
+    REQUIRE(linesOf(console).size() == 2);
+    CHECK(console.entries().back().failed);
+    CHECK(console.unsaved());
+    CHECK(*console.view().tempo == 90);
+  }
+}
+
+TEST_CASE("Save on a project with a file saves to it before New") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  const auto song = folder.file("song.modular");
+  console.send("save " + quoted(song));
+  console.send("tempo 91");
+  files.request(daw_gui::FileAction::New);
+  REQUIRE(files.asking());
+  files.answer(daw_gui::Answer::Save);
+  CHECK(choosers.shown == 0);
+  CHECK(linesOf(console) ==
+        Lines{"save " + quoted(song), "tempo 91", "save", "new"});
+}
+
+TEST_CASE("Open with unsaved changes asks first, then chooses the file") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  const auto song = folder.file("song.modular");
+  console.send("tempo 77");
+  console.send("save " + quoted(song));
+  console.send("new");
+  console.send("tempo 90");
+
+  files.request(daw_gui::FileAction::Open);
+  REQUIRE(files.asking());
+  CHECK(choosers.shown == 0);
+  SUBCASE("Discard repeats open") {
+    choosers.open = song;
+    files.answer(daw_gui::Answer::Discard);
+    CHECK(linesOf(console).back() == "open " + quoted(song));
+    CHECK(linesOf(console).size() == 6);
+    CHECK(*console.view().tempo == 77);
+    CHECK(console.file() == song);
+  }
+  SUBCASE("a cancelled file chooser sends nothing") {
+    files.answer(daw_gui::Answer::Discard);
+    CHECK(linesOf(console).size() == 4);
+    CHECK(*console.view().tempo == 90);
+  }
+}
+
+TEST_CASE("Save, Save As and Bounce send their lines with the chosen files") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+
+  // Save with no file is Save As; a cancelled chooser sends nothing.
+  files.request(daw_gui::FileAction::Save);
+  CHECK(choosers.shown == 1);
+  CHECK(console.entries().empty());
+  const auto first = folder.file("first.modular");
+  choosers.save = first;
+  files.request(daw_gui::FileAction::Save);
+  files.request(daw_gui::FileAction::Save);
+  const auto second = folder.file("second.modular");
+  choosers.save = second;
+  files.request(daw_gui::FileAction::SaveAs);
+  files.request(daw_gui::FileAction::Bounce);
+  const auto wav = folder.file("song.wav");
+  choosers.bounce = wav;
+  files.request(daw_gui::FileAction::Bounce);
+  CHECK(linesOf(console) == Lines{"save " + quoted(first), "save",
+                                  "save " + quoted(second), "bounce " + quoted(wav)});
+  CHECK(std::filesystem::exists(wav));
+  CHECK(console.file() == second);
+}
+
+TEST_CASE("closing with unsaved changes asks, and quits as the answer says") {
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  console.send("tempo 90");
+  files.request(daw_gui::FileAction::Close);
+  REQUIRE(files.asking());
+  files.answer(daw_gui::Answer::Cancel);
+  CHECK_FALSE(console.quitting());
+  files.request(daw_gui::FileAction::Close);
+  files.answer(daw_gui::Answer::Discard);
+  CHECK(linesOf(console) == Lines{"tempo 90", "quit", "quit"});
+  CHECK(console.quitting());
+}
+
+TEST_CASE("while playing, the window sends stop before new, open and bounce") {
+  Folder folder;
+  modular::daw::Session session(steppedSession());
+  daw_gui::Console console(session);
+  Choosers choosers;
+  daw_gui::FileMenu files(console, choosers.make());
+  const auto song = folder.file("song.modular");
+  console.send("save " + quoted(song));
+
+  console.send("play");
+  REQUIRE(console.view().transport.playing);
+  files.request(daw_gui::FileAction::New);
+  console.send("play");
+  choosers.open = song;
+  files.request(daw_gui::FileAction::Open);
+  console.send("play");
+  const auto wav = folder.file("song.wav");
+  choosers.bounce = wav;
+  files.request(daw_gui::FileAction::Bounce);
+  // Save does not stop: it runs while playing.
+  console.send("play");
+  files.request(daw_gui::FileAction::Save);
+  CHECK(linesOf(console) ==
+        Lines{"save " + quoted(song), "play", "stop", "new", "play", "stop",
+              "open " + quoted(song), "play", "stop", "bounce " + quoted(wav), "play",
+              "save"});
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.line);
+
+  // With unsaved changes the question comes first, the song still playing:
+  // Cancel, or a cancelled chooser, leaves it playing, and an answer stops it
+  // in the same batch.
+  console.send("tempo 99");
+  const auto before = linesOf(console).size();
+  files.request(daw_gui::FileAction::New);
+  REQUIRE(files.asking());
+  files.answer(daw_gui::Answer::Cancel);
+  choosers.open.reset();
+  files.request(daw_gui::FileAction::Open);
+  files.answer(daw_gui::Answer::Discard);
+  choosers.bounce.reset();
+  files.request(daw_gui::FileAction::Bounce);
+  CHECK(linesOf(console).size() == before);
+  CHECK(console.view().transport.playing);
+  files.request(daw_gui::FileAction::New);
+  files.answer(daw_gui::Answer::Discard);
+  const Lines after = linesOf(console);
+  CHECK(Lines(after.begin() + static_cast<std::ptrdiff_t>(before), after.end()) ==
+        Lines{"stop", "new", "new"});
+  CHECK_FALSE(console.view().transport.playing);
+  CHECK_FALSE(console.unsaved());
 }

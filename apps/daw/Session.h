@@ -49,6 +49,12 @@ public:
   bool failed() const { return failed_; }
   // Whether `quit` has ended the session.
   bool quitting() const { return quitting_; }
+  // The file `save` alone writes to, as it was typed; empty while the project
+  // has none. A window's title names it.
+  const std::string& file() const { return file_; }
+  // Whether the project differs from its snapshot at its last new, open or
+  // save: what makes new, open and quit ask first.
+  bool unsaved() const;
 
   // For a session made with stepByHand: runs one turn of the play loop, one
   // block. Returns whether it still plays.
