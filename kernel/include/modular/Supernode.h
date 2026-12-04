@@ -53,6 +53,7 @@ protected:
   // Refused: this node's port is the exposure itself, so removing it would
   // leave a boundary that exposes nothing. Remove the boundary node instead.
   bool erasePort(PortId port) override;
+  bool insertPort(const RemovedPort& port) override; // refused, as erasePort is
 
 private:
   BoundaryDirection direction_;
@@ -109,6 +110,7 @@ protected:
   // one is to remove the boundary node from the inner graph — where the inner
   // graph's own RESTRICT rule applies to it like any other node.
   bool erasePort(PortId port) override;
+  bool insertPort(const RemovedPort& port) override; // refused, as erasePort is
 
 private:
   std::span<const PortSpec> derive(BoundaryDirection direction,

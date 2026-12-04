@@ -141,6 +141,7 @@ protected:
   void portRemoved(PortId port) override {
     for (std::size_t i = 0; i < ins_.size(); ++i) {
       if (ins_[i] == port) {
+        dropped_[port] = weights_[i];
         ins_.erase(ins_.begin() + static_cast<std::ptrdiff_t>(i));
         weights_.erase(weights_.begin() + static_cast<std::ptrdiff_t>(i));
         return;
@@ -148,9 +149,23 @@ protected:
     }
   }
 
+  // The graph has put the port back where it was. The node takes it back into
+  // its own members, with the weight it kept aside for exactly this.
+  void portRestored(PortId port) override {
+    const auto ports = inputs();
+    for (std::size_t i = 0; i < ports.size(); ++i) {
+      if (ports[i].id != port) continue;
+      ins_.insert(ins_.begin() + static_cast<std::ptrdiff_t>(i), port);
+      weights_.insert(weights_.begin() + static_cast<std::ptrdiff_t>(i),
+                      dropped_.at(port));
+      dropped_.erase(port);
+    }
+  }
+
 private:
   std::vector<PortId> ins_;
   std::vector<float> weights_; // parallel to ins_
+  std::map<PortId, float> dropped_; // weights of removed ports, kept for a restore
   PortId out_ = kNoPort;
 };
 
@@ -1697,4 +1712,128 @@ TEST_CASE("a wire into a deleted outer port fails at compile, never lands elsewh
   CHECK_THROWS_WITH_AS(Engine(g, 48000.0, 256),
                        "engine: connection names an outer port that no longer exists",
                        std::invalid_argument);
+}
+
+// --- what a journal above the kernel needs (ADR-0010) ---------------------------
+
+namespace {
+std::vector<std::uint32_t> wireEnds(const Graph& g) {
+  std::vector<std::uint32_t> ends;
+  for (const auto& wire : g.connections())
+    ends.insert(ends.end(), {wire.srcNode, wire.srcPort, wire.dstNode, wire.dstPort});
+  return ends;
+}
+} // namespace
+
+TEST_CASE("a removed node is handed back and returns as the same object under its id") {
+  Graph g;
+  const auto synth = addSource(g);
+  const auto gain = place<GainNode>(g, 1);
+  const auto sink = place<CaptureSinkNode>(g, 1);
+  const auto order = g.nodeIds();
+  const auto next = g.nextIdentity();
+
+  std::unique_ptr<Node> taken = g.removeNode(gain.id);
+  CHECK(taken.get() == gain.node);
+  auto without = order;
+  std::erase(without, gain.id);
+  CHECK(g.nodeIds() == without);
+  CHECK_THROWS_AS(g.node(gain.id), std::invalid_argument);
+
+  // Not under another id, not twice, not a null and not another graph's node.
+  // A refusal leaves the node with the caller, who may be all that keeps it.
+  CHECK_THROWS_AS(g.reinsertNode(synth.id, std::move(taken)), std::invalid_argument);
+  REQUIRE(taken);
+  Graph other;
+  other.addNode<GainNode>(1);
+  auto foreign = other.removeNode(other.nodeIds()[0]);
+  CHECK_THROWS_AS(g.reinsertNode(gain.id, std::move(foreign)), std::invalid_argument);
+  CHECK(foreign);
+  CHECK_THROWS_AS(g.reinsertNode(gain.id, nullptr), std::invalid_argument);
+
+  g.reinsertNode(gain.id, std::move(taken));
+  CHECK(&g.node(gain.id) == gain.node);
+  CHECK(g.nodeIds() == order); // back in its place, not at the end
+  CHECK(g.nextIdentity() == next);
+  // Its ports are the ports it had, so the old wiring can be made again.
+  g.connect(synth.id, synth->out(), gain.id, gain->in());
+  g.connect(gain.id, gain->out(), sink.id, sink->in());
+  CHECK_NOTHROW(Engine(g, 48000.0, 64));
+}
+
+TEST_CASE("a removed port returns in its place with its id, and the node takes it back") {
+  Graph g;
+  const auto sum = place<WeightedSumNode>(g, std::vector<float>{1.0f, 2.0f, 4.0f});
+  const std::vector<PortId> before = {sum->in(0), sum->in(1), sum->in(2)};
+
+  const RemovedPort removed = g.removePort(sum.id, before[1]);
+  CHECK(removed.spec.id == before[1]);
+  CHECK(removed.input);
+  CHECK(removed.position == 1);
+  REQUIRE(sum->inputCount() == 2);
+
+  g.reinsertPort(sum.id, removed);
+  const auto ins = g.node(sum.id).inputs();
+  REQUIRE(ins.size() == 3);
+  for (std::size_t i = 0; i < 3; ++i) {
+    CHECK(ins[i].id == before[i]);
+    CHECK(sum->in(i) == before[i]);
+  }
+  CHECK(ins[1].name == "in1");
+  // A port that is there cannot be put back again, and a face is not edited
+  // this way: a supernode's ports are its boundary nodes.
+  CHECK_THROWS_AS(g.reinsertPort(sum.id, removed), std::invalid_argument);
+  const auto super = place<Supernode>(g);
+  CHECK_THROWS_AS(g.reinsertPort(super.id, removed), std::invalid_argument);
+  auto beyond = g.removePort(sum.id, before[2]);
+  beyond.position = 3;
+  CHECK_THROWS_AS(g.reinsertPort(sum.id, beyond), std::invalid_argument);
+  CHECK(sum->inputCount() == 2);
+}
+
+TEST_CASE("a cut wire says where it was and can be made again at that place") {
+  Graph g;
+  const auto synth = addSource(g);
+  const auto sum = place<WeightedSumNode>(g, std::vector<float>{1.0f, 2.0f, 4.0f});
+  for (std::size_t i = 0; i < 3; ++i) g.connect(synth.id, synth->out(), sum.id, sum->in(i));
+  const auto before = wireEnds(g);
+
+  const std::size_t position = g.disconnect(sum.id, sum->in(1));
+  CHECK(position + 1 == g.connections().size()); // the middle one of the three
+  CHECK_THROWS_AS(g.connect(synth.id, synth->out(), sum.id, sum->in(1),
+                            g.connections().size() + 1),
+                  std::invalid_argument);
+  g.connect(synth.id, synth->out(), sum.id, sum->in(1), position);
+  CHECK(wireEnds(g) == before);
+  // The ordinary rules still hold for a wire made at a place.
+  CHECK_THROWS_AS(g.connect(synth.id, synth->out(), sum.id, sum->in(1), 0),
+                  std::invalid_argument);
+}
+
+TEST_CASE("the id counter can be set back to just above the ids a graph holds") {
+  Graph g;
+  const auto gain = place<GainNode>(g, 1);
+  const auto floor = g.nextIdentity();
+  const auto extra = place<GainNode>(g, 1);
+  const auto after = g.nextIdentity();
+
+  CHECK_THROWS_AS(g.setNextIdentity(floor), std::invalid_argument); // extra holds ids
+  (void)g.removeNode(extra.id);
+  CHECK_THROWS_AS(g.setNextIdentity(gain.id), std::invalid_argument);
+  g.setNextIdentity(floor);
+  CHECK(g.nextIdentity() == floor);
+  // Forwards again, which is what putting the removed node back needs first.
+  g.setNextIdentity(after);
+  CHECK(g.nextIdentity() == after);
+
+  // A supernode's face is named by its inner graph's ids, which are no part of
+  // this graph's counter.
+  Graph outer;
+  const auto super = place<Supernode>(outer);
+  for (int i = 0; i < 4; ++i) exposeOutput(super->inner(), PortType::audio(1), "a");
+  const auto low = outer.nextIdentity();
+  REQUIRE(super->outputs().back().id >= low);
+  outer.addNode<GainNode>(1);
+  (void)outer.removeNode(outer.nodeIds().back());
+  CHECK_NOTHROW(outer.setNextIdentity(low));
 }

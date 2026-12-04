@@ -49,6 +49,14 @@ public:
       : ids_(std::make_unique<IdSource>(nextIdentity)) {}
   std::uint64_t nextIdentity() const { return ids_->next(); }
 
+  // Sets the counter the next id comes from. For a journal above the kernel
+  // (ADR-0010): undoing an edit that minted ids sets it back to what it was,
+  // so the graph is the graph it was, and redoing sets it forward again before
+  // putting the same objects back. Ids minted after the earlier point are then
+  // minted again, so the caller must hold nothing that names them. Throws
+  // unless every node and port id this graph holds stays below `next`.
+  void setNextIdentity(std::uint64_t next);
+
   // Move-only, explicitly: nodes are stateful instances this graph owns, so
   // copying one would need a clone contract on Node — rejected in ADR-0001.
   // This is also what makes a supernode's inner graph a real snapshot instead
@@ -95,7 +103,17 @@ public:
 
   // Throws if the node is unknown, or if any wire still names it at either
   // end — unwire first, per the RESTRICT rule above. Its id is not recycled.
-  void removeNode(NodeId id);
+  // Returns the removed node, which most callers let go; a journal above the
+  // kernel keeps it, so that undoing the removal is reinsertNode() below.
+  std::unique_ptr<Node> removeNode(NodeId id);
+
+  // Puts back a node removeNode() returned, under the id it had, at its old
+  // place in nodeIds(). This is the one way an id names something again, and
+  // it is the object that held it (ADR-0010). Throws unless the node was built
+  // in this graph, the id is one this graph minted and nothing holds it now.
+  // The caller answers for it being that node's own id: the graph kept no
+  // record of the pair. A refusal leaves `node` with the caller.
+  void reinsertNode(NodeId id, std::unique_ptr<Node>&& node);
 
   // Removes one port from a node, under the same RESTRICT rule: a port a wire
   // still names cannot go. No other port's id changes, so the members the node
@@ -106,17 +124,31 @@ public:
   // knows what is wired. A node that wants to drop one of its own ports
   // therefore needs a graph to say so through — which is the command layer's
   // job, and is why nothing in the kernel initiates it.
-  void removePort(NodeId node, PortId port);
+  //
+  // Returns what it removed, for reinsertPort() below.
+  RemovedPort removePort(NodeId node, PortId port);
+
+  // Puts a removed port back on its node with its id, where it was among the
+  // node's inputs or outputs, then tells the node (Node::portRestored). Throws
+  // if anything in this graph holds the id, if this graph never minted it, if
+  // the position lies beyond the list, or on a supernode or boundary node.
+  void reinsertPort(NodeId node, const RemovedPort& port);
 
   // Connection requires exact type equality: same domain, same subtype id and,
   // for audio, the same channel count.
   void connect(NodeId srcNode, PortId srcPort, NodeId dstNode, PortId dstPort);
 
+  // The same, placing the wire at `position` in connections() instead of at
+  // the end: what puts a cut wire back where disconnect() says it was. Order
+  // is what a saved graph lists its wires in. Throws if position > the count.
+  void connect(NodeId srcNode, PortId srcPort, NodeId dstNode, PortId dstPort,
+               std::size_t position);
+
   // Removes the wire feeding one input, unconditionally: a wire is what
   // RESTRICT protects, so removing one has nothing to protect. An input takes
   // exactly one connection, so naming its end names the wire. Throws if that
-  // input is not connected.
-  void disconnect(NodeId dstNode, PortId dstPort);
+  // input is not connected. Returns the wire's position in connections().
+  std::size_t disconnect(NodeId dstNode, PortId dstPort);
 
   // Every wire naming this node at either end, in connection order — what a
   // caller has to unwire before removeNode() will accept it.
@@ -150,12 +182,15 @@ private:
 
   IdSource& idSource() { return *ids_; }
   void validateRestoration(NodeId id, const NodePorts& ports) const;
+  // Whether a node of this graph, or a port one of them declared, has this id.
+  bool holds(std::uint32_t identity) const;
 
   // Resolves an id, or throws std::invalid_argument(message) — the one place a
   // stale reference is caught, so every entry point below reports it the same
   // way. nodes_ is sorted by id (ids are minted in increasing order, entries
-  // are appended in mint order, and deletion only removes), so this is a binary
-  // search over the one list, with no side table to fall out of step with it.
+  // are appended in mint order, deletion only removes and reinsertNode() puts
+  // a node back at its sorted place), so this is a binary search over the one
+  // list, with no side table to fall out of step with it.
   const Entry& require(NodeId id, const char* message) const;
 
   std::unique_ptr<IdSource> ids_; // separately allocated: see Ids.h

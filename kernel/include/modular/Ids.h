@@ -37,6 +37,8 @@ public:
     return static_cast<std::uint32_t>(next_++);
   }
   std::uint64_t next() const { return next_; }
+  // Graph::setNextIdentity() is the one caller, and says when this is sound.
+  void reset(std::uint64_t next) { next_ = IdSource(next).next_; }
   void requireAvailable(std::uint64_t count) const {
     const auto remaining = std::uint64_t{std::numeric_limits<std::uint32_t>::max()} + 1 - next_;
     if (count > remaining) throw std::invalid_argument("identity: ids exhausted");

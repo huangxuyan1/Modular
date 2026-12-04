@@ -74,27 +74,90 @@ void Graph::validateRestoration(NodeId id, const NodePorts& ports) const {
     for (const auto& port : *list) claim(port.id);
 }
 
-void Graph::removeNode(NodeId id) {
+std::unique_ptr<Node> Graph::removeNode(NodeId id) {
   const Entry& entry = require(id, "removeNode: no such node id");
   // RESTRICT, stated as exactly what connectionsOf() reports, so a caller that
   // unwires everything that query returns can always then delete.
   if (!connectionsOf(id).empty())
     throw std::invalid_argument("removeNode: node is still wired; disconnect first");
-  nodes_.erase(nodes_.begin() + (&entry - nodes_.data()));
+  const auto at = nodes_.begin() + (&entry - nodes_.data());
+  auto node = std::move(at->node);
+  nodes_.erase(at);
+  return node;
 }
 
-void Graph::removePort(NodeId node, PortId port) {
+// The ports a node declared itself, read from its own lists: a supernode's
+// face is named by its inner graph's ids, which are none of this graph's.
+bool Graph::holds(std::uint32_t identity) const {
+  for (const Entry& entry : nodes_) {
+    if (entry.id == identity) return true;
+    for (const auto* list : {&entry.node->inputs_, &entry.node->outputs_})
+      if (findPort(*list, identity) != nullptr) return true;
+  }
+  return false;
+}
+
+void Graph::reinsertNode(NodeId id, std::unique_ptr<Node>&& node) {
+  if (!node) throw std::invalid_argument("reinsertNode: null node");
+  if (node->ids_ != ids_.get())
+    throw std::invalid_argument("reinsertNode: node was not built in this graph");
+  if (id == kNoNode || id >= ids_->next() || holds(id))
+    throw std::invalid_argument("reinsertNode: id is held or was never minted here");
+  const auto at = std::lower_bound(nodes_.begin(), nodes_.end(), id,
+                                   [](const Entry& e, NodeId v) { return e.id < v; });
+  nodes_.insert(at, Entry{id, std::move(node)});
+}
+
+RemovedPort Graph::removePort(NodeId node, PortId port) {
   const Entry& entry = require(node, "removePort: no such node id");
   // The same RESTRICT rule as removeNode, one level finer — one rule for all
   // three kinds of deletion rather than one per kind.
   if (!connectionsOf(node, port).empty())
     throw std::invalid_argument("removePort: port is still wired; disconnect first");
+  // Read before the erase: which list, where in it, and the port itself.
+  RemovedPort removed;
+  const auto inputs = entry.node->inputs();
+  const auto outputs = entry.node->outputs();
+  if (const PortSpec* in = findPort(inputs, port)) {
+    removed = {*in, true, static_cast<std::size_t>(in - inputs.data())};
+  } else if (const PortSpec* out = findPort(outputs, port)) {
+    removed = {*out, false, static_cast<std::size_t>(out - outputs.data())};
+  }
   if (!entry.node->erasePort(port))
     throw std::invalid_argument("removePort: no such port id on this node");
   entry.node->portRemoved(port);
+  return removed;
+}
+
+void Graph::reinsertPort(NodeId node, const RemovedPort& port) {
+  const Entry& entry = require(node, "reinsertPort: no such node id");
+  const auto id = port.spec.id;
+  if (id == kNoPort || id >= ids_->next() || holds(id))
+    throw std::invalid_argument("reinsertPort: id is held or was never minted here");
+  if (!entry.node->insertPort(port))
+    throw std::invalid_argument("reinsertPort: position lies beyond the port list");
+  entry.node->portRestored(id);
+}
+
+void Graph::setNextIdentity(std::uint64_t next) {
+  for (const Entry& entry : nodes_) {
+    bool below = entry.id < next;
+    for (const auto* list : {&entry.node->inputs_, &entry.node->outputs_})
+      for (const PortSpec& port : *list) below = below && port.id < next;
+    if (!below)
+      throw std::invalid_argument("identity: the graph holds an id at or above that");
+  }
+  ids_->reset(next);
 }
 
 void Graph::connect(NodeId srcNode, PortId srcPort, NodeId dstNode, PortId dstPort) {
+  connect(srcNode, srcPort, dstNode, dstPort, connections_.size());
+}
+
+void Graph::connect(NodeId srcNode, PortId srcPort, NodeId dstNode, PortId dstPort,
+                    std::size_t position) {
+  if (position > connections_.size())
+    throw std::invalid_argument("connect: position lies beyond the wires");
   const Entry& src = require(srcNode, "connect: bad src node id");
   const Entry& dst = require(dstNode, "connect: bad dst node id");
 
@@ -115,18 +178,20 @@ void Graph::connect(NodeId srcNode, PortId srcPort, NodeId dstNode, PortId dstPo
     }
   }
 
-  connections_.push_back({srcNode, srcPort, dstNode, dstPort});
+  connections_.insert(connections_.begin() + static_cast<std::ptrdiff_t>(position),
+                      {srcNode, srcPort, dstNode, dstPort});
 }
 
-void Graph::disconnect(NodeId dstNode, PortId dstPort) {
+std::size_t Graph::disconnect(NodeId dstNode, PortId dstPort) {
   const Entry& dst = require(dstNode, "disconnect: bad dst node id");
   if (findPort(dst.node->inputs(), dstPort) == nullptr)
     throw std::invalid_argument("disconnect: bad dst port");
 
   for (auto it = connections_.begin(); it != connections_.end(); ++it) {
     if (it->dstNode == dstNode && it->dstPort == dstPort) {
+      const auto position = static_cast<std::size_t>(it - connections_.begin());
       connections_.erase(it);
-      return;
+      return position;
     }
   }
   throw std::invalid_argument("disconnect: input is not connected");
