@@ -200,11 +200,16 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
   return found;
 }
 
-// "Bass: " for a node in, or of, a top-level node declaring Track and named.
-std::string trackPrefix(const Workspace& project, const NodeRef& ref) {
+// The top-level node declaring Track that a node is in, or is, or kNoNode.
+NodeId trackOfRef(const Workspace& project, const NodeRef& ref) {
   const auto top = ref.path.empty() ? ref.node : ref.path.front();
-  if (!declares(project, {}, top, kTrackRole)) return {};
-  const auto name = nameOf(project, {}, top);
+  return declares(project, {}, top, kTrackRole) ? top : kNoNode;
+}
+
+// "Bass: " for a track that is named.
+std::string trackPrefix(const Workspace& project, NodeId track) {
+  if (track == kNoNode) return {};
+  const auto name = nameOf(project, {}, track);
   return name.empty() ? std::string() : name + ": ";
 }
 
@@ -248,27 +253,25 @@ std::vector<Violation> violations(const Workspace& project) {
   return checkConstraints(project, rules());
 }
 
-std::string problemLines(const Workspace& project,
-                         const std::filesystem::path& projectFile) {
-  std::string text;
-  for (const auto& violation : violations(project))
-    text += "violation: " +
-            (violation.nodes.empty() ? std::string()
-                                     : trackPrefix(project, violation.nodes.front())) +
-            violation.text + '\n';
+std::vector<ProblemView> problemsOf(const Workspace& project,
+                                    const std::filesystem::path& projectFile) {
+  std::vector<ProblemView> found;
+  for (const auto& violation : violations(project)) {
+    const auto track = violation.nodes.empty()
+                           ? kNoNode
+                           : trackOfRef(project, violation.nodes.front());
+    found.push_back({ProblemView::Kind::Violation, track,
+                     trackPrefix(project, track) + violation.text});
+  }
   for (const auto& warning : nodeWarnings(project.graph())) {
     const NodeRef ref{warning.path, warning.node};
-    text += "warning: " + trackPrefix(project, ref) +
-            fromProjectFolder(warning.text, nodeAt(project.graph(), ref), projectFile) +
-            '\n';
+    const auto track = trackOfRef(project, ref);
+    found.push_back(
+        {ProblemView::Kind::Warning, track,
+         trackPrefix(project, track) +
+             fromProjectFolder(warning.text, nodeAt(project.graph(), ref), projectFile)});
   }
-  return text;
-}
-
-std::string problemsView(const Workspace& project,
-                         const std::filesystem::path& projectFile) {
-  const auto text = problemLines(project, projectFile);
-  return text.empty() ? "no problems\n" : text;
+  return found;
 }
 
 } // namespace modular::daw

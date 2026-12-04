@@ -2,28 +2,42 @@
 
 #include <string>
 
-#include "modular/Workspace.h"
+#include "ViewData.h"
 
-// The DAW's text views: pure functions of the graph, its annotations and the
-// timer, asked again on every call. Their layout is fixed by tests that compare
-// it character by character; docs/daw.md shows it.
+// The DAW's text views: printings of the structured view data (ViewData.h),
+// which is read again for each. Their layout is fixed by tests that compare it
+// character by character; docs/daw.md shows it.
 namespace modular::daw {
 
-// One line per track: "1. Bass: soundfont bass.sf2, preset 0:33, 2 clips".
-// "no tracks" when there are none. Both views are total: after the tracks
-// comes one generic line for each top-level node they do not know, such as a
-// supernode declaring Track without its shape or a clip outside any track:
-// "other: node 7, a supernode named Bass".
-std::string tracksView(const Workspace& project);
+// One line per track: "1. #4 Bass: soundfont bass.sf2, preset 0:33, 2 clips",
+// its number, its id and its name. "no tracks" when there are none. Both
+// views are total: after the tracks comes one generic line for each top-level
+// node they do not know, such as a supernode declaring Track without its
+// shape or a clip outside any track: "other: node 7, a supernode named Bass".
+std::string tracksView(const ViewData& view);
 
-// The tempo, then each track and below it each clip:
+// The tempo, then each track and below it each clip, by number and id:
 //
 //   tempo 128
-//   1. Bass: soundfont bass.sf2, preset 0:33
-//      1. riff: bar 9:1 at 15.000 s, 4 bars
+//   1. #4 Bass: soundfont bass.sf2, preset 0:33
+//      1. #9 riff: bar 9:1 at 15.000 s, 4 bars
 //
 // A clip's start is its bar and beat, and the seconds it falls at under the
 // current tempo; its length is in bars.
-std::string arrangementView(const Workspace& project);
+std::string arrangementView(const ViewData& view);
+
+// "bar 9:3, tempo 128, stopped". Throws without a timer.
+std::string statusView(const ViewData& view);
+
+// One line per violation, then one per node warning:
+//
+//   violation: Bass: track: not driven by the timer
+//   warning: Lead: soundfont: cannot find sounds/lead.sf2
+//
+// Empty when nothing is wrong.
+std::string problemLines(const ViewData& view);
+
+// What `problems` prints: problemLines, or "no problems".
+std::string problemsView(const ViewData& view);
 
 } // namespace modular::daw

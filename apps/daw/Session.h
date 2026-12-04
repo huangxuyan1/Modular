@@ -6,6 +6,7 @@
 
 #include "Bounce.h"
 #include "Playback.h"
+#include "ViewData.h"
 #include "modular/Workspace.h"
 
 // The DAW session: it owns the project and runs commands given as text,
@@ -35,7 +36,7 @@ public:
   // spaces; double quotes keep spaces in one word, such as a path. After
   // Open, after Play starts, before bounce, and after a command that changed
   // the project, the violations and node warnings follow (problemLines in
-  // Rules.h). A play loop that stopped by itself on a failure prints its
+  // Views.h). A play loop that stopped by itself on a failure prints its
   // message first.
   std::string run(const std::string& line);
 
@@ -48,6 +49,10 @@ public:
   // For a session made with stepByHand: runs one turn of the play loop, one
   // block. Returns whether it still plays.
   bool step() { return playback_.step(); }
+
+  // The structured view data of the project as it is now (ViewData.h): what
+  // every view prints, read again on each call. A window draws from it.
+  ViewData view() const;
 
   // The project, for tests and later commands: a graph and its annotations.
   Workspace& workspace() { return project_; }

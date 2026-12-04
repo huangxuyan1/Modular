@@ -1,0 +1,147 @@
+#include "ViewData.h"
+
+#include <algorithm>
+#include <charconv>
+#include <typeinfo>
+
+#include "Project.h"
+#include "Rules.h"
+#include "modular/Supernode.h"
+#include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/MainOutputNode.h"
+#include "modular/nodes/SoundFontNode.h"
+#include "modular/nodes/TimelineNodes.h"
+
+namespace modular::daw {
+namespace {
+
+using nodes::ClipNode;
+using nodes::MainOutputNode;
+using nodes::MixNode;
+using nodes::TimerNode;
+
+// What the track's instrument is. A soundfont instrument names its file, by
+// its file name alone, and its preset; any other instrument is generic.
+std::string instrumentOfTrack(const Workspace& project, NodeId track) {
+  if (!instrumentOf(project, track)) return "no instrument";
+  const auto* font = soundFontOf(project, track);
+  if (!font) return "instrument";
+  const auto preset =
+      "preset " + std::to_string(font->bank()) + ':' + std::to_string(font->program());
+  if (!font->linked()) return "soundfont, " + preset;
+  const auto file = font->linkedFile().filename().u8string();
+  return "soundfont " + std::string(file.begin(), file.end()) + ", " + preset;
+}
+
+// Whether a top-level node is one the views know: a track, a timer, a main
+// output, or a mix node feeding a main output. Rule 3 reports more than one
+// timer or main output; the views still know them.
+bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown) {
+  const auto& node = graph.node(id);
+  if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
+    return true;
+  if (typeid(node) == typeid(MixNode)) {
+    for (const auto& wire : graph.connectionsOf(id))
+      if (wire.srcNode == id &&
+          typeid(graph.node(wire.dstNode)) == typeid(MainOutputNode))
+        return true;
+    return false;
+  }
+  return std::find(shown.begin(), shown.end(), id) != shown.end();
+}
+
+// --- the serialized form -----------------------------------------------------
+
+std::string number(double value) {
+  char text[32];
+  const auto result = std::to_chars(text, text + sizeof text, value);
+  return std::string(text, result.ptr);
+}
+
+std::string number(std::optional<double> value) {
+  return value ? number(*value) : "none";
+}
+
+std::string quoted(const std::string& text) {
+  std::string out = "\"";
+  for (const char c : text) {
+    if (c == '"' || c == '\\') out += '\\';
+    if (c == '\n') out += "\\n";
+    else out += c;
+  }
+  return out + '"';
+}
+
+std::string id(NodeId node) { return '#' + std::to_string(node); }
+
+} // namespace
+
+ViewData readView(const Workspace& project, bool playing,
+                  const std::filesystem::path& projectFile) {
+  ViewData view;
+  const auto& graph = project.graph();
+  if (const auto timer = timerOf(project)) {
+    const auto& node = static_cast<const TimerNode&>(graph.node(*timer));
+    view.tempo = node.tempo();
+    view.transport.position = node.position();
+  }
+  view.transport.playing = playing;
+
+  const auto all = tracks(project);
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    const auto track = all[i];
+    TrackView shown{track, i + 1, nameOf(project, {}, track),
+                    instrumentOfTrack(project, track), {}};
+    const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
+    const auto clips = clipsOf(project, track);
+    for (std::size_t c = 0; c < clips.size(); ++c) {
+      const auto& clip = static_cast<const ClipNode&>(inner.node(clips[c]));
+      shown.clips.push_back({clips[c], c + 1, nameOf(project, {track}, clips[c]),
+                             clip.start(), clip.length()});
+    }
+    view.tracks.push_back(std::move(shown));
+  }
+
+  // A generic entry for each top-level node the views do not know, such as a
+  // supernode declaring Track without the track's shape or a clip outside any
+  // track, so nothing in the project goes unseen.
+  for (const auto node : graph.nodeIds()) {
+    if (known(graph, node, all)) continue;
+    const auto& held = graph.node(node);
+    std::string kind;
+    if (dynamic_cast<const Supernode*>(&held)) kind = "supernode";
+    else if (typeid(held) == typeid(ClipNode)) kind = "clip";
+    view.others.push_back({node, kind, nameOf(project, {}, node)});
+  }
+
+  view.problems = problemsOf(project, projectFile);
+  return view;
+}
+
+std::string serializeView(const ViewData& view) {
+  std::string text = "tempo " + number(view.tempo) + '\n';
+  text += std::string("transport ") + (view.transport.playing ? "playing" : "stopped") +
+          " position " + number(view.transport.position) + '\n';
+  for (const auto& track : view.tracks) {
+    text += "track " + id(track.id) + " number " + std::to_string(track.number) +
+            " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
+            '\n';
+    for (const auto& clip : track.clips)
+      text += "  clip " + id(clip.id) + " number " + std::to_string(clip.number) +
+              " name " + quoted(clip.name) + " start " + number(clip.start) +
+              " length " + number(clip.length) + '\n';
+  }
+  for (const auto& other : view.others) {
+    text += "other " + id(other.id);
+    if (!other.kind.empty()) text += " kind " + other.kind;
+    text += " name " + quoted(other.name) + '\n';
+  }
+  for (const auto& problem : view.problems) {
+    text += problem.kind == ProblemView::Kind::Violation ? "violation" : "warning";
+    if (problem.track != kNoNode) text += " track " + id(problem.track);
+    text += " text " + quoted(problem.text) + '\n';
+  }
+  return text;
+}
+
+} // namespace modular::daw

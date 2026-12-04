@@ -86,6 +86,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
 | `problems` | Lists every violation and node warning, or says there are none |
+| `view` | Prints the view data, everything the views show, in one stable form (see [View data](#view-data)) |
 | `arrangement` | Lists the tempo, the tracks and their clips |
 | `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
@@ -100,11 +101,22 @@ and nothing is escaped, so a Windows path reads as typed.
 | `status` | Prints the playhead as bar and beat, the tempo, and playing or stopped |
 | `help` | Lists every command, one line each |
 
-A track is named by its name, or by the number the views print. A clip is named the
-same way within its track: by its name, or by its number in the arrangement. A name is
-looked for first, so a number is used only when nothing has that name. A name that more
-than one track, or more than one clip of the track, has is an error that lists their
-numbers.
+A track is named by its id, its name, or the number the views print. A clip is named
+the same way within its track: by its id, its name, or its number in the arrangement.
+An **id** is the node id the graph minted, written with a leading `#`: `#8` is the track
+whose supernode is node 8 at the top level, and a clip's id is its node's id inside its
+track's graph, so `clip move #8 #14 3` names clip 14 of track 8. The views print both.
+An id never shifts when other tracks or clips are added, renamed, moved or removed, and
+it survives save and open; a removed node's id is never minted again. A word starting
+with `#` is always read as an id, and one that names no track, or no clip of the track,
+is an error that changes nothing: `error: track: no track #99`. A name of the id form,
+`#` and digits only, is refused by `track add`, `track rename` and `clip import`, so an
+id always means an id; `#1-bass` is a name. Otherwise a name is looked for first, so a
+number is used only when nothing has that name. A name that more than one track, or
+more than one clip of the track, has is an error that lists their numbers.
+
+Ids come from a counter each graph keeps, so the same commands on a new project mint
+the same ids, and a script that names ids replays exactly.
 
 `track remove` frees the mix input the track fed: trailing free inputs of the mix node
 go, down to the one input a new project has, and a free input left between wired ones
@@ -244,24 +256,28 @@ The remaining violation texts:
 
 ## Views
 
-Views are functions of the graph, its annotations and the timer, asked again on every
-call. Tracks are found by asking the graph for top-level supernodes that declare the
+Views are printings of one structured reading of the project, the [view data](#view-data),
+read again for every view. Tracks are found by asking the graph for top-level supernodes that declare the
 Track role, and sorted by each track's own `daw.order`: numbered tracks by number,
 then those with no readable number, and equal numbers in the order the nodes were
 added. A clip's number is its place in its track by start.
 
 ```
 daw> tracks
-1. Bass: soundfont bass.sf2, preset 0:33, 2 clips
-2. Keys: soundfont keys.sf2, preset 0:0, 1 clip
+1. #8 Bass: soundfont bass.sf2, preset 0:33, 2 clips
+2. #10 Keys: soundfont keys.sf2, preset 0:0, 1 clip
 daw> arrangement
 tempo 128
-1. Bass: soundfont bass.sf2, preset 0:33
-   1. riff: bar 1:1 at 0.000 s, 4 bars
-   2. riff: bar 9:1 at 15.000 s, 4 bars
-2. Keys: soundfont keys.sf2, preset 0:0
-   1. chorus: bar 5:3 at 8.438 s, 1.5 bars
+1. #8 Bass: soundfont bass.sf2, preset 0:33
+   1. #10 riff: bar 1:1 at 0.000 s, 4 bars
+   2. #14 riff: bar 9:1 at 15.000 s, 4 bars
+2. #10 Keys: soundfont keys.sf2, preset 0:0
+   1. #10 chorus: bar 5:3 at 8.438 s, 1.5 bars
 ```
+
+Each track and clip prints its number, then its id, then its name. A clip's id is
+counted in its own track's graph, so a clip and a track, or clips of two tracks, may
+share one.
 
 A soundfont instrument prints its file's name and its preset; any other instrument
 prints `instrument`, and a track with none `no instrument`. Views are total: after the
@@ -280,6 +296,43 @@ A clip's start prints as its bar and beat and the seconds it falls at under the
 current tempo, to the millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. `daw_tests` holds this layout character
 by character.
+
+### View data
+
+`readView` in `apps/daw/ViewData.h`, and `Session::view()` for the session's project,
+return one structured reading of the project: the tempo; the transport's status
+(playing or stopped, and the playhead in beats); each track with its id, number, name and
+instrument description, and below it each clip with its id, number, name, start and
+length in beats; one entry for each top-level node the DAW does not recognize; and the
+violations and node warnings. `tracks`, `arrangement`, `status` and `problems` print it,
+and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
+the timer and whether the session plays do not. Later fields are added as new members,
+so code reading the members it knows is unchanged.
+
+`view` prints it in one stable text form, a line per record, the same bytes for the same
+project:
+
+```
+daw> view
+tempo 128
+transport stopped position 0
+track #8 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
+  clip #10 number 1 name "riff" start 0 length 16
+  clip #14 number 2 name "riff" start 32 length 16
+track #10 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0"
+  clip #10 number 1 name "chorus" start 18 length 6
+other #12 kind clip name "stray"
+violation text "clip stray: outside any track"
+```
+
+Each record is a keyword and then pairs of a key and a value. Numbers are written in
+their shortest exact form; text is quoted, with `"` and `\` escaped by a backslash and
+a line feed written `\n`. A missing tempo or position is `none`; an `other` node of no
+known kind has no `kind`, and a problem that concerns no track has no `track`. A later
+field is a new pair, so the form only grows. Printed by a script, saved, and printed
+again by a fresh `daw_cli` that opens the file, it is the same bytes: nothing the views
+show lives outside the project file, except the playhead, which is where the user is
+and is not saved.
 
 ## Bounce
 
@@ -329,7 +382,7 @@ bar 10:2.375, tempo 140, stopped
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement`, `problems`, `help`, `save` and `quit` run, since none changes the
+  `arrangement`, `problems`, `view`, `help`, `save` and `quit` run, since none changes the
   project. `quit` stops the sound before
   the program ends. Every other command, `new` and `open` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
@@ -355,10 +408,17 @@ graph and the playhead left as they were, the clipped-sample count and an empty
 project. It also drives each of ticket 11's commands: its effect on the views, the
 graph and the bounce (a renamed or moved track bounces the same bytes; a removed clip
 bounces as a song that never had it; a removed track leaves nothing in a saved file),
-each refusal changing nothing, the naming rules, `help` and scripts.
+each refusal changing nothing, the naming rules, `help` and scripts. For ids and the
+view data it checks that the views print each id, that every command taking a track or
+a clip accepts one, that ids survive renames, moves and removals of others, that an id
+naming nothing changes nothing, that a name of the id form is refused, what
+`Session::view()` holds, the `view` form, and that two runs of the same commands mint
+the same ids.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
-status, the WAV and that the program prints and bounces what the session does.
+status, the WAV and that the program prints and bounces what the session does. It also
+runs a script that builds and saves a song and prints `view`, then a second program
+that opens the file and prints `view` again, and compares the two byte for byte.
 `main_output_tests` covers the main output node and its codec.
 
 Play is tested without a sound card: the tests give the session a device of their own
@@ -382,8 +442,8 @@ plain graph calls, as another tool would, and checks the violation text; checks 
 is not a violation; that bounce runs with rules 1, 2 and 4 broken and refuses without
 one timer and one main output; when the problems print; the generic view lines; that a
 broken project saved to a file opens and lists its violations; the falsifier's second
-check, a track deleted through the plain graph calls leaving no trace in any view, also
-after save and reopen; and a missing soundfont named relative to the project file. The
+check, a track deleted through the plain graph calls leaving no trace in any view but
+the gap in the ids, also after save and reopen; and a missing soundfont named relative to the project file. The
 workspace's constraint runner is covered in `authoring_tests`. `daw_cli_tests` runs a script on a
 project with a violation and a missing soundfont and checks that the problems print
 after Open, after a change, on request and before bounce, and that it exits with 0.

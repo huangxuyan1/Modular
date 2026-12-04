@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -193,6 +194,21 @@ void addBoundary(Graph& graph, BoundaryDirection direction, PortType type) {
 
 std::string problems(Session& session) { return run(session, "problems"); }
 
+// A view's text with each "#12 " id taken out.
+std::string withoutIds(const std::string& text) {
+  std::string out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '#' && i + 1 < text.size() && std::isdigit(
+            static_cast<unsigned char>(text[i + 1]))) {
+      while (i + 1 < text.size() && text[i + 1] != ' ') ++i;
+      ++i; // the space after it
+      continue;
+    }
+    out += text[i];
+  }
+  return out;
+}
+
 } // namespace
 
 TEST_CASE("problems says so when there are none") {
@@ -244,12 +260,12 @@ TEST_CASE("a track with other than one transport input or one audio output break
   // It is not a track, so the views print it as a generic line.
   const auto id = std::to_string(bass.track);
   CHECK(run(song.session, "tracks") ==
-        "1. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "1. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
         "other: node " + id + ", a supernode named Bass\n");
   CHECK(run(song.session, "arrangement") ==
         "tempo 120\n"
-        "1. Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. chorus: bar 3:1 at 4.000 s, 2 bars\n"
+        "1. #10 Keys: soundfont tone.sf2, preset 0:0\n"
+        "   1. #10 chorus: bar 3:1 at 4.000 s, 2 bars\n"
         "other: node " + id + ", a supernode named Bass\n");
 
   // Nothing heard changed, and bounce renders it.
@@ -367,8 +383,8 @@ TEST_CASE("every clip is in the arrangement and can be heard") {
           "violation: clip: outside any track\n");
     // Nothing sounds without a view showing it.
     CHECK(run(song.session, "tracks") ==
-          "1. Bass: soundfont tone.sf2, preset 0:33, 1 clip\n"
-          "2. Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+          "1. #8 Bass: soundfont tone.sf2, preset 0:33, 1 clip\n"
+          "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
           "other: node " + std::to_string(stray) + ", a clip named stray\n"
           "other: node " + std::to_string(group) + ", a supernode\n");
   }
@@ -442,16 +458,18 @@ TEST_CASE("a track deleted through the plain graph calls leaves no trace in any 
   run(reference, "track add Drums " + song.font);
   run(reference, "clip import Bass " + song.riff + " 1 riff");
   run(reference, "clip import Drums " + song.riff + " 5 beat");
-  const auto tracks = run(reference, "tracks");
-  const auto arrangement = run(reference, "arrangement");
+  // Ids are never minted twice, so Drums's id tells that a node was there;
+  // nothing else does.
+  const auto tracks = withoutIds(run(reference, "tracks"));
+  const auto arrangement = withoutIds(run(reference, "arrangement"));
   CHECK(tracks.find("Keys") == std::string::npos);
 
   const auto deleted = named(song.project(), "Keys");
   unwire(song.graph(), deleted);
   song.graph().removeNode(deleted);
   for (Session* session : {&song.session, &without.session}) {
-    CHECK(run(*session, "tracks") == tracks);
-    CHECK(run(*session, "arrangement") == arrangement);
+    CHECK(withoutIds(run(*session, "tracks")) == tracks);
+    CHECK(withoutIds(run(*session, "arrangement")) == arrangement);
     CHECK(problems(*session) == "no problems\n");
   }
 
@@ -459,8 +477,8 @@ TEST_CASE("a track deleted through the plain graph calls leaves no trace in any 
   CHECK(song.folder.text("song.modular").find("Keys") == std::string::npos);
   Session reopened;
   run(reopened, "open " + song.folder.quoted("song.modular"));
-  CHECK(run(reopened, "tracks") == tracks);
-  CHECK(run(reopened, "arrangement") == arrangement);
+  CHECK(withoutIds(run(reopened, "tracks")) == tracks);
+  CHECK(withoutIds(run(reopened, "arrangement")) == arrangement);
   CHECK(problems(reopened) == "no problems\n");
 }
 
