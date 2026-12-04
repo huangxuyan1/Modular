@@ -138,6 +138,8 @@ Everything above is built and proved. The calls are in
   test and an authoring test cover both.
 - `VoiceAllocatorNode::portRestored` also puts back the voice's slot, free, beside
   ticket 03's `portRemoved`.
+- Ticket 05's `AnySetNode` forgets a removed input as the others do, so it gained
+  `portRestored` too, and the node test covers it.
 - The user accepted the kernel change and the counter set back by undo (relayed by the
   planning hub, quoted: "Yes, merge all six").
 - Full suite again after the merge: Debug 21 of 21, Release 21 of 21; the four repo
