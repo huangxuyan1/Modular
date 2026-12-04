@@ -346,9 +346,10 @@ node, port, wire and position against literal values. Saving either writes
 version 3, which reopens with the same ids, names, types, wires and annotations
 and leaves the fixture's bytes unchanged; the version 2 fixture's saved bytes are
 checked whole. Annotation coverage sets, reads, replaces, removes and lists
-entries on nodes and ports, checks the exact bytes Save writes, and checks that a
-deleted node's and a removed port's entries reach no file. A hand-written file
-with another app's keys reopens and saves with them unchanged. Every Open failure
+entries on nodes and ports, checks the exact bytes Save writes, also under a
+global locale that groups digits, and checks that a deleted node's and a removed
+port's entries reach no file, whether the workspace or the graph removed them. A
+hand-written file with another app's keys reopens and saves with them unchanged. Every Open failure
 listed under [The app part](#the-app-part) is checked by its message, with the
 caller's graph kept. A test-only node with an `audio(80, kMel)` output round-trips with its
 subtype and still refuses an `audio(80)` input. Audio ports saved with zero
