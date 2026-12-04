@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.20)
 # The layering rule: kernel and workspace code name no media concept. Comments
 # are removed first, then each line is split into lowercase words at
 # punctuation, digits and camelCase boundaries, so MidiBlock is "midi block" and
-# "temporary" is not "tempo". A listed word or its plural fails the check.
+# "temporary" is not "tempo", and an escape's letter is dropped. A listed word or
+# its plural fails the check; other forms ("tracking", "midifile") do not.
 if(NOT DEFINED PURITY_ROOT)
   set(PURITY_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 endif()
@@ -62,7 +63,9 @@ foreach(source IN LISTS sources)
         endif()
       endif()
     endwhile()
-    string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1 \\2" split "${code}")
+    # An escape's letter is not part of the next word: "\ntrack" is "track".
+    string(REGEX REPLACE "\\\\[a-zA-Z]" " " split "${code}")
+    string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1 \\2" split "${split}")
     string(REGEX REPLACE "([A-Z])([A-Z][a-z])" "\\1 \\2" split "${split}")
     string(TOLOWER "${split}" split)
     string(REGEX REPLACE "[^a-z]+" " " split " ${split} ")

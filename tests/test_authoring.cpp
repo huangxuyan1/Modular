@@ -1583,7 +1583,7 @@ TEST_CASE("zero-width or mistyped saved ports fail to open and keep the graph") 
   CHECK(static_cast<ConstFloatNode&>(current.graph().node(2)).constant() == 0.5f);
 }
 
-TEST_CASE("a graph saved by the version 2 writer opens with its positions") {
+TEST_CASE("a graph saved by version 2 opens with its nodes ports wires and positions") {
   // Saved once by the version-2 Save and never edited; tests/fixtures/README.md
   // records how. Expected values are literal, not recomputed: an audio port by
   // its channel count, a value or event port by its subtype (event 1 trigger,

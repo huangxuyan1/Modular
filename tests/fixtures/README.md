@@ -37,8 +37,8 @@ stays unwired. Positions include negative and fractional coordinates. One furthe
 was added and deleted, so `NEXT` is above every surviving id. It contains node
 kinds, ids, port names, settings, layout coordinates and two MIDI note messages; it
 has no paths, names or other personal data. The authoring test "a graph saved by
-the version 2 writer opens with its positions" checks every node, port, wire and
-position against literal values; every later container version must still open it.
+version 2 opens with its nodes ports wires and positions" checks every node, port,
+wire and position against literal values; every later container version must still open it.
 
 The version-2 Save (`saveGraphFile`) wrote it at commit
 `d5185267d683bc095e39c68f69c2fc3b9e4cf367`, before any version-3 writer existed,
