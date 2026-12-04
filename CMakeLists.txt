@@ -213,7 +213,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
-    shell32 ole32)
+    shell32 ole32 uuid)
   target_compile_definitions(daw_gui PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
