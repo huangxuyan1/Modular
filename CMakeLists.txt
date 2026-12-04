@@ -185,10 +185,14 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/ProjectFile.cpp apps/daw/ProjectCommands.cpp
-  apps/daw/Rules.cpp)
+  apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp apps/daw/Rules.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
+if(WIN32)
+  # Play's default device: the Windows audio output node in a private graph.
+  target_link_libraries(modular_daw PRIVATE modular_windows_audio)
+endif()
 
 add_executable(daw_cli apps/daw/main.cpp)
 target_link_libraries(daw_cli PRIVATE modular_daw)

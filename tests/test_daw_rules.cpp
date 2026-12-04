@@ -7,11 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
 #include <vector>
 
+#include "Playback.h"
 #include "Project.h"
 #include "Session.h"
 #include "modular/Supernode.h"
@@ -480,4 +483,41 @@ TEST_CASE("a missing soundfont's warning names it relative to the project file")
   run(session, "save " + folder.quoted("copies/song.modular"));
   CHECK(problems(session) ==
         "warning: Lead: soundfont: cannot find ../sounds/lost.sf2\n");
+}
+
+namespace {
+
+// A device that takes every block and keeps none: enough to play.
+class QuietDevice : public daw::SoundDevice {
+public:
+  std::string write(std::span<const float>, std::span<const float>) override {
+    return {};
+  }
+};
+
+} // namespace
+
+TEST_CASE("violations and warnings print before play, and problems runs while playing") {
+  Song song;
+  Session player{Session::Options{
+      500,
+      [](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<QuietDevice>();
+      },
+      true}};
+  run(player, "track add Bass " + song.font);
+  run(player, "track add Keys " + song.font);
+  const auto keys = partsOf(player.workspace(), "Keys");
+  player.workspace().graph().disconnect(keys.track, keys.transport);
+  const std::string violation = "violation: Keys: track: not driven by the timer\n";
+  CHECK(run(player, "play") == violation + "playing from bar 1:1\n");
+  REQUIRE(player.step());
+  CHECK(run(player, "problems") == violation);
+  CHECK(run(player, "stop").rfind("stopped at bar ", 0) == 0);
+
+  // Without one timer, play does not start, and its error line says why.
+  const auto timer = nodesOf<TimerNode>(player.workspace().graph()).at(0);
+  unwire(player.workspace().graph(), timer);
+  player.workspace().graph().removeNode(timer);
+  CHECK(failed(player.run("play")));
 }

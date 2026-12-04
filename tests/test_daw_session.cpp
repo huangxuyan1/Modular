@@ -2,17 +2,24 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <memory>
+#include <span>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <typeinfo>
 #include <vector>
 
+#include "Bounce.h"
 #include "Session.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
@@ -643,4 +650,339 @@ TEST_CASE("bounce refuses a project with no timer or no main output") {
   CHECK(song.session.run("bounce " + song.folder.quoted("song.wav")) ==
         "error: bounce: the project needs exactly one timer and one main output\n");
   CHECK_FALSE(std::filesystem::exists(song.folder.path / "song.wav"));
+}
+
+// --- play and stop -----------------------------------------------------------
+
+namespace {
+
+// Where a test's Play sends its blocks: it keeps every frame, and can fail
+// after a number of blocks the way a device does.
+struct Heard {
+  std::vector<float> left, right;
+  std::atomic<std::size_t> blocks{0};
+  std::size_t finished = 0; // Stops that let the device play out its queue
+  std::size_t failAfter = std::numeric_limits<std::size_t>::max();
+  double rate = 0;
+  std::uint32_t maxBlock = 0;
+};
+
+class TestDevice : public daw::SoundDevice {
+public:
+  explicit TestDevice(std::shared_ptr<Heard> heard) : heard_(std::move(heard)) {}
+  std::string write(std::span<const float> left, std::span<const float> right) override {
+    if (heard_->blocks >= heard_->failAfter) return "test device: unplugged";
+    heard_->left.insert(heard_->left.end(), left.begin(), left.end());
+    heard_->right.insert(heard_->right.end(), right.begin(), right.end());
+    ++heard_->blocks;
+    return {};
+  }
+  void finish() override { ++heard_->finished; }
+
+private:
+  std::shared_ptr<Heard> heard_;
+};
+
+daw::OpenDevice testDevice(const std::shared_ptr<Heard>& heard) {
+  return [heard](double rate,
+                 std::uint32_t maxBlock) -> std::unique_ptr<daw::SoundDevice> {
+    heard->rate = rate;
+    heard->maxBlock = maxBlock;
+    return std::make_unique<TestDevice>(heard);
+  };
+}
+
+// A session whose Play the test steps by hand, one block of 500 frames at a
+// time, into a device it reads. At tempo 120 a beat is 24000 frames.
+struct Player {
+  Folder folder;
+  std::shared_ptr<Heard> heard = std::make_shared<Heard>();
+  Session session{Session::Options{500, testDevice(heard), true}};
+  std::string run(const std::string& command) {
+    const auto reply = session.run(command);
+    REQUIRE_MESSAGE(reply.rfind("error:", 0) != 0, command << " -> " << reply);
+    return reply;
+  }
+  void steps(std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) REQUIRE(session.step());
+  }
+  // One track on a steady font that releases within a millisecond, playing
+  // the MIDI file as one clip at bar 1.
+  void song(const std::vector<std::uint8_t>& midi) {
+    run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
+    run("clip import Steady " + folder.write("song.mid", midi));
+  }
+};
+
+// A bounce's rendering of the session's song, one channel.
+std::vector<float> bounced(Session& session, int channel) {
+  const auto rendering = daw::renderSong(session.workspace());
+  std::vector<float> samples;
+  for (std::size_t i = 0; i < rendering.frames; ++i)
+    samples.push_back(rendering.interleaved[2 * i + channel]);
+  return samples;
+}
+
+bool silent(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+  return std::all_of(samples.begin() + from, samples.begin() + to,
+                     [](float sample) { return sample == 0.0f; });
+}
+
+bool sounding(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+  return std::none_of(samples.begin() + from, samples.begin() + to,
+                      [](float sample) { return sample == 0.0f; });
+}
+
+} // namespace
+
+TEST_CASE("status says where the playhead is, the tempo, and playing or stopped") {
+  Player player;
+  CHECK(player.run("status") == "bar 1:1, tempo 120, stopped\n");
+  CHECK(player.run("seek 9:3") == "at bar 9:3\n");
+  CHECK(player.run("tempo 128") == "tempo 128\n");
+  CHECK(player.run("status") == "bar 9:3, tempo 128, stopped\n");
+  CHECK(player.session.run("seek 0") ==
+        "error: position: must be a bar, or bar:beat, counted from 1: 0\n");
+  CHECK(player.session.run("seek") == "error: usage: seek <position>\n");
+  CHECK(player.run("play") == "playing from bar 9:3\n");
+  CHECK(player.run("status") == "bar 9:3, tempo 128, playing\n");
+  CHECK(player.run("play") == "already playing\n");
+}
+
+TEST_CASE("play, stop and play again sound as the bounce of the same passages") {
+  Player player;
+  // One note per beat, each half a beat long. After 65000 frames the third
+  // note has ended and released, so playing on from there is the bounce.
+  player.song(notes(8));
+  CHECK(player.run("play") == "playing from bar 1:1\n");
+  player.steps(130);
+  CHECK(player.run("stop") == "stopped at bar 1:3.708\n");
+  CHECK(player.heard->finished == 1);
+  // Stopped, nothing more is heard.
+  CHECK_FALSE(player.session.step());
+  CHECK(player.run("status") == "bar 1:3.708, tempo 120, stopped\n");
+  // The position after Stop is where the next Play starts.
+  CHECK(player.run("play") == "playing from bar 1:3.708\n");
+  player.steps(200);
+  player.run("stop");
+  CHECK(player.heard->rate == 48000);
+  CHECK(player.heard->maxBlock == 500);
+
+  const auto left = bounced(player.session, 0), right = bounced(player.session, 1);
+  REQUIRE(player.heard->left.size() == 165000);
+  REQUIRE(left.size() > 165000);
+  CHECK(sounding(player.heard->left, 100, 12000));
+  const auto& heard = *player.heard;
+  CHECK(std::equal(heard.left.begin(), heard.left.end(), left.begin()));
+  CHECK(std::equal(heard.right.begin(), heard.right.end(), right.begin()));
+}
+
+TEST_CASE("a seek while playing releases the held note and plays on from the new beat") {
+  Player player;
+  // A note held for eight beats, and one at beat 16.
+  player.song(miditest::midiFile(
+      {miditest::noteOn(0, 60, 127), miditest::noteOff(3840, 60),
+       miditest::noteOn(7680, 64, 127), miditest::noteOff(7920, 64)},
+      480 * 17));
+  player.run("play");
+  player.steps(50);
+  REQUIRE(sounding(player.heard->left, 100, 25000));
+  // Bar 4:2.5 is beat 13.5, two and a half beats, 60000 frames, before the
+  // second note.
+  CHECK(player.run("seek 4:2.5") == "at bar 4:2.5\n");
+  CHECK(player.run("status") == "bar 4:2.5, tempo 120, playing\n");
+  player.steps(200);
+  const auto& heard = player.heard->left;
+  CHECK(silent(heard, 25000 + 2000, 25000 + 60000));
+  const auto left = bounced(player.session, 0);
+  // The second note and its release, as the bounce plays them.
+  REQUIRE(left.size() > 16 * 24000 + 20000);
+  CHECK(std::equal(heard.begin() + 85000, heard.begin() + 105000,
+                   left.begin() + 16 * 24000));
+  CHECK(sounding(heard, 85000 + 100, 85000 + 5000));
+}
+
+TEST_CASE("a tempo change while playing moves later notes by the anchor's beat and cuts "
+          "no held note") {
+  Player player;
+  player.song(notes(4, 60, 127));
+  player.run("play");
+  // 5000 frames in, beat 0.2083, the first note is held until beat 0.5.
+  player.steps(10);
+  CHECK(player.run("tempo 60") == "tempo 60\n");
+  player.steps(100);
+  // From the tempo anchor at frame 5000 a beat is 48000 frames: the note
+  // ends at 5000 + 0.2917 * 48000 = 19000 and the next starts at
+  // 5000 + 0.7917 * 48000 = 43000.
+  const auto& heard = player.heard->left;
+  CHECK(sounding(heard, 100, 19000));
+  CHECK(silent(heard, 21000, 43000));
+  CHECK(heard[43000 + 50] != 0.0f);
+  CHECK(player.run("status") == "bar 1:2.25, tempo 60, playing\n");
+}
+
+TEST_CASE("while playing, the timeline commands and views work and an edit answers "
+          "stop before editing") {
+  Player player;
+  player.song(notes(4));
+  const auto font = player.folder.quoted("steady.sf2");
+  const auto midi = player.folder.quoted("song.mid");
+  const auto tracks = player.run("tracks");
+  const auto arrangement = player.run("arrangement");
+  player.run("play");
+  player.steps(3);
+  const auto before = fingerprint(player.session);
+  for (const auto& edit : std::vector<std::string>{
+           "track add Other " + font, "clip import Steady " + midi, "new",
+           "bounce " + player.folder.quoted("song.wav"), "track", "frobnicate"}) {
+    CAPTURE(edit);
+    CHECK(player.session.run(edit) == "error: stop before editing\n");
+    CHECK(fingerprint(player.session) == before);
+  }
+  CHECK_FALSE(std::filesystem::exists(player.folder.path / "song.wav"));
+  CHECK(player.run("tracks") == tracks);
+  CHECK(player.run("arrangement") == arrangement);
+  CHECK(player.run("tempo") == "tempo 120\n");
+  CHECK(player.run("seek 2") == "at bar 2:1\n");
+  CHECK(player.run("tempo 90") == "tempo 90\n");
+  CHECK(player.run("status") == "bar 2:1, tempo 90, playing\n");
+  player.steps(3);
+  player.run("stop");
+  CHECK(player.run("track add Other " + font).rfind("added", 0) == 0);
+}
+
+TEST_CASE("the project graph gains no node from playing") {
+  Player player;
+  player.song(notes(4));
+  const auto before = fingerprint(player.session);
+  player.run("play");
+  player.steps(20);
+  player.run("stop");
+  player.run("seek 1");
+  CHECK(fingerprint(player.session) == before);
+}
+
+TEST_CASE("play refuses a project with no timer or no main output, and says why") {
+  Player player;
+  auto& workspace = player.session.workspace();
+  workspace.deleteNodeWithConnections(nodesOf<MainOutputNode>(workspace.graph()).at(0));
+  CHECK(player.session.run("play") ==
+        "error: play: the project needs exactly one timer and one main output\n");
+  CHECK(player.run("status") == "bar 1:1, tempo 120, stopped\n");
+  CHECK(player.heard->rate == 0);
+}
+
+TEST_CASE("play without a sound device says so") {
+  Session session(Session::Options{512, {}, true});
+  CHECK(session.run("play") == "error: play: there is no sound device\n");
+  CHECK(session.run("status") == "bar 1:1, tempo 120, stopped\n");
+#ifndef _WIN32
+  // Real sound is Windows only.
+  Session plain;
+  CHECK(plain.run("play") == "error: play: there is no sound device\n");
+#endif
+}
+
+TEST_CASE("a device that cannot open leaves the session stopped") {
+  Session session(Session::Options{
+      512,
+      [](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        throw std::runtime_error("audio output: open failed");
+      },
+      true});
+  CHECK(session.run("play") == "error: audio output: open failed\n");
+  CHECK(session.run("status") == "bar 1:1, tempo 120, stopped\n");
+}
+
+TEST_CASE("a device failure stops playback and the next reply prints its message") {
+  Player player;
+  player.song(notes(4));
+  player.heard->failAfter = 3;
+  player.run("play");
+  player.steps(3);
+  CHECK_FALSE(player.session.step());
+  CHECK(player.run("status") ==
+        "playback stopped: test device: unplugged\nbar 1:1.083, tempo 120, stopped\n");
+  CHECK(player.run("status") == "bar 1:1.083, tempo 120, stopped\n");
+  // A failed device has nothing to play out.
+  CHECK(player.heard->finished == 0);
+  // Nothing is held: Play can start again, and edits work.
+  CHECK(player.run("tempo 100") == "tempo 100\n");
+  player.heard->failAfter = std::numeric_limits<std::size_t>::max();
+  CHECK(player.run("play") == "playing from bar 1:1.083\n");
+  player.steps(2);
+}
+
+TEST_CASE("bounce leaves the playhead where Stop left it") {
+  Player player;
+  player.song(notes(8));
+  player.run("play");
+  player.steps(130);
+  player.run("stop");
+  player.run("bounce " + player.folder.quoted("song.wav"));
+  CHECK(player.run("status") == "bar 1:3.708, tempo 120, stopped\n");
+  CHECK(player.run("play") == "playing from bar 1:3.708\n");
+}
+
+TEST_CASE("play gives the prompt back at once and runs on a worker until stop") {
+#ifdef __EMSCRIPTEN__
+  // The web build has no threads: Play refuses and nothing is left playing.
+  Session web(Session::Options{256, testDevice(std::make_shared<Heard>())});
+  CHECK(web.run("play") == "error: play: cannot start a thread to play on\n");
+  CHECK(web.run("status") == "bar 1:1, tempo 120, stopped\n");
+  return;
+#endif
+  Folder folder;
+  const auto heard = std::make_shared<Heard>();
+  Session session(Session::Options{256, testDevice(heard)});
+  session.run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
+  session.run("clip import Steady " + folder.write("song.mid", notes(4)));
+  CHECK(session.run("play") == "playing from bar 1:1\n");
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (heard->blocks < 20 && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  REQUIRE(heard->blocks >= 20);
+  CHECK(session.run("status").ends_with(", tempo 120, playing\n"));
+  CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
+  const std::size_t blocks = heard->blocks;
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  CHECK(heard->blocks == blocks);
+  CHECK(heard->left.size() == 256 * blocks);
+  CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
+}
+
+TEST_CASE("while playing, save runs and new and open, even repeated, are refused") {
+  Player player;
+  player.song(notes(4));
+  const auto file = player.folder.quoted("song.modular");
+  player.run("save " + file);
+  player.run("tempo 100"); // unsaved again, so new and open would first say so
+  player.run("play");
+  player.steps(3);
+  const auto before = fingerprint(player.session);
+  for (const auto& edit : std::vector<std::string>{"new", "new", "open " + file,
+                                                   "open " + file}) {
+    CAPTURE(edit);
+    CHECK(player.session.run(edit) == "error: stop before editing\n");
+    CHECK(fingerprint(player.session) == before);
+  }
+  CHECK(player.run("save " + file).rfind("saved ", 0) == 0);
+  CHECK(player.run("status") == "bar 1:1.052, tempo 100, playing\n");
+  player.steps(1);
+  player.run("stop");
+  CHECK(player.run("open " + file).rfind("opened ", 0) == 0);
+}
+
+TEST_CASE("quit while playing stops the sound before the program ends") {
+  Player player;
+  player.song(notes(4));
+  player.run("play");
+  player.steps(3);
+  // The song is unsaved: the first quit only says so, and the music plays on.
+  CHECK(player.run("quit").rfind("notice: ", 0) == 0);
+  CHECK(player.session.step());
+  CHECK(player.run("quit").empty());
+  CHECK(player.session.quitting());
+  CHECK_FALSE(player.session.step());
+  CHECK(player.heard->finished == 1);
 }
