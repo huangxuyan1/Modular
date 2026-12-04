@@ -1324,10 +1324,11 @@ TEST_CASE("a place anchor starts a clip that follows nothing and moves no clip t
     const auto plain =
         playClip(0.0, roundedNotes(), {{101, Kind::PlayFrom, 0.0, 133.0}}, 170000, block);
     REQUIRE(plain.size() == 4);
-    for (const double beat : {29910 / framesPerBeat(48000, 133.0), 5.0})
-      CHECK(playClip(0.0, roundedNotes(),
-                     {{101, Kind::PlayFrom, 0.0, 133.0}, {30011, Kind::Place, beat, 133.0}},
-                     170000, block) == plain);
+    for (const double beat : {29910 / framesPerBeat(48000, 133.0), 5.0}) {
+      const std::vector<AnchorRec> anchors{{101, Kind::PlayFrom, 0.0, 133.0},
+                                           {30011, Kind::Place, beat, 133.0}};
+      CHECK(playClip(0.0, roundedNotes(), anchors, 170000, block) == plain);
+    }
   }
 }
 

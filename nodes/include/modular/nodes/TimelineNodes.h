@@ -129,8 +129,9 @@ public:
     } else if (wanted && tempo != anchor_tempo_) {
       send(TransportAnchor::Kind::Tempo);
     }
-    if (announce && running_ && !sent)
-      out.push(Event::make(0, TransportAnchor{TransportAnchor::Kind::Place, beat, tempo}));
+    if (announce && running_ && !sent) // its own anchor stays where it is
+      out.push(
+          Event::make(0, TransportAnchor{TransportAnchor::Kind::Place, beat, tempo}));
     position_.store(running_ ? beatAt(now + ctx.numFrames()) : beat);
   }
 

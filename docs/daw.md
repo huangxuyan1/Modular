@@ -9,7 +9,8 @@ decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rule
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
 Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 09 (rules
-and problems), 10 (Play and Stop) and 11 (the remaining commands and scripts).
+and problems), 10 (Play and Stop) and 11 (the remaining commands and scripts); DAW GUI
+ticket 09 (editing while playing).
 
 ## Layers
 
@@ -164,7 +165,7 @@ nothing to redo
   command minted are minted again by the next command once it is undone. The playhead
   stays where it is.
 - **A failed command** rolls its batch back, so even one that fails halfway, such as a
-  `track sound` whose file does not parse once the old node is out, leaves the project
+  `track sound` whose file lacks the preset once the old node is out, leaves the project
   and the journal as they were.
 - **The journal lives for the session.** `new` and `open` start with an empty one, and
   it is never saved. Undoing back to the state of the last `new`, `open` or `save`
@@ -189,9 +190,8 @@ the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
   so a `quit` that gets it is repeated: the notice prints and the script ends without
   saving. A script that should keep its work says `save` first.
 - **`play`** starts playing and the script goes on at once, as the prompt gives itself
-  back; a script does not wait for the sound. `seek`, `tempo`, `status` and `stop`
-  work while it plays, and an edit answers `error: stop before editing`, as at the
-  prompt. When the script ends, at its last line or at `quit`, Play stops and the
+  back; a script does not wait for the sound. Every command but `new`, `open` and
+  `bounce` works while it plays, as at the prompt. When the script ends, at its last line or at `quit`, Play stops and the
   program exits, so a `play` never leaves it running. A script that should be heard
   to the end bounces instead.
 - **A UTF-8 byte order mark**, which some editors write at the start of a file, is
@@ -427,14 +427,9 @@ bar 10:2.375, tempo 140, stopped
   plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
-- **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement`, `problems`, `view`, `help`, `save` and `quit` run, since none changes the
-  project. `quit` stops the sound before the program ends. Every other command, `new`,
-  `open`, `undo` and `redo` included, and a mistyped
-  one, answers `error: stop before editing` and changes nothing: one check, in one
-  place, in the session. Editing while playing is the live editing that roadmap map
-  ticket 10 (prepare on recompile) has to make possible first; it is what lifts this
-  ban.
+- Every command runs while playing but `new`, `open` and `bounce`: see
+  [Editing while playing](#editing-while-playing). `quit` stops the sound before the
+  program ends.
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has
   nothing to print it with while it waits for a line, so the next command's reply
@@ -442,6 +437,67 @@ bar 10:2.375, tempo 140, stopped
 - Real sound exists on Windows only. Elsewhere `play` answers
   `error: play: there is no sound device`, and everything else works.
 - Bounce is refused while playing, and leaves the playhead where it was.
+
+### Editing while playing
+
+Every command runs while the song plays, `undo` and `redo` included, and the song is
+not restarted ([ADR-0011](adr/0011-a-recompile-carries-running-nodes-over.md)). Three
+commands still answer `error: stop before editing` and change nothing: `new` and `open`
+replace the project the play loop is running, and `bounce` runs the same nodes at
+another rate.
+
+```
+daw> play
+playing from bar 1:1
+daw> clip move Bass riff 3
+moved clip riff on Bass to 3:1
+daw> track add Pad sounds/pad.sf2
+added track Pad
+daw> undo
+undid track add Pad sounds/pad.sf2
+```
+
+- **Between two blocks.** The play loop and the session share one lock. The loop holds
+  it for each block; a command takes it for its change, so no change is made beside a
+  block that is being processed, and nodes need no setters that are safe beside
+  `process()` for it. The loop lets a waiting command in after the block it is in.
+- **What is slow comes first.** `track add`, `track sound` and `clip import` read and
+  parse their file, and `track add` builds the whole track apart from the project,
+  before the lock is taken. Only the insert falls between two blocks, so a large
+  soundfont does not make the sound stutter while it loads.
+- **Two pathways.** After each command the play loop compares the graph's shape, every
+  node at every depth with its ports and every wire, with the shape its Engine was
+  compiled for. A **value change** (`tempo`, `clip move`, a rename, a track's place)
+  leaves the shape as it was: the node is set between two blocks and no Engine is
+  built. A **structural edit** (a track or a clip added or removed, `track sound`, and
+  an `undo` or `redo` of one) changes it: the next Engine is built from the edited graph
+  and the running one, so nodes in both keep their state and the stream clock counts
+  on. The comparison is the whole test; the session keeps no list of which command is
+  which, so a new command needs nothing to be safe while playing.
+- **When it is heard.** At the next block the loop renders, so once the device has
+  played the few blocks it had queued: under a tenth of a second.
+- **Tracks that were not touched** play on to the sample: no click, no restart, no cut
+  note. The tests compare them with an uninterrupted run.
+- **A track or clip added** starts from the current place. After a structural edit the
+  timer says its place again, in an anchor that does not jump the timeline; the nodes
+  already following ignore it, and a new clip starts following there. A note that began
+  before that is not sounded.
+- **A clip removed** sends nothing from the next block, and the notes it held are
+  released there, through the merge it fed, so none is left sounding in the instrument.
+  A removed track is silent at once, its instrument with it.
+- **A clip moved** finds its place again at the next block: it releases the notes it
+  holds, plays on with the notes not yet due at its new start, and sends none twice.
+- **`track sound`** puts a new soundfont node in the old one's place, so what the old
+  one was sounding stops at once and the next notes play the new sound.
+- **Undo and redo** are edits like any other. An undone removal brings the same nodes
+  back; they start a new running life, so a track that comes back sounds from the
+  current place, as a new one does.
+- **An edit the play loop cannot run** fails like any command, with the reason, and is
+  taken back with its batch while the song plays on: for instance one that would leave
+  the project without its timer or main output. No command of today can cause it.
+- **Not yet.** The milestone's bar of an edit heard within a few blocks at a 256-frame
+  buffer needs a sound device that asks for blocks itself; that is a later claim. A
+  new soundfont node is prepared, its voices made ready, between two blocks.
 
 ## Verification
 
@@ -480,6 +536,17 @@ plays the new beat as the bounce does; a tempo change lands the next note on the
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. Real sound is checked by hand (walking-skeleton ticket 12).
+
+Editing while playing is tested the same way: a clip removed mid-song is silent from the
+next block and its held note released, and `undo` brings it back; a removed track comes
+back sounding on `undo`; a track added mid-song sounds from the current place and no
+note that began earlier; a track that is not touched plays through fourteen edits
+elsewhere, undo and redo among them, sample for sample as an uninterrupted run; a clip
+moved while it holds a note releases it and plays on as the bounce of the moved song
+does; a value change builds no Engine and a structural edit builds one; a timer replaced
+while playing plays on from the same place; an edit the loop cannot follow is refused
+and, taken back, leaves the song playing; and forty rounds of thirteen commands run
+beside a real play thread with no deadlock and no failure.
 
 `daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
 saved and reopened prints the same `tracks` and `arrangement` and bounces the same

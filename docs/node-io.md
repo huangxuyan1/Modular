@@ -106,6 +106,11 @@ An anchor says "at this event's frame the timeline is at beat B and moves at tem
 | `PlayFrom` | The timeline jumped, by Play or a seek: release held notes, go on from B |
 | `Tempo` | The tempo changed and the timeline did not jump: keep held notes and your place |
 | `Stop` | Release held notes; B is the beat that was reached |
+| `Place` | Nothing changed; the timeline is at B. One that follows nothing starts from B, and one that follows keeps its anchor |
+
+`Place` is for a node that joins while the timeline runs, as a clip added to a playing
+graph does (ADR-0011, DAW GUI ticket 09). A follower that already has an anchor ignores
+it altogether, so its frames stay exactly what they were.
 
 Nothing is sent between anchors. A follower works out the frame of beat b from the last
 anchor, which arrived at stream frame F:
@@ -125,6 +130,7 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `play()` / `stop()` / `playing()` | What is wanted; safe beside `process()` |
 | `setPosition(beat)` / `position()` | The timeline position in beats; safe beside `process()` |
 | `setTempo(tempo)` / `tempo()` | Beats per minute; safe beside `process()` |
+| `announce()` | Asks for a `Place` anchor at the next block; safe beside `process()` |
 
 - **When a call takes effect.** At the first frame of the next block, as
   `ManualTriggerNode::press()` does. The calls set what is wanted; the block compares
@@ -137,10 +143,14 @@ Nothing is added up block by block, so timing does not depend on block size.
   | A new tempo, while playing | `Tempo` at the beat reached |
   | Stop, while playing | `Stop` at the beat reached |
   | A new position or tempo, while stopped | nothing; the next Play uses them |
+  | `announce()`, while playing and nothing else is sent | `Place` at the beat reached |
 
   Calls made together before one block coalesce: Play then Stop sends nothing, Stop then
   Play keeps playing, and a seek made with a tempo change is one `PlayFrom` carrying the
-  new tempo. A Stop made with a seek stops at the beat reached and then moves.
+  new tempo. A Stop made with a seek stops at the beat reached and then moves. An
+  `announce()` made with any of them sends nothing more: the other anchor says as much.
+  The timer's own anchor does not move for a `Place`, so its later anchors and its
+  position are the same to the last bit whether or not it was asked.
 - **Position.** After Stop it is the anchor's beat plus the frames since it divided by
   frames per beat, and the next Play starts there. While playing, `position()` is the
   beat at the end of the last block; after `setPosition()` it is the beat just set, until
@@ -164,12 +174,21 @@ Nothing is added up block by block, so timing does not depend on block size.
 | Construction | `ClipNode(graph, start, length, entries)`, all in beats |
 | `transport()` input | `transport`, `event<transport>`: the anchors it follows |
 | `midi()` output | `midi`, `event<midi>`: its messages at sample offsets |
-| `start()` / `setStart(beat)` | Where the clip sits on the timeline; the setter is edit-only |
+| `start()` / `setStart(beat)` | Where the clip sits on the timeline; set between blocks |
+| `releases()` | The note-offs that would release what it holds now; read between blocks |
 | `length()` | For views; nothing heard depends on it |
 | `entries()` | `(beat from the clip's start, MidiMsg)`, in beat order |
 
-- **Edits.** `setStart()` is a graph edit: no Engine may borrow the graph, and the next
-  `prepare()` starts the clip afresh without sending note-offs, as `MidiBlockNode` does.
+- **Edits.** `setStart()` is made between two blocks, as every edit is. A clip that is
+  following finds its place again at its next block: on that block's first frame it
+  releases what it holds, then goes on with the entries not yet due there under its
+  anchor. So no note that began earlier is sounded, and none is sent twice. A clip that
+  follows nothing is only moved. `prepare()` starts a clip afresh without sending
+  note-offs, as `MidiBlockNode` does.
+- **Taken away while it runs.** A clip removed from a running graph gets no more blocks,
+  so it cannot release what it holds. Whoever removes it reads `releases()` first and
+  sends those note-offs where the clip's output went; see `sendNext()` on
+  [the merge](#eventmergenode).
 - **Content.** Construction refuses a start, a length or an entry beat that is not
   finite or is below zero, entries out of beat order, and a message that is not a valid
   MIDI channel message. The clip never knows a tempo.
@@ -185,6 +204,8 @@ Nothing is added up block by block, so timing does not depend on block size.
   twice or lost at the change, and held notes stay held. A tempo anchor before any
   `PlayFrom`, or after a `Stop`, is ignored.
 - **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
+- **Place.** A clip that follows nothing starts as at a `PlayFrom` at that beat, with
+  nothing held to release. One that follows ignores it.
 - **Held notes.** Counted per channel and key. A release sends one note-off per count,
   so two of one key are both released, by channel and then by key. A note-off with
   nothing to release is not sent, whatever the reason its note-on was not.
@@ -260,6 +281,8 @@ the timer, so there is no cycle and the kernel is unchanged.
   the music where it is and switching the loop off goes on from what is heard, with no
   jump. `position()` publishes that beat for views; an app that stops sets the timer to
   it, so the next Play continues from what was heard.
+- **Place.** A `Place` anchor passes on at the beat heard, and the node keeps its own
+  anchor, so no wrap moves. A node that follows nothing starts from it.
 - **The shortest range.** 1/16 beat, a 64th note. Several wraps may fall in one block,
   each computed from the last, so the shortest range is about meaning, not exactness. A
   pass is at least one frame whatever the tempo, so the node always moves on; that floor
@@ -292,6 +315,7 @@ reads a payload, so it is medium-neutral and merges any event subtype.
 | `eventSubtype()` | The subtype, fixed at construction |
 | `inputCount()` | How many inputs the node has now |
 | `appendInput()` | Edit-only; adds one input after the others with a new id |
+| `sendNext(payload)` | Between blocks only; sends the payload first in the next block |
 | `graph.removePort(id, port)` | Removes any input, a middle one included; refused while it is wired |
 
 - **Subtype.** Fixed at construction and shared by every input and the output. There is
@@ -320,6 +344,12 @@ reads a payload, so it is medium-neutral and merges any event subtype.
   and appends in final order, so `push` never inserts in the middle. A bounded,
   preallocated event buffer for a realtime engine would be the kernel's decision; the
   merge pushes as every producer does.
+- **Sent between blocks.** `sendNext(payload)` queues one event of the merge's subtype,
+  which leaves on the first frame of the next block, before anything the inputs carry
+  there, and once. It is for whoever takes a source away while the merge runs and has to
+  finish what that source began: the DAW releases a removed clip's held notes this way
+  (ADR-0011). The queue grows where it is called, never in `process()`, and is not
+  saved.
 - **Saving.** Codec `modular.event-merge/1`, from `eventMergeCodecs()` in
   `modular_primitive_persistence`, which a client passes beside `primitiveCodecs()`. It
   keeps the subtype, the inputs in order with their port ids and names, and the output.
