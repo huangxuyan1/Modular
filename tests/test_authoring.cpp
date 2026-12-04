@@ -2669,7 +2669,8 @@ TEST_CASE("annotations are keyed by graph path and id at any depth") {
   CHECK(workspace.annotation({3}, 7, kNoPort, "app.inner") == "t");
   // The same ids in another graph are other nodes.
   CHECK(workspace.annotation({3}, 6, kNoPort, "app.deep") == std::nullopt);
-  CHECK_THROWS_AS(workspace.annotation({}, 4, kNoPort, "app.deep"), std::invalid_argument);
+  CHECK_THROWS_AS(workspace.annotation({}, 4, kNoPort, "app.deep"),
+                  std::invalid_argument);
   CHECK(workspace.annotations(twoDown, 4) ==
         std::vector<Annotation>{{2, "app.deep", "two down"}});
   workspace.setAnnotation(twoDown, 4, kNoPort, "app.label", "gain");
@@ -2765,7 +2766,8 @@ TEST_CASE("a reopened graph with nested supernodes renders the same samples") {
   const auto level = top.node(constant).outputs()[0].type;
   const auto outer = top.addNode<Supernode>();
   auto& middle = innerOf(top, outer);
-  const auto levelIn = middle.addNode<BoundaryNode>(BoundaryDirection::Input, level, "level");
+  const auto levelIn =
+      middle.addNode<BoundaryNode>(BoundaryDirection::Input, level, "level");
   const auto gain = middle.addNode<GainNode>(1);
   const auto deep = middle.addNode<Supernode>();
   auto& bottom = innerOf(middle, deep);
@@ -2781,7 +2783,8 @@ TEST_CASE("a reopened graph with nested supernodes renders the same samples") {
                  gainNode.in());
   middle.connect(levelIn, static_cast<BoundaryNode&>(middle.node(levelIn)).port(), gain,
                  gainNode.gain());
-  middle.connect(gain, gainNode.out(), out, static_cast<BoundaryNode&>(middle.node(out)).port());
+  middle.connect(gain, gainNode.out(), out,
+                 static_cast<BoundaryNode&>(middle.node(out)).port());
   top.connect(constant, top.node(constant).outputs()[0].id, outer,
               static_cast<BoundaryNode&>(middle.node(levelIn)).port());
   const auto saved = savedText(authored, codecs);
@@ -2809,7 +2812,7 @@ TEST_CASE("a reopened graph with nested supernodes renders the same samples") {
   }
 }
 
-TEST_CASE("a file written before version 3 saved supernodes opens and saves the same bytes") {
+TEST_CASE("a version 3 file saved before supernodes opens and saves the same bytes") {
   const auto fixture =
       std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-3.modular";
   std::ifstream file(fixture, std::ios::binary);
@@ -2881,18 +2884,18 @@ TEST_CASE("supernodes nest to the format's depth limit and no further") {
     graph->addNode<ConstFloatNode>(0.5f);
     return workspace;
   };
-  const auto deepest = savedText(nested(256), primitiveCodecs());
+  const auto deepest = savedText(nested(64), primitiveCodecs());
   auto reopened = openText(deepest, primitiveCodecs());
   CHECK(savedText(reopened, primitiveCodecs()) == deepest);
   std::ostringstream output;
-  CHECK_THROWS_WITH_AS(saveGraph(nested(257), output, primitiveCodecs()),
+  CHECK_THROWS_WITH_AS(saveGraph(nested(65), output, primitiveCodecs()),
                        "save: supernodes nested too deeply", std::invalid_argument);
   CHECK(output.str().empty());
   // A hand-written file one level deeper fails Open the same way.
   std::string text = "MODULAR_GRAPH 3\nNEXT 2\nNODES 1\n";
-  for (int level = 0; level < 257; ++level) text += "SUPERNODE 1\nNEXT 2\nNODES 1\n";
+  for (int level = 0; level < 65; ++level) text += "SUPERNODE 1\nNEXT 2\nNODES 1\n";
   text.replace(text.rfind("NODES 1\n"), 8, "NODES 0\n");
-  for (int level = 0; level < 257; ++level) text += "WIRES 0\nEND_SUPERNODE\n";
+  for (int level = 0; level < 65; ++level) text += "WIRES 0\nEND_SUPERNODE\n";
   text += "WIRES 0\nANNOTATIONS 0\nEND\n";
   CHECK_THROWS_WITH_AS(openText(text, primitiveCodecs()),
                        "open: supernodes nested too deeply", std::invalid_argument);
@@ -2900,7 +2903,8 @@ TEST_CASE("supernodes nest to the format's depth limit and no further") {
 
 TEST_CASE("save refuses a boundary node in the top graph") {
   Workspace workspace;
-  workspace.graph().addNode<BoundaryNode>(BoundaryDirection::Input, PortType::audio(1), "in");
+  workspace.graph().addNode<BoundaryNode>(BoundaryDirection::Input, PortType::audio(1),
+                                          "in");
   std::ostringstream output;
   CHECK_THROWS_WITH_AS(saveGraph(workspace, output, primitiveCodecs()),
                        "save: boundary node outside a supernode", std::invalid_argument);
@@ -2908,8 +2912,9 @@ TEST_CASE("save refuses a boundary node in the top graph") {
 }
 
 TEST_CASE("versions 1 and 2 hold no supernode or boundary records") {
-  for (const auto& record : {std::string("SUPERNODE 2\nNEXT 1\nNODES 0\nWIRES 0\nEND_SUPERNODE\n"),
-                             std::string("BOUNDARY 2 input\nPORT 1 1 3 0 \"x\"\n")}) {
+  for (const auto& record :
+       {std::string("SUPERNODE 2\nNEXT 1\nNODES 0\nWIRES 0\nEND_SUPERNODE\n"),
+        std::string("BOUNDARY 2 input\nPORT 1 1 3 0 \"x\"\n")}) {
     const auto text = "MODULAR_GRAPH 2\nNEXT 3\nNODES 1\n" + record + "WIRES 0\nEND\n";
     INFO(record);
     CHECK_THROWS_WITH_AS(openText(text, primitiveCodecs()), "open: expected NODE",

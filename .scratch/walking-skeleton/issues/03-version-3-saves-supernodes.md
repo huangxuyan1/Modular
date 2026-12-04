@@ -57,10 +57,10 @@ still refuses a file that holds one, with a clear message, and keeps the graph i
   ids, and a supernode's face ports are inner-graph ids that may legitimately repeat an
   outer id, so moving the inner graph in early would refuse valid files. No kernel file
   changed. Boundary nodes restore through their own constructor with the saved port.
-- *Nesting limit.* Save and Open recurse once per level, so both refuse more than 256
+- *Nesting limit.* Save and Open recurse once per level, so both refuse more than 64
   levels (`save:`/`open: supernodes nested too deeply`); a hand-made file cannot exhaust
-  the stack. 256 levels round trip in a test. This is a format limit like the 256 MiB one,
-  not a kernel rule.
+  the stack. 64 levels round trip in a test. This is a format limit like the 256 MiB one,
+  not a kernel rule. It was 256 at first; see the CI fix below.
 - *Annotations by graph path.* `Workspace` keys entries by (path, node, port, key) and gains
   a path form of `setAnnotation`, `annotation`, `removeAnnotation` and `annotations`
   (`GraphPath`, a vector of supernode ids, outermost first, matching `NodeWarning::path`).
@@ -97,7 +97,7 @@ still refuses a file that holds one, with a clear message, and keeps the graph i
   unreachable, as ticket 02 documents for the top graph, and they never reach a file.
   Removing a boundary node's outer wires with it (ADR-0004) is also still the
   workspace's open job; neither is in this ticket.
-- The 256-level nesting limit is this ticket's decision (stack safety for a hand-made
+- The 64-level nesting limit is this ticket's decision (stack safety for a hand-made
   file); the spec says "to any depth" and names only the 256 MiB limit. It is the user's
   to confirm or change.
 
@@ -117,7 +117,7 @@ leaves its entries out of reach. The reviewer found no bug in the prefix erase o
 deferred inner-graph move.
 
 *Spec.* Every checklist item has code and a test. Findings: deleting below the top graph
-has no workspace call (left open above); the 256-level limit is a decision for the user
+has no workspace call (left open above); the nesting limit is a decision for the user
 (left open above); Save's refusal of a top-level boundary node had no test, now added;
 version 3 files say `open: expected a node record` where versions 1 and 2 keep
 `open: expected NODE`, documented and tested; the caller's-graph checks hold by
@@ -127,3 +127,23 @@ construction, since Open builds a separate workspace, as in earlier tickets.
 Release, before the review fixes; 13 of 13 in each again after them. After merging
 `origin/main` at `9fb9246` (ticket 05), 14 of 14 in Debug and 14 of 14 in Release.
 `check_docs.py`, `git diff --check` and `check_public_content.py` pass.
+
+**2026-12-04 — CI fix.** PR 55's first `CI gate` failed twice:
+
+- *Line length.* Nine added lines ran past 90 columns (`scripts/check_line_length.py`,
+  which checks committed lines and was not in the local run). Wrapped; one test was
+  renamed to fit ("a version 3 file saved before supernodes opens and saves the same
+  bytes"), with the fixture README following.
+- *Web `authoring_tests`.* Under Node the binary died with `RuntimeError: null function or
+  function signature mismatch` in "supernodes nest to the format's depth limit and no
+  further": a stack overflow in WebAssembly, whose default stack is 64 KiB. Reproduced
+  with emsdk 6.0.13 locally; a throwaway probe built, saved, opened, ran an `Engine` on
+  and destroyed nested graphs, and passed at 192 levels but overflowed inside Open at
+  224. The limit is now 64 levels, a wide margin for a web client that calls Open from a
+  deeper stack, and far beyond any nesting a project needs. The test checks 64 and 65.
+  The test was not skipped or changed for web alone.
+- *Checks after the fix.* Windows suite with the `desktop` label: 14 of 14 in Debug and
+  14 of 14 in Release. Local `web` build (emsdk 6.0.13, Node on a Windows host): 10 of 11;
+  `authoring_tests` runs to the end, and its one failure is the linked-file test that
+  needs a POSIX temp path (`save: no relative path to linked file C:\...`), which passes
+  on CI's Linux runner and is unrelated to this change.

@@ -30,7 +30,8 @@ const Node& Workspace::requireTarget(const GraphPath& path, NodeId node,
   const Graph* graph = &graph_;
   for (const auto supernode : path) {
     const auto* holder = dynamic_cast<const Supernode*>(&graph->node(supernode));
-    if (!holder) throw std::invalid_argument("annotation: path leads through no supernode");
+    if (!holder)
+      throw std::invalid_argument("annotation: path leads through no supernode");
     graph = &holder->inner();
   }
   const auto& owner = graph->node(node);

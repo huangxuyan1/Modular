@@ -18,8 +18,10 @@ namespace {
 
 constexpr std::size_t kMaxFileBytes = 256 * 1024 * 1024;
 // How many supernodes a file may hold one inside another. Save and Open both
-// recurse once per level, so a hand-made file cannot exhaust the stack.
-constexpr std::size_t kMaxNesting = 256;
+// recurse once per level, so a hand-made file cannot exhaust the stack. The
+// web build's default 64 KiB stack overflowed in Open at about 200 levels;
+// 64 keeps a wide margin there and is far deeper than any project nests.
+constexpr std::size_t kMaxNesting = 64;
 
 void validateCodecs(std::span<const NodeCodec> codecs) {
   std::set<std::string> kinds;
@@ -284,7 +286,8 @@ bool unexposed(const Graph& graph, NodeId node, PortId port, BoundaryDirection s
   if (!supernode) return false;
   const auto face =
       side == BoundaryDirection::Output ? supernode->outputs() : supernode->inputs();
-  return std::ranges::none_of(face, [port](const PortSpec& spec) { return spec.id == port; });
+  return std::ranges::none_of(face,
+                              [port](const PortSpec& spec) { return spec.id == port; });
 }
 
 struct OpenContext {
@@ -326,7 +329,8 @@ Graph readGraph(Reader& reader, OpenContext& context, std::size_t depth) {
           side == "input" ? BoundaryDirection::Input : BoundaryDirection::Output;
       auto port = readPort(reader, context.version);
       NodePorts ports;
-      (direction == BoundaryDirection::Input ? ports.outputs : ports.inputs).push_back(port);
+      auto& face = direction == BoundaryDirection::Input ? ports.outputs : ports.inputs;
+      face.push_back(port);
       graph.restoreNode<BoundaryNode>(id, ports, direction, port.type, port.name);
     } else if (record == "NODE") {
       const auto id = reader.number<NodeId>();

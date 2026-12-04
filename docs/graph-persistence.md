@@ -135,7 +135,7 @@ END_SUPERNODE
 - A supernode saves no port list of its own. Its inputs and outputs are its
   boundary nodes' ports, ids included, in inner-graph order, so a wire in the
   graph holding it names a boundary node's port id.
-- Supernodes nest to any depth up to 256 levels. Save refuses a deeper graph with
+- Supernodes nest to any depth up to 64 levels. Save refuses a deeper graph with
   `save: supernodes nested too deeply`, and Open such a file with
   `open: supernodes nested too deeply`.
 
