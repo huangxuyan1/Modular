@@ -45,3 +45,17 @@ The version-2 Save (`saveGraphFile`) wrote it at commit
 from a throwaway test case that was not kept. Opening the file and saving it again
 with the same code reproduced it byte for byte. It is committed exactly as Save
 wrote it, and `.gitattributes` exempts it from line-ending conversion.
+
+`graph-version-3.modular` is a 1,481-byte saved graph in container
+`MODULAR_GRAPH 3`, as the first version-3 Save wrote it, before that Save could
+write supernodes. It is `graph-version-2.modular` opened and saved again, with
+two annotations of an unknown app added: one on the gain node, whose value holds
+quotes, and one on the mixer's second input port. Its app part therefore holds
+the seven positions carried over from version 2 and those two entries. It has no
+paths, names or other personal data. The authoring test "a version 3 file saved
+before supernodes opens and saves the same bytes" checks it; every later version 3
+Save must still open it.
+
+That Save (`saveGraphFile`) wrote it at commit
+`cc57b3f6a81d7ebd94eee89e9af7c675a6d6bd9e`, before Save wrote supernodes, from a
+throwaway test case that was not kept. It is committed exactly as Save wrote it.
