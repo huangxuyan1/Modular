@@ -110,138 +110,143 @@ sf2test::Bytes notes(int beats, int key = 60) {
 // A project saved by daw_cli before tracks had strips: tempo 128, Bass on the
 // tone font's preset 0:33 playing four beats of key 60 from bar 1, and Keys on
 // preset 0:0 playing three beats of key 67 from beat 2, named hook.
-constexpr char kSavedBeforeStrips[] = R"(MODULAR_GRAPH 3
-NEXT 11
-NODES 5
-NODE 2 "modular.timer/1"
-SETTINGS "128"
-CONTENT ""
-INPUTS 0
-OUTPUTS 1
-PORT 1 2 5 0 "transport"
-NODE 5 "modular.mix/1"
-SETTINGS "2"
-CONTENT ""
-INPUTS 2
-PORT 3 0 0 2 "in0"
-PORT 9 0 0 2 "in1"
-OUTPUTS 1
-PORT 4 0 0 2 "out"
-NODE 7 "modular.main-output/1"
-SETTINGS ""
-CONTENT ""
-INPUTS 1
-PORT 6 0 0 2 "in"
-OUTPUTS 0
-SUPERNODE 8
-NEXT 12
-NODES 5
-BOUNDARY 2 input
-PORT 1 2 5 0 "transport"
-NODE 4 "modular.event-merge/1"
-SETTINGS "2"
-CONTENT ""
-INPUTS 1
-PORT 11 2 2 0 "in"
-OUTPUTS 1
-PORT 3 2 2 0 "out"
-SUPERNODE 5
-NEXT 8
-NODES 3
-BOUNDARY 2 input
-PORT 1 2 2 0 "midi"
-NODE 5 "modular.soundfont-link/1"
-SETTINGS "linked \"tone.sf2\" 0 33 256"
-CONTENT ""
-INPUTS 1
-PORT 3 2 2 0 "midi"
-OUTPUTS 1
-PORT 4 0 0 2 "out"
-BOUNDARY 7 output
-PORT 6 0 0 2 "audio"
-WIRES 2
-WIRE 2 1 5 3
-WIRE 5 4 7 6
-END_SUPERNODE
-BOUNDARY 7 output
-PORT 6 0 0 2 "audio"
-NODE 10 "modular.clip/1"
-SETTINGS ""
-CONTENT "30203420380a3020313434203630203130300a302e352031323820363020300a3120313434203630203130300a312e352031323820363020300a3220313434203630203130300a322e352031323820363020300a3320313434203630203130300a332e352031323820363020300a"
-INPUTS 1
-PORT 8 2 5 0 "transport"
-OUTPUTS 1
-PORT 9 2 2 0 "midi"
-WIRES 4
-WIRE 4 3 5 1
-WIRE 5 6 7 6
-WIRE 2 1 10 8
-WIRE 10 9 4 11
-END_SUPERNODE
-SUPERNODE 10
-NEXT 12
-NODES 5
-BOUNDARY 2 input
-PORT 1 2 5 0 "transport"
-NODE 4 "modular.event-merge/1"
-SETTINGS "2"
-CONTENT ""
-INPUTS 1
-PORT 11 2 2 0 "in"
-OUTPUTS 1
-PORT 3 2 2 0 "out"
-SUPERNODE 5
-NEXT 8
-NODES 3
-BOUNDARY 2 input
-PORT 1 2 2 0 "midi"
-NODE 5 "modular.soundfont-link/1"
-SETTINGS "linked \"tone.sf2\" 0 0 256"
-CONTENT ""
-INPUTS 1
-PORT 3 2 2 0 "midi"
-OUTPUTS 1
-PORT 4 0 0 2 "out"
-BOUNDARY 7 output
-PORT 6 0 0 2 "audio"
-WIRES 2
-WIRE 2 1 5 3
-WIRE 5 4 7 6
-END_SUPERNODE
-BOUNDARY 7 output
-PORT 6 0 0 2 "audio"
-NODE 10 "modular.clip/1"
-SETTINGS ""
-CONTENT "34203320360a3020313434203637203130300a302e352031323820363720300a3120313434203637203130300a312e352031323820363720300a3220313434203637203130300a322e352031323820363720300a"
-INPUTS 1
-PORT 8 2 5 0 "transport"
-OUTPUTS 1
-PORT 9 2 2 0 "midi"
-WIRES 4
-WIRE 4 3 5 1
-WIRE 5 6 7 6
-WIRE 2 1 10 8
-WIRE 10 9 4 11
-END_SUPERNODE
-WIRES 5
-WIRE 5 4 7 6
-WIRE 2 1 8 1
-WIRE 8 6 5 3
-WIRE 2 1 10 1
-WIRE 10 6 5 9
-ANNOTATIONS 10
-ANNOTATION 0 8 0 "daw.name" "Bass"
-ANNOTATION 0 8 0 "daw.order" "1"
-ANNOTATION 0 8 0 "daw.role" "track"
-ANNOTATION 1 8 5 0 "daw.role" "instrument"
-ANNOTATION 1 8 10 0 "daw.name" "riff"
-ANNOTATION 0 10 0 "daw.name" "Keys"
-ANNOTATION 0 10 0 "daw.order" "2"
-ANNOTATION 0 10 0 "daw.role" "track"
-ANNOTATION 1 10 5 0 "daw.role" "instrument"
-ANNOTATION 1 10 10 0 "daw.name" "hook"
-END
-)";
+constexpr char kSavedBeforeStrips[] =
+    "MODULAR_GRAPH 3\n"
+    "NEXT 11\n"
+    "NODES 5\n"
+    "NODE 2 \"modular.timer/1\"\n"
+    "SETTINGS \"128\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 0\n"
+    "OUTPUTS 1\n"
+    "PORT 1 2 5 0 \"transport\"\n"
+    "NODE 5 \"modular.mix/1\"\n"
+    "SETTINGS \"2\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 2\n"
+    "PORT 3 0 0 2 \"in0\"\n"
+    "PORT 9 0 0 2 \"in1\"\n"
+    "OUTPUTS 1\n"
+    "PORT 4 0 0 2 \"out\"\n"
+    "NODE 7 \"modular.main-output/1\"\n"
+    "SETTINGS \"\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 1\n"
+    "PORT 6 0 0 2 \"in\"\n"
+    "OUTPUTS 0\n"
+    "SUPERNODE 8\n"
+    "NEXT 12\n"
+    "NODES 5\n"
+    "BOUNDARY 2 input\n"
+    "PORT 1 2 5 0 \"transport\"\n"
+    "NODE 4 \"modular.event-merge/1\"\n"
+    "SETTINGS \"2\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 1\n"
+    "PORT 11 2 2 0 \"in\"\n"
+    "OUTPUTS 1\n"
+    "PORT 3 2 2 0 \"out\"\n"
+    "SUPERNODE 5\n"
+    "NEXT 8\n"
+    "NODES 3\n"
+    "BOUNDARY 2 input\n"
+    "PORT 1 2 2 0 \"midi\"\n"
+    "NODE 5 \"modular.soundfont-link/1\"\n"
+    "SETTINGS \"linked \\\"tone.sf2\\\" 0 33 256\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 1\n"
+    "PORT 3 2 2 0 \"midi\"\n"
+    "OUTPUTS 1\n"
+    "PORT 4 0 0 2 \"out\"\n"
+    "BOUNDARY 7 output\n"
+    "PORT 6 0 0 2 \"audio\"\n"
+    "WIRES 2\n"
+    "WIRE 2 1 5 3\n"
+    "WIRE 5 4 7 6\n"
+    "END_SUPERNODE\n"
+    "BOUNDARY 7 output\n"
+    "PORT 6 0 0 2 \"audio\"\n"
+    "NODE 10 \"modular.clip/1\"\n"
+    "SETTINGS \"\"\n"
+    "CONTENT \"30203420380a3020313434203630203130300a302e352031323820363020300a31"
+    "20313434203630203130300a312e352031323820363020300a3220313434203630203130300a"
+    "322e352031323820363020300a3320313434203630203130300a332e35203132382036302030"
+    "0a\"\n"
+    "INPUTS 1\n"
+    "PORT 8 2 5 0 \"transport\"\n"
+    "OUTPUTS 1\n"
+    "PORT 9 2 2 0 \"midi\"\n"
+    "WIRES 4\n"
+    "WIRE 4 3 5 1\n"
+    "WIRE 5 6 7 6\n"
+    "WIRE 2 1 10 8\n"
+    "WIRE 10 9 4 11\n"
+    "END_SUPERNODE\n"
+    "SUPERNODE 10\n"
+    "NEXT 12\n"
+    "NODES 5\n"
+    "BOUNDARY 2 input\n"
+    "PORT 1 2 5 0 \"transport\"\n"
+    "NODE 4 \"modular.event-merge/1\"\n"
+    "SETTINGS \"2\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 1\n"
+    "PORT 11 2 2 0 \"in\"\n"
+    "OUTPUTS 1\n"
+    "PORT 3 2 2 0 \"out\"\n"
+    "SUPERNODE 5\n"
+    "NEXT 8\n"
+    "NODES 3\n"
+    "BOUNDARY 2 input\n"
+    "PORT 1 2 2 0 \"midi\"\n"
+    "NODE 5 \"modular.soundfont-link/1\"\n"
+    "SETTINGS \"linked \\\"tone.sf2\\\" 0 0 256\"\n"
+    "CONTENT \"\"\n"
+    "INPUTS 1\n"
+    "PORT 3 2 2 0 \"midi\"\n"
+    "OUTPUTS 1\n"
+    "PORT 4 0 0 2 \"out\"\n"
+    "BOUNDARY 7 output\n"
+    "PORT 6 0 0 2 \"audio\"\n"
+    "WIRES 2\n"
+    "WIRE 2 1 5 3\n"
+    "WIRE 5 4 7 6\n"
+    "END_SUPERNODE\n"
+    "BOUNDARY 7 output\n"
+    "PORT 6 0 0 2 \"audio\"\n"
+    "NODE 10 \"modular.clip/1\"\n"
+    "SETTINGS \"\"\n"
+    "CONTENT \"34203320360a3020313434203637203130300a302e352031323820363720300a31"
+    "20313434203637203130300a312e352031323820363720300a3220313434203637203130300a"
+    "322e352031323820363720300a\"\n"
+    "INPUTS 1\n"
+    "PORT 8 2 5 0 \"transport\"\n"
+    "OUTPUTS 1\n"
+    "PORT 9 2 2 0 \"midi\"\n"
+    "WIRES 4\n"
+    "WIRE 4 3 5 1\n"
+    "WIRE 5 6 7 6\n"
+    "WIRE 2 1 10 8\n"
+    "WIRE 10 9 4 11\n"
+    "END_SUPERNODE\n"
+    "WIRES 5\n"
+    "WIRE 5 4 7 6\n"
+    "WIRE 2 1 8 1\n"
+    "WIRE 8 6 5 3\n"
+    "WIRE 2 1 10 1\n"
+    "WIRE 10 6 5 9\n"
+    "ANNOTATIONS 10\n"
+    "ANNOTATION 0 8 0 \"daw.name\" \"Bass\"\n"
+    "ANNOTATION 0 8 0 \"daw.order\" \"1\"\n"
+    "ANNOTATION 0 8 0 \"daw.role\" \"track\"\n"
+    "ANNOTATION 1 8 5 0 \"daw.role\" \"instrument\"\n"
+    "ANNOTATION 1 8 10 0 \"daw.name\" \"riff\"\n"
+    "ANNOTATION 0 10 0 \"daw.name\" \"Keys\"\n"
+    "ANNOTATION 0 10 0 \"daw.order\" \"2\"\n"
+    "ANNOTATION 0 10 0 \"daw.role\" \"track\"\n"
+    "ANNOTATION 1 10 5 0 \"daw.role\" \"instrument\"\n"
+    "ANNOTATION 1 10 10 0 \"daw.name\" \"hook\"\n"
+    "END\n";
 
 // --- graph inspection ------------------------------------------------------
 
@@ -471,15 +476,16 @@ TEST_CASE("mixer prints every strip, and the four commands set what it prints") 
   const auto view = song.session.view();
   const auto bass = "#" + std::to_string(view.tracks[0].id);
   const auto keys = "#" + std::to_string(view.tracks[1].id);
-  CHECK(song.run("mixer") == "1. " + bass + " Bass: volume 0 dB, pan 0, mute off, solo off\n"
-                             "2. " + keys + " Keys: volume 0 dB, pan 0, mute off, solo off\n");
+  CHECK(song.run("mixer") ==
+        "1. " + bass + " Bass: volume 0 dB, pan 0, mute off, solo off\n"
+        "2. " + keys + " Keys: volume 0 dB, pan 0, mute off, solo off\n");
   CHECK(song.run("track volume Keys -6") == "Keys volume -6 dB\n");
   CHECK(song.run("track pan Keys -0.5") == "Keys pan -0.5\n");
   CHECK(song.run("track mute Bass") == "Bass mute on\n");
   CHECK(song.run("track solo " + keys + " on") == "Keys solo on\n");
-  CHECK(song.run("mixer") == "1. " + bass + " Bass: volume 0 dB, pan 0, mute on, solo off\n"
-                             "2. " + keys +
-                             " Keys: volume -6 dB, pan -0.5, mute off, solo on\n");
+  CHECK(song.run("mixer") ==
+        "1. " + bass + " Bass: volume 0 dB, pan 0, mute on, solo off\n"
+        "2. " + keys + " Keys: volume -6 dB, pan -0.5, mute off, solo on\n");
   CHECK(song.run("track mute Bass off") == "Bass mute off\n");
   CHECK(song.run("track solo 2 off") == "Keys solo off\n");
   CHECK(song.run("track volume Keys -inf") == "Keys volume -inf dB\n");
@@ -549,7 +555,8 @@ TEST_CASE("-6 dB halves the samples") {
   }
 }
 
-TEST_CASE("pan to one side silences the other channel and leaves the near one as it was") {
+TEST_CASE("pan to one side silences the other channel and leaves the near one as it "
+          "was") {
   Song song;
   song.run("track remove Keys");
   const auto centre = rendered(song.session);
@@ -742,7 +749,8 @@ TEST_CASE("a project saved before strips opens with no strip, plays as it did, s
     runOk(today, "track add Bass " + font + " 33");
     runOk(today, "track add Keys " + font);
     runOk(today, "clip import Bass " + folder.write("riff.mid", notes(4)));
-    runOk(today, "clip import Keys " + folder.write("hook.mid", notes(3, 67)) + " 2 hook");
+    runOk(today,
+          "clip import Keys " + folder.write("hook.mid", notes(3, 67)) + " 2 hook");
     runOk(today, "bounce " + folder.quoted("today.wav"));
     CHECK(folder.read("today.wav") == before);
   }

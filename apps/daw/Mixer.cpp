@@ -61,7 +61,8 @@ NodeId boundaryOf(const Graph& graph, BoundaryDirection direction, PortType type
   NodeId found = kNoNode;
   for (const auto id : graph.nodeIds()) {
     const auto* boundary = dynamic_cast<const BoundaryNode*>(&graph.node(id));
-    if (!boundary || boundary->direction() != direction || boundary->exposed().type != type)
+    if (!boundary || boundary->direction() != direction ||
+        boundary->exposed().type != type)
       continue;
     if (name && boundary->exposed().name != name) continue;
     if (found != kNoNode) return kNoNode;
@@ -122,7 +123,9 @@ void stripWith(Edit& edit, NodeId fromNode, PortId fromPort, NodeId audioOut,
   const auto& gateNode = nodeAs<MuteSoloGateNode>(graph, gate);
   const auto& gateGainNode = nodeAs<GainNode>(graph, gateGain);
   const auto& meterNode = nodeAs<LevelMeterNode>(graph, meter);
-  const auto value = [&](NodeId source) { return nodeAs<ConstFloatNode>(graph, source).value(); };
+  const auto value = [&](NodeId source) {
+    return nodeAs<ConstFloatNode>(graph, source).value();
+  };
 
   edit.connect(fromNode, fromPort, volume, gainNode.in());
   edit.connect(volumeSource, value(volumeSource), volume, gainNode.gain());
