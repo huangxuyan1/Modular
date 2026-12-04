@@ -17,8 +17,8 @@
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT message,
-                                                             WPARAM wParam, LPARAM lParam);
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
+    HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 
 // daw_gui [project file]: the DAW's window, one DAW session on a Win32 window drawn
 // with Direct3D 11. A project file given as the argument is opened first, as a line
@@ -46,7 +46,8 @@ struct Graphics {
     chain.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     // The hardware first, then Windows' software rasterizer.
-    for (const D3D_DRIVER_TYPE driver : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+    for (const D3D_DRIVER_TYPE driver :
+         {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
       if (D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0, levels, 2,
                                         D3D11_SDK_VERSION, &chain, &swapChain, &device,
                                         nullptr, &context) == S_OK) {
@@ -145,10 +146,10 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
   windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   windowClass.lpszClassName = L"ModularDawGui";
   RegisterClassExW(&windowClass);
-  HWND window = CreateWindowW(windowClass.lpszClassName, L"daw_gui", WS_OVERLAPPEDWINDOW,
-                              CW_USEDEFAULT, CW_USEDEFAULT, static_cast<int>(1280 * scale),
-                              static_cast<int>(800 * scale), nullptr, nullptr, instance,
-                              nullptr);
+  HWND window = CreateWindowW(
+      windowClass.lpszClassName, L"daw_gui", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+      CW_USEDEFAULT, static_cast<int>(1280 * scale), static_cast<int>(800 * scale),
+      nullptr, nullptr, instance, nullptr);
   Graphics graphics;
   if (!window || !graphics.create(window)) {
     MessageBoxW(window, L"daw_gui could not start Direct3D 11.", L"daw_gui",

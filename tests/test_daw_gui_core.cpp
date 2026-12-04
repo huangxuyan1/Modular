@@ -82,7 +82,8 @@ TEST_CASE("the frame has a transport bar, a middle, a bottom pane and a status l
   CHECK(layout.bottom.y == layout.middle.y + layout.middle.height);
   CHECK(layout.status.y == layout.bottom.y + layout.bottom.height);
   CHECK(layout.status.y + layout.status.height == 800);
-  for (const auto& area : {layout.transport, layout.middle, layout.bottom, layout.status}) {
+  for (const auto& area :
+       {layout.transport, layout.middle, layout.bottom, layout.status}) {
     CHECK(area.x == 0);
     CHECK(area.width == 1280);
     CHECK(area.height > 0);

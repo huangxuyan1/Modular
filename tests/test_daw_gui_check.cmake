@@ -19,7 +19,8 @@ function(expect_check code verdict)
       message(FATAL_ERROR "daw_gui check passed: ${code}")
     endif()
     if(NOT error MATCHES "apps/daw_gui/Planted\.cpp:[0-9]+:")
-      message(FATAL_ERROR "daw_gui check did not name apps/daw_gui/Planted.cpp:\n${error}")
+      message(FATAL_ERROR
+        "daw_gui check did not name apps/daw_gui/Planted.cpp:\n${error}")
     endif()
   elseif(NOT result EQUAL 0)
     message(FATAL_ERROR "daw_gui check failed: ${code}\n${error}")
@@ -28,9 +29,11 @@ endfunction()
 
 # The session's one call, the window's own headers, the toolkit and the standard
 # library.
-expect_check("#include \"Session.h\"\nvoid f(modular::daw::Session& s) { s.run(\"tracks\"); }"
+expect_check(
+  "#include \"Session.h\"\nvoid f(modular::daw::Session& s) { s.run(\"tracks\"); }"
   passes)
-expect_check("#include \"Console.h\"\n#include \"imgui.h\"\n#include \"imgui_impl_dx11.h\""
+expect_check(
+  "#include \"Console.h\"\n#include \"imgui.h\"\n#include \"imgui_impl_dx11.h\""
   passes)
 expect_check("#include <string>\n#include <windows.h>\n#include <d3d11.h>" passes)
 expect_check("namespace daw_gui { int a = 0; }" passes)
