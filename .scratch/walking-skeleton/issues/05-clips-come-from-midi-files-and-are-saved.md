@@ -38,7 +38,8 @@ start and length and every note exactly as they were.
 ## Comments
 
 **2026-12-04 — implemented.** Branch `claude/skeleton-05-midi-clips-saved-726ec2`, cut
-from `origin/main` at `f587426`, with `origin/main` at `7429936` (ticket 06) merged in.
+from `origin/main` at `f587426`, with `origin/main` merged in at `7429936` (ticket 06)
+and at `cc57b3f` (ticket 02, file format version 3).
 
 - *Where it lives.* `MidiFile::beats()`, `durationBeats()` and `hasBeats()` in
   `MidiFile.h`/`MidiFile.cpp`; `ClipNode(graph, start, file)` in `TimelineNodes.h`;
@@ -52,8 +53,9 @@ from `origin/main` at `f587426`, with `origin/main` at `7429936` (ticket 06) mer
 - *Red.* Both test files were written first: `midi_file_tests` failed to compile on the
   missing accessors, and `timeline_persistence_tests` failed to link on the missing
   `timelineCodecs()`.
-- *Green.* Both pass; the Debug and Release suites passed 14 of 14 before the merge of
-  `7429936`, and the four affected test programs pass after it.
+- *Green.* Both pass. The full Debug and Release suites passed 14 of 14 before the
+  merges and again after the merge of `cc57b3f`, so the codecs and tests hold under
+  `MODULAR_GRAPH 3` unchanged.
 - *Evidence by item.* Beats and end in beats, seconds unchanged with tempo changes: "a
   MIDI file gives each message's beat and its end in beats beside seconds". A clip from a
   file, order kept, SMPTE refused: "a clip of a MIDI file holds its messages at their
