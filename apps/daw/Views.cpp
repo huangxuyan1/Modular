@@ -50,7 +50,7 @@ double tempoOf(const Workspace& project) {
 // Whether a top-level node is one the views know: a track, a timer, a main
 // output, or a mix node feeding a main output. Rule 3 reports more than one
 // timer or main output; the views still know them.
-bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& found) {
+bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown) {
   const auto& node = graph.node(id);
   if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
     return true;
@@ -61,18 +61,18 @@ bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& found) {
         return true;
     return false;
   }
-  return std::find(found.begin(), found.end(), id) != found.end();
+  return std::find(shown.begin(), shown.end(), id) != shown.end();
 }
 
 // A generic line for each top-level node the views do not know, such as a
 // supernode declaring Track without the track's shape or a clip outside any
 // track, so nothing in the project goes unseen:
 // "other: node 7, a supernode named Bass".
-std::string otherLines(const Workspace& project, const std::vector<NodeId>& found) {
+std::string otherLines(const Workspace& project, const std::vector<NodeId>& shown) {
   std::string text;
   const auto& graph = project.graph();
   for (const auto id : graph.nodeIds()) {
-    if (known(graph, id, found)) continue;
+    if (known(graph, id, shown)) continue;
     const auto& node = graph.node(id);
     std::string kind;
     if (dynamic_cast<const Supernode*>(&node)) kind = "a supernode";

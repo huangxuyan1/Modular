@@ -1,5 +1,4 @@
 #include "Project.h"
-#include "Rules.h"
 
 #include <algorithm>
 #include <charconv>
@@ -87,7 +86,21 @@ std::optional<long long> orderOf(const Workspace& project, NodeId track) {
   return order;
 }
 
+bool isTransportPort(PortType type) { return type == PortType::event(subtype::Transport); }
+bool isAudioPort(PortType type) { return type.domain == Domain::Audio; }
+
+template <class Keep>
+std::size_t countPorts(std::span<const PortSpec> ports, Keep keep) {
+  return static_cast<std::size_t>(std::count_if(
+      ports.begin(), ports.end(), [&](const PortSpec& port) { return keep(port.type); }));
+}
+
 } // namespace
+
+bool hasTrackShape(const Supernode& supernode) {
+  return countPorts(supernode.inputs(), isTransportPort) == 1 &&
+         countPorts(supernode.outputs(), isAudioPort) == 1;
+}
 
 Workspace newProject() {
   Workspace project;

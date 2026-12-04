@@ -44,38 +44,28 @@ bool declares(const Workspace& project, const GraphPath& path, NodeId node,
   return project.annotation(path, node, kNoPort, kRoleKey) == role;
 }
 
+enum class Along { Downstream, Upstream };
+
 // Whether `to` is reached from `from` along wires, leaving `from` by `port`
-// only, or by any output for kNoPort.
-bool reaches(const Graph& graph, NodeId from, PortId port, NodeId to) {
+// only (its outputs downstream, its inputs upstream), or by any for kNoPort.
+bool reaches(const Graph& graph, NodeId from, PortId port, NodeId to, Along along) {
+  const bool down = along == Along::Downstream;
   std::vector<NodeId> next;
   std::set<NodeId> seen;
-  for (const auto& wire : graph.connections())
-    if (wire.srcNode == from && (port == kNoPort || wire.srcPort == port))
-      next.push_back(wire.dstNode);
+  const auto step = [&](NodeId node, PortId only) {
+    for (const auto& wire : graph.connections()) {
+      const auto near = down ? wire.srcNode : wire.dstNode;
+      const auto nearPort = down ? wire.srcPort : wire.dstPort;
+      if (near == node && (only == kNoPort || nearPort == only))
+        next.push_back(down ? wire.dstNode : wire.srcNode);
+    }
+  };
+  step(from, port);
   while (!next.empty()) {
     const auto node = next.back();
     next.pop_back();
     if (node == to) return true;
-    if (!seen.insert(node).second) continue;
-    for (const auto& wire : graph.connections())
-      if (wire.srcNode == node) next.push_back(wire.dstNode);
-  }
-  return false;
-}
-
-// Whether `to`'s input `port` is fed, along wires, from `from`.
-bool fedBy(const Graph& graph, NodeId to, PortId port, NodeId from) {
-  std::vector<NodeId> next;
-  std::set<NodeId> seen;
-  for (const auto& wire : graph.connections())
-    if (wire.dstNode == to && wire.dstPort == port) next.push_back(wire.srcNode);
-  while (!next.empty()) {
-    const auto node = next.back();
-    next.pop_back();
-    if (node == from) return true;
-    if (!seen.insert(node).second) continue;
-    for (const auto& wire : graph.connections())
-      if (wire.dstNode == node) next.push_back(wire.srcNode);
+    if (seen.insert(node).second) step(node, kNoPort);
   }
   return false;
 }
@@ -174,6 +164,8 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
   const auto& graph = project.graph();
   const auto timer = timerOf(project);
   const auto output = mainOutputOf(project);
+  // tracks() holds only supernodes with the track's shape, so each has the
+  // one transport input and the one audio output looked up below.
   for (const auto id : tracks(project)) {
     const auto& track = static_cast<const Supernode&>(graph.node(id));
     const auto& inner = track.inner();
@@ -183,9 +175,9 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
     const auto audio =
         std::find_if(track.outputs().begin(), track.outputs().end(),
                      [](const PortSpec& port) { return isAudio(port.type); })->id;
-    if (timer && !fedBy(graph, id, transport, *timer))
+    if (timer && !reaches(graph, id, transport, *timer, Along::Upstream))
       found.push_back({"track: not driven by the timer", {{{}, id}}});
-    if (output && !reaches(graph, id, audio, *output))
+    if (output && !reaches(graph, id, audio, *output, Along::Downstream))
       found.push_back(
           {"track: cannot be heard: its output does not reach the main output",
            {{{}, id}}});
@@ -194,10 +186,10 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
     for (const auto clip : clipsOf(project, id)) {
       const auto& node = static_cast<const ClipNode&>(inner.node(clip));
       const auto label = clipLabel(project, {id}, clip);
-      if (!fedBy(inner, clip, node.transport(), transportIn))
+      if (!reaches(inner, clip, node.transport(), transportIn, Along::Upstream))
         found.push_back(
             {label + ": not driven by the track's transport input", {{{id}, clip}}});
-      if (!reaches(inner, clip, kNoPort, audioOut))
+      if (!reaches(inner, clip, kNoPort, audioOut, Along::Downstream))
         found.push_back({label + ": cannot be heard: its output does not reach the "
                                  "track's output",
                          {{{id}, clip}}});
@@ -235,7 +227,8 @@ std::string fromProjectFolder(std::string text, const Node& node,
   const auto* font = dynamic_cast<const SoundFontNode*>(&node);
   if (!font || !font->linked() || projectFile.empty()) return text;
   std::error_code error;
-  const auto folder = std::filesystem::absolute(projectFile, error).parent_path();
+  const auto folder =
+      std::filesystem::absolute(projectFile, error).lexically_normal().parent_path();
   if (error) return text;
   const auto relative = font->linkedFile().lexically_relative(folder);
   const auto whole = spelled(font->linkedFile());
@@ -245,11 +238,6 @@ std::string fromProjectFolder(std::string text, const Node& node,
 }
 
 } // namespace
-
-bool hasTrackShape(const Supernode& supernode) {
-  return countPorts(supernode.inputs(), isTransport) == 1 &&
-         countPorts(supernode.outputs(), isAudio) == 1;
-}
 
 std::span<const Constraint> rules() {
   static const Constraint all[]{trackShape, instrumentShape, timerAndOutput, clipsHeard};

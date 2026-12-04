@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "modular/Constraints.h"
-#include "modular/Supernode.h"
 #include "modular/Workspace.h"
 
 // The DAW's four rules, as constraints the workspace runs over the whole
@@ -26,10 +25,6 @@
 // breaks no role. A role on a primitive node, or an unknown role value, is no
 // violation: the views show such a node as a generic line.
 namespace modular::daw {
-
-// Whether the supernode has the Track role's shape: rule 1. A supernode that
-// declares Track fulfils the role only while it has it.
-bool hasTrackShape(const Supernode& supernode);
 
 // The four rules, in the order above.
 std::span<const Constraint> rules();
