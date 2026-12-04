@@ -64,13 +64,17 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
 // free input of the mix node feeding the main output, adding an input when
 // none is free. Throws, changing nothing, without exactly one timer, without
 // such a mix node, or when the template throws.
+//
+// This and importClip change the project through the workspace's edit calls,
+// so inside a batch each is one step of undo, which gives back the same
+// nodes; a throw part-way leaves its changes for the batch's rollback.
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument);
 
 // Adds a clip of the file's notes at `start` beats inside the track, wired
 // from the track's transport input to a new input of its merge node, and
 // names it. Throws, changing nothing, on a track without exactly one
-// transport input and one MIDI merge node.
+// transport input and one MIDI merge node, or for a start the clip refuses.
 NodeId importClip(Workspace& project, NodeId track, double start,
                   const nodes::MidiFile& file, const std::string& name);
 

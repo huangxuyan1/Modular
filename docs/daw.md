@@ -54,7 +54,9 @@ inside the instrument: MIDI in ──► soundfont node ──► audio out
   project's tempo, not the file's.
 
 A template builds what can fail, such as reading the soundfont, apart from the project
-and only then adds it, so a failed command leaves the project as it was.
+and only then adds it. The templates and the edits change the project only through the
+workspace's edit calls ([graph-persistence.md](graph-persistence.md#edit-calls-and-the-journal)),
+so each command is recorded in the journal (see [Undo and redo](#undo-and-redo)).
 
 ## Units
 
@@ -70,7 +72,8 @@ print. `daw_cli` is a prompt around it: one command per line, plain text back, e
 at `quit` or with its input (Ctrl+Z then Enter on Windows, Ctrl+D elsewhere).
 `daw_cli <project file>` opens that project first. Tests drive the same
 session with command text, so the prompt has no test-only command. A command that
-fails prints one line starting `error:` and changes nothing.
+fails prints one line starting `error:` and changes nothing, also when it fails
+halfway: its batch is rolled back (see [Undo and redo](#undo-and-redo)).
 
 Words are separated by spaces; double quotes keep spaces in one word, such as a path,
 and nothing is escaped, so a Windows path reads as typed.
@@ -99,6 +102,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `stop` | Stops playing; the playhead stays where it stopped |
 | `seek <position>` | Moves the playhead, stopped or playing |
 | `status` | Prints the playhead as bar and beat, the tempo, and playing or stopped |
+| `undo` | Takes back the last command that changed the project, and prints it |
+| `redo` | Makes the last command undone again, and prints it |
 | `help` | Lists every command, one line each |
 
 A track is named by its id, its name, or the number the views print. A clip is named
@@ -107,7 +112,9 @@ An **id** is the node id the graph minted, written with a leading `#`: `#8` is t
 whose supernode is node 8 at the top level, and a clip's id is its node's id inside its
 track's graph, so `clip move #8 #14 3` names clip 14 of track 8. The views print both.
 An id never shifts when other tracks or clips are added, renamed, moved or removed, and
-it survives save and open; a removed node's id is never minted again. A word of the id
+it survives save and open; a removed node's id is never minted again, except that an
+undo also takes back the ids its command minted (see [Undo and redo](#undo-and-redo)).
+A word of the id
 form, `#` and digits only, is always read as an id, and one that names no track, or no
 clip of the track, is an error that changes nothing: `error: track: no track #99`. A
 name of that form is refused by `track add`, `track rename` and `clip import`, so an id
@@ -120,10 +127,49 @@ the same ids, and a script that names ids replays exactly.
 
 `track remove` frees the mix input the track fed: trailing free inputs of the mix node
 go, down to the one input a new project has, and a free input left between wired ones
-is taken by the next `track add`. `track sound` repairs a track whose soundfont file
-was missing: once the new file is read, the node plays again and its warning goes. It
-reads and checks the file before it changes the track, so a file that does not parse
-or lacks the preset changes nothing.
+is taken by the next `track add`. `track sound` puts a new soundfont node, with the
+old one's voice limit, on the old one's wires inside the instrument, so it also
+repairs a track whose soundfont file was missing: the new node plays and the warning
+goes. The old node leaves with what it had loaded, so `undo` gives it back without
+reading its file. A file that does not parse or lacks the preset fails the command
+after the old node is out, and the rollback puts it back.
+
+### Undo and redo
+
+Each command that changes the project is one batch of the workspace's journal
+([ADR-0010](adr/0010-undo-is-a-journal-the-workspace-keeps.md)), labelled with the
+line as typed, without the spaces around it. `undo` plays the newest batch backwards
+and `redo` plays the newest undone one forwards, each printing one line with the
+label, or saying there is nothing:
+
+```
+daw> track remove Bass
+removed track Bass
+daw> undo
+undid track remove Bass
+daw> redo
+redid track remove Bass
+daw> redo
+nothing to redo
+```
+
+- **What is a step.** Every command but `new`, `open`, `save`, `quit`, `undo` and
+  `redo` runs inside a batch; one that changes nothing a save would hold makes no
+  step, so views, a failed command, a tempo set to the tempo it was, `seek` and Play
+  are not undone and drop nothing that could be redone. Any other command does drop it.
+- **What comes back.** A removed track or clip returns as the same node, with its ids,
+  its clips, its name and place and its loaded soundfont, which is not read again; the
+  views, the saved bytes and the bounce are those from before the command, and after
+  `redo` those from after it. A graph's id counter goes back with an undo, so ids a
+  command minted are minted again by the next command once it is undone. The playhead
+  stays where it is.
+- **A failed command** rolls its batch back, so even one that fails halfway, such as a
+  `track sound` whose file does not parse once the old node is out, leaves the project
+  and the journal as they were.
+- **The journal lives for the session.** `new` and `open` start with an empty one, and
+  it is never saved. Undoing back to the state of the last `new`, `open` or `save`
+  reads as saved: the unsaved-changes notice does not fire.
+- After `undo` and `redo` the violations and node warnings print, as after any change.
 
 ### Scripts
 
@@ -383,8 +429,8 @@ bar 10:2.375, tempo 140, stopped
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
   `arrangement`, `problems`, `view`, `help`, `save` and `quit` run, since none changes the
-  project. `quit` stops the sound before
-  the program ends. Every other command, `new` and `open` included, and a mistyped
+  project. `quit` stops the sound before the program ends. Every other command, `new`,
+  `open`, `undo` and `redo` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
   place, in the session. Editing while playing is the live editing that roadmap map
   ticket 10 (prepare on recompile) has to make possible first; it is what lifts this
@@ -413,7 +459,13 @@ view data it checks that the views print each id, that every command taking a tr
 a clip accepts one, that ids survive renames, moves and removals of others, that an id
 naming nothing changes nothing, that a name of the id form is refused, what
 `Session::view()` holds, the `view` form, and that two runs of the same commands mint
-the same ids.
+the same ids. For undo and redo it checks that after each command `undo` gives back
+the view, the saved bytes and the bounce from before it and `redo` those from after it;
+that an undone `track remove` returns the same node with the same ids while its
+soundfont file is gone from disk; what each prints; what is and is not a step; that a
+command failing halfway leaves the saved bytes and the journal as they were; that
+`new` and `open` empty the journal; that undoing back to the saved state reads as
+saved; and that the problems print after both.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also

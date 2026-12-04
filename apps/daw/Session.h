@@ -31,8 +31,12 @@ public:
   explicit Session(Options options);
 
   // Runs one command line and returns what to print: lines, each ending in a
-  // newline, or nothing for a blank line. A command that fails returns one
-  // line starting "error: " and has changed nothing. Words are separated by
+  // newline, or nothing for a blank line. Each command but new, open, save,
+  // quit, undo and redo runs as one batch of the workspace's journal (ADR-0010),
+  // labelled with the line as typed: `undo` takes back the newest batch that
+  // changed the project and `redo` makes it again, each printing that label.
+  // A command that fails returns one line starting "error: ", and its batch's
+  // rollback leaves the project as it was. Words are separated by
   // spaces; double quotes keep spaces in one word, such as a path. After
   // Open, after Play starts, before bounce, and after a command that changed
   // the project, the violations and node warnings follow (problemLines in
@@ -65,6 +69,12 @@ private:
   // new, open, save and quit: the project as a whole (ProjectFile.h).
   std::string projectCommand(const std::vector<std::string>& words,
                              const std::string& armed);
+  // undo and redo: they walk the journal and are no batch of it.
+  std::string walk(const std::vector<std::string>& words);
+  // Every other command, run inside the batch command() opened for it.
+  std::string batched(const std::vector<std::string>& words);
+  // Takes back the open batch of a command that failed.
+  void rollBack();
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
 
