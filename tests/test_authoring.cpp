@@ -939,7 +939,6 @@ struct LinkedGraph : SoundFontGraph {
 const char* const kLinkRecord = "\"modular.soundfont-link/1\"\n"
     "SETTINGS \"linked \\\"sounds/piano.sf2\\\" 1 5 1\"\nCONTENT \"\"\n";
 
-std::vector<std::string> warningsOf(const Node& node) { return node.warnings(); }
 } // namespace
 
 TEST_CASE("a linked soundfont node saves its relative path and settings and no bytes") {
@@ -948,7 +947,7 @@ TEST_CASE("a linked soundfont node saves its relative path and settings and no b
   CHECK(authored.synthNode().linked());
   CHECK(authored.synthNode().linkedFile() ==
         std::filesystem::path("project/sounds/piano.sf2"));
-  CHECK(warningsOf(authored.synthNode()).empty());
+  CHECK(authored.synthNode().warnings().empty());
   const auto text = authored.saved(linkClientCodecs(memory));
   CHECK(text.find(kLinkRecord) != std::string::npos);
   CHECK(memory->asked.empty()); // Save reads no file
@@ -983,6 +982,11 @@ TEST_CASE("a linked soundfont on another drive refuses to save and names the fil
   authored.synthNode().loadLinked("C:\\project\\sounds\\piano.sf2", twoPresetSoundFont());
   saveGraph(authored.workspace, output, linkClientCodecs(memory, "C:\\project"));
   CHECK(output.str().find("linked \\\"sounds/piano.sf2\\\" 0 0 1") != std::string::npos);
+  // One drive spelled in both cases is still one drive.
+  std::ostringstream lower;
+  saveGraph(authored.workspace, lower, linkClientCodecs(memory, "c:\\project\\songs"));
+  CHECK(lower.str().find("linked \\\"../sounds/piano.sf2\\\" 0 0 1") !=
+        std::string::npos);
 }
 #endif
 
@@ -1029,7 +1033,7 @@ TEST_CASE("a reopened linked soundfont renders the same samples as one saved who
       CHECK(node.bank() == 1);
       CHECK(node.program() == 5);
       CHECK(node.voiceLimit() == 1);
-      CHECK(warningsOf(node).empty());
+      CHECK(node.warnings().empty());
       CHECK(authored.saved(linkCodecs) == linkedText);
       CHECK(renderSoundFont(reopened, authored, rate, block) == expected);
     }
@@ -1054,7 +1058,7 @@ TEST_CASE("a linked soundfont whose file is missing opens silent and keeps its l
       CHECK(node.bank() == 1);
       CHECK(node.program() == 5);
       CHECK(node.voiceLimit() == 1);
-      CHECK(warningsOf(node) == std::vector<std::string>{
+      CHECK(node.warnings() == std::vector<std::string>{
           "soundfont: cannot find project/sounds/piano.sf2"});
       const auto found = nodeWarnings(reopened.graph());
       REQUIRE(found.size() == 1);
@@ -1107,7 +1111,7 @@ TEST_CASE("a linked file that is broken or lacks the preset opens silent and say
     CHECK(!node.ready());
     CHECK(node.bank() == 1);
     CHECK(node.program() == 5);
-    CHECK(warningsOf(node) == std::vector<std::string>{broken.warning});
+    CHECK(node.warnings() == std::vector<std::string>{broken.warning});
     std::stringstream again;
     saveGraph(reopened, again, codecs);
     CHECK(again.str() == text);
@@ -1115,7 +1119,7 @@ TEST_CASE("a linked file that is broken or lacks the preset opens silent and say
   }
 }
 
-TEST_CASE("a soundfont node never given a file still refuses to prepare when linked") {
+TEST_CASE("a soundfont node never given a file saves empty as a link and stays unready") {
   const auto memory = std::make_shared<MemoryFiles>();
   SoundFontGraph authored;
   authored.synthNode().setVoiceLimit(9);
@@ -1129,7 +1133,7 @@ TEST_CASE("a soundfont node never given a file still refuses to prepare when lin
   CHECK(!node.ready());
   CHECK(!node.linked());
   CHECK(node.voiceLimit() == 9);
-  CHECK(warningsOf(node).empty());
+  CHECK(node.warnings().empty());
   CHECK(memory->asked.empty());
   CHECK_THROWS_WITH_AS(Engine(reopened.graph(), 48000, 17),
                        "soundfont: load a soundfont first", std::invalid_argument);
@@ -1143,7 +1147,8 @@ TEST_CASE("the whole-file codec refuses a linked soundfont whose file is missing
   auto reopened = openGraph(file, codecs);
   std::ostringstream output;
   CHECK_THROWS_WITH_AS(saveGraph(reopened, output, soundFontClientCodecs()),
-                       "save: linked soundfont file is missing", std::invalid_argument);
+                       "save: linked soundfont file cannot be played",
+                       std::invalid_argument);
   CHECK(output.str().empty());
 }
 
@@ -1243,6 +1248,10 @@ TEST_CASE("linked files beside a graph file are read from disk and a deleted one
   CHECK(found[0].text == "soundfont: cannot find " +
         std::filesystem::absolute(source).lexically_normal().generic_string());
   CHECK(!sounds(renderSoundFont(silent, authored, 48000, 127)));
+
+  // Something of that name that is not a file to read is not found either.
+  std::filesystem::create_directory(source);
+  CHECK(nodeWarnings(openGraphFile(saved, codecs).graph()).size() == 1);
 }
 
 namespace {

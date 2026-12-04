@@ -1242,7 +1242,7 @@ TEST_CASE("a failed load throws and keeps the previous soundfont and preset") {
   CHECK(steadyLevel(rig.run()) == doctest::Approx(2000));
 }
 
-TEST_CASE("a linked load remembers its file and a failed one keeps the content and link") {
+TEST_CASE("a linked load remembers its file and a failed one keeps content and link") {
   Rig rig(kOneNote);
   CHECK_FALSE(rig.node().linked());
   CHECK_THROWS_WITH_AS(rig.node().linkedFile(), "soundfont: no linked file",
@@ -1304,7 +1304,8 @@ TEST_CASE("a restored link plays its preset or renders silence with one warning"
   CHECK(silent(rig.run()));
   auto renamed = font;
   renamed[3] = 'X';
-  rig.node().restoreLink("sounds/three.sf2", std::span<const std::uint8_t>(renamed), 0, 5);
+  rig.node().restoreLink("sounds/three.sf2", std::span<const std::uint8_t>(renamed), 0,
+                         5);
   CHECK(rig.node().warnings() == Warnings{
       "soundfont: cannot use sounds/three.sf2: missing RIFF header"});
   CHECK(silent(rig.run()));

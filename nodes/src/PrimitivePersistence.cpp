@@ -226,6 +226,14 @@ std::filesystem::path anchored(const std::filesystem::path& path,
   auto result = std::filesystem::absolute(path.empty() ? "." : path, error)
                     .lexically_normal();
   if (!result.has_filename() && result.has_parent_path()) result = result.parent_path();
+#ifdef _WIN32
+  // Windows spells one drive two ways, c: and C:, which compare unequal as text.
+  auto text = result.native();
+  if (text.size() >= 2 && text[1] == L':' && text[0] >= L'a' && text[0] <= L'z') {
+    text[0] = static_cast<wchar_t>(text[0] - L'a' + L'A');
+    result = std::filesystem::path(std::move(text));
+  }
+#endif
   return result;
 }
 
@@ -463,7 +471,7 @@ std::span<const NodeCodec> soundFontCodecs() {
        requireSoundFontPorts(node);
        // "empty" would drop the link and the preset the node still remembers.
        if (!node.ready() && node.linked())
-         throw std::invalid_argument("save: linked soundfont file is missing");
+         throw std::invalid_argument("save: linked soundfont file cannot be played");
        std::ostringstream settings;
        settings.imbue(std::locale::classic());
        if (!node.ready()) {
@@ -504,8 +512,11 @@ LinkedFiles linkedFilesBeside(const std::filesystem::path& graphFile) {
   if (error) throw std::invalid_argument("persistence: invalid graph file path");
   auto load = [folder](const std::string& relativePath)
       -> std::optional<LinkedFiles::Bytes> {
-    std::ifstream input(folder / std::filesystem::u8path(relativePath),
-                        std::ios::binary | std::ios::ate);
+    const auto file = folder / std::filesystem::u8path(relativePath);
+    // A folder of that name opens on some systems and has no size to read.
+    std::error_code missing;
+    if (!std::filesystem::is_regular_file(file, missing)) return std::nullopt;
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
     if (!input) return std::nullopt;
     const auto size = input.tellg();
     if (size < 0) return std::nullopt;

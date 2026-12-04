@@ -272,7 +272,7 @@ encoding, or sharing one soundfont between nodes, would be a container decision.
 self-contained file. A client that follows ADR-0007 passes the link codec below
 instead. A linked node saves whole under this codec too, as long as its file is
 loaded; one whose file is missing has no bytes to write, and Save refuses it with
-`save: linked soundfont file is missing` instead of writing `empty` and losing the
+`save: linked soundfont file cannot be played` instead of writing `empty` and losing the
 link.
 
 ### Linked soundfont representation
