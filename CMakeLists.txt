@@ -56,7 +56,8 @@ add_library(modular_recorder nodes/src/WavRecorderNode.cpp)
 target_link_libraries(modular_recorder PUBLIC modular_nodes)
 
 # Shared authoring and presentation, with no GUI dependency.
-add_library(modular_workspace workspace/src/GraphPersistence.cpp workspace/src/GraphFiles.cpp)
+add_library(modular_workspace workspace/src/GraphPersistence.cpp workspace/src/GraphFiles.cpp
+  workspace/src/Workspace.cpp)
 target_include_directories(modular_workspace PUBLIC workspace/include)
 target_link_libraries(modular_workspace PUBLIC modular_kernel)
 
