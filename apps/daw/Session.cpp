@@ -96,9 +96,9 @@ double parseTempo(const std::string& text) {
   return tempo;
 }
 
-TimerNode& timer(Workspace& project) {
+TimerNode& timer(Workspace& project, const std::string& command = "tempo") {
   const auto id = timerOf(project);
-  if (!id) throw std::invalid_argument("tempo: the project needs exactly one timer");
+  if (!id) throw std::invalid_argument(command + ": the project needs exactly one timer");
   return static_cast<TimerNode&>(project.graph().node(*id));
 }
 
@@ -164,6 +164,32 @@ std::string tempo(Workspace& project, const Words& words) {
   return "tempo " + formatNumber(node.tempo()) + '\n';
 }
 
+// --- the timeline: play, stop, seek, status (docs/daw.md, "Play") ---------
+
+// What may run while Play runs: the timeline and the views, nothing that
+// edits. Every other command, a mistyped one included, answers "stop before
+// editing". Roadmap ticket 10 (live editing) is what would lift this.
+bool runsWhilePlaying(const std::string& command) {
+  for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
+                              "arrangement", "problems", "save", "help", "quit"})
+    if (command == allowed) return true;
+  return false;
+}
+
+std::string seek(Workspace& project, const Words& words) {
+  expect(words, 2, 2, "seek <position>");
+  const auto beat = parsePosition(words[1]);
+  timer(project, "seek").setPosition(beat);
+  return "at bar " + formatPosition(beat) + '\n';
+}
+
+std::string status(Workspace& project, const Words& words, bool playing) {
+  expect(words, 1, 1, "status");
+  const auto& node = timer(project, "status");
+  return "bar " + formatPosition(node.position()) + ", tempo " + formatNumber(node.tempo()) +
+         (playing ? ", playing\n" : ", stopped\n");
+}
+
 std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFrames) {
   expect(words, 2, 2, "bounce <WAV file>");
   const auto rendering = renderSong(project, blockFrames);
@@ -186,14 +212,36 @@ std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFr
 
 Session::Session() : Session(Options{}) {}
 
-Session::Session(Options options) : options_(options), project_(newProject()) {}
+Session::Session(Options options)
+    : options_(options), project_(newProject()),
+      playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
 std::string Session::run(const std::string& line) {
+  auto said = playback_.reap();
+  if (!said.empty()) said = "playback stopped: " + said + '\n';
+  return said + command(line);
+}
+
+std::string Session::play(const Words& words) {
+  expect(words, 1, 1, "play");
+  if (playback_.playing()) return "already playing\n";
+  return "playing from bar " + formatPosition(playback_.start(project_)) + '\n';
+}
+
+std::string Session::stop(const Words& words) {
+  expect(words, 1, 1, "stop");
+  playback_.stop();
+  return "stopped at bar " + formatPosition(timer(project_, "stop").position()) + '\n';
+}
+
+std::string Session::command(const std::string& line) {
   try {
     const auto words = split(line);
     if (words.empty()) return {};
     const auto& command = words[0];
     const auto sub = words.size() > 1 ? words[1] : std::string();
+    if (playback_.playing() && !runsWhilePlaying(command))
+      throw std::invalid_argument("stop before editing");
     if (command == "new") {
       expect(words, 1, 1, "new");
       project_ = newProject();
@@ -216,6 +264,10 @@ std::string Session::run(const std::string& line) {
       expect(words, 1, 1, "arrangement");
       return arrangementView(project_);
     }
+    if (command == "play") return play(words);
+    if (command == "stop") return stop(words);
+    if (command == "seek") return seek(project_, words);
+    if (command == "status") return status(project_, words, playback_.playing());
     if (command == "bounce") return bounce(project_, words, options_.blockFrames);
     throw std::invalid_argument("unknown command: " + command);
   } catch (const std::exception& error) {
