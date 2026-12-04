@@ -1,10 +1,14 @@
 #pragma once
 
+#include <functional>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "Arrangement.h"
 #include "Console.h"
 #include "FileMenu.h"
+#include "Gestures.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -26,14 +30,21 @@ public:
   // The window is being closed: asks about unsaved changes, then sends `quit`.
   void close();
 
+  // Files dropped from the system's drag and drop at (x, y), in the toolkit's
+  // display coordinates: each becomes a `clip import` onto the track there, at
+  // the grid cell under the pointer, all sent as one batch. A drop anywhere
+  // else, or while a line runs, sends nothing.
+  void drop(const std::vector<std::string>& files, float x, float y);
+
   // Whether frames are wanted without input: the song plays, so the playhead
   // moves, or a line runs.
   bool live() const;
   // The project's file and whether it has unsaved changes (windowTitle).
   std::string title() const;
 
-  // The clip the user selected, by its track's id and its own; nothing at all
-  // when no clip is selected. Where the user is looking, never in the project.
+  // The clip the user selected, by its track's id and its own; a track alone,
+  // its header clicked, with no clip; nothing at all when nothing is selected.
+  // Where the user is looking, never in the project.
   struct Selection {
     modular::NodeId track = modular::kNoNode;
     modular::NodeId clip = modular::kNoNode;
@@ -41,6 +52,8 @@ public:
   const Selection& selection() const { return selection_; }
   // The arrangement's geometry as last drawn, scroll and zoom included.
   const ArrangementView& arrangement() const { return arrangement_; }
+  // The drag in progress, if any, and its preview.
+  const Drag& drag() const { return drag_; }
 
 private:
   void keys();
@@ -48,6 +61,13 @@ private:
   void drawFileMenu();
   void drawArrangement();
   void pointer(const modular::daw::ViewData& view, std::size_t rows);
+  void drawRename(const modular::daw::ViewData& view);
+  void drawMenus();
+  void drawAddTrack(const modular::daw::ViewData& view);
+  void drawTrackForm();
+  void startRename(const modular::daw::ViewData& view, Selection target);
+  void startTrackForm(modular::NodeId track);
+  void removeSelected();
   void drawBottomPane();
   void drawConsole();
   void drawStatus();
@@ -58,10 +78,33 @@ private:
   void playOrStop();
 
   Console& console_;
+  // The system's soundfont chooser; the File menu has the rest.
+  std::function<std::optional<std::string>()> chooseSoundFont_;
   FileMenu files_;
   // Where the user is looking, never part of the project.
   ArrangementView arrangement_;
   Selection selection_;
+  Drag drag_;
+  // The clip or track whose menu is open.
+  Selection menuTarget_;
+  // A name being edited in place, until Enter or a click elsewhere sends it
+  // and Escape drops it.
+  struct Rename {
+    Selection target;
+    std::string text;
+    std::string was;
+    bool focus = true;
+  };
+  std::optional<Rename> rename_;
+  // The soundfont and preset asked for by "Add track" (no track) or a track's
+  // "Sound...", until OK sends them.
+  struct TrackForm {
+    modular::NodeId track = modular::kNoNode;
+    std::string name;
+    std::string file;
+    std::string preset;
+  };
+  std::optional<TrackForm> form_;
   bool firstFrame_ = true;
   bool focusPrompt_ = true;
   bool promptActive_ = false;

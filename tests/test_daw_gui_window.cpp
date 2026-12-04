@@ -26,6 +26,7 @@
 
 #include "MidiTestFiles.h"
 #include "SoundFontTestFiles.h"
+#include "modular/nodes/TimelineNodes.h"
 
 // The real window's drawing code, run in process on Dear ImGui's null backend:
 // no window, no graphics device and no person. Input goes in through the
@@ -178,9 +179,14 @@ public:
   // Types a line at whatever has the keyboard, then presses Enter, each event
   // followed by the frames the program would draw for it.
   void type(daw_gui::Window& window, const std::string& line) {
-    ImGui::GetIO().AddInputCharactersUTF8(line.c_str());
-    input(window);
+    characters(window, line);
     key(window, ImGuiKey_Enter);
+  }
+
+  // Types the characters at whatever has the keyboard, and no Enter.
+  void characters(daw_gui::Window& window, const std::string& text) {
+    ImGui::GetIO().AddInputCharactersUTF8(text.c_str());
+    input(window);
   }
 
   // Presses and lets go of a key, with Ctrl held when asked. Space also types
@@ -203,11 +209,55 @@ public:
 
   // Moves to the point, presses the left button there and lets it go.
   void click(daw_gui::Window& window, float x, float y) {
+    press(window, x, y);
+    release(window);
+  }
+
+  // Two clicks in quick succession, as the toolkit counts a double click.
+  void doubleClick(daw_gui::Window& window, float x, float y) {
+    click(window, x, y);
+    click(window, x, y);
+  }
+
+  // Moves to the point and presses the button there, which stays down until
+  // release().
+  void press(daw_gui::Window& window, float x, float y,
+             ImGuiMouseButton button = ImGuiMouseButton_Left) {
     move(window, x, y);
-    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    ImGui::GetIO().AddMouseButtonEvent(button, true);
     input(window);
-    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  }
+
+  void release(daw_gui::Window& window, ImGuiMouseButton button = ImGuiMouseButton_Left) {
+    ImGui::GetIO().AddMouseButtonEvent(button, false);
     input(window);
+  }
+
+  void rightClick(daw_gui::Window& window, float x, float y) {
+    press(window, x, y, ImGuiMouseButton_Right);
+    release(window, ImGuiMouseButton_Right);
+  }
+
+  // Clicks the item `label` of the menu `menu` that the toolkit window `area`
+  // opened.
+  void clickMenuItem(daw_gui::Window& window, const char* area, const char* menu,
+                     const char* label) {
+    ImGuiWindow* owner = ImGui::FindWindowByName(area);
+    REQUIRE_MESSAGE(owner, area);
+    char name[32];
+    ImFormatString(name, sizeof name, "##Popup_%08x", owner->GetID(menu));
+    ImGuiWindow* popup = ImGui::FindWindowByName(name);
+    REQUIRE_MESSAGE(popup, menu);
+    // A menu item's id is that of an unnamed item under its label.
+    const ImVec2 at = find(window, name, ImHashStr("", 0, popup->GetID(label)), label);
+    click(window, at.x, at.y);
+  }
+
+  // Selects all the text in the field that has the keyboard and types a line
+  // in its place, then presses Enter.
+  void retype(daw_gui::Window& window, const std::string& line) {
+    key(window, ImGuiKey_A, true);
+    type(window, line);
   }
 
   // Turns the mouse wheel over the point, with Ctrl or Shift held when asked.
@@ -643,4 +693,348 @@ TEST_CASE("selection, scroll and zoom stay in the window and never reach the pro
   CHECK(linesOf(console) == lines);
   CHECK_FALSE(session.unsaved());
   CHECK(session.run("view") == before);
+}
+
+// --- the arrangement's gestures ---------------------------------------------------
+
+namespace {
+
+// A soundfont chooser that answers from the test: its path, or nothing for a
+// chooser the user cancelled; it counts how often it was shown.
+struct Choosers {
+  std::optional<std::string> soundFont;
+  int shown = 0;
+  daw_gui::FileChoosers make() {
+    daw_gui::FileChoosers choosers;
+    choosers.soundFont = [this] {
+      ++shown;
+      return soundFont;
+    };
+    return choosers;
+  }
+};
+
+// A window on the song songFile() saves, opened through the console.
+struct Song {
+  Folder folder;
+  std::string file = songFile(folder);
+  Toolkit toolkit;
+  modular::daw::Session session{quietSession()};
+  Console console{session, Console::Running::OnWorker};
+  Choosers choosers;
+  daw_gui::Window window{console, choosers.make()};
+
+  Song() {
+    console.open(file);
+    console.finish();
+    toolkit.settle(window);
+  }
+
+  const modular::daw::TrackView& track(std::size_t row) const {
+    return console.view().tracks.at(row);
+  }
+  float rowMiddle(std::size_t row) const {
+    return middle(daw_gui::rowArea(window.arrangement(), row));
+  }
+  float header() const { return window.arrangement().frame.headers.x + 6; }
+  float beatX(double beat) const { return window.arrangement().timeline.x(beat); }
+
+  // The lines sent since the song was opened.
+  Lines sent() const {
+    const Lines all = linesOf(console);
+    return Lines(all.begin() + 1, all.end());
+  }
+  void finish() {
+    console.finish();
+    toolkit.settle(window);
+  }
+};
+
+} // namespace
+
+TEST_CASE("Add track asks for a soundfont and a preset and sends track add") {
+  Song song;
+  const auto font = song.folder.file("tone.sf2");
+
+  SUBCASE("a cancelled chooser sends nothing") {
+    song.toolkit.clickItem(song.window, "##arrangement", "Add track");
+    CHECK(song.choosers.shown == 1);
+    CHECK_FALSE(contains(song.toolkit.frame(song.window), "Preset"));
+    CHECK(song.sent().empty());
+  }
+  SUBCASE("OK sends the file, the name and the preset typed") {
+    song.choosers.soundFont = font;
+    song.toolkit.clickItem(song.window, "##arrangement", "Add track");
+    const std::string asked = song.toolkit.frame(song.window);
+    CHECK(contains(asked, "Soundfont: " + font));
+    song.toolkit.clickItem(song.window, "Add track", "Preset");
+    song.toolkit.retype(song.window, "0:33");
+    song.toolkit.clickItem(song.window, "Add track", "Name");
+    song.toolkit.retype(song.window, "Low end");
+    song.toolkit.clickItem(song.window, "Add track", "OK");
+    song.finish();
+    CHECK(song.sent() == Lines{"track add \"Low end\" " + quoted(font) + " 0:33"});
+    REQUIRE(song.console.view().tracks.size() == 3);
+    CHECK(song.track(2).name == "Low end");
+    CHECK(song.track(2).instrument == "soundfont tone.sf2, preset 0:33");
+    CHECK(contains(song.toolkit.frame(song.window), "Low end"));
+  }
+  SUBCASE("the name is the file's unless typed, and Cancel sends nothing") {
+    song.choosers.soundFont = font;
+    song.toolkit.clickItem(song.window, "##arrangement", "Add track");
+    song.toolkit.clickItem(song.window, "Add track", "Cancel");
+    song.finish();
+    CHECK(song.sent().empty());
+    song.toolkit.clickItem(song.window, "##arrangement", "Add track");
+    song.toolkit.clickItem(song.window, "Add track", "OK");
+    song.finish();
+    CHECK(song.sent() == Lines{"track add \"tone\" " + quoted(font) + " 0:0"});
+    CHECK(song.track(2).name == "tone");
+  }
+}
+
+TEST_CASE("a MIDI file dropped on a track imports a clip at the grid cell there") {
+  Song song;
+  const auto hook = song.folder.file("hook.mid");
+  const auto keys = song.track(1).id;
+  song.window.drop({hook}, song.beatX(30.6), song.rowMiddle(1));
+  song.finish();
+  CHECK(song.sent() ==
+        Lines{"clip import " + modular::daw::idText(keys) + ' ' + quoted(hook) + " 8:3"});
+  REQUIRE(song.track(1).clips.size() == 2);
+  CHECK(song.track(1).clips[1].start == 30);
+  CHECK(song.track(1).clips[1].name == "hook");
+
+  // On the ruler, a header or below the tracks: nothing.
+  song.window.drop({hook}, song.beatX(3), middle(song.window.arrangement().frame.ruler));
+  song.window.drop({hook}, song.header(), song.rowMiddle(0));
+  song.window.drop({hook}, song.beatX(3), song.rowMiddle(4));
+  song.finish();
+  CHECK(song.sent().size() == 1);
+}
+
+TEST_CASE("a clip dragged shows its preview and sends one clip move on drop") {
+  Song song;
+  const auto& bass = song.track(0);
+  const auto bassId = bass.id;
+  const auto clip = bass.clips.at(1);
+  REQUIRE(clip.start == 32);
+  const float y = song.rowMiddle(0);
+  const auto before = song.session.run("view");
+
+  song.toolkit.press(song.window, song.beatX(33), y);
+  for (const double beat : {34.0, 35.5, 37.4}) song.toolkit.move(song.window, song.beatX(beat), y + 7);
+  CHECK(song.window.drag().dragging());
+  CHECK(song.window.drag().clip() == clip.id);
+  CHECK(song.window.drag().start() == 36);
+  // Nothing is sent while dragging.
+  CHECK(song.sent().empty());
+  CHECK(song.session.run("view") == before);
+
+  song.toolkit.release(song.window);
+  song.finish();
+  CHECK(song.sent() == Lines{"clip move " + modular::daw::idText(bassId) + ' ' +
+                             modular::daw::idText(clip.id) + " 10:1"});
+  CHECK(song.track(0).clips.at(1).start == 36);
+  CHECK(song.track(0).clips.at(1).id == clip.id);
+
+  SUBCASE("Escape cancels the drag and sends nothing") {
+    song.toolkit.press(song.window, song.beatX(37), y);
+    song.toolkit.move(song.window, song.beatX(45), y);
+    CHECK(song.window.drag().dragging());
+    song.toolkit.key(song.window, ImGuiKey_Escape);
+    CHECK_FALSE(song.window.drag().dragging());
+    song.toolkit.move(song.window, song.beatX(50), y);
+    song.toolkit.release(song.window);
+    song.finish();
+    CHECK(song.sent().size() == 1);
+    CHECK(song.track(0).clips.at(1).start == 36);
+  }
+  SUBCASE("a click selects and moves nothing") {
+    song.toolkit.click(song.window, song.beatX(37), y);
+    song.finish();
+    CHECK(song.sent().size() == 1);
+    CHECK(song.window.selection().clip == clip.id);
+  }
+}
+
+TEST_CASE("a header dragged to another row sends one track move") {
+  Song song;
+  const auto bass = song.track(0).id;
+  song.toolkit.press(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.move(song.window, song.header(), song.rowMiddle(0) + 12);
+  song.toolkit.move(song.window, song.header(), song.rowMiddle(1));
+  CHECK(song.window.drag().place() == 2);
+  CHECK(song.sent().empty());
+  song.toolkit.release(song.window);
+  song.finish();
+  CHECK(song.sent() == Lines{"track move " + modular::daw::idText(bass) + " 2"});
+  CHECK(song.track(1).id == bass);
+  CHECK(song.track(0).name == "Keys");
+}
+
+TEST_CASE("names are edited in place; Escape keeps the old one") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto clip = song.track(0).clips.at(0);
+
+  song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.retype(song.window, "Low end");
+  song.finish();
+  CHECK(song.sent() == Lines{"track rename " + modular::daw::idText(bass) + " \"Low end\""});
+  CHECK(song.track(0).name == "Low end");
+  CHECK(contains(song.toolkit.frame(song.window), "Low end"));
+
+  // Escape: nothing is sent and the name stays.
+  song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.key(song.window, ImGuiKey_A, true);
+  song.toolkit.characters(song.window, "Sub");
+  song.toolkit.key(song.window, ImGuiKey_Escape);
+  song.finish();
+  CHECK(song.sent().size() == 1);
+  CHECK(song.track(0).name == "Low end");
+  // A quote cannot be typed into a name.
+  song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.retype(song.window, "Sub \"bass\"");
+  song.finish();
+  CHECK(song.sent().back() == "track rename " + modular::daw::idText(bass) + " \"Sub bass\"");
+  CHECK(song.track(0).name == "Sub bass");
+
+  // A clip's name, double-clicked in its lane.
+  const auto area = daw_gui::clipArea(song.window.arrangement(), 0, clip);
+  song.toolkit.doubleClick(song.window, area.x + 5, middle(area));
+  song.toolkit.retype(song.window, "verse 1");
+  song.finish();
+  CHECK(song.sent().back() == "clip rename " + modular::daw::idText(bass) + ' ' +
+                                  modular::daw::idText(clip.id) + " \"verse 1\"");
+}
+
+TEST_CASE("Delete and the menus remove clips and tracks by id") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto first = song.track(0).clips.at(0);
+  const auto second = song.track(0).clips.at(1);
+
+  // A clip selected, then Delete.
+  const auto area = daw_gui::clipArea(song.window.arrangement(), 0, first);
+  song.toolkit.click(song.window, area.x + 5, middle(area));
+  song.toolkit.key(song.window, ImGuiKey_Delete);
+  song.finish();
+  CHECK(song.sent() == Lines{"clip remove " + modular::daw::idText(bass) + ' ' +
+                             modular::daw::idText(first.id)});
+  REQUIRE(song.track(0).clips.size() == 1);
+  CHECK(song.track(0).clips[0].id == second.id);
+
+  // The clip's menu.
+  const auto other = daw_gui::clipArea(song.window.arrangement(), 0, song.track(0).clips[0]);
+  song.toolkit.rightClick(song.window, other.x + 5, middle(other));
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Remove");
+  song.finish();
+  CHECK(song.sent().back() == "clip remove " + modular::daw::idText(bass) + ' ' +
+                                  modular::daw::idText(second.id));
+  CHECK(song.track(0).clips.empty());
+
+  // A track's menu, and a header selected, then Delete.
+  song.toolkit.rightClick(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##track menu", "Remove");
+  song.finish();
+  CHECK(song.sent().back() == "track remove " + modular::daw::idText(bass));
+  REQUIRE(song.console.view().tracks.size() == 1);
+  song.toolkit.click(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.key(song.window, ImGuiKey_Delete);
+  song.finish();
+  CHECK(song.sent().back() == "track remove " + modular::daw::idText(keys));
+  CHECK(song.console.view().tracks.empty());
+  for (const auto& entry : song.console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("a track's soundfont and preset change from its header") {
+  Song song;
+  const auto other = song.folder.write("other.sf2", toneFont());
+  const auto keys = song.track(1).id;
+  song.choosers.soundFont = other;
+  song.toolkit.rightClick(song.window, song.header(), song.rowMiddle(1));
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##track menu", "Sound...");
+  CHECK(contains(song.toolkit.frame(song.window), "Soundfont: " + other));
+  song.toolkit.clickItem(song.window, "Track sound", "Preset");
+  song.toolkit.retype(song.window, "33");
+  song.toolkit.clickItem(song.window, "Track sound", "OK");
+  song.finish();
+  CHECK(song.sent() ==
+        Lines{"track sound " + modular::daw::idText(keys) + ' ' + quoted(other) + " 33"});
+  CHECK(song.track(1).instrument == "soundfont other.sf2, preset 0:33");
+}
+
+TEST_CASE("a missing soundfont, a violation and an unknown node are all shown") {
+  Folder folder;
+  const auto lost = folder.write("lost.sf2", toneFont());
+  const auto project = folder.file("lost.modular");
+  {
+    modular::daw::Session script(quietSession());
+    script.run("track add Lead " + quoted(lost));
+    script.run("save " + quoted(project));
+    REQUIRE_FALSE(script.failed());
+  }
+  std::filesystem::remove(lost);
+
+  Toolkit toolkit;
+  modular::daw::Session session(quietSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  console.open(project);
+  console.finish();
+  // A node the DAW does not know, put in by another tool, and the violation
+  // it brings: a clip outside any track.
+  auto& graph = session.workspace().graph();
+  const auto stray = graph.addNode<modular::nodes::ClipNode>(
+      0.0, 4.0, std::vector<modular::nodes::ClipNode::Entry>{});
+  session.workspace().setAnnotation(stray, "daw.name", "stray");
+  // A line that prints no problems, so the console reads the session again.
+  console.send("tempo");
+  console.finish();
+  const std::string drawn = toolkit.settle(window);
+
+  CHECK(contains(drawn, "! Lead"));
+  CHECK(contains(drawn, "Lead: soundfont: cannot find lost.sf2"));
+  CHECK(contains(drawn, "other " + modular::daw::idText(stray) + " clip stray"));
+  CHECK(contains(drawn, "1 violation, 1 warning"));
+  CHECK_FALSE(contains(drawn, "violation: clip stray"));
+  const auto times = [](const std::string& text, const std::string& part) {
+    std::size_t count = 0;
+    for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + 1))
+      ++count;
+    return count;
+  };
+  // Open printed the warning in the console.
+  const std::string warning = "warning: Lead: soundfont: cannot find lost.sf2";
+  const std::size_t warned = times(drawn, warning);
+
+  // Clicking the count lists them.
+  toolkit.clickItem(window, "##status", "###problems");
+  const std::string listed = toolkit.frame(window);
+  CHECK(contains(listed, "violation: clip stray: outside any track"));
+  CHECK(times(listed, warning) == warned + 1);
+}
+
+TEST_CASE("a refused gesture shows its error and the project stays as it was") {
+  Song song;
+  const auto before = song.session.run("view");
+  song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
+  song.toolkit.retype(song.window, "#5");
+  song.finish();
+  REQUIRE(song.console.entries().size() == 2);
+  const auto& refused = song.console.entries().back();
+  CHECK(refused.failed);
+  CHECK(refused.reply.rfind("error: ", 0) == 0);
+  const std::string drawn = song.toolkit.frame(song.window);
+  const std::string error = refused.reply.substr(0, refused.reply.find('\n'));
+  // In the console and in the status line.
+  std::size_t shown = 0;
+  for (std::size_t at = drawn.find(error); at != std::string::npos;
+       at = drawn.find(error, at + 1))
+    ++shown;
+  CHECK(shown == 2);
+  CHECK(song.session.run("view") == before);
+  CHECK(song.track(0).name == "Bass");
 }

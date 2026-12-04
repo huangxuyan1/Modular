@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <functional>
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "Layout.h"
 #include "imgui.h"
@@ -25,20 +29,27 @@ constexpr ImGuiWindowFlags kAreaFlags = ImGuiWindowFlags_NoDecoration |
     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
     ImGuiWindowFlags_NoBringToFrontOnFocus;
 
-// The unsaved-changes question's title.
+// The titles of the unsaved-changes question and of the track forms.
 constexpr char kQuestion[] = "Unsaved changes";
+constexpr char kAddTrack[] = "Add track";
+constexpr char kTrackSound[] = "Track sound";
 
-// Colours: a failed command's reply, a clip, a selected clip and the playhead.
+// Colours: a failed command's reply, a clip, a selected clip or header, a
+// header marked with a problem, where a dragged header would land, and the
+// playhead.
 constexpr ImVec4 kErrorColour{1.0f, 0.45f, 0.4f, 1.0f};
 constexpr ImU32 kClipColour = IM_COL32(64, 104, 160, 255);
 constexpr ImU32 kSelectedClipColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kClipEdgeColour = IM_COL32(20, 30, 45, 255);
+constexpr ImU32 kSelectedHeaderColour = IM_COL32(52, 70, 98, 255);
+constexpr ImU32 kProblemColour = IM_COL32(245, 175, 70, 255);
+constexpr ImU32 kLandingColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
 
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
-// Beats get their own faint lines from this many pixels per beat.
-constexpr float kBeatLinePixels = 16.0f;
+// A name edited in place is at least this many lines of text wide.
+constexpr float kRenameLines = 8.0f;
 // The wheel scrolls this many lines of text a notch, and zooms by this factor.
 constexpr float kWheelLines = 3.0f;
 constexpr float kWheelZoom = 1.25f;
@@ -83,6 +94,46 @@ std::string counted(std::size_t count, const char* one, const char* many) {
   return std::to_string(count) + ' ' + (count == 1 ? one : many);
 }
 
+std::optional<std::string> choose(
+    const std::function<std::optional<std::string>()>& chooser) {
+  if (!chooser) return std::nullopt;
+  return chooser();
+}
+
+// A name typed in the window: a quote cannot be written in a command's word.
+int noQuotes(ImGuiInputTextCallbackData* data) { return data->EventChar == '"' ? 1 : 0; }
+
+bool blank(const std::string& text) {
+  return text.find_first_not_of(" \t") == std::string::npos;
+}
+
+// The row of the track, and the clip of it, the selection names, if both are
+// in the view; a selection of a track alone has no clip.
+struct Found {
+  std::size_t row = 0;
+  const TrackView* track = nullptr;
+  const ClipView* clip = nullptr;
+};
+std::optional<Found> locate(const ViewData& view, modular::NodeId track,
+                          modular::NodeId clip) {
+  for (std::size_t row = 0; row < view.tracks.size(); ++row) {
+    const TrackView& candidate = view.tracks[row];
+    if (candidate.id != track) continue;
+    if (clip == modular::kNoNode) return Found{row, &candidate, nullptr};
+    for (const ClipView& each : candidate.clips)
+      if (each.id == clip) return Found{row, &candidate, &each};
+  }
+  return std::nullopt;
+}
+
+// How a track's row is drawn besides its view data.
+struct TrackLook {
+  bool selected = false;                     // its header is selected
+  modular::NodeId selectedClip = modular::kNoNode;
+  std::vector<const ProblemView*> problems;  // those concerning it
+  const Drag* drag = nullptr;                // a clip of it may be dragged
+};
+
 void drawRuler(ImDrawList* draw, const ArrangementView& view) {
   const ArrangementFrame& frame = view.frame;
   const Timeline& timeline = view.timeline;
@@ -116,33 +167,62 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
   }
 }
 
+void drawClip(ImDrawList* draw, const ArrangementView& view, Area box,
+              const std::string& name, ImU32 colour) {
+  const float inset = ImGui::GetStyle().FramePadding.y / 2;
+  box.y += inset;
+  box.height -= 2 * inset;
+  draw->AddRectFilled(topLeft(box), bottomRight(box), colour);
+  draw->AddRect(topLeft(box), bottomRight(box), kClipEdgeColour);
+  const float left = std::max(box.x, view.frame.lanes.x);
+  label({left, box.y, box.x + box.width - left, box.height}, name,
+        ImGui::GetColorU32(ImGuiCol_Text));
+}
+
 void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
-               const TrackView& track, modular::NodeId selected) {
+               const TrackView& track, const TrackLook& look) {
   const ArrangementFrame& frame = view.frame;
   const Area strip = rowArea(view, row);
   const Area header{frame.headers.x, strip.y, frame.headers.width, strip.height};
   draw->AddRectFilled(topLeft(header), bottomRight(header),
-                      ImGui::GetColorU32(ImGuiCol_FrameBg));
+                      look.selected ? kSelectedHeaderColour
+                                    : ImGui::GetColorU32(ImGuiCol_FrameBg));
   draw->AddLine({header.x, header.y + header.height},
                 {strip.x + strip.width, header.y + header.height},
                 ImGui::GetColorU32(ImGuiCol_Separator));
-  label(header, track.name, ImGui::GetColorU32(ImGuiCol_Text));
-  label(header, track.instrument, ImGui::GetColorU32(ImGuiCol_TextDisabled),
-        ImGui::GetTextLineHeightWithSpacing());
+  const float second = ImGui::GetTextLineHeightWithSpacing();
+  if (look.problems.empty()) {
+    label(header, track.name, ImGui::GetColorU32(ImGuiCol_Text));
+    label(header, track.instrument, ImGui::GetColorU32(ImGuiCol_TextDisabled), second);
+  } else {
+    // Marked, with the first problem in place of the instrument: a missing
+    // soundfont's warning names the file.
+    label(header, "! " + track.name, kProblemColour);
+    std::string text = look.problems.front()->text;
+    if (look.problems.size() > 1)
+      text += " (+" + std::to_string(look.problems.size() - 1) + " more)";
+    label(header, text, kProblemColour, second);
+  }
 
-  // Clips inside the lanes only, later ones on top.
+  // Clips inside the lanes only, later ones on top; a clip being dragged is
+  // drawn as an outline where it is and whole where it would land.
   draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
-  const float inset = ImGui::GetStyle().FramePadding.y / 2;
+  const ClipView* dragged = nullptr;
   for (const ClipView& clip : track.clips) {
-    Area box = clipArea(view, row, clip);
-    box.y += inset;
-    box.height -= 2 * inset;
-    draw->AddRectFilled(topLeft(box), bottomRight(box),
-                        clip.id == selected ? kSelectedClipColour : kClipColour);
-    draw->AddRect(topLeft(box), bottomRight(box), kClipEdgeColour);
-    const float left = std::max(box.x, frame.lanes.x);
-    label({left, box.y, box.x + box.width - left, box.height}, clip.name,
-          ImGui::GetColorU32(ImGuiCol_Text));
+    const Area box = clipArea(view, row, clip);
+    if (look.drag && look.drag->dragging() && look.drag->kind() == Drag::Kind::Clip &&
+        look.drag->track() == track.id && look.drag->clip() == clip.id) {
+      dragged = &clip;
+      draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
+      continue;
+    }
+    drawClip(draw, view, box, clip.name,
+             clip.id == look.selectedClip ? kSelectedClipColour : kClipColour);
+  }
+  if (dragged) {
+    ClipView moved = *dragged;
+    moved.start = look.drag->start();
+    drawClip(draw, view, clipArea(view, row, moved), moved.name, kSelectedClipColour);
   }
   draw->PopClipRect();
 }
@@ -150,7 +230,9 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
 } // namespace
 
 Window::Window(Console& console, FileChoosers choosers)
-    : console_(console), files_(console, std::move(choosers)) {}
+    : console_(console),
+      chooseSoundFont_(choosers.soundFont),
+      files_(console, std::move(choosers)) {}
 
 void Window::draw() {
   console_.update();
@@ -164,10 +246,20 @@ void Window::draw() {
   area("##bottom", layout.bottom, [this] { drawBottomPane(); });
   area("##status", layout.status, [this] { drawStatus(); });
   drawQuestion();
+  drawTrackForm();
   firstFrame_ = false;
 }
 
 void Window::close() { files_.request(FileAction::Close); }
+
+void Window::drop(const std::vector<std::string>& files, float x, float y) {
+  if (console_.busy()) return;
+  std::vector<std::string> lines;
+  for (const std::string& file : files)
+    if (const auto line = dropLine(arrangement_, console_.view(), x, y, file))
+      lines.push_back(*line);
+  if (!lines.empty()) console_.send(lines);
+}
 
 bool Window::live() const {
   return console_.busy() || console_.view().transport.playing;
@@ -197,6 +289,18 @@ void Window::keys() {
   // console line already begun. An empty prompt does not take it.
   const bool typing = ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
   if (!typing && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
+  // Delete removes the selected clip, or the selected track, unless a form
+  // is open or anything is being typed, even in an empty prompt.
+  if (!ImGui::GetIO().WantTextInput && !form_ &&
+      ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+    removeSelected();
+}
+
+void Window::removeSelected() {
+  if (selection_.track == modular::kNoNode) return;
+  send(selection_.clip == modular::kNoNode
+           ? trackRemoveLine(selection_.track)
+           : clipRemoveLine(selection_.track, selection_.clip));
 }
 
 void Window::drawTransport() {
@@ -256,20 +360,23 @@ void Window::drawArrangement() {
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   const ImVec2 size = ImGui::GetContentRegionAvail();
   place(arrangement_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
-  const std::size_t rows = view.tracks.size() + view.others.size();
+  // The tracks' and others' rows, and one for the "Add track" button.
+  const std::size_t rows = view.tracks.size() + view.others.size() + 1;
   // The project may have lost rows since the last frame.
   scrollRows(arrangement_, 0, rows);
-  // A selected clip that is gone is no longer selected.
-  bool found = false;
-  for (const TrackView& track : view.tracks)
-    for (const ClipView& clip : track.clips)
-      found = found || (track.id == selection_.track && clip.id == selection_.clip);
-  if (!found) selection_ = {};
+  // A selected clip or track that is gone is no longer selected.
+  if (!locate(view, selection_.track, selection_.clip)) selection_ = {};
 
+  // The name being edited and the button come before the item over the whole
+  // arrangement, so the pointer finds them first.
+  drawRename(view);
+  drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
+  ImGui::SetCursorScreenPos(origin);
   ImGui::InvisibleButton("##arrangement",
                          ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)));
   pointer(view, rows);
+  drawMenus();
 
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const ArrangementFrame& frame = arrangement_.frame;
@@ -282,8 +389,24 @@ void Window::drawArrangement() {
   draw->PushClipRect(topLeft(rowsArea), bottomRight(rowsArea), true);
   for (std::size_t row = 0; row < view.tracks.size(); ++row) {
     const TrackView& track = view.tracks[row];
-    drawTrack(draw, arrangement_, row, track,
-              track.id == selection_.track ? selection_.clip : modular::kNoNode);
+    TrackLook look;
+    look.selected = track.id == selection_.track && selection_.clip == modular::kNoNode;
+    if (track.id == selection_.track) look.selectedClip = selection_.clip;
+    for (const ProblemView& problem : view.problems)
+      if (problem.track == track.id) look.problems.push_back(&problem);
+    look.drag = &drag_;
+    drawTrack(draw, arrangement_, row, track, look);
+  }
+  // Where a dragged header would land: a line on the far edge of the row it
+  // is over, as seen from where it came.
+  if (drag_.kind() == Drag::Kind::Header && drag_.dragging()) {
+    if (const auto from = locate(view, drag_.track(), modular::kNoNode)) {
+      const std::size_t to = drag_.place() - 1;
+      const Area strip = rowArea(arrangement_, to);
+      const float y = to > from->row ? strip.y + strip.height : strip.y;
+      draw->AddLine({rowsArea.x, y}, {rowsArea.x + rowsArea.width, y}, kLandingColour,
+                    3.0f);
+    }
   }
   for (std::size_t i = 0; i < view.others.size(); ++i) {
     const Area strip = rowArea(arrangement_, view.tracks.size() + i);
@@ -302,18 +425,49 @@ void Window::drawArrangement() {
 
 void Window::pointer(const ViewData& view, std::size_t rows) {
   const ImGuiIO& io = ImGui::GetIO();
-  if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-    const Hit hit = hitTest(arrangement_, view, io.MousePos.x, io.MousePos.y);
+  const float x = io.MousePos.x;
+  const float y = io.MousePos.y;
+  if (ImGui::IsItemActivated()) {
+    const Hit hit = hitTest(arrangement_, view, x, y);
     if (hit.kind == Hit::Kind::Ruler) {
       send(seekLine(hit.beat));
     } else if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
       selection_ = {track.id, track.clips[hit.clip].id};
+    } else if (hit.kind == Hit::Kind::Header) {
+      selection_ = {view.tracks[hit.track].id, modular::kNoNode};
     } else {
       selection_ = {};
     }
+    // A drag starts only when its line could be sent.
+    if (!console_.busy()) drag_.press(arrangement_, view, x, y);
+    // A double click on a clip or a header edits its name in place.
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+        (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header)) {
+      drag_.cancel();
+      startRename(view, selection_);
+    }
   }
+  if (ImGui::IsItemActive() && drag_.kind() != Drag::Kind::None) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) drag_.cancel();
+    else drag_.move(arrangement_, x, y);
+  }
+  if (ImGui::IsItemDeactivated())
+    if (const auto line = drag_.release()) send(*line);
+
   if (!ImGui::IsItemHovered()) return;
+  // The right button opens a clip's or a track's menu.
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {
+    const Hit hit = hitTest(arrangement_, view, x, y);
+    if (hit.kind == Hit::Kind::Clip) {
+      const TrackView& track = view.tracks[hit.track];
+      selection_ = menuTarget_ = {track.id, track.clips[hit.clip].id};
+      ImGui::OpenPopup("##clip menu");
+    } else if (hit.kind == Hit::Kind::Header) {
+      selection_ = menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
+      ImGui::OpenPopup("##track menu");
+    }
+  }
   // The wheel scrolls the tracks; with Shift, or sideways, it scrolls time;
   // with Ctrl it zooms time around the pointer.
   const float step = ImGui::GetTextLineHeight() * kWheelLines;
@@ -324,6 +478,135 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   else if (io.MouseWheel != 0)
     scrollRows(arrangement_, -io.MouseWheel * step, rows);
   if (io.MouseWheelH != 0) scrollBy(arrangement_.timeline, -io.MouseWheelH * step);
+}
+
+void Window::drawMenus() {
+  const bool idle = !console_.busy();
+  const ViewData& view = console_.view();
+  if (ImGui::BeginPopup("##clip menu")) {
+    if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
+    if (ImGui::MenuItem("Remove", "Delete", false, idle))
+      send(clipRemoveLine(menuTarget_.track, menuTarget_.clip));
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopup("##track menu")) {
+    if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
+    if (ImGui::MenuItem("Sound...", nullptr, false, idle))
+      startTrackForm(menuTarget_.track);
+    if (ImGui::MenuItem("Remove", "Delete", false, idle))
+      send(trackRemoveLine(menuTarget_.track));
+    ImGui::EndPopup();
+  }
+}
+
+void Window::startRename(const ViewData& view, Selection target) {
+  const auto found = locate(view, target.track, target.clip);
+  if (!found) return;
+  const std::string& name = found->clip ? found->clip->name : found->track->name;
+  rename_ = Rename{target, name, name};
+}
+
+void Window::drawRename(const ViewData& view) {
+  if (!rename_) return;
+  const auto found = locate(view, rename_->target.track, rename_->target.clip);
+  if (!found) {
+    rename_.reset();
+    return;
+  }
+  // Over the clip, or over the header's name.
+  const ArrangementFrame& frame = arrangement_.frame;
+  Area box = found->clip ? clipArea(arrangement_, found->row, *found->clip)
+                         : rowArea(arrangement_, found->row);
+  if (!found->clip) {
+    box.x = frame.headers.x;
+    box.width = frame.headers.width;
+  }
+  box.x = std::max(box.x, found->clip ? frame.lanes.x : frame.headers.x);
+  ImGui::SetCursorScreenPos({box.x, box.y});
+  ImGui::SetNextItemWidth(std::max(box.width, ImGui::GetFontSize() * kRenameLines));
+  if (rename_->focus) {
+    ImGui::SetKeyboardFocusHere();
+    rename_->focus = false;
+  }
+  // Escape drops the edit; it is seen before the field takes it.
+  const ImGuiID id = ImGui::GetID("##rename");
+  const bool cancelled =
+      ImGui::GetActiveID() == id && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  const bool entered = ImGui::InputText(
+      "##rename", &rename_->text,
+      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll |
+          ImGuiInputTextFlags_CallbackCharFilter,
+      noQuotes);
+  if (!cancelled && !entered && !ImGui::IsItemDeactivated()) return;
+  const Rename done = *rename_;
+  rename_.reset();
+  if (cancelled || done.text == done.was || blank(done.text)) return;
+  send(done.target.clip == modular::kNoNode
+           ? trackRenameLine(done.target.track, done.text)
+           : clipRenameLine(done.target.track, done.target.clip, done.text));
+}
+
+void Window::drawAddTrack(const ViewData& view) {
+  // Below the last row, while that is in view.
+  const ArrangementFrame& frame = arrangement_.frame;
+  const Area strip = rowArea(arrangement_, view.tracks.size() + view.others.size());
+  const ImVec2 padding = ImGui::GetStyle().FramePadding;
+  const float top = strip.y + padding.y;
+  if (top < frame.lanes.y || top + ImGui::GetFrameHeight() > frame.lanes.y + frame.lanes.height)
+    return;
+  ImGui::SetCursorScreenPos({frame.headers.x + padding.x, top});
+  ImGui::BeginDisabled(console_.busy());
+  if (ImGui::Button(kAddTrack)) startTrackForm(modular::kNoNode);
+  ImGui::EndDisabled();
+}
+
+void Window::startTrackForm(modular::NodeId track) {
+  const auto file = choose(chooseSoundFont_);
+  if (!file) return;
+  if (track == modular::kNoNode)
+    form_ = TrackForm{track, nameFromFile(*file), *file, "0:0"};
+  else
+    form_ = TrackForm{track, "", *file, ""};
+}
+
+void Window::drawTrackForm() {
+  if (!form_) return;
+  const bool adding = form_->track == modular::kNoNode;
+  const char* title = adding ? kAddTrack : kTrackSound;
+  if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+  const ImGuiViewport* viewport = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  if (!ImGui::BeginPopupModal(title, nullptr,
+                              ImGuiWindowFlags_AlwaysAutoResize |
+                                  ImGuiWindowFlags_NoSavedSettings))
+    return;
+  ImGui::AlignTextToFramePadding();
+  ImGui::Text("Soundfont: %s", form_->file.c_str());
+  ImGui::SameLine();
+  if (ImGui::Button("Choose...")) {
+    if (const auto file = choose(chooseSoundFont_)) form_->file = *file;
+  }
+  if (adding)
+    ImGui::InputText("Name", &form_->name, ImGuiInputTextFlags_CallbackCharFilter,
+                     noQuotes);
+  ImGui::InputTextWithHint("Preset", adding ? "0:0" : "the track's own", &form_->preset);
+  ImGui::TextDisabled("A preset is program or bank:program.");
+
+  bool done = false;
+  ImGui::BeginDisabled(console_.busy() || (adding && blank(form_->name)));
+  if (ImGui::Button("OK")) {
+    send(adding ? trackAddLine(form_->name, form_->file, form_->preset)
+                : trackSoundLine(form_->track, form_->file, form_->preset));
+    done = true;
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) done = true;
+  if (done) {
+    form_.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 void Window::drawBottomPane() {
@@ -398,16 +681,34 @@ void Window::drawStatus() {
     ImGui::TextUnformatted("Working...");
     return;
   }
+  // The last line's `error:`, if the session refused it.
+  const auto& entries = console_.entries();
+  if (!entries.empty() && entries.back().failed) {
+    const std::string& reply = entries.back().reply;
+    const std::string error = reply.substr(0, reply.find('\n'));
+    ImGui::TextColored(kErrorColour, "%s", error.c_str());
+    ImGui::SameLine();
+  }
+  const auto& problems = console_.view().problems;
   std::size_t violations = 0, warnings = 0;
-  for (const ProblemView& problem : console_.view().problems)
+  for (const ProblemView& problem : problems)
     ++(problem.kind == ProblemView::Kind::Violation ? violations : warnings);
   if (violations + warnings == 0) {
     ImGui::TextDisabled("Ready");
     return;
   }
-  ImGui::TextUnformatted((counted(violations, "violation", "violations") + ", " +
-                          counted(warnings, "warning", "warnings"))
-                             .c_str());
+  // The count opens the list.
+  const std::string count = counted(violations, "violation", "violations") + ", " +
+                            counted(warnings, "warning", "warnings");
+  if (ImGui::Selectable((count + "###problems").c_str(), false, 0,
+                        ImVec2(ImGui::CalcTextSize(count.c_str()).x, 0)))
+    ImGui::OpenPopup("##problems");
+  if (ImGui::BeginPopup("##problems")) {
+    for (const ProblemView& problem : problems)
+      ImGui::TextUnformatted(
+          (std::string(modular::daw::kindWord(problem.kind)) + ": " + problem.text).c_str());
+    ImGui::EndPopup();
+  }
 }
 
 void Window::drawQuestion() {
