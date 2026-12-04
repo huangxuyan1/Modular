@@ -253,7 +253,8 @@ if(WIN32)
   add_executable(graph_editor_ui_tests tests/test_graph_editor_app.cpp)
   target_link_libraries(graph_editor_ui_tests PRIVATE user32 gdi32 ole32)
   target_compile_definitions(graph_editor_ui_tests PRIVATE
-    MODULAR_TEST_MIDI=L"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one-note.mid")
+    MODULAR_TEST_MIDI=L"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/one-note.mid"
+    MODULAR_TEST_FIXTURES=L"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   add_dependencies(graph_editor_ui_tests graph_editor)
   add_test(NAME graph_editor_app COMMAND graph_editor_ui_tests
     "$<TARGET_FILE:graph_editor>"

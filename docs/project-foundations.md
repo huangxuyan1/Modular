@@ -99,6 +99,10 @@ not settled by the feature spec.
   App data and app rules are settled (ADR-0005): the workspace holds each app's
   annotations beside the graph, in the project file's app part, and runs the app's
   constraint checks; neither touches the kernel or changes what is heard.
+  Annotations are built: prefixed keys with opaque text values on nodes and ports,
+  saved by format version 3 and dropped with their node or port
+  (`docs/graph-persistence.md`). Node positions are the graph editor's. Constraint
+  checks, and annotations inside supernodes, are not built yet.
 - Two more decisions are accepted and not yet built. Source material such as a
   soundfont is a linked file named by a relative path, while what the user authors is
   stored in the project (ADR-0007). A node reports warnings about itself through one

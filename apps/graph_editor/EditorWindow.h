@@ -13,6 +13,7 @@
 #include <string>
 #include <filesystem>
 
+#include "NodeLayout.h"
 #include "PrimitivePalette.h"
 #include "modular/Workspace.h"
 #include "modular/GraphExecution.h"

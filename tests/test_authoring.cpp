@@ -1648,7 +1648,7 @@ TEST_CASE("shared save and open preserve authored identities and later minting")
   for (const auto sample : capture.samples()) CHECK(sample == 0.1875f);
 }
 
-TEST_CASE("a graph saved by the version 1 writer opens with its identities port types wires and positions") {
+TEST_CASE("a graph saved by the version 1 writer opens with its identities port types and wires") {
   // Saved once by the version-1 Save and never edited; tests/fixtures/README.md
   // records how. Expected values are literal, not recomputed: an audio port by
   // its channel count, a value or event port by its subtype (event 1 trigger,

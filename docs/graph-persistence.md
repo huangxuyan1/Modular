@@ -39,27 +39,31 @@ Open returns a replacement. Errors identify malformed/unsupported content or an
 unavailable file. Cycles remain authored wiring: the existing Engine reports
 them when Run compiles the graph, as it does for newly authored cycles.
 
-## Representation: MODULAR_GRAPH 2
+## Representation: MODULAR_GRAPH 3
 
 The versioned text container is deliberately small, inspectable and independent
-of native struct layout or a GUI library. Save always writes version 2, and Open
-reads versions 1 and 2 (see [Reading version 1](#reading-version-1)). Tokens occur
-in this order:
+of native struct layout or a GUI library. Save always writes version 3, and Open
+reads versions 1, 2 and 3 (see [Reading versions 1 and 2](#reading-versions-1-and-2)).
+A file has two parts (ADR-0005). The **graph part** runs from `NEXT` through the
+wires and is all an `Engine` is built from. The **app part** is the `ANNOTATIONS`
+list: what apps keep on nodes and ports. Tokens occur in this order:
 
 ```text
-MODULAR_GRAPH 2
+MODULAR_GRAPH 3
 NEXT 5
 NODES 1
 NODE 4 "modular.gain/1"
 SETTINGS "2"
 CONTENT ""
-POSITION 48 50
 INPUTS 2
 PORT 1 0 0 2 "in"
 PORT 2 1 3 0 "gain"
 OUTPUTS 1
 PORT 3 0 0 2 "out"
 WIRES 0
+ANNOTATIONS 2
+ANNOTATION 0 4 0 "graph-editor.position" "48 50"
+ANNOTATION 0 4 1 "other-app.group" "left"
 END
 ```
 
@@ -67,8 +71,8 @@ END
   It is a 64-bit decimal value from 1 through 4294967296. The last value represents
   exhausted 32-bit IDs; further minting fails instead of wrapping.
 - Nodes retain insertion order. Each has its original NodeId, versioned codec
-  kind, node-owned settings text, stored bytes, finite x/y coordinates, and
-  ordered input/output port lists.
+  kind, node-owned settings text, stored bytes and ordered input/output port
+  lists. The graph part holds no layout.
 - `PORT` stores PortId, numeric domain (Audio 0, Value 1, Event 2), the port
   type's `sub`, its `channels` and the name, in that order. `sub` is the opaque
   subtype in every domain, 0 for unspecified audio. `channels` is an audio port's
@@ -77,6 +81,8 @@ END
   port whose saved type differs from what its node declares.
 - `WIRES` is followed by that many `WIRE srcNode srcPort dstNode dstPort` records.
   References and type/cardinality rules go through Graph's ordinary `connect`.
+- `ANNOTATIONS` is followed by that many `ANNOTATION` records; see
+  [The app part](#the-app-part). A graph nobody annotated writes `ANNOTATIONS 0`.
 - Quoted strings use `std::quoted` escaping for quotes and backslashes. Stored
   bytes use lowercase hexadecimal within the quoted CONTENT field, including
   zero bytes. Whitespace separates tokens; there is no native-endian encoding.
@@ -87,24 +93,74 @@ END
   256 MiB and bounds parsed counts by the available file size.
 
 The ordinary graph format also applies to a supernode's inner graph. Parent
-graphs containing supernodes or boundary nodes are explicitly unsupported here;
+graphs containing supernodes or boundary nodes are explicitly unsupported here:
+Save refuses them with `save: supernodes and boundary nodes are unsupported`, and
 serialization never flattens them. Existing runtime composition is unchanged.
 
-### Reading version 1
+### The app part
 
-Version 1 is the format Save wrote before ADR-0003's third port type field. It
-differs from version 2 only in `PORT`, which carries one number between domain
-and name: `PORT 1 0 2 "in"`. Open reads that number by domain:
+`Workspace` holds annotations beside its graph: `setAnnotation`, `annotation`,
+`removeAnnotation` and `annotations(node)`, each naming a node, or a node and one
+of its ports. A key is the app's prefix, a dot and a name, both non-empty, such as
+`graph-editor.position`. A value is opaque text; the workspace never reads it.
+Every call throws for a node or port the graph does not hold, so an entry whose
+node or port has gone cannot be read, listed or saved, whichever call removed it.
+`deleteNodeWithConnections` erases a node's entries and its ports' in the same
+edit. An entry never changes what an `Engine` does.
+
+Each entry is one record:
+
+```text
+ANNOTATION depth supernode... node port "key" "value"
+```
+
+- `depth` supernode ids lead from the file's top graph to the graph that holds
+  the node. A file this version's Save writes has no supernodes, so `depth` is
+  always 0 and no id follows it.
+- `node` is the NodeId. `port` is the PortId of one of that node's ports, or 0
+  for an entry on the node itself; 0 is never minted.
+- The key and the value are quoted strings as above, so a value may hold quotes,
+  backslashes, line breaks and any other bytes.
+
+Save writes every entry of every app: nodes in graph order, a node's own entries
+before its ports', ports by ascending id, keys in byte order. Open keeps entries
+whose prefix it has never seen, and the next Save writes them back with the same
+keys and values. Open fails, and the caller's graph stays as it was, when:
+
+- a record names a node the graph part lacks, a port that node lacks, or a
+  non-empty path: `open: annotation names a missing node or port`;
+- two records share a node, port and key: `open: duplicate annotation`;
+- a key has no prefix: `open: annotation key needs an app prefix`;
+- the `ANNOTATIONS` list is absent, its count disagrees with its records, or a
+  record lacks a number or a quoted string;
+- anything follows `END`: `open: trailing graph content`.
+
+Node positions are the graph editor's annotations, under
+`graph-editor.position` (`kGraphEditorPositionKey`). The value is the node's x and
+y, two classic-locale numbers separated by one space. The editor draws a node
+with no such entry, or with one it cannot read, at the origin.
+
+### Reading versions 1 and 2
+
+Versions 1 and 2 have no app part: `END` follows the wires. Each node instead
+carries its layout in the graph part, as `POSITION x y` between `CONTENT` and
+`INPUTS`, with finite coordinates. Open turns each into that node's
+`graph-editor.position` annotation, written as version 3 would write it, so an
+older file opens with its layout and the next Save puts it in the app part.
+
+Version 2 otherwise matches version 3's graph part. Version 1 is the format Save
+wrote before ADR-0003's third port type field. Its `PORT` carries one number
+between domain and name: `PORT 1 0 2 "in"`. Open reads that number by domain:
 
 - for an audio port, it is `channels`, and `sub` is 0;
 - for a value or event port, it is `sub`, and `channels` is 0.
 
-Every other record and every validation rule above apply to both versions, so a
-version 1 graph opens with every port's channel count and subtype as it was
-saved. Opening it never rewrites the file; it becomes version 2 at the user's
+Every other record and every validation rule above apply to all three versions,
+so an older graph opens with every port's channel count and subtype as it was
+saved. Opening it never rewrites the file; it becomes version 3 at the user's
 next ordinary Save. `tests/fixtures/graph-version-1.modular` is a real file that
 version 1's Save wrote, and `tests/fixtures/graph-version-2.modular` one that
-version 2's Save wrote; the authoring tests open both.
+version 2's Save wrote; the authoring tests and the editor's app test open both.
 
 ### Versions
 
@@ -112,6 +168,9 @@ A change to the container format bumps `MODULAR_GRAPH`'s version, and every
 older version keeps opening; there is no save-as-older and no downgrade. Each
 version gets a fixture written by its own Save, committed before Save moves past
 it: version 1's before version 2's writer landed, version 2's before version 3's.
+Version 3 is not finished: its Save does not yet write supernodes or boundary
+nodes. Adding them extends version 3, and every file today's Save writes stays a
+valid version 3 file.
 A version Open does not know fails with `open: unsupported graph version`, and the
 caller's graph stays as it was. Node kind versions are separate: every codec keeps
 its own `/1` kind and encoding when the container version changes.
@@ -282,16 +341,22 @@ After loading, new signal/sink nodes drive the reconstructed constant/gain/mixer
 through Engine and verify actual samples. Corrupt-content tests retain the caller's
 original graph. File tests cover Unicode paths, replacement and failure preservation.
 
-Version coverage opens the version 1 fixture and checks every port and wire against
-literal values, and opens the version 2 fixture and checks every node, port, wire
-and position the same way. Saving the version 1 graph writes version 2, which
-reopens with the same ids, names, types and wires and leaves the fixture's bytes
-unchanged. A test-only node with an `audio(80, kMel)` output round-trips with its
+Version coverage opens the version 1 and version 2 fixtures and checks every
+node, port, wire and position against literal values. Saving either writes
+version 3, which reopens with the same ids, names, types, wires and annotations
+and leaves the fixture's bytes unchanged; the version 2 fixture's saved bytes are
+checked whole. Annotation coverage sets, reads, replaces, removes and lists
+entries on nodes and ports, checks the exact bytes Save writes, and checks that a
+deleted node's and a removed port's entries reach no file. A hand-written file
+with another app's keys reopens and saves with them unchanged. Every Open failure
+listed under [The app part](#the-app-part) is checked by its message, with the
+caller's graph kept. A test-only node with an `audio(80, kMel)` output round-trips with its
 subtype and still refuses an `audio(80)` input. Audio ports saved with zero
 channels, in either version, and version 2 ports with a lost or gained subtype or a
 channel count on a value port fail Open without replacing the graph.
 
 The actual Windows app tests cover Save/Open and Save As, restored layout/settings,
+both older fixtures opened with their saved layout and saved as version 3,
 Edit after Open from Run, unchanged saved content during processing, unsaved choices
 for New/Open/Close, cancelled Save, real Windows sharing-violation failures,
 unsupported Save, invalid Open, no autosave, Discard and Save while closing a running
