@@ -169,36 +169,31 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   for (const auto other : tracks(project))
     if (const auto number = orderOf(project, other)) order = std::max(order, *number);
 
+  // From here the project changes, through the workspace's edit calls.
   // A free mix input, or a new one.
-  auto& mixNode = static_cast<MixNode&>(graph.node(mix));
-  const auto inputs = mixNode.inputCount();
+  const auto& mixNode = static_cast<const MixNode&>(graph.node(mix));
   std::optional<PortId> free;
-  for (std::uint32_t i = 0; i < inputs && !free; ++i)
+  for (std::uint32_t i = 0; i < mixNode.inputCount() && !free; ++i)
     if (graph.connectionsOf(mix, mixNode.in(i)).empty()) free = mixNode.in(i);
-  if (!free) {
-    mixNode.configure(graph, mix, inputs + 1, mixNode.channels());
-    free = mixNode.in(inputs);
-  }
+  if (!free)
+    free = project.addPorts({}, mix, [](Graph& top, NodeId node) {
+      auto& grown = static_cast<MixNode&>(top.node(node));
+      grown.configure(top, node, grown.inputCount() + 1, grown.channels());
+    }).at(0);
 
-  // From here the project changes; a failure takes back every step.
-  std::optional<NodeId> track;
-  try {
-    track = graph.addNode<Supernode>();
-    static_cast<Supernode&>(graph.node(*track)).inner() = std::move(inner);
-    graph.connect(*timer, static_cast<TimerNode&>(graph.node(*timer)).transport(),
-                  *track, transportPort);
-    graph.connect(*track, audioPort, mix, *free);
-    project.setAnnotation(*track, kRoleKey, kTrackRole);
-    project.setAnnotation(*track, kNameKey, name);
-    project.setAnnotation(*track, kOrderKey, std::to_string(order + 1));
-    project.setAnnotation({*track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
-  } catch (...) {
-    if (track) project.deleteNodeWithConnections(*track);
-    if (mixNode.inputCount() != inputs)
-      mixNode.configure(graph, mix, inputs, mixNode.channels());
-    throw;
-  }
-  return *track;
+  const auto track = project.addNode({}, [&](Graph& top) {
+    const auto id = top.addNode<Supernode>();
+    static_cast<Supernode&>(top.node(id)).inner() = std::move(inner);
+    return id;
+  });
+  const auto& timerNode = static_cast<const TimerNode&>(graph.node(*timer));
+  project.connect({}, *timer, timerNode.transport(), track, transportPort);
+  project.connect({}, track, audioPort, mix, *free);
+  project.setAnnotation(track, kRoleKey, kTrackRole);
+  project.setAnnotation(track, kNameKey, name);
+  project.setAnnotation(track, kOrderKey, std::to_string(order + 1));
+  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  return track;
 }
 
 NodeId importClip(Workspace& project, NodeId track, double start,
@@ -215,25 +210,16 @@ NodeId importClip(Workspace& project, NodeId track, double start,
     throw std::invalid_argument(
         "clip: the track needs exactly one transport input and one MIDI merge");
 
-  // The clip checks its start and the file first, before anything is wired.
-  const auto clip = inner.addNode<ClipNode>(start, file);
-  auto& clipNode = static_cast<ClipNode&>(inner.node(clip));
-  auto& merge = static_cast<EventMergeNode&>(inner.node(merges[0]));
-  std::optional<PortId> input;
-  try {
-    input = merge.appendInput();
-    const auto transport = static_cast<BoundaryNode&>(inner.node(transports[0])).port();
-    inner.connect(transports[0], transport, clip, clipNode.transport());
-    inner.connect(clip, clipNode.midi(), merges[0], *input);
-    project.setAnnotation({track}, clip, kNoPort, kNameKey, name);
-  } catch (...) {
-    // Takes back every step; the annotation is the last, so none was written.
-    for (const auto& wire : inner.connectionsOf(clip))
-      inner.disconnect(wire.dstNode, wire.dstPort);
-    if (input) inner.removePort(merges[0], *input);
-    inner.removeNode(clip);
-    throw;
-  }
+  const GraphPath path{track};
+  const auto clip = project.addNode<ClipNode>(path, start, file);
+  const auto& clipNode = static_cast<const ClipNode&>(inner.node(clip));
+  const auto input = project.addPorts(path, merges[0], [](Graph& graph, NodeId node) {
+    static_cast<EventMergeNode&>(graph.node(node)).appendInput();
+  }).at(0);
+  const auto& boundary = static_cast<const BoundaryNode&>(inner.node(transports[0]));
+  project.connect(path, transports[0], boundary.port(), clip, clipNode.transport());
+  project.connect(path, clip, clipNode.midi(), merges[0], input);
+  project.setAnnotation(path, clip, kNoPort, kNameKey, name);
   return clip;
 }
 
@@ -279,14 +265,21 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track) {
   return std::nullopt;
 }
 
-const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
+std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId track) {
   const auto instrument = instrumentOf(project, track);
-  if (!instrument) return nullptr;
+  if (!instrument) return std::nullopt;
   const auto& inner =
       supernode(supernode(project.graph(), track).inner(), *instrument).inner();
   const auto fonts = nodesOf<SoundFontNode>(inner);
-  if (fonts.empty()) return nullptr;
-  return &static_cast<const SoundFontNode&>(inner.node(fonts[0]));
+  if (fonts.empty()) return std::nullopt;
+  return SoundFontPlace{{track, *instrument}, fonts[0]};
+}
+
+const SoundFontNode* soundFontOf(const Workspace& project, NodeId track) {
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place) return nullptr;
+  return &static_cast<const SoundFontNode&>(
+      project.graphAt(place->path).node(place->node));
 }
 
 SoundFontNode* soundFontOf(Workspace& project, NodeId track) {

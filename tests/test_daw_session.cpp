@@ -924,9 +924,11 @@ TEST_CASE("track sound points the soundfont at another file or preset and repair
   CHECK(bass.warnings().size() == 1);
   CHECK(song.run("track sound Bass " + song.font) ==
         "Bass plays soundfont tone.sf2, preset 0:33\n");
-  CHECK(bass.ready());
-  CHECK(bass.warnings().empty());
-  CHECK(bass.linkedFile() == song.folder.path / "tone.sf2");
+  // A new node took the old one's place (Edits.h), so an undo gives it back.
+  auto& repaired = fontOf(song.session, 0);
+  CHECK(repaired.ready());
+  CHECK(repaired.warnings().empty());
+  CHECK(repaired.linkedFile() == song.folder.path / "tone.sf2");
 
   song.folder.write("not-a-font.sf2", {'R', 'I', 'F', 'F', 0, 0, 0, 0});
   checkRefused(song, {"track sound", "track sound Bass",
@@ -936,9 +938,10 @@ TEST_CASE("track sound points the soundfont at another file or preset and repair
                       "track sound Bass " + song.folder.quoted("missing.sf2"),
                       "track sound Bass " + song.folder.quoted("not-a-font.sf2"),
                       "track sound Drums " + song.font});
-  CHECK(bass.linkedFile() == song.folder.path / "tone.sf2");
-  CHECK(bass.program() == 33);
-  CHECK(bass.ready());
+  CHECK(&fontOf(song.session, 0) == &repaired);
+  CHECK(repaired.linkedFile() == song.folder.path / "tone.sf2");
+  CHECK(repaired.program() == 33);
+  CHECK(repaired.ready());
 }
 
 TEST_CASE("clip move changes the clip's start and nothing else") {
@@ -1248,7 +1251,8 @@ TEST_CASE("help lists every command with one line each") {
        {"new", "open", "save", "quit", "play", "stop", "seek", "status", "tempo",
         "track add", "track rename",
         "track move", "track remove", "track sound", "clip import", "clip move",
-        "clip remove", "tracks", "arrangement", "problems", "view", "bounce", "help"}) {
+        "clip remove", "tracks", "arrangement", "problems", "view", "bounce", "help",
+        "undo", "redo"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
   }
@@ -1260,6 +1264,198 @@ TEST_CASE("track and clip list their commands when the second word is not one") 
   CHECK(session.run("track fly") ==
         "error: usage: track add|rename|move|remove|sound ...\n");
   CHECK(session.run("clip") == "error: usage: clip import|move|remove ...\n");
+}
+
+// --- undo and redo -------------------------------------------------------------
+
+namespace {
+
+// What undo must give back: everything the views show, the saved bytes and
+// the bounce.
+struct State {
+  std::string view, file;
+  std::vector<std::uint8_t> sound;
+  bool operator==(const State&) const = default;
+};
+
+State stateOf(Song& song) {
+  return {song.run("view"), saved(song), bounced(song, "state.wav")};
+}
+
+} // namespace
+
+TEST_CASE("undo gives back the views, the saved bytes and the bounce from before each "
+          "command, and redo those from after it") {
+  Song song;
+  const auto other = song.folder.write("other.sf2", steadyFont(8000, 0));
+  for (const auto& command : std::vector<std::string>{
+           "tempo 140", "track add Pad " + song.font + " 33", "track rename Bass Low",
+           "track move Keys 1", "clip import Keys " + song.riff + " 3 verse",
+           "clip move Low 2 7", "clip remove Low 1", "track sound Keys " + other + " 0",
+           "track sound Low " + song.font + " 0", "track remove Pad", "track remove Low",
+           "track remove Keys"}) {
+    CAPTURE(command);
+    const auto before = stateOf(song);
+    song.run(command);
+    const auto after = stateOf(song);
+    CHECK(after != before);
+    CHECK(song.run("undo") == "undid " + command + '\n');
+    CHECK(stateOf(song) == before);
+    CHECK(song.run("redo") == "redid " + command + '\n');
+    CHECK(stateOf(song) == after);
+  }
+  // All the way back to the song, and forwards again.
+  for (int i = 0; i < 12; ++i) song.run("undo");
+  CHECK(song.run("tracks") ==
+        "1. #8 Bass: soundfont tone.sf2, preset 0:33, 2 clips\n"
+        "2. #10 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n");
+  for (int i = 0; i < 12; ++i) song.run("redo");
+  CHECK(song.run("tracks") == "no tracks\n");
+}
+
+TEST_CASE("an undone track remove gives the track back with the same ids, and its "
+          "soundfont is not read again") {
+  Song song;
+  const auto before = stateOf(song);
+  const auto* font = &fontOf(song.session, 0);
+  CHECK(song.run("track remove Bass") == "removed track Bass\n");
+  // Neither track could read its file again now.
+  std::filesystem::remove(song.folder.path / "tone.sf2");
+  CHECK(song.run("undo") == "undid track remove Bass\n");
+  CHECK(stateOf(song) == before);
+  CHECK(&fontOf(song.session, 0) == font);
+  CHECK(fontOf(song.session, 0).ready());
+  CHECK(song.run("problems") == "no problems\n");
+}
+
+TEST_CASE("a redone track add or track sound gives back the same soundfont node, and "
+          "its file is not read again") {
+  Song song;
+  const auto other = song.folder.write("other.sf2", steadyFont(8000, 0));
+  song.run("track add Pad " + other);
+  song.run("track sound Keys " + other);
+  const auto after = stateOf(song);
+  const auto* pad = &fontOf(song.session, 2);
+  const auto* keys = &fontOf(song.session, 1);
+  song.run("undo");
+  song.run("undo");
+  std::filesystem::remove(song.folder.path / "other.sf2");
+  CHECK(song.run("redo") == "redid track add Pad " + other + '\n');
+  CHECK(song.run("redo") == "redid track sound Keys " + other + '\n');
+  CHECK(&fontOf(song.session, 2) == pad);
+  CHECK(&fontOf(song.session, 1) == keys);
+  CHECK(stateOf(song) == after);
+  CHECK(song.run("problems") == "no problems\n");
+}
+
+TEST_CASE("undo and redo say what they undid and redid, or that there is nothing") {
+  Session session;
+  CHECK(session.run("undo") == "nothing to undo\n");
+  CHECK_FALSE(session.failed());
+  CHECK(session.run("redo") == "nothing to redo\n");
+  CHECK_FALSE(session.failed());
+  // Neither a view, a tempo set to the tempo it was, nor the playhead is a step.
+  session.run("tempo 120");
+  session.run("seek 3");
+  session.run("tracks");
+  CHECK(session.run("undo") == "nothing to undo\n");
+
+  CHECK(session.run("tempo 90") == "tempo 90\n");
+  CHECK(session.run("tempo   100 ") == "tempo 100\n");
+  CHECK(session.run("undo") == "undid tempo   100\n");
+  CHECK(session.run("tempo") == "tempo 90\n");
+  CHECK(session.run("undo") == "undid tempo 90\n");
+  CHECK(session.run("undo") == "nothing to undo\n");
+  CHECK(session.run("redo") == "redid tempo 90\n");
+  // A view and a failed command leave what can be redone.
+  session.run("tracks");
+  CHECK(session.run("tempo 0").rfind("error: ", 0) == 0);
+  CHECK(session.run("redo") == "redid tempo   100\n");
+  CHECK(session.run("redo") == "nothing to redo\n");
+  // A new command drops it.
+  session.run("undo");
+  session.run("tempo 60");
+  CHECK(session.run("redo") == "nothing to redo\n");
+  CHECK(session.run("tempo") == "tempo 60\n");
+  // The playhead stays where the user put it.
+  CHECK(session.run("status") == "bar 3:1, tempo 60, stopped\n");
+
+  CHECK(session.run("undo now") == "error: usage: undo\n");
+  CHECK(session.run("redo now") == "error: usage: redo\n");
+}
+
+TEST_CASE("a command that fails halfway leaves the saved bytes and the journal as they "
+          "were") {
+  Song song;
+  song.folder.write("not-a-font.sf2", {'R', 'I', 'F', 'F', 0, 0, 0, 0});
+  song.run("track rename Bass Low");
+  const auto before = stateOf(song);
+  const auto shape = fingerprint(song.session);
+  // track sound takes the old soundfont node out before the new one reads its
+  // file; the batch puts it back.
+  CHECK(song.session.run("track sound Low " + song.folder.quoted("not-a-font.sf2"))
+            .rfind("error: ", 0) == 0);
+  CHECK(song.session.run("track sound Low " + song.font + " 5:9") ==
+        "error: soundfont: no preset at bank 5 program 9\n");
+  CHECK(stateOf(song) == before);
+  CHECK(fingerprint(song.session) == shape);
+  CHECK(song.run("undo") == "undid track rename Bass Low\n");
+  CHECK(song.session.run("track rename Drums X") ==
+        "error: track: no track named Drums\n");
+  CHECK(song.run("redo") == "redid track rename Bass Low\n");
+}
+
+TEST_CASE("new and open start with nothing to undo") {
+  Song song;
+  song.run("save " + song.folder.quoted("song.modular"));
+  CHECK(song.run("new") == "new project\n");
+  CHECK(song.run("undo") == "nothing to undo\n");
+  song.run("tempo 99");
+  song.run("open " + song.folder.quoted("song.modular")); // the notice
+  CHECK(song.run("open " + song.folder.quoted("song.modular")) ==
+        "opened " + (song.folder.path / "song.modular").string() + '\n');
+  CHECK(song.run("undo") == "nothing to undo\n");
+  CHECK(song.run("redo") == "nothing to redo\n");
+}
+
+TEST_CASE("undoing back to the saved state reads as saved") {
+  Song song;
+  song.run("save " + song.folder.quoted("song.modular"));
+  song.run("tempo 140");
+  song.run("track rename Bass Low");
+  song.run("undo");
+  song.run("undo");
+  CHECK(song.run("new") == "new project\n");
+
+  Song past;
+  past.run("save " + past.folder.quoted("song.modular"));
+  past.run("undo"); // takes the last clip import back, past the save
+  CHECK(past.run("new").rfind("notice: unsaved changes", 0) == 0);
+  past.run("redo");
+  CHECK(past.run("new") == "new project\n");
+
+  // The same from the state Open gave.
+  Song opened;
+  opened.run("save " + opened.folder.quoted("song.modular"));
+  opened.run("open " + opened.folder.quoted("song.modular"));
+  opened.run("track remove Keys");
+  opened.run("undo");
+  CHECK(opened.run("new") == "new project\n");
+}
+
+TEST_CASE("the violations and warnings print after undo and redo") {
+  Song song;
+  // A stray clip added around the journal, as another tool would; the edit
+  // outside a batch empties the journal, so the steps below start after it.
+  auto& workspace = song.session.workspace();
+  const auto stray =
+      workspace.graph().addNode<ClipNode>(0.0, 4.0, std::vector<ClipNode::Entry>{});
+  workspace.setAnnotation(stray, "daw.name", "stray");
+  const std::string problem = "violation: clip stray: outside any track\n";
+  CHECK(song.run("tempo 140") == "tempo 140\n" + problem);
+  CHECK(song.run("undo") == "undid tempo 140\n" + problem);
+  CHECK(song.run("redo") == "redid tempo 140\n" + problem);
+  CHECK(song.run("redo") == "nothing to redo\n");
 }
 
 // --- scripts -----------------------------------------------------------------
@@ -1612,7 +1808,7 @@ TEST_CASE("while playing, ticket 11's edits answer stop before editing") {
   for (const auto& edit : std::vector<std::string>{
            "track rename Steady Other", "track move Steady 1", "track remove Steady",
            "track sound Steady " + font, "clip move Steady 1 2",
-           "clip remove Steady 1"}) {
+           "clip remove Steady 1", "undo", "redo"}) {
     CAPTURE(edit);
     CHECK(player.session.run(edit) == "error: stop before editing\n");
     CHECK(player.session.failed());
