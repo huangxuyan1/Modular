@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "Edits.h"
+#include "PluginInstrument.h"
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Views.h"
@@ -77,9 +78,10 @@ constexpr char kTrackRenameUsage[] = "track rename <track> <name>";
 constexpr char kTrackMoveUsage[] = "track move <track> <place>";
 constexpr char kTrackRemoveUsage[] = "track remove <track>";
 constexpr char kTrackSoundUsage[] = "track sound <track> <soundfont file> [preset]";
+constexpr char kTrackPluginUsage[] = "track plugin <track> <VST3 plugin>";
 constexpr char kClipMoveUsage[] = "clip move <track> <clip> <position>";
 constexpr char kClipRemoveUsage[] = "clip remove <track> <clip>";
-constexpr char kTrackUsage[] = "track add|rename|move|remove|sound ...";
+constexpr char kTrackUsage[] = "track add|rename|move|remove|sound|plugin ...";
 constexpr char kClipUsage[] = "clip import|move|remove ...";
 
 // What `help` prints: every command's usage and what it does, one line each.
@@ -102,6 +104,7 @@ constexpr HelpLine kHelp[] = {
     {kTrackMoveUsage, "puts the track at that place in the list"},
     {kTrackRemoveUsage, "removes the track and its clips"},
     {kTrackSoundUsage, "points the track at another soundfont or preset"},
+    {kTrackPluginUsage, "plays the track on a VST3 instrument (not saved yet)"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipMoveUsage, "starts the clip at the position"},
     {kClipRemoveUsage, "removes the clip"},
@@ -258,19 +261,40 @@ std::string trackSound(Workspace& project, const Words& words) {
   expect(words, 4, 5, kTrackSoundUsage);
   const auto track = findTrack(project, words[2]);
   const auto* font = soundFontOf(project, track);
-  if (!font) throw std::invalid_argument("track: its instrument holds no soundfont node");
-  // With no preset given, the track keeps the one it plays, or wanted.
-  const auto preset = words.size() == 5
-                          ? parsePreset(words[4])
-                          : std::pair<std::uint16_t, std::uint16_t>{font->bank(),
-                                                                    font->program()};
+  const bool plugin = pluginFileOf(project, track).has_value();
+  if (!font && !plugin)
+    throw std::invalid_argument("track: its instrument holds no soundfont node");
+  // With no preset given, the track keeps the one it plays, or wanted; a plugin
+  // track going back to a soundfont starts on 0:0.
+  const auto preset = words.size() == 5 ? parsePreset(words[4])
+                      : font ? std::pair<std::uint16_t, std::uint16_t>{font->bank(),
+                                                                       font->program()}
+                             : std::pair<std::uint16_t, std::uint16_t>{0, 0};
   const auto bytes = readFile(words[3]);
   const auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
-  setTrackSound(project, track, file, bytes, preset.first, preset.second);
+  if (font)
+    setTrackSound(project, track, file, bytes, preset.first, preset.second);
+  else
+    replaceInstrument(project, track,
+                      soundFontInstrument(file, bytes, preset.first, preset.second));
   const auto fileName = file.filename().u8string();
   return nameOf(project, {}, track) + " plays soundfont " +
          std::string(fileName.begin(), fileName.end()) + ", preset " +
          std::to_string(preset.first) + ':' + std::to_string(preset.second) + '\n';
+}
+
+// Provisional: docs/daw.md#plugin-tracks.
+std::string trackPlugin(Workspace& project, const Words& words) {
+  expect(words, 4, 4, kTrackPluginUsage);
+  const auto track = findTrack(project, words[2]);
+  // A bundle named with a separator at its end is named by its folder.
+  auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
+  if (!file.has_filename()) file = file.parent_path();
+  replaceInstrument(project, track, pluginInstrument(file));
+  const auto fileName = file.filename().u8string();
+  return nameOf(project, {}, track) + " plays plugin " +
+         std::string(fileName.begin(), fileName.end()) + " (" +
+         pluginClassOf(project, track) + ")\n";
 }
 
 std::string clipMove(Workspace& project, const Words& words) {
@@ -409,6 +433,7 @@ std::string Session::command(const std::string& line) {
       if (sub == "move") return trackMove(project_, words);
       if (sub == "remove") return trackRemove(project_, words);
       if (sub == "sound") return trackSound(project_, words);
+      if (sub == "plugin") return trackPlugin(project_, words);
       throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
     }
     if (command == "clip") {

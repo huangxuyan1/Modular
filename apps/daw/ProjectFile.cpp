@@ -7,8 +7,10 @@
 #include <sstream>
 #include <stdexcept>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
+#include "PluginInstrument.h"
 #include "Project.h"
 #include "modular/GraphPersistence.h"
 #include "modular/NodeWarnings.h"
@@ -60,6 +62,14 @@ NodeCodec snapshotSoundFontCodec() {
 } // namespace
 
 void saveProject(const Workspace& project, const std::filesystem::path& file) {
+  // Provisional: how a saved project names a plugin is the user's decision D1
+  // (docs/daw.md#plugin-tracks), so a project holding one is not saved at all.
+  std::string plugins;
+  for (const auto track : tracks(project))
+    if (pluginFileOf(project, track))
+      plugins += (plugins.empty() ? "" : ", ") + nameOf(project, {}, track);
+  if (!plugins.empty())
+    throw std::invalid_argument("save: plugin tracks cannot be saved yet: " + plugins);
   saveGraphFile(project, file, projectCodecs(file));
 }
 
@@ -68,9 +78,10 @@ Workspace openProject(const std::filesystem::path& file) {
 }
 
 std::string projectSnapshot(const Workspace& project) {
-  const NodeCodec soundFont[]{snapshotSoundFontCodec()};
+  std::vector<NodeCodec> snapshotKinds{snapshotSoundFontCodec()};
+  for (auto& plugin : pluginSnapshotCodecs()) snapshotKinds.push_back(std::move(plugin));
   std::ostringstream out;
-  saveGraph(project, out, codecsWith(soundFont));
+  saveGraph(project, out, codecsWith(snapshotKinds));
   return out.str();
 }
 

@@ -185,7 +185,8 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 # daw_cli and the session tests share it.
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
-  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp)
+  apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
+  apps/daw/PluginInstrument.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -463,4 +464,16 @@ if(MODULAR_VST3)
     MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   add_dependencies(plugin_instrument_tests modular_plugin_fixtures)
   add_test(NAME plugin_instrument_tests COMMAND plugin_instrument_tests)
+
+  # The DAW's plugin tracks (docs/daw.md#plugin-tracks): `track plugin` and the
+  # instrument it builds. Without the option the command says the build has none.
+  target_link_libraries(modular_daw PRIVATE modular_plugin_instrument)
+  target_compile_definitions(modular_daw PUBLIC MODULAR_DAW_PLUGINS=1)
+  add_executable(daw_plugin_tests tests/test_daw_plugin.cpp)
+  target_include_directories(daw_plugin_tests PRIVATE third_party/doctest)
+  target_link_libraries(daw_plugin_tests PRIVATE modular_daw)
+  target_compile_definitions(daw_plugin_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(daw_plugin_tests modular_plugin_fixtures)
+  add_test(NAME daw_plugin_tests COMMAND daw_plugin_tests)
 endif()

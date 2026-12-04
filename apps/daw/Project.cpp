@@ -176,6 +176,8 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     project.setAnnotation(*track, kNameKey, name);
     project.setAnnotation(*track, kOrderKey, std::to_string(order + 1));
     project.setAnnotation({*track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+    for (const auto& [key, value] : ports.annotations)
+      project.setAnnotation({*track}, ports.node, kNoPort, key, value);
   } catch (...) {
     if (track) project.deleteNodeWithConnections(*track);
     if (mixNode.inputCount() != inputs)
@@ -275,6 +277,15 @@ SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
   // The same node the const query finds; the project it is in is not const.
   return const_cast<SoundFontNode*>(
       soundFontOf(static_cast<const Workspace&>(project), track));
+}
+
+std::optional<std::filesystem::path> pluginFileOf(const Workspace& project,
+                                                  NodeId track) {
+  const auto instrument = instrumentOf(project, track);
+  if (!instrument) return std::nullopt;
+  const auto file = project.annotation({track}, *instrument, kNoPort, kPluginKey);
+  if (!file) return std::nullopt;
+  return std::filesystem::u8path(*file);
 }
 
 std::optional<NodeId> timerOf(const Workspace& project) {

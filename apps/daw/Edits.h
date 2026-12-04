@@ -4,11 +4,12 @@
 #include <filesystem>
 #include <span>
 
+#include "Project.h"
 #include "modular/Workspace.h"
 
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
-// `clip move` and `clip remove`. Each checks what can fail before it changes
+// `track plugin`, `clip move` and `clip remove`. Each checks what can fail before it changes
 // anything, so a refused edit leaves the project as it was. The steps after
 // the checks cannot be refused: removing a free merge or mix input, and a node
 // with no wires left, is always allowed.
@@ -33,6 +34,13 @@ void removeTrack(Workspace& project, NodeId track);
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    std::span<const std::uint8_t> bytes, std::uint16_t bank,
                    std::uint16_t program);
+
+// Replaces the track's instrument with the one the template builds, wired
+// where the old one was, and declares it the Instrument. The template runs
+// first, so one that throws changes nothing; the old instrument then goes with
+// its wires and annotations. Throws for a track with no instrument.
+void replaceInstrument(Workspace& project, NodeId track,
+                       const InstrumentTemplate& instrument);
 
 // Sets the clip's start in beats; nothing else changes.
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start);

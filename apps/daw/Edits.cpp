@@ -79,6 +79,37 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
   font->setPreset(bank, program);
 }
 
+void replaceInstrument(Workspace& project, NodeId track,
+                       const InstrumentTemplate& instrument) {
+  auto& inner = innerOf(project, track);
+  const auto old = instrumentOf(project, track);
+  if (!old) throw std::invalid_argument("track: it has no instrument");
+  const auto ports = instrument(inner);
+  if (!dynamic_cast<const Supernode*>(&inner.node(ports.node))) {
+    inner.removeNode(ports.node);
+    throw std::invalid_argument("track: an instrument must be a supernode");
+  }
+  // The old instrument's wires, found before they go: what fed its MIDI input
+  // and what its audio output fed.
+  std::vector<std::pair<NodeId, PortId>> feeds, fed;
+  for (const auto& wire : inner.connectionsOf(*old)) {
+    if (wire.dstNode == *old) feeds.emplace_back(wire.srcNode, wire.srcPort);
+    else fed.emplace_back(wire.dstNode, wire.dstPort);
+  }
+  for (const auto& wire : inner.connectionsOf(*old))
+    inner.disconnect(wire.dstNode, wire.dstPort);
+  // A node removed from an inner graph directly keeps its annotations out of
+  // reach but present, so they go first.
+  for (const auto& entry : project.annotations({track}, *old))
+    project.removeAnnotation({track}, *old, entry.port, entry.key);
+  inner.removeNode(*old);
+  for (const auto& [node, port] : feeds) inner.connect(node, port, ports.node, ports.midiIn);
+  for (const auto& [node, port] : fed) inner.connect(ports.node, ports.audioOut, node, port);
+  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  for (const auto& [key, value] : ports.annotations)
+    project.setAnnotation({track}, ports.node, kNoPort, key, value);
+}
+
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {
   requireClip(innerOf(project, track), clip).setStart(start);
 }

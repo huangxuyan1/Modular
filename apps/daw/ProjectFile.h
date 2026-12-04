@@ -12,7 +12,9 @@ namespace modular::daw {
 
 // Writes the project to `file`, replacing it only once the whole project is
 // encoded. Throws, writing nothing, where a soundfont has no relative path
-// from the file's folder, naming the soundfont.
+// from the file's folder, naming the soundfont, and, for now, where any track
+// plays a plugin, naming those tracks ("save: plugin tracks cannot be saved
+// yet: Synth").
 void saveProject(const Workspace& project, const std::filesystem::path& file);
 
 // Reads the project at `file` into a new workspace; the caller's project is

@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "modular/Workspace.h"
@@ -21,7 +22,7 @@
 //   top level:   timer -+-> Bass -+-> mix --> main output
 //                       +-> Keys -+
 //   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
-//   inside an instrument: MIDI in --> soundfont node --> audio out
+//   inside an instrument: MIDI in --> soundfont or plugin node --> audio out
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
 namespace modular::daw {
@@ -33,6 +34,9 @@ inline constexpr char kNameKey[] = "daw.name";
 inline constexpr char kOrderKey[] = "daw.order";
 inline constexpr char kTrackRole[] = "track";
 inline constexpr char kInstrumentRole[] = "instrument";
+// On a plugin instrument's supernode: the plugin file it was loaded from, as a
+// whole path (provisional: docs/daw.md#plugin-tracks; nothing saves it yet).
+inline constexpr char kPluginKey[] = "daw.plugin";
 
 // A new project: a timer at 120 beats per minute, a stereo mix node with one
 // free input, and the main output, wired mix to output.
@@ -47,6 +51,8 @@ struct InstrumentPorts {
   NodeId node = kNoNode;
   PortId midiIn = kNoPort;
   PortId audioOut = kNoPort;
+  // Annotations, key and value, for the caller to write on the supernode.
+  std::vector<std::pair<std::string, std::string>> annotations;
 };
 using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 
@@ -57,6 +63,17 @@ using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
+
+// A plugin instrument: a supernode around one VST3 instrument node loaded
+// from `file`, a bundle folder or a single .vst3 file, annotated with the
+// file's whole path under kPluginKey. A file that does not load throws with
+// the node's "vst3: ..." message. In a build without plugin hosting
+// (MODULAR_VST3 off) it throws "track: this build has no plugin hosting".
+// Defined in PluginInstrument.cpp.
+InstrumentTemplate pluginInstrument(std::filesystem::path file);
+
+// Whether this build hosts plugins: MODULAR_VST3 was on.
+bool pluginHosting();
 
 // Adds a track named `name` holding the instrument the template builds, after
 // every numbered track in the order. Wires the timer into it and it into a
@@ -94,6 +111,11 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
 // The soundfont node inside the track's instrument, if it has one.
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
+
+// The plugin file the track's instrument was loaded from, if it is a plugin
+// instrument: its kPluginKey annotation.
+std::optional<std::filesystem::path> pluginFileOf(const Workspace& project,
+                                                  NodeId track);
 
 // The top level's one node of each kind, or nothing when there is none or
 // more than one.

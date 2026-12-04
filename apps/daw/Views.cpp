@@ -16,9 +16,14 @@ std::string counted(std::size_t count, const char* one, const char* many) {
 }
 
 // What the track's instrument is. A soundfont instrument names its file, by
-// its file name alone, and its preset; any other instrument is generic.
+// its file name alone, and its preset; a plugin instrument its file name; any
+// other instrument is generic.
 std::string instrumentLine(const Workspace& project, NodeId track) {
   if (!instrumentOf(project, track)) return "no instrument";
+  if (const auto plugin = pluginFileOf(project, track)) {
+    const auto file = plugin->filename().u8string();
+    return "plugin " + std::string(file.begin(), file.end());
+  }
   const auto* font = soundFontOf(project, track);
   if (!font) return "instrument";
   const auto preset =
