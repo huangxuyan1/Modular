@@ -233,9 +233,14 @@ public:
     return ins_.back();
   }
 
-  // Arity cannot change while an Engine borrows the graph, so the cursors
-  // sized here last until the next prepare and process() never allocates.
+  // One cursor per input, sized between blocks so process() never allocates:
+  // here when the node starts running, and in portsChanged() when an input is
+  // added or removed while it runs (ADR-0011). A cursor holds nothing from
+  // one block to the next, so sizing them again loses nothing.
   void prepare(const PrepareInfo&) override {
+    cursors_.assign(ins_.size(), Cursor{});
+  }
+  void portsChanged(const PrepareInfo&) override {
     cursors_.assign(ins_.size(), Cursor{});
   }
 
@@ -278,7 +283,7 @@ private:
   std::vector<PortId> ins_;
   PortId out_ = kNoPort;
   std::uint32_t subtype_;
-  std::vector<Cursor> cursors_; // one per input, sized in prepare()
+  std::vector<Cursor> cursors_; // one per input, sized between blocks
 };
 
 // --- sinks ---------------------------------------------------------------

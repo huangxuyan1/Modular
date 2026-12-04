@@ -1795,7 +1795,7 @@ void removeCounted(Graph& g, const Counted& c) {
 
 } // namespace
 
-TEST_CASE("a recompile carries a running node over, prepares a new one, releases a removed one") {
+TEST_CASE("a recompile carries a kept node over, prepares a new one, releases a removed one") {
   Graph g;
   Counted kept, removed, added;
   addCounted(g, kept);
@@ -1818,7 +1818,8 @@ TEST_CASE("a recompile carries a running node over, prepares a new one, releases
   engine->process(37);
   // The carried node went on counting; the new one started at its first block.
   REQUIRE(kept.sink->samples().size() == 98);
-  for (std::size_t i = 0; i < 98; ++i) CHECK(kept.sink->samples()[i] == static_cast<float>(i));
+  for (std::size_t i = 0; i < 98; ++i)
+    CHECK(kept.sink->samples()[i] == static_cast<float>(i));
   REQUIRE(added.sink->samples().size() == 37);
   CHECK(added.sink->samples().front() == 0.0f);
 
@@ -1844,7 +1845,7 @@ TEST_CASE("the stream clock goes on counting across a recompile") {
   CHECK(engine->streamTime() == 187);
 }
 
-TEST_CASE("a node that fires at stream frame zero does not fire again after a recompile") {
+TEST_CASE("a node that fires at stream frame zero does not fire again after the swap") {
   Graph g;
   const auto trigger = place<TriggerAtNode>(g, 0);
   const auto count = place<EventCountNode>(g);
