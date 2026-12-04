@@ -10,6 +10,7 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Mixer.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -162,7 +163,7 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   inner.connect(merge, static_cast<EventMergeNode&>(inner.node(merge)).out(), ports.node,
                 ports.midiIn);
   const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
-  inner.connect(ports.node, ports.audioOut, audio, audioPort);
+  buildStrip(inner, ports.node, ports.audioOut, audio, audioPort);
   const auto transportPort = static_cast<BoundaryNode&>(inner.node(transport)).port();
 
   long long order = 0;
@@ -189,6 +190,7 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   const auto& timerNode = static_cast<const TimerNode&>(graph.node(*timer));
   project.connect({}, *timer, timerNode.transport(), track, transportPort);
   project.connect({}, track, audioPort, mix, *free);
+  joinSolo(project, track);
   project.setAnnotation(track, kRoleKey, kTrackRole);
   project.setAnnotation(track, kNameKey, name);
   project.setAnnotation(track, kOrderKey, std::to_string(order + 1));

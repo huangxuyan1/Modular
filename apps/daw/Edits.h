@@ -23,7 +23,8 @@ void moveTrack(Workspace& project, NodeId track, std::size_t place);
 
 // Deletes the track's supernode with its wires and every annotation on it or
 // inside it, then frees its mix input: trailing free inputs of the mix node
-// are removed, down to the one input a new project has.
+// are removed, down to the one input a new project has. The solo node's
+// inputs it fed go, and the solo node too once it has no wire left.
 void removeTrack(Workspace& project, NodeId track);
 
 // Puts a new soundfont node, linked to `file`, whose bytes these are, at the

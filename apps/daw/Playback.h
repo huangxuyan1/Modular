@@ -58,8 +58,9 @@ public:
   // starting nothing, without exactly one timer and one main output, without
   // a sound device, when the device or the Engine cannot be made, or when
   // no thread can be started to play on. The graph must not change shape
-  // until stop().
-  double start(Workspace& project);
+  // until stop(). `afterBlock`, when given, runs after each block on the
+  // loop's thread, between blocks, as a meter is read.
+  double start(Workspace& project, std::function<void()> afterBlock = {});
   // Ends Play: the device plays out what it queued and closes, and the timer
   // stops at the beat its last block reached, so the next Play continues
   // from what was heard.

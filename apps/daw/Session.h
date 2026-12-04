@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Bounce.h"
+#include "Mixer.h"
 #include "Playback.h"
 #include "ViewData.h"
 #include "modular/Workspace.h"
@@ -37,7 +38,9 @@ public:
   // changed the project and `redo` makes it again, each printing that label.
   // A command that fails returns one line starting "error: ", and its batch's
   // rollback leaves the project as it was. Words are separated by
-  // spaces; double quotes keep spaces in one word, such as a path. After
+  // spaces; double quotes keep spaces in one word, such as a path. A line
+  // "gesture <key> <command>" runs the command with the key as its batch's
+  // merge key and the command alone as its label. After
   // Open, after Play starts, before bounce, and after a command that changed
   // the project, the violations and node warnings follow (problemLines in
   // Views.h). A play loop that stopped by itself on a failure prints its
@@ -86,6 +89,7 @@ private:
   std::string pending_;  // the command a notice asked to have repeated
   bool quitting_ = false;
   bool report_ = false;  // print the problems after this command, changed or not
+  LevelMeters meters_;   // while playing; the play loop writes them
   Playback playback_; // last: it stops before the project goes
 };
 

@@ -186,7 +186,7 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
   apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
-  apps/daw/Rules.cpp apps/daw/ViewData.cpp)
+  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/Mixer.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -357,6 +357,11 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+
+add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
+target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_mixer_tests PRIVATE modular_daw)
+add_test(NAME daw_mixer_tests COMMAND daw_mixer_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
