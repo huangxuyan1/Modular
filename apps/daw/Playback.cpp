@@ -29,9 +29,13 @@ struct Playback::Loop {
     auto message = engine.errorMessage();
     if (message.empty()) message = device->write(output.left(), output.right());
     if (message.empty()) return true;
+    fail(std::move(message));
+    return false;
+  }
+
+  void fail(std::string message) {
     failure = std::move(message);
     done.store(true, std::memory_order_release);
-    return false;
   }
 
   TimerNode& timer;
@@ -72,7 +76,11 @@ double Playback::start(Workspace& project) {
   if (!stepByHand_) {
     auto* running = loop.get();
     loop->worker = std::thread([running] {
-      while (!running->quit.load(std::memory_order_acquire) && running->turn()) {
+      try {
+        while (!running->quit.load(std::memory_order_acquire) && running->turn()) {
+        }
+      } catch (const std::exception& error) {
+        running->fail(error.what());
       }
     });
   }
@@ -84,6 +92,8 @@ void Playback::stop() {
   if (!loop_) return;
   loop_->quit.store(true, std::memory_order_release);
   if (loop_->worker.joinable()) loop_->worker.join();
+  // After a failure the device has nothing worth playing out.
+  if (!loop_->done.load(std::memory_order_acquire)) loop_->device->finish();
   // The Engine and the device go first; then the timer keeps the beat reached.
   auto& timer = loop_->timer;
   loop_.reset();

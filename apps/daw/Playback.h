@@ -25,6 +25,10 @@ public:
   // sets Play's pace. Returns a failure message, or nothing when it played.
   virtual std::string write(std::span<const float> left,
                             std::span<const float> right) = 0;
+  // Called once after the last block when Play is stopped: lets what the
+  // device still queued finish, so what was heard ends at the beat the timer
+  // reached. It does not wait for more than that queue.
+  virtual void finish() {}
 };
 
 // Opens a device for blocks of at most `maxBlockFrames` at `sampleRate`;
@@ -55,8 +59,9 @@ public:
   // a sound device, or when the device or the Engine cannot be made. The
   // graph must not change shape until stop().
   double start(Workspace& project);
-  // Ends Play: the device is closed, discarding what it still queued, and
-  // the timer stops at the beat its last block reached.
+  // Ends Play: the device plays out what it queued and closes, and the timer
+  // stops at the beat its last block reached, so the next Play continues
+  // from what was heard.
   void stop();
   // Ends a play loop that stopped by itself on a failure, as stop() does,
   // and returns its message once. Returns nothing otherwise.

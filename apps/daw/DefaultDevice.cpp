@@ -2,7 +2,6 @@
 
 #ifdef _WIN32
 #include <algorithm>
-#include <vector>
 
 #include "modular/Engine.h"
 #include "modular/Graph.h"
@@ -64,6 +63,8 @@ public:
     engine_->process(static_cast<std::uint32_t>(left.size()));
     return output_->failed() ? output_->errorMessage() : std::string();
   }
+
+  void finish() override { output_->drain(); }
 
 private:
   Graph graph_;

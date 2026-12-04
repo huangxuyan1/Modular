@@ -659,6 +659,7 @@ namespace {
 struct Heard {
   std::vector<float> left, right;
   std::atomic<std::size_t> blocks{0};
+  std::size_t finished = 0; // Stops that let the device play out its queue
   std::size_t failAfter = std::numeric_limits<std::size_t>::max();
   double rate = 0;
   std::uint32_t maxBlock = 0;
@@ -674,6 +675,7 @@ public:
     ++heard_->blocks;
     return {};
   }
+  void finish() override { ++heard_->finished; }
 
 private:
   std::shared_ptr<Heard> heard_;
@@ -753,6 +755,7 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   CHECK(player.run("play") == "playing from bar 1:1\n");
   player.steps(130);
   CHECK(player.run("stop") == "stopped at bar 1:3.708\n");
+  CHECK(player.heard->finished == 1);
   // Stopped, nothing more is heard.
   CHECK_FALSE(player.session.step());
   CHECK(player.run("status") == "bar 1:3.708, tempo 120, stopped\n");
@@ -899,6 +902,8 @@ TEST_CASE("a device failure stops playback and the next reply prints its message
   CHECK(player.run("status") ==
         "playback stopped: test device: unplugged\nbar 1:1.083, tempo 120, stopped\n");
   CHECK(player.run("status") == "bar 1:1.083, tempo 120, stopped\n");
+  // A failed device has nothing to play out.
+  CHECK(player.heard->finished == 0);
   // Nothing is held: Play can start again, and edits work.
   CHECK(player.run("tempo 100") == "tempo 100\n");
   player.heard->failAfter = std::numeric_limits<std::size_t>::max();

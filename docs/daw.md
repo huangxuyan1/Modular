@@ -160,17 +160,18 @@ daw> status
 bar 10:2.375, tempo 140, stopped
 ```
 
-- Play starts from the timer's position; Stop closes the device, discarding what it
-  still held, so held notes fall silent, and the playhead stays at the beat reached:
-  the next `play` continues from there. A seek while playing releases held notes and
+- Play starts from the timer's position. Stop ends the loop, lets the few blocks
+  the device still queued play out (under a tenth of a second) and closes it, so held
+  notes fall silent and the playhead stays at the beat last heard: the next `play`
+  continues from there. A seek while playing releases held notes and
   plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement` and the commands that only read the project (`problems`, `save`,
-  `help`, `quit`) run. Every other command, a mistyped one included, answers
-  `error: stop before editing` and changes nothing: one check, in one place, in the
-  session. Editing while playing is the live editing that roadmap map ticket 10
+  `arrangement` run, and so will `problems`, `save`, `help` and `quit` once tickets
+  08, 09 and 11 add them, since they only read the project. Every other command, a
+  mistyped one included, answers `error: stop before editing` and changes nothing:
+  one check, in one place, in the session. Editing while playing is the live editing that roadmap map ticket 10
   (prepare on recompile) has to make possible first; it is what lifts this ban.
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has

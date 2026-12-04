@@ -168,7 +168,9 @@ std::string tempo(Workspace& project, const Words& words) {
 
 // What may run while Play runs: the timeline and the views, nothing that
 // edits. Every other command, a mistyped one included, answers "stop before
-// editing". Roadmap ticket 10 (live editing) is what would lift this.
+// editing". Live editing, roadmap map ticket 10 (prepare on recompile), is
+// what would lift this. problems, save, help and quit are listed for the
+// tickets that add them.
 bool runsWhilePlaying(const std::string& command) {
   for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
                               "arrangement", "problems", "save", "help", "quit"})
