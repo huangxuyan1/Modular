@@ -175,9 +175,7 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     project.setAnnotation(*track, kRoleKey, kTrackRole);
     project.setAnnotation(*track, kNameKey, name);
     project.setAnnotation(*track, kOrderKey, std::to_string(order + 1));
-    project.setAnnotation({*track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
-    for (const auto& [key, value] : ports.annotations)
-      project.setAnnotation({*track}, ports.node, kNoPort, key, value);
+    declareInstrument(project, *track, ports);
   } catch (...) {
     if (track) project.deleteNodeWithConnections(*track);
     if (mixNode.inputCount() != inputs)
@@ -185,6 +183,12 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     throw;
   }
   return *track;
+}
+
+void declareInstrument(Workspace& project, NodeId track, const InstrumentPorts& ports) {
+  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  for (const auto& [key, value] : ports.annotations)
+    project.setAnnotation({track}, ports.node, kNoPort, key, value);
 }
 
 NodeId importClip(Workspace& project, NodeId track, double start,

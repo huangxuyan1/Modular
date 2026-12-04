@@ -1,6 +1,8 @@
 #include "Edits.h"
 
 #include <algorithm>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
@@ -31,6 +33,13 @@ ClipNode& requireClip(Graph& inner, NodeId clip) {
   auto* found = dynamic_cast<ClipNode*>(&inner.node(clip));
   if (!found) throw std::invalid_argument("clip: not a clip node");
   return *found;
+}
+
+// The type of the port with this id among `ports`, if there is one.
+std::optional<PortType> typeOf(std::span<const PortSpec> ports, PortId id) {
+  for (const auto& port : ports)
+    if (port.id == id) return port.type;
+  return std::nullopt;
 }
 
 } // namespace
@@ -84,18 +93,42 @@ void replaceInstrument(Workspace& project, NodeId track,
   auto& inner = innerOf(project, track);
   const auto old = instrumentOf(project, track);
   if (!old) throw std::invalid_argument("track: it has no instrument");
-  const auto ports = instrument(inner);
-  if (!dynamic_cast<const Supernode*>(&inner.node(ports.node))) {
-    inner.removeNode(ports.node);
-    throw std::invalid_argument("track: an instrument must be a supernode");
-  }
-  // The old instrument's wires, found before they go: what fed its MIDI input
-  // and what its audio output fed.
+
+  // The template builds on a graph of its own, where the result is checked
+  // against the old instrument's wires: what fed its MIDI input and what its
+  // audio output fed. Only then does its contents move into the track.
+  Graph trial;
+  const auto built = instrument(trial);
+  auto* made = dynamic_cast<Supernode*>(&trial.node(built.node));
+  if (!made) throw std::invalid_argument("track: an instrument must be a supernode");
+  const auto& was = inner.node(*old);
   std::vector<std::pair<NodeId, PortId>> feeds, fed;
   for (const auto& wire : inner.connectionsOf(*old)) {
-    if (wire.dstNode == *old) feeds.emplace_back(wire.srcNode, wire.srcPort);
+    const bool into = wire.dstNode == *old;
+    const auto oldType = into ? typeOf(was.inputs(), wire.dstPort)
+                              : typeOf(was.outputs(), wire.srcPort);
+    const auto newType = into ? typeOf(made->inputs(), built.midiIn)
+                              : typeOf(made->outputs(), built.audioOut);
+    if (!newType || oldType != newType)
+      throw std::invalid_argument("track: the new instrument's ports do not fit");
+    if (into) feeds.emplace_back(wire.srcNode, wire.srcPort);
     else fed.emplace_back(wire.dstNode, wire.dstPort);
   }
+
+  // A supernode's ports are its boundary nodes', so they move with its contents.
+  auto ports = built;
+  ports.node = inner.addNode<Supernode>();
+  static_cast<Supernode&>(inner.node(ports.node)).inner() = std::move(made->inner());
+  try {
+    declareInstrument(project, track, ports);
+  } catch (...) {
+    for (const auto& entry : project.annotations({track}, ports.node))
+      project.removeAnnotation({track}, ports.node, entry.port, entry.key);
+    inner.removeNode(ports.node);
+    throw;
+  }
+
+  // From here nothing can be refused: the ports fit.
   for (const auto& wire : inner.connectionsOf(*old))
     inner.disconnect(wire.dstNode, wire.dstPort);
   // A node removed from an inner graph directly keeps its annotations out of
@@ -107,9 +140,6 @@ void replaceInstrument(Workspace& project, NodeId track,
     inner.connect(node, port, ports.node, ports.midiIn);
   for (const auto& [node, port] : fed)
     inner.connect(ports.node, ports.audioOut, node, port);
-  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
-  for (const auto& [key, value] : ports.annotations)
-    project.setAnnotation({track}, ports.node, kNoPort, key, value);
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {

@@ -21,6 +21,8 @@
 
 #include "Script.h"
 #include "Bounce.h"
+#include "Edits.h"
+#include "Project.h"
 #include "Session.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
@@ -1056,14 +1058,57 @@ TEST_CASE("help lists every command with one line each") {
   CHECK(session.run("help me") == "error: usage: help\n");
 }
 
-#ifndef MODULAR_DAW_PLUGINS
+TEST_CASE("replaceInstrument refuses an instrument that does not fit and changes "
+          "nothing") {
+  Song song;
+  const auto bass = nodesOf<Supernode>(song.session.workspace().graph()).at(0);
+  // A supernode with a MIDI input and an audio output of `channels`, and the
+  // annotations given.
+  const auto made = [](std::uint32_t channels,
+                       std::vector<std::pair<std::string, std::string>> notes) {
+    return [=](Graph& track) {
+      Graph inner;
+      const auto midi = inner.addNode<BoundaryNode>(
+          BoundaryDirection::Input, PortType::event(subtype::Midi), "midi");
+      const auto audio = inner.addNode<BoundaryNode>(
+          BoundaryDirection::Output, PortType::audio(channels), "audio");
+      const auto wrapper = track.addNode<Supernode>();
+      static_cast<Supernode&>(track.node(wrapper)).inner() = std::move(inner);
+      return daw::InstrumentPorts{
+          wrapper, static_cast<BoundaryNode&>(
+                       static_cast<Supernode&>(track.node(wrapper)).inner().node(midi))
+                       .port(),
+          static_cast<BoundaryNode&>(
+              static_cast<Supernode&>(track.node(wrapper)).inner().node(audio))
+              .port(),
+          notes};
+    };
+  };
+  const auto before = fingerprint(song.session);
+  CHECK_THROWS_WITH_AS(daw::replaceInstrument(song.session.workspace(), bass, made(1, {})),
+                       "track: the new instrument's ports do not fit",
+                       std::invalid_argument);
+  CHECK(fingerprint(song.session) == before);
+  // A refused annotation key takes back the placed node, though not the id it
+  // took.
+  const auto views = song.run("arrangement");
+  const auto notes = annotationsOf(song.session);
+  CHECK_THROWS(daw::replaceInstrument(song.session.workspace(), bass,
+                                      made(2, {{"no-prefix", "x"}})));
+  CHECK(song.run("arrangement") == views);
+  CHECK(annotationsOf(song.session) == notes);
+  // One that fits replaces the soundfont instrument, wired where it was.
+  daw::replaceInstrument(song.session.workspace(), bass, made(2, {{"daw.test", "x"}}));
+  CHECK(song.run("tracks").rfind("1. Bass: instrument, 2 clips\n", 0) == 0);
+}
+
 TEST_CASE("without plugin hosting, track plugin says so and changes nothing") {
+  if (daw::pluginHosting()) return; // daw_plugin_tests covers those builds
   Song song;
   checkRefused(song, {"track plugin Bass " + song.folder.quoted("Synth.vst3")});
   CHECK(song.session.run("track plugin Bass " + song.folder.quoted("Synth.vst3")) ==
         "error: track: this build has no plugin hosting\n");
 }
-#endif
 
 TEST_CASE("track and clip list their commands when the second word is not one") {
   Session session;

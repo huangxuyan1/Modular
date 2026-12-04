@@ -36,9 +36,13 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
                    std::uint16_t program);
 
 // Replaces the track's instrument with the one the template builds, wired
-// where the old one was, and declares it the Instrument. The template runs
-// first, so one that throws changes nothing; the old instrument then goes with
-// its wires and annotations. Throws for a track with no instrument.
+// where the old one was, and declares it the Instrument. The template builds
+// on a graph of its own and its result is checked first, so a template that
+// throws, or builds something other than a supernode whose MIDI input and
+// audio output fit the old one's wires, changes nothing. An annotation key the
+// workspace refuses is refused after the new node is placed, and takes only
+// the track graph's next id with it. The old instrument then goes with its
+// wires and annotations. Throws for a track with no instrument.
 void replaceInstrument(Workspace& project, NodeId track,
                        const InstrumentTemplate& instrument);
 

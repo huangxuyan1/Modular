@@ -83,6 +83,11 @@ bool pluginHosting();
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument);
 
+// Writes the Instrument role, and the template's own annotations, on the
+// instrument the template built inside the track. Throws on an annotation key
+// the workspace refuses.
+void declareInstrument(Workspace& project, NodeId track, const InstrumentPorts& ports);
+
 // Adds a clip of the file's notes at `start` beats inside the track, wired
 // from the track's transport input to a new input of its merge node, and
 // names it. Throws, changing nothing, on a track without exactly one

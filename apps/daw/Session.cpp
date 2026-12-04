@@ -266,10 +266,9 @@ std::string trackSound(Workspace& project, const Words& words) {
     throw std::invalid_argument("track: its instrument holds no soundfont node");
   // With no preset given, the track keeps the one it plays, or wanted; a plugin
   // track going back to a soundfont starts on 0:0.
-  const auto preset = words.size() == 5 ? parsePreset(words[4])
-                      : font ? std::pair<std::uint16_t, std::uint16_t>{font->bank(),
-                                                                       font->program()}
-                             : std::pair<std::uint16_t, std::uint16_t>{0, 0};
+  std::pair<std::uint16_t, std::uint16_t> preset{0, 0};
+  if (words.size() == 5) preset = parsePreset(words[4]);
+  else if (font) preset = {font->bank(), font->program()};
   const auto bytes = readFile(words[3]);
   const auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
   if (font)

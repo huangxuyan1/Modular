@@ -3,7 +3,9 @@
 Status: hand check for the provisional plugin tracks ([docs/daw.md](../../docs/daw.md#plugin-tracks)).
 Nobody has tried a real plugin with them yet. Windows only; about ten minutes.
 
-You need: a 64-bit VST3 instrument you have installed (not an effect), and a MIDI file.
+You need: a 64-bit VST3 instrument you have installed (not an effect), a MIDI file,
+and any SoundFont 2 (`.sf2`) file, such as a General MIDI soundfont. A track can only
+start on a soundfont today; the plugin then replaces it.
 
 1. Build, in PowerShell, from the repository folder. Release plays more smoothly:
 
@@ -23,8 +25,7 @@ You need: a 64-bit VST3 instrument you have installed (not an effect), and a MID
    build\windows\Release\daw_cli.exe
    ```
 
-4. Type these at the `daw>` prompt, with your own file paths in the quotes. A track
-   starts on a soundfont; any `.sf2` file will do, since the plugin replaces it. Use the
+4. Type these at the `daw>` prompt, with your own file paths in the quotes. Use the
    whole path of your plugin's `.vst3` bundle or file:
 
    ```
