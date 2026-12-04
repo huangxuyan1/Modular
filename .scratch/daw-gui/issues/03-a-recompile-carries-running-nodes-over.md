@@ -99,7 +99,7 @@ longer repeats is listed for ticket 09 in the hand-over note
 
 **Evidence**
 
-- *Red, then green.* The eleven new kernel cases were written first against a recompile
+- *Red, then green.* The first ten new kernel cases were written first against a recompile
   constructor that only built a fresh Engine: the first case crashed releasing a node the
   graph had destroyed. With the carry-over in, all pass. The merge case failed on the
   node's own assert `cursors_.size() == ins_.size()` before its fix. The allocator case was
