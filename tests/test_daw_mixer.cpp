@@ -376,7 +376,9 @@ TEST_CASE("a new track holds a strip between its instrument and its audio output
           "control fed down a value wire from a value source") {
   Song song;
   const auto& graph = song.session.workspace().graph();
-  const auto tracks = nodesOf<Supernode>(graph);
+  // The tracks, not the transport supernode beside them.
+  std::vector<NodeId> tracks;
+  for (const auto& track : song.session.view().tracks) tracks.push_back(track.id);
   REQUIRE(tracks.size() == 2);
   for (const auto track : tracks) {
     CAPTURE(track);

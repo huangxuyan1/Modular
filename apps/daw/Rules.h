@@ -12,13 +12,17 @@
 // The DAW's four rules, as constraints the workspace runs over the whole
 // project (ADR-0005). They only report: nothing is refused and nothing is
 // repaired. A project that breaks them opens, shows and plays what its graph
-// plays; only bounce and play need exactly one timer and one main output.
+// plays; only bounce and play need exactly one transport and one main output.
 //
 // 1. Track shape: a supernode declaring the Track role has exactly one
 //    transport event input and exactly one audio output.
 // 2. Instrument shape: a supernode declaring the Instrument role has exactly
 //    one MIDI event input and exactly one audio output.
-// 3. The top level holds exactly one timer and exactly one main output.
+// 3. The top level holds exactly one transport and exactly one main output.
+//    A transport is a bare timer, as projects saved before the transport
+//    supernode have, or a supernode declaring the transport role that holds
+//    exactly one timer and one loop node, the timer feeding the loop node and
+//    the loop node its one transport output (Transport.h).
 // 4. Every clip sits directly inside a track, is driven by the timer and
 //    leads to the main output.
 //

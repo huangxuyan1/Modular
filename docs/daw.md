@@ -10,7 +10,8 @@ to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
 Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 09 (rules
 and problems), 10 (Play and Stop) and 11 (the remaining commands and scripts); DAW GUI
-ticket 13 adds [the mixer](#the-mixer).
+ticket 13 adds [the mixer](#the-mixer), and ticket 14 the transport supernode and the
+loop (`.scratch/daw-gui/`).
 
 ## Layers
 
@@ -18,16 +19,18 @@ Everything DAW-shaped lives in `apps/daw/` (`modular_daw`, and `daw_cli` around 
 the Track and Instrument roles, the templates that build them, the views, bounce and
 the session. The words "track" and "clip" are spelled there and nowhere below it: the
 kernel and the workspace never learn them, and `kernel_purity` checks both. The nodes
-it uses live in `nodes/`: the timer and the clip (`TimelineNodes.h`), the event merge
+it uses live in `nodes/`: the timer, the loop node and the clip (`TimelineNodes.h`), the event merge
 and the mix node (`BasicNodes.h`), the soundfont node and the main output
 (`MainOutputNode.h`). See [node-io.md](node-io.md).
 
 ## The project's shape
 
 ```
-top level:   timer ─┬─► Bass ─┬─► mix ──► main output
-                    └─► Keys ─┘
+top level:   transport ─┬─► Bass ─┬─► mix ──► main output
+                        └─► Keys ─┘
              each track's solo out ──► solo node ──► each track's any solo in
+
+inside the transport: timer ──► loop node ──► transport out
 
 inside Bass: transport in ─┬─► clip ─┬─► merge ──► instrument ──► strip ──► audio out
                            └─► clip ─┘
@@ -35,10 +38,18 @@ inside Bass: transport in ─┬─► clip ─┬─► merge ──► instrum
 inside the instrument: MIDI in ──► soundfont node ──► audio out
 ```
 
-- **A new project** holds three nodes: a timer at 120 beats per minute, a stereo mix
-  node with one free input, and the main output, wired mix to output.
+- **A new project** holds three nodes: the transport, a stereo mix node with one free
+  input, and the main output, wired mix to output.
+- **The transport** is a top-level supernode that declares the transport role
+  (`daw.role = transport`) and holds the timer, at 120 beats per minute in a new
+  project, and the loop node, wired timer to loop node to its one transport output,
+  which feeds every track. The loop of a new project runs from bar 1 to bar 5 and is
+  off. `Transport.h` holds the template and the queries; see
+  [The transport and the loop](#the-transport-and-the-loop). A project saved before
+  the transport supernode has a bare timer at the top level in its place, which is a
+  transport too.
 - **A track** is a top-level supernode that declares the Track role: one transport
-  input, an event merge node, an instrument and one stereo audio output. The timer
+  input, an event merge node, an instrument and one stereo audio output. The transport
   feeds its transport input and its output feeds a mix input. `makeTrack(project,
   name, instrument)` builds it, takes a free mix input or adds one, and writes the
   track's `daw.role = track`, `daw.name` and `daw.order` annotations. A new track's
@@ -98,6 +109,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `save [file]` | Writes the project to the file, or to the one it was opened from or last saved to |
 | `quit` | Ends the program |
 | `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute |
+| `loop [<start> <end>] [on\|off]` | Prints the loop, or sets its range from one position up to another and switches it on or off (see [The transport and the loop](#the-transport-and-the-loop)) |
 | `track add <name> <soundfont file> [preset]` | Adds a track playing the soundfont; the preset is `program` or `bank:program`, 0:0 by default |
 | `track volume <track> <decibels>` | Sets the track's volume, from `-inf`, silence, to 6 dB |
 | `track pan <track> <pan>` | Sets the track's pan, from -1, full left, through 0 to 1, full right |
@@ -132,9 +144,9 @@ and nothing is escaped, so a Windows path reads as typed.
 
 A track is named by its id, its name, or the number the views print. A clip is named
 the same way within its track: by its id, its name, or its number in the arrangement.
-An **id** is the node id the graph minted, written with a leading `#`: `#8` is the track
-whose supernode is node 8 at the top level, and a clip's id is its node's id inside its
-track's graph, so `clip move #8 #46 3` names clip 46 of track 8. The views print both.
+An **id** is the node id the graph minted, written with a leading `#`: `#7` is the track
+whose supernode is node 7 at the top level, and a clip's id is its node's id inside its
+track's graph, so `clip move #7 #46 3` names clip 46 of track 7. The views print both.
 An id never shifts when other tracks or clips are added, renamed, moved or removed, and
 it survives save and open; a removed node's id is never minted again, except that an
 undo also takes back the ids its command minted (see [Undo and redo](#undo-and-redo)).
@@ -240,8 +252,8 @@ Keys volume -3.5 dB
 daw> undo
 undid track volume Keys -3.5
 daw> mixer
-1. #8 Bass: volume 0 dB, pan 0, mute off, solo off
-2. #13 Keys: volume 0 dB, pan 0, mute off, solo off
+1. #7 Bass: volume 0 dB, pan 0, mute off, solo off
+2. #12 Keys: volume 0 dB, pan 0, mute off, solo off
 ```
 
 ### Scripts
@@ -321,8 +333,8 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
 
 ```
 daw> mixer
-1. #8 Bass: volume -6 dB, pan 0, mute off, solo off
-2. #13 Keys: volume -inf dB, pan -0.5, mute on, solo on
+1. #7 Bass: volume -6 dB, pan 0, mute off, solo off
+2. #12 Keys: volume -inf dB, pan -0.5, mute on, solo on
 ```
 
 - **A project saved before strips** has tracks with none. It opens, plays and bounces
@@ -339,8 +351,10 @@ The project file is an ordinary `MODULAR_GRAPH 3` file
 ([graph-persistence.md](graph-persistence.md)): the graph part holds every node and
 wire, supernodes and their inner graphs included, and the app part holds the
 annotations, so a track's role, name and order, a clip's name and the instrument's
-role come back with it. The tempo is the timer's own setting; the playhead is where
-the user is, not what they authored, and is not saved. `ProjectFile.h` holds
+role come back with it. The tempo is the timer's own setting and the loop's range and
+switch are the loop node's (`modular.loop/1`); the playhead is where the user is, not
+what they authored, and is not saved. A project saved before the transport supernode
+opens as it is, with its bare timer, and plays and bounces as it did. `ProjectFile.h` holds
 `saveProject` and `openProject`.
 
 - **Linked files.** A soundfont is linked, never held (ADR-0007): the project file
@@ -387,7 +401,11 @@ shows and plays what its graph plays.
    event input and exactly one audio output. It is a track only while it has them.
 2. **Instrument shape.** A supernode declaring the Instrument role, at any depth, has
    exactly one MIDI event input and exactly one audio output.
-3. **One timer, one main output.** The top level holds exactly one of each.
+3. **One transport, one main output.** The top level holds exactly one of each. A
+   transport is a supernode declaring the transport role that holds exactly one timer
+   and one loop node, the timer feeding the loop node and the loop node its one
+   transport output; or a bare timer, as projects saved before the transport supernode
+   have.
 4. **Every clip is in the arrangement and can be heard.** A clip node sits directly
    inside a track, is driven by the timer through the track's transport input, and its
    output leads through the track's output to the main output. One check reports a
@@ -420,8 +438,11 @@ Play and bounce; `problems` prints them on request and says `no problems` when t
 are none.
 A command changes the project when a save would hold something different, so a view,
 a failed command or a tempo set to the tempo it was prints none. With violations of
-rules 1, 2 and 4, Play and bounce run and play what the graph plays. Without exactly
-one timer and one main output they do not run and say why, in their one `error:` line.
+rules 1, 2 and 4, Play and bounce run and play what the graph plays. They find the
+timer by its type, at the top level or directly inside a top-level supernode, and the
+loop node beside it, so that no annotation changes what is heard: without exactly one
+such timer and one main output they do not run and say why, in their one `error:`
+line.
 
 The remaining violation texts:
 
@@ -429,7 +450,10 @@ The remaining violation texts:
 | --- | --- |
 | 1 | `track: needs exactly one transport input, has 2` (or `audio output`) |
 | 2 | `instrument: needs exactly one MIDI input, has 0` (or `audio output`) |
-| 3 | `project: needs exactly one timer, has 2` (or `main output`) |
+| 3 | `project: needs exactly one transport, has 2` (or `main output`) |
+| 3 | `transport: needs exactly one timer, has 0` (or `loop node`, `transport output`) |
+| 3 | `transport: its timer does not feed its loop node` |
+| 3 | `transport: its loop node does not feed its output` |
 | 4 | `track: cannot be heard: its output does not reach the main output` |
 | 4 | `clip riff: not driven by the track's transport input` |
 | 4 | `clip riff: cannot be heard: its output does not reach the track's output` |
@@ -444,14 +468,14 @@ equal numbers in the order the nodes were added. A clip's number is its place in
 
 ```
 daw> tracks
-1. #8 Bass: soundfont bass.sf2, preset 0:33, 2 clips
-2. #13 Keys: soundfont keys.sf2, preset 0:0, 1 clip
+1. #7 Bass: soundfont bass.sf2, preset 0:33, 2 clips
+2. #12 Keys: soundfont keys.sf2, preset 0:0, 1 clip
 daw> arrangement
 tempo 128
-1. #8 Bass: soundfont bass.sf2, preset 0:33
+1. #7 Bass: soundfont bass.sf2, preset 0:33
    1. #42 riff: bar 1:1 at 0.000 s, 4 bars
    2. #46 riff: bar 9:1 at 15.000 s, 4 bars
-2. #13 Keys: soundfont keys.sf2, preset 0:0
+2. #12 Keys: soundfont keys.sf2, preset 0:0
    1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars
 ```
 
@@ -462,7 +486,7 @@ share one.
 A soundfont instrument prints its file's name and its preset; any other instrument
 prints `instrument`, and a track with none `no instrument`. Views are total: after the
 tracks, both print one generic line for each top-level node they do not know, so
-nothing in the project goes unseen. The timer, the main output, the mix node
+nothing in the project goes unseen. The transport, the main output, the mix node
 feeding it and the solo node are known; a supernode declaring Track without the track's shape, a clip
 outside any track or any other node is not:
 
@@ -483,7 +507,8 @@ by character.
 
 `readView` in `apps/daw/ViewData.h`, and `Session::view()` for the session's project,
 return one structured reading of the project: the tempo; the transport's status
-(playing or stopped, the playhead in beats and, while playing, the meter levels); each
+(playing or stopped, the playhead in beats, the loop's range and switch and, while
+playing, the meter levels); each
 track with its id, number, name, instrument description, volume, pan, mute and solo, and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats; one entry for each top-level node the DAW does not recognize; and the violations
@@ -498,23 +523,24 @@ project:
 ```
 daw> view
 tempo 128
-transport stopped position 0
-track #8 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
+transport stopped position 0 loop off start 0 end 16
+track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
   clip #42 number 1 name "riff" start 0 length 16 offset 0
   clip #46 number 2 name "riff" start 32 length 16 offset 0
-track #13 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
+track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
   clip #42 number 1 name "chorus" start 18 length 6 offset 0
-other #16 kind clip name "stray"
+other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
 Each record is a keyword and then pairs of a key and a value. Numbers are written in
 their shortest exact form, a silent volume as `-inf` and a flag as `on` or `off`; text is
 quoted, with `"` and `\` escaped by a backslash and
-a line feed written `\n`. A missing tempo or position is `none`; an `other` node of no
-known kind has no `kind`, and a problem that concerns no track has no `track`. While
+a line feed written `\n`. A missing tempo or position is `none`, and a bare timer's
+missing loop is `loop none`, with no range; an `other` node of no known kind has no
+`kind`, and a problem that concerns no track has no `track`. While
 playing, the transport record ends with the song's `level` and a `meter` record follows
-for each track with a strip, `meter track #8 level 0.25`: the largest sample magnitude of
+for each track with a strip, `meter track #7 level 0.25`: the largest sample magnitude of
 the last block, the song's read from the main output and a track's from its strip's
 level meter, between blocks on the play loop's thread. Stopped, there are none. A later
 field is a new pair, so the form only grows. Printed by a script, saved, and printed
@@ -533,7 +559,9 @@ reaches −80 dBFS. A project with no clips writes an empty WAV with a valid hea
 
 It renders in 512-frame blocks; the bytes do not depend on the block size or on a
 sound card. It plays the timer from beat 0 and afterwards stops it and puts it back
-where it was. It prints the frames written and, if any samples went beyond full scale
+where it was. It ignores the loop: the loop node is switched off for the render and
+back as it was afterwards, so a bounce is the whole song once, the same bytes with the
+loop on or off. It prints the frames written and, if any samples went beyond full scale
 and were clipped, how many. Without exactly one timer and one main output it does not
 run and says so. A song too long for a WAV file's 32-bit sizes is refused before it is
 rendered.
@@ -565,13 +593,15 @@ bar 10:2.375, tempo 140, stopped
 - Play starts from the timer's position. Stop ends the loop, lets the few blocks
   the device still queued play out (under a tenth of a second) and closes it, so held
   notes fall silent and the playhead stays at the beat last heard: the next `play`
-  continues from there. A seek while playing releases held notes and
-  plays on from the new beat; a tempo change while playing moves later notes and cuts
+  continues from there. With the loop on, the beat heard is the loop node's, not the
+  timer's, and Stop sets the timer to it (see
+  [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
+  releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)).
-- **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
-  `arrangement`, `mixer`, `problems`, `view`, `help`, `save` and `quit` run, since none
-  changes the project. `quit` stops the sound before the program ends. Every other command, `new`,
+- **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `loop` alone,
+  `status`, `tracks`, `arrangement`, `mixer`, `problems`, `view`, `help`, `save` and
+  `quit` run, since none changes the project. `quit` stops the sound before the program ends. Every other command, `new`,
   `open`, `undo` and `redo` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
   place, in the session. Editing while playing is the live editing that roadmap map
@@ -584,6 +614,56 @@ bar 10:2.375, tempo 140, stopped
 - Real sound exists on Windows only. Elsewhere `play` answers
   `error: play: there is no sound device`, and everything else works.
 - Bounce is refused while playing, and leaves the playhead where it was.
+
+## The transport and the loop
+
+The transport supernode holds the timer and the loop node (`Transport.h`, and the
+nodes in [node-io.md](node-io.md)). The timer counts straight on and does not know the
+loop. The loop node passes every anchor through while it is off; while it is on, when
+the beat it sends reaches the loop's end it sends "play from the loop's start" on that
+exact frame, releasing held notes, and again each time round. Tracks see the one wire
+either way.
+
+```
+daw> loop 5 9
+loop bar 5:1 to bar 9:1, off
+daw> loop on
+loop bar 5:1 to bar 9:1, on
+daw> loop 2:3 3 off
+loop bar 2:3 to bar 3:1, off
+daw> loop
+loop bar 2:3 to bar 3:1, off
+```
+
+- **`loop`** prints the range and the switch. `loop on` and `loop off` switch it;
+  `loop <start> <end>` sets the range, from the start up to, not including, the end,
+  so `loop 5 9` goes round bars 5 to 8; `loop <start> <end> on|off` does both in one
+  step, as a window's drag across the ruler will. Positions are typed as everywhere
+  else. The end must be at least 1/16 beat after the start. Each form that sets
+  something is one step of undo, and setting what the loop already holds is none.
+- **The beat heard.** While playing, `status`, the views and the view data read the
+  loop node's position, the beat heard, not the timer's; stopped, they read the
+  timer's. Stop sets the timer to the beat heard, so the next `play` continues from
+  what was heard, inside the loop. A seek while playing moves both. A playhead that
+  starts or is moved beyond the loop's end plays on without looping; one before its
+  start plays into it and loops. A tempo change goes on from the beat heard.
+- **Saved.** The range and the switch are the loop node's settings, saved with the
+  project. A new project's loop runs from bar 1 to bar 5 and is off.
+- **While playing** `loop` alone prints, and a `loop` that sets something answers
+  `error: stop before editing`, as every edit does until editing while playing lands
+  (DAW GUI ticket 09).
+- **Bounce ignores the loop** and leaves it as it was (see [Bounce](#bounce)).
+- **Projects saved before it.** A project whose transport is a bare timer opens,
+  plays and bounces as it did, and `loop` alone prints `no loop`. The first `loop` that
+  sets something replaces the bare timer with a transport supernode at the same tempo
+  and playhead, holding a new project's loop, moves every wire the timer fed onto the
+  supernode's output, and then sets what it was asked, all in one batch: one `undo`
+  gives back the bare timer, the same node, and the file saves as it was. The old
+  timer's annotations, which the DAW never writes, leave with it.
+- **Play and bounce** find the timer and its loop node by type, not by the transport
+  role, because no annotation may change what is heard
+  ([ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)): a
+  project with every annotation stripped still bounces the same bytes.
 
 ## Verification
 
@@ -658,3 +738,22 @@ the gap in the ids, also after save and reopen; and a missing soundfont named re
 workspace's constraint runner is covered in `authoring_tests`. `daw_cli_tests` runs a script on a
 project with a violation and a missing soundfont and checks that the problems print
 after Open, after a change, on request and before bounce, and that it exits with 0.
+
+`daw_transport_tests` (`tests/test_daw_transport.cpp`) covers the transport and the
+loop: a new project's transport supernode, node by node; the `loop` command's forms,
+its refusals changing nothing, and each step of undo; the range and switch saved and
+reopened; a bounce with the loop on giving the bytes of one with it off and leaving
+the loop as it was. It steps the play loop by hand with the loop on: several wraps,
+falling inside blocks, sound as the bounce's passages laid end to end, sample for
+sample; Stop inside the loop and Play again go on from the beat heard; a note held
+at the loop's end is released at the wrap; and a seek inside, beyond and before the
+range, and a tempo change, land where the anchors say. It opens
+`tests/fixtures/daw-project-before-transport.modular`, a project saved by the walking
+skeleton with a bare timer: it opens with no problems, bounces the bytes the same song
+built today bounces, plays as its bounce, takes a track and, undone, saves the bytes
+it saved as opened; its first `loop` that sets something upgrades it, bounces the same
+bytes, saves and reopens, and one `undo` gives back the bare timer and those bytes. Its
+first mixer command and its first `loop` each upgrade it in their own step of undo, in
+either order.
+`daw_rules_tests` covers the third rule in both shapes and each way of breaking it,
+and that a project with the transport role stripped still bounces the same bytes.

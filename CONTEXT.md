@@ -250,7 +250,9 @@ _Avoid_: measure
 
 **Transport**:
 The part of a project that says when the timeline runs and from where. It is ordinary nodes
-in the authored graph, not a kernel service.
+in the authored graph, not a kernel service. In the DAW it is a supernode declaring the
+transport role that holds the timer node and the loop node, with one transport output that
+feeds every track; a project saved before that has a bare timer node in its place.
 _Avoid_: playback engine, sequencer
 
 **Timer node**:

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "Project.h"
+#include "Transport.h"
 #include "modular/NodeWarnings.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -19,7 +20,6 @@ namespace {
 using nodes::ClipNode;
 using nodes::MainOutputNode;
 using nodes::SoundFontNode;
-using nodes::TimerNode;
 namespace subtype = nodes::subtype;
 
 template <class Keep>
@@ -119,7 +119,7 @@ std::vector<Violation> instrumentShape(const Workspace& project) {
 }
 
 // Rule 3.
-std::vector<Violation> timerAndOutput(const Workspace& project) {
+std::vector<Violation> transportAndOutput(const Workspace& project) {
   std::vector<Violation> found;
   const auto counted = [&](std::vector<NodeId> ids, const std::string& what) {
     if (ids.size() == 1) return;
@@ -129,8 +129,15 @@ std::vector<Violation> timerAndOutput(const Workspace& project) {
     for (const auto id : ids) violation.nodes.push_back({{}, id});
     found.push_back(std::move(violation));
   };
-  counted(topLevel<TimerNode>(project.graph()), "timer");
+  const auto all = transports(project);
+  counted(all, "transport");
   counted(topLevel<MainOutputNode>(project.graph()), "main output");
+  // Each supernode declaring the transport role, whether or not it is the
+  // only one, has the transport's shape or says why not.
+  for (const auto id : all)
+    if (const auto* transport = dynamic_cast<const Supernode*>(&project.graph().node(id)))
+      for (auto& text : transportProblems(*transport))
+        found.push_back({std::move(text), {{{}, id}}});
   return found;
 }
 
@@ -157,12 +164,13 @@ void clipsOutside(const Workspace& project, const Graph& graph, GraphPath& path,
   }
 }
 
-// Rule 4. Where the top level lacks exactly one timer or main output, rule 3
-// reports it and what would be wired to it is not checked.
+// Rule 4. Where the top level lacks exactly one transport or main output, or
+// the transport lacks its shape, rule 3 reports it and what would be wired to
+// it is not checked.
 std::vector<Violation> clipsHeard(const Workspace& project) {
   std::vector<Violation> found;
   const auto& graph = project.graph();
-  const auto timer = timerOf(project);
+  const auto source = transportOf(project);
   const auto output = mainOutputOf(project);
   // tracks() holds only supernodes with the track's shape, so each has the
   // one transport input and the one audio output looked up below.
@@ -175,7 +183,7 @@ std::vector<Violation> clipsHeard(const Workspace& project) {
     const auto audio =
         std::find_if(track.outputs().begin(), track.outputs().end(),
                      [](const PortSpec& port) { return isAudio(port.type); })->id;
-    if (timer && !reaches(graph, id, transport, *timer, Along::Upstream))
+    if (source && !reaches(graph, id, transport, source->node, Along::Upstream))
       found.push_back({"track: not driven by the timer", {{{}, id}}});
     if (output && !reaches(graph, id, audio, *output, Along::Downstream))
       found.push_back(
@@ -245,7 +253,8 @@ std::string fromProjectFolder(std::string text, const Node& node,
 } // namespace
 
 std::span<const Constraint> rules() {
-  static const Constraint all[]{trackShape, instrumentShape, timerAndOutput, clipsHeard};
+  static const Constraint all[]{trackShape, instrumentShape, transportAndOutput,
+                                clipsHeard};
   return all;
 }
 

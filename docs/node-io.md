@@ -256,7 +256,8 @@ the timer, so there is no cycle and the kernel is unchanged.
 | `transportOut()` output | `transport`, `event<transport>`: the anchors the clips follow |
 | `start()` / `end()` / `setRange(start, end)` | The range, half-open: `end` is not inside |
 | `on()` / `setOn(on)` | Whether it loops; off by default |
-| `position()` | The beat heard at the end of the last block, or where the last stop left it |
+| `position()` | The beat heard at the end of the last block, or where the last stop left it, or the beat last set |
+| `setPosition(beat)` | Sets what `position()` reports until a block runs: the app's word for what is heard next, such as the timer's beat before Play or a seek while playing. Sends nothing |
 | `kShortestRange` | 1/16 beat, the shortest range |
 
 - **Off.** Every anchor passes through unchanged, so a graph with the loop off renders

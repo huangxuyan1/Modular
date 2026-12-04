@@ -18,6 +18,7 @@
 #include "Playback.h"
 #include "Project.h"
 #include "Session.h"
+#include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/BasicNodes.h"
@@ -194,6 +195,18 @@ void addBoundary(Graph& graph, BoundaryDirection direction, PortType type) {
 
 std::string problems(Session& session) { return run(session, "problems"); }
 
+// The top-level supernode declaring the transport role, and its inner graph.
+NodeId transportNode(const Workspace& project) {
+  for (const auto id : nodesOf<Supernode>(project.graph()))
+    if (project.annotation(id, daw::kRoleKey) == daw::kTransportRole) return id;
+  throw std::logic_error("test: no transport supernode");
+}
+
+Graph& transportGraph(Song& song) {
+  auto& graph = song.graph();
+  return static_cast<Supernode&>(graph.node(transportNode(song.project()))).inner();
+}
+
 // A view's text with each "#12 " id taken out.
 std::string withoutIds(const std::string& text) {
   std::string out;
@@ -260,11 +273,11 @@ TEST_CASE("a track with other than one transport input or one audio output break
   // It is not a track, so the views print it as a generic line.
   const auto id = std::to_string(bass.track);
   CHECK(run(song.session, "tracks") ==
-        "1. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+        "1. #12 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
         "other: node " + id + ", a supernode named Bass\n");
   CHECK(run(song.session, "arrangement") ==
         "tempo 120\n"
-        "1. #13 Keys: soundfont tone.sf2, preset 0:0\n"
+        "1. #12 Keys: soundfont tone.sf2, preset 0:0\n"
         "   1. #42 chorus: bar 3:1 at 4.000 s, 2 bars\n"
         "other: node " + id + ", a supernode named Bass\n");
 
@@ -290,25 +303,37 @@ TEST_CASE("an instrument with other than one MIDI input or one audio output brea
   CHECK(bounce(song.session, song.folder, "after.wav") == before);
 }
 
-TEST_CASE("the top level holds exactly one timer and one main output, or bounce does "
-          "not run") {
+TEST_CASE("the top level holds exactly one transport and one main output, or bounce "
+          "does not run") {
   const std::string refused =
       "error: bounce: the project needs exactly one timer and one main output\n";
-  SUBCASE("two timers") {
+  SUBCASE("a transport supernode and a bare timer") {
     Song song;
     song.graph().addNode<TimerNode>(90.0);
     CHECK(problems(song.session) ==
-          "violation: project: needs exactly one timer, has 2\n");
+          "violation: project: needs exactly one transport, has 2\n");
+    CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
+    CHECK(song.session.run("tempo 90") ==
+          "error: tempo: the project needs exactly one transport\n");
+  }
+  SUBCASE("two transport supernodes") {
+    Song song;
+    const auto second = daw::addTransport(song.graph(), 90.0);
+    song.project().setAnnotation(second, daw::kRoleKey, daw::kTransportRole);
+    CHECK(problems(song.session) ==
+          "violation: project: needs exactly one transport, has 2\n");
     CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
   }
-  SUBCASE("no timer") {
+  SUBCASE("no transport") {
     Song song;
-    const auto timer = nodesOf<TimerNode>(song.graph()).at(0);
-    unwire(song.graph(), timer);
-    song.graph().removeNode(timer);
+    const auto transport = transportNode(song.project());
+    unwire(song.graph(), transport);
+    song.graph().removeNode(transport);
     CHECK(problems(song.session) ==
-          "violation: project: needs exactly one timer, has 0\n");
+          "violation: project: needs exactly one transport, has 0\n");
     CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
+    CHECK(song.session.run("loop on") ==
+          "error: loop: the project needs exactly one transport\n");
   }
   SUBCASE("no main output, and then two") {
     Song song;
@@ -323,6 +348,85 @@ TEST_CASE("the top level holds exactly one timer and one main output, or bounce 
     CHECK(problems(song.session) ==
           "violation: project: needs exactly one main output, has 2\n");
     CHECK(song.session.run("bounce " + song.folder.quoted("out.wav")) == refused);
+  }
+}
+
+TEST_CASE("a bare timer is the transport, as projects saved before the transport "
+          "supernode have it") {
+  Song song;
+  auto& graph = song.graph();
+  const auto before = bounce(song.session, song.folder, "before.wav");
+  const auto tracks = run(song.session, "tracks");
+  // The supernode replaced by a bare timer on its wires, through the plain
+  // graph calls.
+  const auto transport = transportNode(song.project());
+  const auto out = static_cast<const Supernode&>(graph.node(transport)).outputs()[0].id;
+  std::vector<Connection> fed;
+  for (const auto& wire : graph.connectionsOf(transport)) fed.push_back(wire);
+  unwire(graph, transport);
+  graph.removeNode(transport);
+  const auto timer = graph.addNode<TimerNode>(120.0);
+  for (const auto& wire : fed) {
+    REQUIRE(wire.srcPort == out);
+    graph.connect(timer, static_cast<TimerNode&>(graph.node(timer)).transport(),
+                  wire.dstNode, wire.dstPort);
+  }
+  CHECK(problems(song.session) == "no problems\n");
+  CHECK(run(song.session, "tracks") == tracks);
+  CHECK(bounce(song.session, song.folder, "bare.wav") == before);
+  graph.addNode<TimerNode>(90.0);
+  CHECK(problems(song.session) ==
+        "violation: project: needs exactly one transport, has 2\n");
+}
+
+TEST_CASE("a transport supernode holds one timer and one loop node, the timer feeding "
+          "the loop node and the loop node its one transport output") {
+  Song song;
+  auto& inner = transportGraph(song);
+  const auto loop = nodesOf<LoopNode>(inner).at(0);
+  const auto out = nodesOf<BoundaryNode>(inner).at(0);
+  auto& loopNode = static_cast<LoopNode&>(inner.node(loop));
+  const auto transport = std::to_string(transportNode(song.project()));
+  SUBCASE("no loop node") {
+    unwire(inner, loop);
+    inner.removeNode(loop);
+    CHECK(problems(song.session) ==
+          "violation: transport: needs exactly one loop node, has 0\n");
+    // It is not a transport, so the views print it as a generic line.
+    CHECK(run(song.session, "tracks").ends_with("other: node " + transport +
+                                                ", a supernode\n"));
+    CHECK(song.session.run("status") ==
+          "error: status: the project needs exactly one transport\n");
+  }
+  SUBCASE("two loop nodes and two timers") {
+    inner.addNode<LoopNode>(0.0, 4.0);
+    inner.addNode<TimerNode>(90.0);
+    CHECK(problems(song.session) ==
+          "violation: transport: needs exactly one timer, has 2\n"
+          "violation: transport: needs exactly one loop node, has 2\n");
+  }
+  SUBCASE("two transport outputs") {
+    addBoundary(inner, BoundaryDirection::Output, PortType::event(subtype::Transport));
+    CHECK(problems(song.session) ==
+          "violation: transport: needs exactly one transport output, has 2\n");
+  }
+  SUBCASE("the timer not feeding the loop node") {
+    inner.disconnect(loop, loopNode.transportIn());
+    CHECK(problems(song.session) ==
+          "violation: transport: its timer does not feed its loop node\n");
+  }
+  SUBCASE("the loop node not feeding the output") {
+    inner.disconnect(out, static_cast<const BoundaryNode&>(inner.node(out)).port());
+    CHECK(problems(song.session) ==
+          "violation: transport: its loop node does not feed its output\n");
+  }
+  SUBCASE("no role: a supernode is a transport only while it declares it") {
+    const auto before = bounce(song.session, song.folder, "before.wav");
+    song.project().removeAnnotation(transportNode(song.project()), daw::kRoleKey);
+    CHECK(problems(song.session) ==
+          "violation: project: needs exactly one transport, has 0\n");
+    // No annotation changes what is heard: bounce finds the timer by its kind.
+    CHECK(bounce(song.session, song.folder, "after.wav") == before);
   }
 }
 
@@ -383,8 +487,8 @@ TEST_CASE("every clip is in the arrangement and can be heard") {
           "violation: clip: outside any track\n");
     // Nothing sounds without a view showing it.
     CHECK(run(song.session, "tracks") ==
-          "1. #8 Bass: soundfont tone.sf2, preset 0:33, 1 clip\n"
-          "2. #13 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
+          "1. #7 Bass: soundfont tone.sf2, preset 0:33, 1 clip\n"
+          "2. #12 Keys: soundfont tone.sf2, preset 0:0, 1 clip\n"
           "other: node " + std::to_string(stray) + ", a clip named stray\n"
           "other: node " + std::to_string(group) + ", a supernode\n");
   }
@@ -534,8 +638,8 @@ TEST_CASE("violations and warnings print before play, and problems runs while pl
   CHECK(run(player, "stop").rfind("stopped at bar ", 0) == 0);
 
   // Without one timer, play does not start, and its error line says why.
-  const auto timer = nodesOf<TimerNode>(player.workspace().graph()).at(0);
-  unwire(player.workspace().graph(), timer);
-  player.workspace().graph().removeNode(timer);
+  const auto transport = transportNode(player.workspace());
+  unwire(player.workspace().graph(), transport);
+  player.workspace().graph().removeNode(transport);
   CHECK(failed(player.run("play")));
 }

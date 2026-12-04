@@ -77,7 +77,7 @@ std::string mixerView(const ViewData& view) {
 
 std::string statusView(const ViewData& view) {
   if (!view.tempo || !view.transport.position)
-    throw std::invalid_argument("status: the project needs exactly one timer");
+    throw std::invalid_argument("status: the project needs exactly one transport");
   return "bar " + formatPosition(*view.transport.position) + ", tempo " +
          formatNumber(*view.tempo) +
          (view.transport.playing ? ", playing\n" : ", stopped\n");

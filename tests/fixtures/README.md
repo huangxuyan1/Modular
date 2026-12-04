@@ -59,3 +59,19 @@ Save must still open it.
 That Save (`saveGraphFile`) wrote it at commit
 `cc57b3f6a81d7ebd94eee89e9af7c675a6d6bd9e`, before Save wrote supernodes, from a
 throwaway test case that was not kept. It is committed exactly as Save wrote it.
+
+`daw-project-before-transport.modular` is a 4,496-byte DAW project saved by the
+walking skeleton's `save` command (`MODULAR_GRAPH 3`), before the DAW grouped its
+timer and a loop node into a transport supernode. Its top level holds a bare timer at
+128 beats per minute, the mix node, the main output and two tracks, Bass (preset 0:33,
+two clips) and Keys (preset 0:0, one clip named chorus), built by the commands of the
+session tests' `Song` with the same generated MIDI files. Both soundfonts are linked
+as `tone.sf2` beside the project, and the file holds none of its bytes: a test writes
+the tone font there before opening it. It holds node kinds, ids, settings, the clips'
+notes and the DAW's annotations; it has no paths beyond that relative name, and no
+personal data. `daw_transport_tests` checks that it opens, plays and bounces as before
+and upgrades to a transport supernode at its first `loop` command; every later DAW must
+still open it.
+
+That `save` wrote it at commit `a440f19`, before any transport supernode existed, from
+a throwaway test case that was not kept. It is committed exactly as Save wrote it.

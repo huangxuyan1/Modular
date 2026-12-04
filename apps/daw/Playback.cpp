@@ -7,20 +7,22 @@
 #include <utility>
 
 #include "Project.h"
+#include "Transport.h"
 #include "modular/Engine.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/TimelineNodes.h"
 
 namespace modular::daw {
 
+using nodes::LoopNode;
 using nodes::MainOutputNode;
 using nodes::TimerNode;
 
 struct Playback::Loop {
-  Loop(Graph& graph, TimerNode& timer, const MainOutputNode& output,
+  Loop(Graph& graph, TimerNode& timer, LoopNode* loop, const MainOutputNode& output,
        std::unique_ptr<SoundDevice> device, std::uint32_t blockFrames,
        std::function<void()> afterBlock)
-      : timer(timer), output(output), device(std::move(device)),
+      : timer(timer), loop(loop), output(output), device(std::move(device)),
         engine(graph, kPlayRate, blockFrames), blockFrames(blockFrames),
         afterBlock(std::move(afterBlock)) {}
 
@@ -43,6 +45,7 @@ struct Playback::Loop {
   }
 
   TimerNode& timer;
+  LoopNode* loop; // the transport's, or none for a bare timer
   const MainOutputNode& output;
   std::unique_ptr<SoundDevice> device;
   Engine engine;
@@ -61,22 +64,26 @@ Playback::~Playback() { stop(); }
 
 double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (loop_) throw std::logic_error("play: already playing");
-  const auto timerId = timerOf(project);
+  const auto transport = transportNodes(project);
   const auto outputId = mainOutputOf(project);
-  if (!timerId || !outputId)
+  if (!transport || !outputId)
     throw std::invalid_argument(
         "play: the project needs exactly one timer and one main output");
   if (!open_) throw std::invalid_argument("play: there is no sound device");
   if (blockFrames_ == 0) throw std::invalid_argument("play: block size must be positive");
   auto& graph = project.graph();
-  auto& timer = static_cast<TimerNode&>(graph.node(*timerId));
+  auto& timer = *transport->timer;
+  auto* loopNode = transport->loop;
   const auto& output = static_cast<const MainOutputNode&>(graph.node(*outputId));
 
   auto device = open_(kPlayRate, blockFrames_);
   if (!device) throw std::invalid_argument("play: there is no sound device");
-  auto loop = std::make_unique<Loop>(graph, timer, output, std::move(device),
-                                     blockFrames_, std::move(afterBlock));
+  auto loop =
+      std::make_unique<Loop>(graph, timer, loopNode, output, std::move(device),
+                             blockFrames_, std::move(afterBlock));
   const double from = timer.position();
+  // What is heard until the first block runs.
+  if (loopNode) loopNode->setPosition(from);
   timer.play();
   if (!stepByHand_) {
     auto* running = loop.get();
@@ -105,10 +112,13 @@ void Playback::stop() {
   if (loop_->worker.joinable()) loop_->worker.join();
   // After a failure the device has nothing worth playing out.
   if (!loop_->done.load(std::memory_order_acquire)) loop_->device->finish();
-  // The Engine and the device go first; then the timer keeps the beat reached.
+  // The Engine and the device go first; then the timer keeps the beat heard,
+  // which the loop node knows where there is one.
   auto& timer = loop_->timer;
+  auto* loop = loop_->loop;
   loop_.reset();
   timer.stop();
+  if (loop) timer.setPosition(loop->position());
 }
 
 std::string Playback::reap() {
