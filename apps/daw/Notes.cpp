@@ -1,7 +1,6 @@
 #include "Notes.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -122,6 +121,29 @@ void checkWritable(const Note& note) {
     throw std::invalid_argument("note: a channel must be from 1 to 16");
 }
 
+// A written note may not overlap another of its channel and key, whether the
+// other is written too or stays: their messages would pair otherwise, oldest
+// first, and read back as other notes than the ones written.
+void checkApart(const std::vector<Found>& notes, const std::vector<const Found*>& edited,
+                const std::vector<Note>& written) {
+  const auto overlap = [](const Note& a, const Note& b) {
+    return a.channel == b.channel && a.key == b.key && a.start < b.start + b.length &&
+           b.start < a.start + a.length;
+  };
+  const auto refuse = [] {
+    throw std::invalid_argument(
+        "note: a note may not overlap another of its key and channel");
+  };
+  for (std::size_t i = 0; i < written.size(); ++i) {
+    for (const auto& other : notes)
+      if (std::find(edited.begin(), edited.end(), &other) == edited.end() &&
+          overlap(written[i], other.note))
+        refuse();
+    for (std::size_t j = 0; j < i; ++j)
+      if (overlap(written[i], written[j])) refuse();
+  }
+}
+
 // A note-on goes after every message at its beat and a note-off before every
 // one, so a note ending where another of its key starts is read apart from it.
 void insertOn(std::vector<Entry>& entries, const Entry& entry) {
@@ -202,7 +224,9 @@ ClipNotes readNotes(const ClipNode& clip) {
 
 void addNote(Workspace& project, NodeId track, NodeId clip, const Note& note) {
   checkWritable(note);
-  auto entries = requireClip(project, track, clip).entries();
+  const auto& node = requireClip(project, track, clip);
+  checkApart(pairUp(node), {}, {note});
+  auto entries = node.entries();
   insertOn(entries, {note.start, noteOn(note)});
   insertOff(entries, {note.start + note.length, noteOff(note)});
   write(project, track, clip, std::move(entries));
@@ -219,6 +243,7 @@ void moveNotes(Workspace& project, NodeId track, NodeId clip,
   if (key) checkKey(*key);
   std::vector<std::size_t> dropped;
   std::vector<std::pair<Entry, Entry>> placed;
+  std::vector<Note> written;
   for (const auto* each : picked) {
     Note moved = each->note;
     moved.start = start + (each->note.start - lead.note.start);
@@ -234,7 +259,9 @@ void moveNotes(Workspace& project, NodeId track, NodeId clip,
     dropped.push_back(each->on);
     if (each->off) dropped.push_back(*each->off);
     placed.push_back({{moved.start, on}, {moved.start + moved.length, off}});
+    written.push_back(moved);
   }
+  checkApart(notes, picked, written);
   auto entries = without(node.entries(), dropped);
   for (const auto& [on, off] : placed) {
     insertOn(entries, on);
@@ -250,6 +277,7 @@ void resizeNotes(Workspace& project, NodeId track, NodeId clip,
   const auto picked = named(notes, numbers);
   std::vector<std::size_t> dropped;
   std::vector<Entry> offs;
+  std::vector<Note> written;
   for (const auto* each : picked) {
     Note resized = each->note;
     resized.length = change ? each->note.length + length : length;
@@ -257,7 +285,9 @@ void resizeNotes(Workspace& project, NodeId track, NodeId clip,
     MidiMsg off = each->off ? node.entries()[*each->off].message : noteOff(resized);
     if (each->off) dropped.push_back(*each->off);
     offs.push_back({resized.start + resized.length, off});
+    written.push_back(resized);
   }
+  checkApart(notes, picked, written);
   auto entries = without(node.entries(), dropped);
   for (const auto& off : offs) insertOff(entries, off);
   write(project, track, clip, std::move(entries));

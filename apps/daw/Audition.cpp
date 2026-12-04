@@ -77,6 +77,7 @@ void Audition::playOut(Run& run) const {
       if (!run.device->write(left, right).empty()) return;
     }
     run.device->finish();
+    run.device.reset(); // the device closes once the key has played out
   } catch (const std::exception&) {
     // As a failed write: the key is cut short and nothing else changes.
   }

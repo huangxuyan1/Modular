@@ -281,7 +281,13 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                             "note move Lead written 1,2 6:1.5 62\n"
                             "note resize Lead written 3 +0.5\n"
                             "note velocity Lead written 1 33\n"
-                            "note remove Bass 1 2\n";
+                            "note remove Bass 1 2\n"
+                            "clip import Keys " +
+                            folder.quoted("pedal.mid") + " 7\n";
+  // A pedal, and a note-on with no note-off: others and a note to the end.
+  folder.write("pedal.mid", miditest::midiFile({{0, {0xb0, 64, 127}},
+                                                 miditest::noteOn(240, 60, 100)},
+                                                960));
   folder.write("song.txt", songScript(folder, notes) + "view\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
@@ -292,6 +298,9 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   CHECK(printed.find("  clip ") != std::string::npos);
   CHECK(printed.find(" name \"written\" start 20 length 5.5 offset 0 others 0\n"
                      "    note number 1 start 0.5 length 1 key 62 velocity 33 "
+                     "channel 1\n") != std::string::npos);
+  CHECK(printed.find(" name \"pedal\" start 24 length 2 offset 0 others 1\n"
+                     "    note number 1 start 0.5 length 1.5 key 60 velocity 100 "
                      "channel 1\n") != std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));

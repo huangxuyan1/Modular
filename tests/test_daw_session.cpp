@@ -2375,7 +2375,9 @@ TEST_CASE("each note refusal changes nothing") {
        "note resize Keys perform 1 +x", "note resize Keys perform 9 1",
        "note velocity Keys perform 1 0", "note velocity Keys perform 1 128",
        "note velocity Keys perform 9 64", "note remove Keys perform",
-       "note remove Keys perform 9", "note remove Keys perform 1 2"});
+       "note remove Keys perform 9", "note remove Keys perform 1 2",
+       "note add Keys perform 9:1.5 1 60", "note add Keys perform 9:4 0.5 72",
+       "note move Keys perform 1 9:2 64", "note move Keys perform 1 9:4 72"});
   CHECK(song.session.run("note move Keys perform 9 9") ==
         "error: note: perform on Keys has no note 9\n");
   CHECK(song.session.run("note add Keys perform 9 1 128") ==
@@ -2386,6 +2388,9 @@ TEST_CASE("each note refusal changes nothing") {
         "error: note: a key must be from 0 to 127\n");
   CHECK(song.session.run("note resize Keys perform 1 -1") ==
         "error: note: a length must be more than 0 beats\n");
+  // Overlapping a note of its key and channel would pair their messages anew.
+  CHECK(song.session.run("note add Keys perform 9:1.5 1 60") ==
+        "error: note: a note may not overlap another of its key and channel\n");
   CHECK(song.session.run("note fly") ==
         "error: usage: note add|move|resize|velocity|remove ...\n");
 }
@@ -2395,7 +2400,7 @@ TEST_CASE("undo gives back the views, the saved bytes and the bounce from before
   Performed song;
   for (const auto& command : std::vector<std::string>{
            "note add Keys perform 9:2 0.5 70", "note add Keys perform 11 1 60 20 3",
-           "note move Keys perform 1,3 9:3 62", "note resize Keys perform 2 2",
+           "note move Keys perform 1,3 9:3 61", "note resize Keys perform 2 2",
            "note resize Keys perform 1-4 -0.25", "note velocity Keys perform 2,4 10",
            "note remove Keys perform 1", "note remove Keys perform 1-3"}) {
     CAPTURE(command);
