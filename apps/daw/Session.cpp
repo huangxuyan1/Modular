@@ -333,7 +333,7 @@ std::string clipRemove(Workspace& project, const Words& words) {
 
 // --- clip editing: new, rename, copy, split and trim ---------------------------
 
-// The longest clip `clip new` makes, as the latest bar a position may name.
+// The longest clip `clip new` makes, in bars: as many as a position may name.
 constexpr double kMostBars = 1000000.0;
 
 // A clip's length in bars: a number more than zero, with a fraction if wanted.
