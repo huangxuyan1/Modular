@@ -106,7 +106,8 @@ private:
     using Entry = bool(PLUGIN_API*)();
     const auto init = reinterpret_cast<Entry>(
         reinterpret_cast<void*>(GetProcAddress(handle_, "InitDll")));
-    exit_ = reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(handle_, "ExitDll")));
+    exit_ = reinterpret_cast<Entry>(
+        reinterpret_cast<void*>(GetProcAddress(handle_, "ExitDll")));
     if (init && !init()) fail(shown + " would not start (InitDll failed)");
     entered_ = true;
     factory_ = Steinberg::owned(getFactory());
@@ -252,7 +253,8 @@ struct Vst3InstrumentNode::Plugin {
   // A stereo main output and an event input, both active; any other bus stays as the
   // plugin has it.
   void arrange(const std::string& name) {
-    if (component->getBusCount(sv::kEvent, sv::kInput) < 1) fail(name + " takes no notes");
+    if (component->getBusCount(sv::kEvent, sv::kInput) < 1)
+      fail(name + " takes no notes");
     const auto inputBuses = component->getBusCount(sv::kAudio, sv::kInput);
     const auto outputBuses = component->getBusCount(sv::kAudio, sv::kOutput);
     if (outputBuses < 1) fail(name + " has no audio output");
@@ -299,11 +301,13 @@ struct Vst3InstrumentNode::Plugin {
   // other than the main one write where nothing reads. process() points the main
   // output at the node's own port before each call.
   void buses(std::uint32_t frames) {
-    const auto busesOf = [&](sv::BusDirection direction, std::vector<sv::AudioBusBuffers>& out) {
+    const auto busesOf = [&](sv::BusDirection direction,
+                             std::vector<sv::AudioBusBuffers>& out) {
       out.assign(component->getBusCount(sv::kAudio, direction), {});
       for (std::size_t i = 0; i < out.size(); ++i) {
         sv::SpeakerArrangement arrangement = 0;
-        processor->getBusArrangement(direction, static_cast<Steinberg::int32>(i), arrangement);
+        processor->getBusArrangement(direction, static_cast<Steinberg::int32>(i),
+                                     arrangement);
         out[i].numChannels = sv::SpeakerArr::getChannelCount(arrangement);
       }
     };
@@ -402,7 +406,8 @@ void Vst3InstrumentNode::prepare(const PrepareInfo& info) {
     return;
   }
   sv::ProcessSetup setup{sv::kRealtime, sv::kSample32,
-                         static_cast<Steinberg::int32>(info.maxBlockFrames), info.sampleRate};
+                         static_cast<Steinberg::int32>(info.maxBlockFrames),
+                         info.sampleRate};
   if (p.processor->setupProcessing(setup) != kResultOk) {
     refusal_ = Refusal::kSetup;
     return;
@@ -517,7 +522,8 @@ std::vector<std::string> Vst3InstrumentNode::warnings() const {
   case Refusal::kSampleSize:
     return {"vst3: " + class_name_ + " cannot process 32-bit samples; it is silent"};
   case Refusal::kSetup:
-    return {"vst3: " + class_name_ + " refused the sample rate or block size; it is silent"};
+    return {"vst3: " + class_name_ +
+            " refused the sample rate or block size; it is silent"};
   case Refusal::kActivate:
     return {"vst3: " + class_name_ + " would not activate; it is silent"};
   }

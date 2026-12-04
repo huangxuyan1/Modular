@@ -648,6 +648,96 @@ surface's [golden clips](web.md#golden-clips) pin the node's output through the 
 core too, in every build: a change to what the node renders updates their values in
 that same commit as well.
 
+## Vst3InstrumentNode
+
+Status: plugin-hosting tickets 1 and 2 of
+[the research's cut](../.scratch/plugin-hosting/research.md#6-proposed-ticket-cut), a
+draft on its own branch. Its decisions are provisional and listed in
+[implementation-notes.md](../.scratch/plugin-hosting/implementation-notes.md).
+
+VST3 instrument hosting: a plugin instrument that the user has installed, played as a
+node. Windows only. It is built when the `MODULAR_VST3` option is on, which the
+`windows` preset sets ([windows.md](windows.md#vst3-instrument-hosting)); include
+`modular/nodes/Vst3InstrumentNode.h` and link `modular_plugin_instrument`. The header
+names no SDK type.
+
+Its face is `SoundFontNode`'s: notes on one `event<midi>` input, `midi`, and stereo on
+one `audio<2>` output, `out`.
+
+| Surface | Behavior |
+| --- | --- |
+| `load(path)` | Edit-only, on the authoring thread. Loads the bundle folder (or a single `.vst3` file) at `path`, takes the module's first class whose subcategories contain `Instrument`, creates, initializes and connects its component and controller, and makes its main output stereo. A failure throws `std::invalid_argument` and keeps the plugin the node had |
+| `ready()`, `className()` | Whether a plugin is loaded, and its class name as the plugin's factory gives it |
+| `prepare()` | Sets the plugin up for the Engine's rate and largest block, activates it and reads its latency |
+| `process()` | Hands the plugin the block's MIDI and lets it write straight into `out` |
+| `release()` | Stops processing and deactivates the plugin |
+| destructor, or the next `load()` | Terminates the plugin and unloads its library |
+| `latencySamples()` | What the plugin reported in the last `prepare()`; 0 before one, or after a refusal. Nothing consumes it yet |
+| `warnings()` | One warning while no plugin is loaded, or while the plugin refused the last `prepare()` |
+| `droppedEvents()` | Events the last run could not hand over: more than 512 in one block |
+
+**MIDI.** Each valid channel message reaches the plugin at its own frame:
+
+| MIDI | handed over as |
+| --- | --- |
+| note-on, velocity above 0 | a note-on, velocity / 127, no tuning, note id -1 |
+| note-off, or note-on at velocity 0 | a note-off, release velocity / 127 |
+| poly pressure | a poly pressure event, pressure / 127 |
+| control change, channel pressure, pitch bend | a step of the param the plugin maps it to through `IMidiMapping`, value / 127 (pitch bend / 16383); nothing when it maps none |
+| program change | nothing |
+
+A plugin reads a param's points in a block as a line from the previous point, so the
+node sends a step at frame *k* as the param's previous value at *k* - 1 and its new
+value at *k*. (Two points on one frame would not do: the SDK's parameter queue keeps
+one point per frame.) Each run starts every mapped param at the value it had when the
+plugin was loaded, so a fresh Engine renders what the last one did.
+
+**Block sizes.** The node forwards the Engine's blocks as they come and adds no
+latency. Its output is block-size invariant exactly when the plugin's is: the
+invariance the tests prove is the host's, on Modular's own fixture plugin.
+
+**Failures.** Load errors name the file alone, never its folder:
+
+| case | `load()` throws |
+| --- | --- |
+| no file or folder at the path | `vst3: cannot find Name.vst3` |
+| a bundle folder with no `Contents/x86_64-win/Name.vst3` | `vst3: Name.vst3 holds no x86_64-win library` |
+| a file Windows will not load as a library | `vst3: cannot load Name.vst3 (error 193)`, the loader's error number |
+| a library with no `GetPluginFactory` | `vst3: Name.vst3 is not a plugin: it has no plugin factory` |
+| no class whose subcategories contain `Instrument` | `vst3: Name.vst3 holds no instrument class` |
+| no event input, no audio output, or a main output that will not be stereo | `vst3: <class> takes no notes`, `... has no audio output`, `... will not give a stereo output` |
+
+A node never loaded prepares, renders silence and says `vst3: no plugin loaded`. A
+plugin that refuses `prepare()` (32-bit samples, the rate or block size, or
+activation) renders silence and says so, for example `vst3: Modular Test Sine refused
+the sample rate or block size; it is silent`, and every other node plays on. A
+`process()` call the plugin fails writes silence for that block.
+
+The plugin runs in Modular's process. A plugin that crashes, hangs or throws takes
+the app with it; nothing here can contain that.
+
+**Threads.** VST3 wants every call but `process()` on one thread, the UI thread. Under
+an `Engine` built on the authoring thread, as the tests and offline renders build it,
+that holds. Under today's `GraphExecution` it does not: the worker builds and destroys
+its `Engine`, so `prepare()` and `release()` run on the worker while `load()` and the
+destructor run on the authoring thread. What that costs:
+
+- a plugin that checks which thread calls it, or creates thread-bound objects (a COM
+  apartment, a window timer) when activated, may misbehave or refuse;
+- a message the plugin's processor sends its controller while being activated reaches
+  the controller on the worker. The node connects the two directly, so the message is
+  delivered; through the SDK's `ConnectionProxy` it would be dropped;
+- a refusal is written on the worker and read by `warnings()` on the authoring
+  thread, so it is kept in an atomic.
+
+Moving `prepare()` and `release()` onto the caller's thread is a `GraphExecution`
+change of its own (research decision D4), not made here.
+
+**Not built.** Saving and opening (the node has no codec), editor windows, effects and
+audio inputs, scanning installed plugins, params as ports, tempo or musical position
+(`ppqPosition` is 0), a component handler for the plugin's own param edits, and any
+use in `apps/`.
+
 ## AudioOutputNode
 
 Include `modular/nodes/AudioOutputNode.h` and link `modular_windows_audio` on Windows.

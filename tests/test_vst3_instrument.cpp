@@ -51,15 +51,17 @@ MidiMsg control(int channel, int number, int value) {
 // MIDI at exact stream frames, in the order listed.
 class MidiAt : public Node {
 public:
-  MidiAt(Graph& graph, std::vector<Timed> events) : Node(graph), events_(std::move(events)) {
+  MidiAt(Graph& graph, std::vector<Timed> events)
+      : Node(graph), events_(std::move(events)) {
     out = addOutput(PortType::event(subtype::Midi), "midi");
   }
   void process(ProcessContext& ctx) override {
     for (const auto& event : events_)
       if (event.frame >= ctx.blockStartFrame() &&
           event.frame < ctx.blockStartFrame() + ctx.numFrames())
-        ctx.eventsOut(out).push(Event::make(
-            static_cast<std::uint32_t>(event.frame - ctx.blockStartFrame()), event.message));
+        ctx.eventsOut(out).push(
+            Event::make(static_cast<std::uint32_t>(event.frame - ctx.blockStartFrame()),
+                        event.message));
   }
   PortId out;
 
@@ -70,7 +72,9 @@ private:
 // A sibling that always plays: 0.5 on one channel.
 class Steady : public Node {
 public:
-  explicit Steady(Graph& graph) : Node(graph) { out = addOutput(PortType::audio(1), "out"); }
+  explicit Steady(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::audio(1), "out");
+  }
   void process(ProcessContext& ctx) override {
     std::fill_n(ctx.audioOut(out).channels[0], ctx.numFrames(), 0.5f);
   }
@@ -129,7 +133,9 @@ public:
   }
 
 private:
-  CaptureSinkNode& capture(NodeId id) { return static_cast<CaptureSinkNode&>(graph_.node(id)); }
+  CaptureSinkNode& capture(NodeId id) {
+    return static_cast<CaptureSinkNode&>(graph_.node(id));
+  }
 
   Graph graph_;
   NodeId instrument_ = kNoNode, sink_ = kNoNode, sibling_ = kNoNode;
@@ -149,7 +155,8 @@ struct Played {
 // order the plugin adds them in cannot change a bit.
 template <typename Volume>
 std::vector<float> expected(const std::vector<Played>& notes, std::uint64_t frames,
-                            Volume volume, double rate = 48000, std::int64_t latency = 0) {
+                            Volume volume, double rate = 48000,
+                            std::int64_t latency = 0) {
   std::vector<float> out(frames);
   for (std::uint64_t i = 0; i < frames; ++i) {
     double sum = 0;
@@ -159,7 +166,8 @@ std::vector<float> expected(const std::vector<Played>& notes, std::uint64_t fram
       if (n < 0) continue;
       const double level = (note.velocity / 127.0f) * 0.25;
       const double f = 440.0 * std::pow(2.0, (note.key - 69) / 12.0);
-      sum += level * std::sin(2.0 * 3.141592653589793 * f / rate * static_cast<double>(n));
+      const double step = 2.0 * 3.141592653589793 * f / rate;
+      sum += level * std::sin(step * static_cast<double>(n));
     }
     out[i] = static_cast<float>(volume(i) * sum);
   }
@@ -188,7 +196,8 @@ bool silent(const std::vector<float>& samples) {
 // The text of what load() throws, or nothing.
 std::optional<std::string> loadError(const std::filesystem::path& path) {
   Graph graph;
-  auto& node = static_cast<Vst3InstrumentNode&>(graph.node(graph.addNode<Vst3InstrumentNode>()));
+  auto& node = static_cast<Vst3InstrumentNode&>(
+      graph.node(graph.addNode<Vst3InstrumentNode>()));
   try {
     node.load(path);
   } catch (const std::invalid_argument& error) {
@@ -216,7 +225,8 @@ const std::vector<Played> kTune = {
 
 TEST_CASE("a VST3 instrument loads from its bundle folder and names its class") {
   Graph graph;
-  auto& node = static_cast<Vst3InstrumentNode&>(graph.node(graph.addNode<Vst3InstrumentNode>()));
+  auto& node = static_cast<Vst3InstrumentNode&>(
+      graph.node(graph.addNode<Vst3InstrumentNode>()));
   CHECK_FALSE(node.ready());
   CHECK(node.className().empty());
   node.load(fixture("ModularTestSine.vst3"));
@@ -278,7 +288,7 @@ TEST_CASE("a CC 7 step lands on its frame with the old volume up to the frame be
   }
 }
 
-TEST_CASE("two CC 7 values on one frame leave the later one and keep the earlier frames") {
+TEST_CASE("of two CC 7 values on one frame the later holds and earlier frames keep") {
   const std::vector<Played> note = {{3, 3000, 69, 127}};
   auto midi = midiFor(note);
   midi.insert(midi.begin() + 1, {{499, control(0, 7, 100)}, {499, control(0, 7, 30)},
@@ -325,7 +335,7 @@ TEST_CASE("a node never loaded prepares renders silence and says so once") {
   CHECK(rig.node().warnings() == Warnings{"vst3: no plugin loaded"});
 }
 
-TEST_CASE("a plugin that refuses the sample rate is silent with a warning and siblings play") {
+TEST_CASE("a plugin refusing the sample rate is silent with a warning as siblings play") {
   using Warnings = std::vector<std::string>;
   Rig rig(midiFor(kTune));
   rig.node().load(fixture("ModularTestSine.vst3"));
@@ -335,14 +345,15 @@ TEST_CASE("a plugin that refuses the sample rate is silent with a warning and si
   CHECK(silent(refused.right));
   CHECK(rig.sibling() == std::vector<float>(3000, 0.5f));
   CHECK(rig.node().warnings() ==
-        Warnings{"vst3: Modular Test Sine refused the sample rate or block size; it is silent"});
+        Warnings{"vst3: Modular Test Sine refused the sample rate or block size; "
+                 "it is silent"});
 
   const auto accepted = rig.run(3000, {128}, 48000);
   CHECK(rig.node().warnings().empty());
   CHECK(accepted.left == expected(kTune, 3000));
 }
 
-TEST_CASE("latency is what the plugin reports once prepared and the fixture delays by it") {
+TEST_CASE("latency is what the plugin reports once prepared and the fixture adds it") {
   const std::vector<Played> note = {{211, 1009, 60, 127}};
   Rig rig(midiFor(note));
   rig.node().load(fixture("ModularTestLatent.vst3"));
