@@ -177,5 +177,27 @@ Each item ran red first: the BOM and `quit` cases in `daw_tests` and `daw_cli_te
 and the help test failed against a stub `dropByteOrderMark` and the old loop, then
 passed.
 
-Still open: ticket 10's commands (`play`, `stop`, `seek`, `status`) join `help` when PR
-59 lands and `main` is merged again; ticket 09's `problems` likewise.
+**2026-12-04, merging ticket 10** (`7c6e4aa`, PR 59). Overlaps in `CMakeLists.txt`,
+`Session.cpp`, `docs/daw.md` and `tests/test_daw_session.cpp` were resolved by keeping
+both sides; `Session::failed()` is reset in 10's `command()`, so a playback message
+that `run()` prints first is not a failure.
+
+- *`help`* gains `play`, `stop`, `seek` and `status`. The help test runs each listed
+  command on a session with no sound device, so `play` opens none.
+- *Edits while playing.* 10's allow-list leaves out `track` and `clip`, so this
+  ticket's edits answer `error: stop before editing` and change nothing; a test plays
+  a song and tries each of them.
+- *`play` in a script* (decided here): it starts playing and the script goes on at
+  once; a script does not wait for the sound. The script's end, at its last line or
+  at `quit`, ends the session, and Play stops with it, so the program never hangs. A
+  script that should be heard to the end bounces instead. Tests: a script stepped by
+  hand prints `play`, `status`, `seek` and `stop` the same on every machine; a script
+  that ends while a real play thread runs ends, and the device is told to finish once
+  (skipped on the web build, which has no threads, as ticket 10's own thread test
+  is); `quit` in a script while playing stops Play and ends the script.
+
+Red and green: the help test failed for the four missing commands, then passed. The
+three script-and-Play cases passed at once: the behaviour came with the merge (Play
+stops when the session goes, `quit` stops it), so they hold it rather than drive it.
+
+Still open: ticket 09's `problems` joins `help` when it lands.

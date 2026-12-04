@@ -8,9 +8,9 @@ tracks is kept anywhere beside it. It is the walking skeleton of
 decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
-Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open) and 11
-(the remaining commands and scripts). The rules and problems, and Play and Stop, are
-tickets 09 and 10.
+Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 10 (Play
+and Stop) and 11 (the remaining commands and scripts). The rules and problems are
+ticket 09.
 
 ## Layers
 
@@ -94,6 +94,10 @@ and nothing is escaped, so a Windows path reads as typed.
 | `clip move <track> <clip> <position>` | Sets the clip's start; nothing else changes |
 | `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
 | `bounce <WAV file>` | Writes the song to a WAV file |
+| `play` | Plays from the playhead and gives the prompt back at once |
+| `stop` | Stops playing; the playhead stays where it stopped |
+| `seek <position>` | Moves the playhead, stopped or playing |
+| `status` | Prints the playhead as bar and beat, the tempo, and playing or stopped |
 | `help` | Lists every command, one line each |
 
 A track is named by its name, or by the number the views print. A clip is named the
@@ -126,6 +130,12 @@ the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
 - **`quit`** ends the script. A script has nobody to answer the unsaved-changes notice,
   so a `quit` that gets it is repeated: the notice prints and the script ends without
   saving. A script that should keep its work says `save` first.
+- **`play`** starts playing and the script goes on at once, as the prompt gives itself
+  back; a script does not wait for the sound. `seek`, `tempo`, `status` and `stop`
+  work while it plays, and an edit answers `error: stop before editing`, as at the
+  prompt. When the script ends, at its last line or at `quit`, Play stops and the
+  program exits, so a `play` never leaves it running. A script that should be heard
+  to the end bounces instead.
 - **A UTF-8 byte order mark**, which some editors write at the start of a file, is
   dropped from the first line of a script and of input piped to the prompt.
 `Session::failed()` says whether the last command failed, and `runScript` in
@@ -215,6 +225,53 @@ and were clipped, how many. Without exactly one timer and one main output it doe
 run and says so. A song too long for a WAV file's 32-bit sizes is refused before it is
 rendered.
 
+## Play
+
+`play` runs the project's own graph, unchanged, in step with the sound card, and gives
+the prompt back at once; the sound runs on a worker thread. Each turn of the play loop
+runs the project's Engine for one block and copies the main output's block into a
+private graph of the app's own: a source node that hands on that block, wired into the
+existing Windows audio output node. That graph's Engine waits while the device's queue
+is full, and so sets the pace. The project graph gains no device node, and the private
+graph is never authored, never saved and holds nothing about the project. Play runs at
+48,000 Hz in 512-frame blocks.
+
+```
+daw> play
+playing from bar 1:1
+daw> seek 9
+at bar 9:1
+daw> tempo 140
+tempo 140
+daw> stop
+stopped at bar 10:2.375
+daw> status
+bar 10:2.375, tempo 140, stopped
+```
+
+- Play starts from the timer's position. Stop ends the loop, lets the few blocks
+  the device still queued play out (under a tenth of a second) and closes it, so held
+  notes fall silent and the playhead stays at the beat last heard: the next `play`
+  continues from there. A seek while playing releases held notes and
+  plays on from the new beat; a tempo change while playing moves later notes and cuts
+  no held note. Both act at the start of the next block (see the timer in
+  [node-io.md](node-io.md)).
+- **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
+  `arrangement`, `save` and `quit` run, and so will `problems` and `help` once tickets
+  09 and 11 add them, since none changes the project. `quit` stops the sound before
+  the program ends. Every other command, `new` and `open` included, and a mistyped
+  one, answers `error: stop before editing` and changes nothing: one check, in one
+  place, in the session. Editing while playing is the live editing that roadmap map
+  ticket 10 (prepare on recompile) has to make possible first; it is what lifts this
+  ban.
+- Without exactly one timer and one main output, `play` does not start and says so.
+- A device failure, or a node failure in the project, stops playback. The prompt has
+  nothing to print it with while it waits for a line, so the next command's reply
+  begins with `playback stopped:` and the node's failure message.
+- Real sound exists on Windows only. Elsewhere `play` answers
+  `error: play: there is no sound device`, and everything else works.
+- Bounce is refused while playing, and leaves the playhead where it was.
+
 ## Verification
 
 `daw_tests` (`tests/test_daw_session.cpp`) drives the session with command text and
@@ -231,6 +288,14 @@ each refusal changing nothing, the naming rules, `help` and scripts.
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does.
 `main_output_tests` covers the main output node and its codec.
+
+Play is tested without a sound card: the tests give the session a device of their own
+and step the play loop by hand, one block at a time. Play, Stop and Play again match a
+bounce of the same passages sample for sample; a seek while playing falls silent and
+plays the new beat as the bounce does; a tempo change lands the next note on the frame
+the timer's anchor gives; each command that runs while playing, and each refusal, is
+checked, as are `quit` while playing, a failing device and the worker thread's start
+and stop. Real sound is checked by hand (walking-skeleton ticket 12).
 
 `daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
 saved and reopened prints the same `tracks` and `arrangement` and bounces the same
