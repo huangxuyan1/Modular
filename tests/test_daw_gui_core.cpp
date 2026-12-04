@@ -471,8 +471,9 @@ TEST_CASE("the gestures' lines name tracks and clips by id and quote their words
   CHECK(daw_gui::quotedWord("say \"hi\"") == "\"say hi\"");
   CHECK(daw_gui::trackAddLine("Bass", "C:\\fonts\\my font.sf2", "0:33") ==
         "track add \"Bass\" \"C:\\fonts\\my font.sf2\" 0:33");
-  CHECK(daw_gui::trackAddLine("Bass", "bass.sf2", "") == "track add \"Bass\" \"bass.sf2\"");
-  CHECK(daw_gui::trackAddLine("Bass", "bass.sf2", "  ") == "track add \"Bass\" \"bass.sf2\"");
+  for (const char* none : {"", "  "})
+    CHECK(daw_gui::trackAddLine("Bass", "bass.sf2", none) ==
+          "track add \"Bass\" \"bass.sf2\"");
   CHECK(daw_gui::trackSoundLine(8, "a b.sf2", "5") == "track sound #8 \"a b.sf2\" 5");
   CHECK(daw_gui::trackSoundLine(8, "a.sf2", "") == "track sound #8 \"a.sf2\"");
   CHECK(daw_gui::trackRenameLine(8, "Low end") == "track rename #8 \"Low end\"");
@@ -482,6 +483,10 @@ TEST_CASE("the gestures' lines name tracks and clips by id and quote their words
   CHECK(daw_gui::clipMoveLine(8, 10, 33) == "clip move #8 #10 9:2");
   CHECK(daw_gui::clipRenameLine(8, 10, "verse 1") == "clip rename #8 #10 \"verse 1\"");
   CHECK(daw_gui::clipRemoveLine(8, 10) == "clip remove #8 #10");
+  CHECK(daw_gui::renameLine(8, modular::kNoNode, "A") == "track rename #8 \"A\"");
+  CHECK(daw_gui::renameLine(8, 10, "A") == "clip rename #8 #10 \"A\"");
+  CHECK(daw_gui::removeLine(8, modular::kNoNode) == "track remove #8");
+  CHECK(daw_gui::removeLine(8, 10) == "clip remove #8 #10");
   CHECK(daw_gui::nameFromFile("C:\\fonts\\Grand Piano.sf2") == "Grand Piano");
   CHECK(daw_gui::nameFromFile("bass.sf2") == "bass");
 }
@@ -490,8 +495,9 @@ TEST_CASE("the gestures' lines are commands the session takes") {
   Folder folder;
   modular::daw::Session session(quietSession());
   // A file that is no soundfont: the session reads the line, then refuses the file.
-  const auto reply =
-      session.run(daw_gui::trackAddLine("Lead synth", folder.file("no font.sf2"), "0:33"));
+  const auto line =
+      daw_gui::trackAddLine("Lead synth", folder.file("no font.sf2"), "0:33");
+  const auto reply = session.run(line);
   CHECK(session.failed());
   CHECK(reply.find("usage") == std::string::npos);
   CHECK(reply.find("no font.sf2") != std::string::npos);
@@ -518,7 +524,8 @@ TEST_CASE("a file dropped on a track imports a clip at the grid cell under the p
   CHECK(daw_gui::dropLine(view, data, timeline.x(23.9), bass, "a.mid") ==
         "clip import #8 \"a.mid\" 6:1");
   // Anywhere else nothing.
-  CHECK_FALSE(daw_gui::dropLine(view, data, timeline.x(3), view.frame.ruler.y + 1, "a.mid"));
+  CHECK_FALSE(
+      daw_gui::dropLine(view, data, timeline.x(3), view.frame.ruler.y + 1, "a.mid"));
   CHECK_FALSE(daw_gui::dropLine(view, data, view.frame.headers.x + 1, bass, "a.mid"));
   CHECK_FALSE(daw_gui::dropLine(view, data, timeline.x(3),
                                 middleOf(daw_gui::rowArea(view, 2)), "a.mid"));

@@ -43,6 +43,11 @@ std::string clipMoveLine(modular::NodeId track, modular::NodeId clip, double bea
 std::string clipRenameLine(modular::NodeId track, modular::NodeId clip,
                            const std::string& name);
 std::string clipRemoveLine(modular::NodeId track, modular::NodeId clip);
+// The rename or the removal of what a selection names: the clip when there is
+// one, otherwise the track.
+std::string renameLine(modular::NodeId track, modular::NodeId clip,
+                       const std::string& name);
+std::string removeLine(modular::NodeId track, modular::NodeId clip);
 
 // The name a track added with this soundfont gets unless the user types one:
 // the file's name without its folder and extension.

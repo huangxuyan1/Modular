@@ -769,6 +769,10 @@ TEST_CASE("Add track asks for a soundfont and a preset and sends track add") {
     CHECK(contains(asked, "Soundfont: " + font));
     song.toolkit.clickItem(song.window, "Add track", "Preset");
     song.toolkit.retype(song.window, "0:33");
+    // Escape in a field leaves the field and keeps the form.
+    song.toolkit.clickItem(song.window, "Add track", "Name");
+    song.toolkit.key(song.window, ImGuiKey_Escape);
+    CHECK(contains(song.toolkit.frame(song.window), "Soundfont: " + font));
     song.toolkit.clickItem(song.window, "Add track", "Name");
     song.toolkit.retype(song.window, "Low end");
     song.toolkit.clickItem(song.window, "Add track", "OK");
@@ -823,7 +827,8 @@ TEST_CASE("a clip dragged shows its preview and sends one clip move on drop") {
   const auto before = song.session.run("view");
 
   song.toolkit.press(song.window, song.beatX(33), y);
-  for (const double beat : {34.0, 35.5, 37.4}) song.toolkit.move(song.window, song.beatX(beat), y + 7);
+  for (const double beat : {34.0, 35.5, 37.4})
+    song.toolkit.move(song.window, song.beatX(beat), y + 7);
   CHECK(song.window.drag().dragging());
   CHECK(song.window.drag().clip() == clip.id);
   CHECK(song.window.drag().start() == 36);
@@ -849,6 +854,17 @@ TEST_CASE("a clip dragged shows its preview and sends one clip move on drop") {
     song.finish();
     CHECK(song.sent().size() == 1);
     CHECK(song.track(0).clips.at(1).start == 36);
+  }
+  SUBCASE("Delete and Space do nothing during a drag") {
+    song.toolkit.press(song.window, song.beatX(37), y);
+    song.toolkit.move(song.window, song.beatX(41), y);
+    song.toolkit.key(song.window, ImGuiKey_Delete);
+    song.toolkit.key(song.window, ImGuiKey_Space);
+    song.toolkit.release(song.window);
+    song.finish();
+    CHECK(song.sent().size() == 2);
+    CHECK(song.sent().back() == "clip move " + modular::daw::idText(bassId) + ' ' +
+                                    modular::daw::idText(clip.id) + " 11:1");
   }
   SUBCASE("a click selects and moves nothing") {
     song.toolkit.click(song.window, song.beatX(37), y);
@@ -881,7 +897,8 @@ TEST_CASE("names are edited in place; Escape keeps the old one") {
   song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
   song.toolkit.retype(song.window, "Low end");
   song.finish();
-  CHECK(song.sent() == Lines{"track rename " + modular::daw::idText(bass) + " \"Low end\""});
+  const auto rename = "track rename " + modular::daw::idText(bass) + ' ';
+  CHECK(song.sent() == Lines{rename + "\"Low end\""});
   CHECK(song.track(0).name == "Low end");
   CHECK(contains(song.toolkit.frame(song.window), "Low end"));
 
@@ -897,7 +914,7 @@ TEST_CASE("names are edited in place; Escape keeps the old one") {
   song.toolkit.doubleClick(song.window, song.header(), song.rowMiddle(0));
   song.toolkit.retype(song.window, "Sub \"bass\"");
   song.finish();
-  CHECK(song.sent().back() == "track rename " + modular::daw::idText(bass) + " \"Sub bass\"");
+  CHECK(song.sent().back() == rename + "\"Sub bass\"");
   CHECK(song.track(0).name == "Sub bass");
 
   // A clip's name, double-clicked in its lane.
@@ -927,7 +944,8 @@ TEST_CASE("Delete and the menus remove clips and tracks by id") {
   CHECK(song.track(0).clips[0].id == second.id);
 
   // The clip's menu.
-  const auto other = daw_gui::clipArea(song.window.arrangement(), 0, song.track(0).clips[0]);
+  const auto other =
+      daw_gui::clipArea(song.window.arrangement(), 0, song.track(0).clips[0]);
   song.toolkit.rightClick(song.window, other.x + 5, middle(other));
   song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Remove");
   song.finish();
@@ -946,7 +964,8 @@ TEST_CASE("Delete and the menus remove clips and tracks by id") {
   song.finish();
   CHECK(song.sent().back() == "track remove " + modular::daw::idText(keys));
   CHECK(song.console.view().tracks.empty());
-  for (const auto& entry : song.console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
 }
 
 TEST_CASE("a track's soundfont and preset change from its header") {

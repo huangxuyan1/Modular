@@ -113,7 +113,9 @@ the finished gesture's line reaches the session.
   the line; Cancel, Escape or a cancelled chooser sends nothing.
 - **Sound...** works the same way for a track that exists: the chosen soundfont and,
   when one is typed, a preset; left empty, the track keeps the preset it plays. It
-  also repairs a track whose soundfont went missing.
+  also repairs a track whose soundfont went missing. The view data names a track's
+  instrument only as text, which the window does not parse, so changing just the
+  preset means choosing the same soundfont again.
 - **Dropping files.** Files dropped from Windows Explorer each become a `clip import`
   at the same place, sent as one batch. A drop on the ruler, a header, an other row or
   empty space below the tracks sends nothing. A file that is not MIDI is the
@@ -127,9 +129,13 @@ the finished gesture's line reaches the session.
 - **Renaming.** Double-clicking a header or a clip opens its name in place; Enter, or
   a click elsewhere, sends the rename when the name changed, and Escape leaves the
   old name. A double quote cannot be typed into a name, since a command's word cannot
-  hold one. **Rename** in the right-click menus does the same.
+  hold one. **Rename** in the right-click menus does the same. `clip rename` is the
+  clip commands' ticket's (daw-gui ticket 11); until it is in the session, a clip's
+  rename is refused like any unknown command.
 - **Removing.** Delete removes the selected clip, or the selected track with
-  everything on it, unless something is being typed or a form is open. The
+  everything on it, unless something is being typed (the console's prompt has the
+  keyboard until a click elsewhere), a form is open or a drag is under way; Space
+  does nothing during a drag either. The
   right-click menus of a clip (**Rename**, **Remove**) and of a header (**Rename**,
   **Sound...**, **Remove**) do the same for what was right-clicked.
 - **Refusals.** A line the session refuses, such as a rename to `#5`, which reads as an

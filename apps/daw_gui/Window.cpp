@@ -288,19 +288,19 @@ void Window::keys() {
   // Space plays and stops unless it is being typed: in the tempo, or in a
   // console line already begun. An empty prompt does not take it.
   const bool typing = ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
-  if (!typing && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
+  // Neither key acts during a drag, whose line waits for the release.
+  const bool dragging = drag_.kind() != Drag::Kind::None;
+  if (!typing && !dragging && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
   // Delete removes the selected clip, or the selected track, unless a form
   // is open or anything is being typed, even in an empty prompt.
-  if (!ImGui::GetIO().WantTextInput && !form_ &&
+  if (!ImGui::GetIO().WantTextInput && !form_ && !dragging &&
       ImGui::IsKeyPressed(ImGuiKey_Delete, false))
     removeSelected();
 }
 
 void Window::removeSelected() {
   if (selection_.track == modular::kNoNode) return;
-  send(selection_.clip == modular::kNoNode
-           ? trackRemoveLine(selection_.track)
-           : clipRemoveLine(selection_.track, selection_.clip));
+  send(removeLine(selection_.track, selection_.clip));
 }
 
 void Window::drawTransport() {
@@ -541,9 +541,7 @@ void Window::drawRename(const ViewData& view) {
   const Rename done = *rename_;
   rename_.reset();
   if (cancelled || done.text == done.was || blank(done.text)) return;
-  send(done.target.clip == modular::kNoNode
-           ? trackRenameLine(done.target.track, done.text)
-           : clipRenameLine(done.target.track, done.target.clip, done.text));
+  send(renameLine(done.target.track, done.target.clip, done.text));
 }
 
 void Window::drawAddTrack(const ViewData& view) {
@@ -552,8 +550,8 @@ void Window::drawAddTrack(const ViewData& view) {
   const Area strip = rowArea(arrangement_, view.tracks.size() + view.others.size());
   const ImVec2 padding = ImGui::GetStyle().FramePadding;
   const float top = strip.y + padding.y;
-  if (top < frame.lanes.y || top + ImGui::GetFrameHeight() > frame.lanes.y + frame.lanes.height)
-    return;
+  const float bottom = frame.lanes.y + frame.lanes.height;
+  if (top < frame.lanes.y || top + ImGui::GetFrameHeight() > bottom) return;
   ImGui::SetCursorScreenPos({frame.headers.x + padding.x, top});
   ImGui::BeginDisabled(console_.busy());
   if (ImGui::Button(kAddTrack)) startTrackForm(modular::kNoNode);
@@ -580,6 +578,8 @@ void Window::drawTrackForm() {
                               ImGuiWindowFlags_AlwaysAutoResize |
                                   ImGuiWindowFlags_NoSavedSettings))
     return;
+  // Escape in a field only leaves the field; otherwise it cancels the form.
+  const bool editing = ImGui::IsAnyItemActive();
   ImGui::AlignTextToFramePadding();
   ImGui::Text("Soundfont: %s", form_->file.c_str());
   ImGui::SameLine();
@@ -601,7 +601,8 @@ void Window::drawTrackForm() {
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
-  if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) done = true;
+  const bool escape = !editing && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  if (ImGui::Button("Cancel") || escape) done = true;
   if (done) {
     form_.reset();
     ImGui::CloseCurrentPopup();
@@ -704,9 +705,11 @@ void Window::drawStatus() {
                         ImVec2(ImGui::CalcTextSize(count.c_str()).x, 0)))
     ImGui::OpenPopup("##problems");
   if (ImGui::BeginPopup("##problems")) {
-    for (const ProblemView& problem : problems)
-      ImGui::TextUnformatted(
-          (std::string(modular::daw::kindWord(problem.kind)) + ": " + problem.text).c_str());
+    for (const ProblemView& problem : problems) {
+      const std::string line =
+          std::string(modular::daw::kindWord(problem.kind)) + ": " + problem.text;
+      ImGui::TextUnformatted(line.c_str());
+    }
     ImGui::EndPopup();
   }
 }
