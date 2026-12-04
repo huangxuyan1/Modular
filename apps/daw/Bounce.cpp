@@ -7,6 +7,7 @@
 #include <string>
 
 #include "Project.h"
+#include "Transport.h"
 #include "modular/Engine.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -16,6 +17,7 @@ namespace modular::daw {
 namespace {
 
 using nodes::ClipNode;
+using nodes::LoopNode;
 using nodes::MainOutputNode;
 using nodes::TimerNode;
 
@@ -56,18 +58,36 @@ private:
   bool playing_;
 };
 
+// Switches the loop off for the render and back as it was, however the
+// render ends: a bounce plays the whole song through once.
+class LoopRestore {
+public:
+  explicit LoopRestore(LoopNode* loop) : loop_(loop), on_(loop && loop->on()) {
+    if (loop_) loop_->setOn(false);
+  }
+  ~LoopRestore() {
+    if (loop_) loop_->setOn(on_);
+  }
+  LoopRestore(const LoopRestore&) = delete;
+  LoopRestore& operator=(const LoopRestore&) = delete;
+
+private:
+  LoopNode* loop_;
+  bool on_;
+};
+
 } // namespace
 
 Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
-  const auto timerId = timerOf(project);
+  const auto transport = transportOf(project);
   const auto outputId = mainOutputOf(project);
-  if (!timerId || !outputId)
+  if (!transport || !outputId)
     throw std::invalid_argument(
-        "bounce: the project needs exactly one timer and one main output");
+        "bounce: the project needs exactly one transport and one main output");
   if (blockFrames == 0)
     throw std::invalid_argument("bounce: block size must be positive");
   auto& graph = project.graph();
-  auto& timer = static_cast<TimerNode&>(graph.node(*timerId));
+  auto& timer = timerAt(project, *transport);
   const auto& output = static_cast<const MainOutputNode&>(graph.node(*outputId));
 
   // A 16-bit stereo WAV counts its data in 32 bits: refuse a longer song
@@ -85,6 +105,7 @@ Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
 
   {
     TimerRestore restore(timer);
+    LoopRestore loop(loopAt(project, *transport));
     timer.stop();
     timer.setPosition(0.0);
     timer.play();

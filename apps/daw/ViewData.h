@@ -56,15 +56,25 @@ struct ProblemView {
   std::string text;
 };
 
-// Whether the song plays, and the timer's position in beats; no position
-// without exactly one timer.
+// The loop: its range in beats, start included and end not, and whether it
+// is on.
+struct LoopView {
+  double start = 0.0;
+  double end = 0.0;
+  bool on = false;
+};
+
+// Whether the song plays, and the position heard in beats: the loop node's
+// while playing, the timer's otherwise (Transport.h). No position without
+// exactly one transport; no loop for a bare timer.
 struct TransportView {
   bool playing = false;
   std::optional<double> position;
+  std::optional<LoopView> loop;
 };
 
 struct ViewData {
-  // In beats per minute; none without exactly one timer.
+  // In beats per minute; none without exactly one transport.
   std::optional<double> tempo;
   TransportView transport;
   std::vector<TrackView> tracks;
@@ -88,7 +98,7 @@ ViewData readView(const Workspace& project, bool playing,
 // the same data:
 //
 //   tempo 128
-//   transport stopped position 0
+//   transport stopped position 0 loop off start 0 end 16
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     clip #9 number 1 name "riff" start 0 length 16
 //   other #7 kind supernode name "Bass"
@@ -98,8 +108,9 @@ ViewData readView(const Workspace& project, bool playing,
 // Each record is a keyword and then pairs of a key and a value. Numbers are
 // written in their shortest exact form; text is quoted, with a quote and a
 // backslash escaped by a backslash and a line feed written \n. A missing value
-// is `none`; an empty kind and an absent track are left out. A later field is
-// a new pair, so the form only grows.
+// is `none`; an empty kind, an absent track and the range of an absent loop
+// (`loop none`) are left out. A later field is a new pair, so the form only
+// grows.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

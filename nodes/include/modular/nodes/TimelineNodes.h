@@ -415,9 +415,13 @@ public:
   void setOn(bool on) { on_ = on; }
 
   // The beat heard at the end of the last block, or where the last stop left
-  // it. A wrap due on the next block's first frame is counted, so a stop
-  // there finds the same beat.
+  // it, or the beat last set. A wrap due on the next block's first frame is
+  // counted, so a stop there finds the same beat.
   double position() const noexcept { return position_.load(); }
+  // Sets the beat position() reports until a block runs, such as the timer's
+  // beat before Play starts or a seek while playing: the app's word for what
+  // is heard next. Nothing is sent; the timer's anchors move what is heard.
+  void setPosition(double beat) noexcept { position_.store(beat); }
 
   void prepare(const PrepareInfo& info) override {
     if (!std::isfinite(info.sampleRate) || info.sampleRate <= 0)

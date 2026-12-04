@@ -15,9 +15,11 @@
 #include <vector>
 
 #include "Edits.h"
+#include "LoopCommand.h"
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Rules.h"
+#include "Transport.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -98,6 +100,7 @@ constexpr HelpLine kHelp[] = {
     {"seek <position>", "moves the playhead, stopped or playing"},
     {"status", "prints the playhead, the tempo, and playing or stopped"},
     {"tempo [beats per minute]", "prints the tempo, or sets it"},
+    {kLoopUsage, "prints the loop, or sets its range and switches it on or off"},
     {kTrackAddUsage, "adds a track playing the soundfont"},
     {kTrackRenameUsage, "renames the track"},
     {kTrackMoveUsage, "puts the track at that place in the list"},
@@ -141,10 +144,15 @@ double parseTempo(const std::string& text) {
   return tempo;
 }
 
+TransportPlace transport(const Workspace& project, const std::string& command) {
+  const auto place = transportOf(project);
+  if (!place)
+    throw std::invalid_argument(command + ": the project needs exactly one transport");
+  return *place;
+}
+
 TimerNode& timer(Workspace& project, const std::string& command = "tempo") {
-  const auto id = timerOf(project);
-  if (!id) throw std::invalid_argument(command + ": the project needs exactly one timer");
-  return static_cast<TimerNode&>(project.graph().node(*id));
+  return timerAt(project, transport(project, command));
 }
 
 // How a lookup by name or number words its refusals: "track: no track 4",
@@ -342,12 +350,13 @@ SettingStep setTempo(double tempo) {
 
 std::string tempo(Workspace& project, const Words& words) {
   expect(words, 1, 2, "tempo [beats per minute]");
-  auto& node = timer(project);
+  const auto place = transport(project, "tempo");
+  auto& node = timerAt(project, place);
   if (words.size() == 2) {
     // The tempo it already has is no change, so it is no step of undo.
     const auto tempo = parseTempo(words[1]);
     if (tempo != node.tempo())
-      project.changeSetting({}, *timerOf(project), setTempo(tempo),
+      project.changeSetting(place.path, place.timer, setTempo(tempo),
                             setTempo(node.tempo()));
   }
   return "tempo " + formatNumber(node.tempo()) + '\n';
@@ -369,16 +378,20 @@ std::string labelOf(const std::string& line) {
 // what would lift this. problems and help are listed for the tickets that
 // add them; new and open replace the project, so they are refused.
 bool runsWhilePlaying(const std::string& command) {
-  for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
+  for (const char* allowed : {"play", "stop", "seek", "tempo", "loop", "status", "tracks",
                               "arrangement", "problems", "view", "save", "help", "quit"})
     if (command == allowed) return true;
   return false;
 }
 
-std::string seek(Workspace& project, const Words& words) {
+// While playing, the loop node is told the beat too, so the views read it at
+// once, as they read a seek while stopped from the timer.
+std::string seek(Workspace& project, const Words& words, bool playing) {
   expect(words, 2, 2, "seek <position>");
   const auto beat = parsePosition(words[1]);
-  timer(project, "seek").setPosition(beat);
+  const auto place = transport(project, "seek");
+  timerAt(project, place).setPosition(beat);
+  if (auto* loop = loopAt(project, place); loop && playing) loop->setPosition(beat);
   return "at bar " + formatPosition(beat) + '\n';
 }
 
@@ -531,7 +544,11 @@ std::string Session::batched(const Words& words) {
   }
   if (command == "play") return play(words);
   if (command == "stop") return stop(words);
-  if (command == "seek") return seek(project_, words);
+  if (command == "seek") return seek(project_, words, playback_.playing());
+  if (command == "loop") {
+    runLoop(project_, words, playback_.playing());
+    return loopView(view());
+  }
   if (command == "status") {
     expect(words, 1, 1, "status");
     return statusView(view());
