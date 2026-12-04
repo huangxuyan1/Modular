@@ -86,7 +86,9 @@ std::optional<long long> orderOf(const Workspace& project, NodeId track) {
   return order;
 }
 
-bool isTransportPort(PortType type) { return type == PortType::event(subtype::Transport); }
+bool isTransportPort(PortType type) {
+  return type == PortType::event(subtype::Transport);
+}
 bool isAudioPort(PortType type) { return type.domain == Domain::Audio; }
 
 template <class Keep>
