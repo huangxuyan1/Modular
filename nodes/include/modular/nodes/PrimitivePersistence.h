@@ -66,4 +66,10 @@ std::span<const NodeCodec> eventMergeCodecs();
 // reason: the Windows editor has no presentation for either node.
 std::span<const NodeCodec> timelineCodecs();
 
+// The main output's codec, modular.main-output/1: no settings and no content,
+// its one stereo input through the saved port list. It stays out of
+// primitiveCodecs() for the soundfont codec's reason: the Windows editor has no
+// presentation for the node.
+std::span<const NodeCodec> mainOutputCodecs();
+
 } // namespace modular::nodes

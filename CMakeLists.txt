@@ -256,6 +256,13 @@ target_link_libraries(timeline_persistence_tests PRIVATE modular_nodes modular_w
   modular_primitive_persistence)
 add_test(NAME timeline_persistence_tests COMMAND timeline_persistence_tests)
 
+# The main output node and its codec, behind mainOutputCodecs().
+add_executable(main_output_tests tests/test_main_output.cpp)
+target_include_directories(main_output_tests PRIVATE third_party/doctest)
+target_link_libraries(main_output_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME main_output_tests COMMAND main_output_tests)
+
 if(WIN32)
   add_executable(graph_editor_ui_tests tests/test_graph_editor_app.cpp)
   target_link_libraries(graph_editor_ui_tests PRIVATE user32 gdi32 ole32)

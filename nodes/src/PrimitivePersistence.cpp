@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -649,6 +650,25 @@ std::span<const NodeCodec> timelineCodecs() {
        }
        input.end();
        return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries));
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> mainOutputCodecs() {
+  // Nothing in SETTINGS or CONTENT: the node is its one stereo input.
+  static const NodeCodec codecs[]{
+    {"modular.main-output/1",
+     [](const Node& n) { return typeid(n) == typeid(MainOutputNode); },
+     [](const Node& n) {
+       const std::array inputs{PortType::audio(2)};
+       requirePorts(n, inputs, {});
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty() || !content.stored.empty())
+         throw std::invalid_argument("open: unexpected main output content");
+       return g.restoreNode<MainOutputNode>(id, ports);
      }},
   };
   return codecs;
