@@ -2898,6 +2898,15 @@ TEST_CASE("supernodes nest to the format's depth limit and no further") {
                        "open: supernodes nested too deeply", std::invalid_argument);
 }
 
+TEST_CASE("save refuses a boundary node in the top graph") {
+  Workspace workspace;
+  workspace.graph().addNode<BoundaryNode>(BoundaryDirection::Input, PortType::audio(1), "in");
+  std::ostringstream output;
+  CHECK_THROWS_WITH_AS(saveGraph(workspace, output, primitiveCodecs()),
+                       "save: boundary node outside a supernode", std::invalid_argument);
+  CHECK(output.str().empty());
+}
+
 TEST_CASE("versions 1 and 2 hold no supernode or boundary records") {
   for (const auto& record : {std::string("SUPERNODE 2\nNEXT 1\nNODES 0\nWIRES 0\nEND_SUPERNODE\n"),
                              std::string("BOUNDARY 2 input\nPORT 1 1 3 0 \"x\"\n")}) {

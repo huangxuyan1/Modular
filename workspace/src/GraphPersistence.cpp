@@ -276,13 +276,14 @@ void writeGraph(std::ostream& text, const Graph& graph, std::span<const NodeCode
 }
 
 // Whether a wire names a supernode port that no boundary node inside exposes
-// on that side: an output for the wire's source, an input for its end.
-bool unexposed(const Graph& graph, NodeId node, PortId port, bool source) {
+// on the given side of its face: Output for the wire's source, Input for its end.
+bool unexposed(const Graph& graph, NodeId node, PortId port, BoundaryDirection side) {
   const auto ids = graph.nodeIds();
   if (std::ranges::find(ids, node) == ids.end()) return false;
   const auto* supernode = dynamic_cast<const Supernode*>(&graph.node(node));
   if (!supernode) return false;
-  const auto face = source ? supernode->outputs() : supernode->inputs();
+  const auto face =
+      side == BoundaryDirection::Output ? supernode->outputs() : supernode->inputs();
   return std::ranges::none_of(face, [port](const PortSpec& spec) { return spec.id == port; });
 }
 
@@ -290,7 +291,8 @@ struct OpenContext {
   std::span<const NodeCodec> codecs;
   unsigned version;
   // Versions 1 and 2 keep each node's layout in its record; Open carries it
-  // into the app part once the top graph is built.
+  // into the app part once the top graph is built. They hold no supernode
+  // records, so every position here belongs to a top-graph node.
   std::vector<std::pair<NodeId, std::string>> positions;
 };
 
@@ -302,7 +304,7 @@ Graph readGraph(Reader& reader, OpenContext& context, std::size_t depth) {
   // A supernode's face is its inner graph's boundary nodes. Each inner graph is
   // put in place once every node of this graph is restored, so restoring a
   // sibling never counts an inner graph's ids as this graph's.
-  std::vector<std::pair<NodeId, Graph>> inner;
+  std::vector<std::pair<NodeId, Graph>> innerGraphs;
   for (std::uint32_t i = 0; i < count; ++i) {
     const auto record = reader.word();
     if (record == "SUPERNODE" && context.version >= 3) {
@@ -312,7 +314,7 @@ Graph readGraph(Reader& reader, OpenContext& context, std::size_t depth) {
       graph.restoreNode<Supernode>(id, NodePorts{});
       auto contents = readGraph(reader, context, depth + 1);
       reader.tag("END_SUPERNODE");
-      inner.emplace_back(id, std::move(contents));
+      innerGraphs.emplace_back(id, std::move(contents));
     } else if (record == "BOUNDARY" && context.version >= 3) {
       if (depth == 0)
         throw std::invalid_argument("open: boundary node outside a supernode");
@@ -347,7 +349,7 @@ Graph readGraph(Reader& reader, OpenContext& context, std::size_t depth) {
                                                       : "open: expected a node record");
     }
   }
-  for (auto& [id, contents] : inner)
+  for (auto& [id, contents] : innerGraphs)
     static_cast<Supernode&>(graph.node(id)).inner() = std::move(contents);
   reader.tag("WIRES");
   const auto wires = reader.count();
@@ -360,7 +362,8 @@ Graph readGraph(Reader& reader, OpenContext& context, std::size_t depth) {
     try {
       graph.connect(srcNode, srcPort, dstNode, dstPort);
     } catch (const std::invalid_argument&) {
-      if (unexposed(graph, srcNode, srcPort, true) || unexposed(graph, dstNode, dstPort, false))
+      if (unexposed(graph, srcNode, srcPort, BoundaryDirection::Output) ||
+          unexposed(graph, dstNode, dstPort, BoundaryDirection::Input))
         throw std::invalid_argument("open: wire names a port no boundary node exposes");
       throw;
     }

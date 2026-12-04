@@ -40,7 +40,9 @@ struct Annotation {
 // and a supernode's take those of every node inside it with them.
 // An entry orphaned by a removal made directly on graph() stays out of reach
 // because an id is not minted twice; do not replace graph(), or restore a
-// removed id into it, on a workspace that already holds annotations.
+// removed id into it, on a workspace that already holds annotations. The same
+// holds for a supernode's inner graph: no call here deletes a node inside one
+// yet, so a node removed from it directly leaves its entries out of reach.
 class Workspace {
 public:
   Graph& graph() { return graph_; }

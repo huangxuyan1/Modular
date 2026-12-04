@@ -97,3 +97,31 @@ still refuses a file that holds one, with a clear message, and keeps the graph i
   unreachable, as ticket 02 documents for the top graph, and they never reach a file.
   Removing a boundary node's outer wires with it (ADR-0004) is also still the
   workspace's open job; neither is in this ticket.
+- The 256-level nesting limit is this ticket's decision (stack safety for a hand-made
+  file); the spec says "to any depth" and names only the 256 MiB limit. It is the user's
+  to confirm or change.
+
+## Review
+
+**2026-12-04 — `/code-review` over `git diff origin/main...HEAD`.**
+
+*Standards.* No hard violations: no media words in the workspace, every new error is
+`open:`/`save:` and documented, Save still encodes whole before writing, Open still builds
+a fresh workspace. Judgement calls: the supernode `dynamic_cast` walk recurs in five places
+and `(path, node, port)` travels together through the workspace calls; both are left, as
+each walk does something different and a node-address type would be a wider API change
+than this ticket needs. Fixed: `unexposed` takes a `BoundaryDirection` instead of a bool,
+`readGraph`'s pending list is `innerGraphs`, a comment says why old-version positions are
+all top-graph ones, and `Workspace.h` now says a node removed from an inner graph directly
+leaves its entries out of reach. The reviewer found no bug in the prefix erase or the
+deferred inner-graph move.
+
+*Spec.* Every checklist item has code and a test. Findings: deleting below the top graph
+has no workspace call (left open above); the 256-level limit is a decision for the user
+(left open above); Save's refusal of a top-level boundary node had no test, now added;
+version 3 files say `open: expected a node record` where versions 1 and 2 keep
+`open: expected NODE`, documented and tested; the caller's-graph checks hold by
+construction, since Open builds a separate workspace, as in earlier tickets.
+
+*Checks.* Full Windows suite with the `desktop` label: 13 of 13 in Debug and 13 of 13 in
+Release, before the review fixes; rerun after them as recorded below.
