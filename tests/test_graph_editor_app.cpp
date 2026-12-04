@@ -457,6 +457,8 @@ void persistenceChecks(const RunningApp& app) {
   chooseFile(app, L"Save graph", moved);
   waitContains(window, kStatus, L"Graph saved");
   dirty(window, false);
+  require(fileBytes(moved).find(" 0 \"graph-editor.position\" \"79 87\"\n") !=
+          std::string::npos, "the moved node's position is not in the app part");
   PostMessageW(window, WM_COMMAND, kOpen, 0);
   chooseFile(app, L"Open graph", moved);
   waitContains(window, kStatus, L"Graph opened");
@@ -688,6 +690,92 @@ void capture(HWND window, const std::filesystem::path& path) {
 
 } // namespace
 
+// Files that version 1's and version 2's Save wrote hold each node's position in
+// its own record. The editor shows that layout, and its Save moves it into the
+// app part as its own annotations.
+void olderVersionLayoutChecks(const RunningApp& app) {
+  const auto directory = std::filesystem::temp_directory_path() /
+      (L"modular-app-versions-" + std::to_wstring(app.process.dwProcessId) + L"-" +
+       std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()));
+  require(std::filesystem::create_directory(directory),
+          "could not create version test directory");
+  struct Cleanup {
+    std::filesystem::path path;
+    ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
+  } cleanup{directory};
+  const auto window = app.window;
+  struct Shown { int x, y; const wchar_t* id; const wchar_t* at; };
+  struct Saved { const char* node; const char* position; };
+  struct Version {
+    const wchar_t* fixture;
+    const wchar_t* summary;
+    std::vector<Shown> shown;     // a click inside one node, and its label
+    std::vector<Saved> positions; // every node's entry in the saved app part
+  };
+  // A click lands where no other node of the file overlaps, except node 19 of
+  // version 1, which is clicked while it lies on top of node 15.
+  const std::vector<Version> versions{
+      {L"graph-version-1.modular", L"7 nodes | 5 wires",
+       {{350, 290, L"#2\r\n", L"(40, 180)"}, {650, 300, L"#6\r\n", L"(200, 180)"},
+        {700, 170, L"#9\r\n", L"(360, 60)"}, {920, 170, L"#11\r\n", L"(520, 60)"},
+        {1150, 170, L"#19\r\n", L"(840, 60)"}, {1080, 170, L"#15\r\n", L"(680, 60)"}},
+       {{"2", "40 180"}, {"6", "200 180"}, {"9", "360 60"}, {"11", "520 60"},
+        {"15", "680 60"}, {"19", "840 60"}, {"22", "1000 180"}}},
+      {L"graph-version-2.modular", L"7 nodes | 6 wires",
+       {{350, 170, L"#2\r\n", L"(40, 60)"}, {350, 290, L"#4\r\n", L"(40, 180)"},
+        {620, 230, L"#8\r\n", L"(220, 120)"}, {800, 230, L"#13\r\n", L"(400, 120)"},
+        {300, 410, L"#15\r\n", L"(-37, 300)"}, {980, 310, L"#19\r\n", L"(580, 200)"},
+        {1180, 290, L"#23\r\n", L"(760, 180)"}},
+       {{"2", "40 60"}, {"4", "40 180"}, {"8", "220.5 120"}, {"13", "400 120"},
+        {"15", "-37.25 300"}, {"19", "580 200"}, {"23", "760 180.75"}}}};
+  for (const auto& version : versions) {
+    // The chooser is given a copy, byte for byte, beside where Save As will write.
+    const auto fixture = directory / (std::wstring(L"older-") + version.fixture);
+    std::filesystem::copy_file(
+        std::filesystem::path(MODULAR_TEST_FIXTURES) / version.fixture, fixture);
+    const auto original = fileBytes(fixture);
+    require(!original.empty(), "missing saved-graph fixture");
+    PostMessageW(window, WM_COMMAND, kOpen, 0);
+    chooseFile(app, L"Open graph", fixture);
+    waitContains(window, kStatus, L"Graph opened");
+    contains(window, kSummary, version.summary);
+    dirty(window, false);
+    for (const auto& node : version.shown) {
+      click(window, node.x, node.y);
+      contains(window, kSelection, node.id);
+      contains(window, kSelection, node.at);
+    }
+    dirty(window, false); // selecting is not an authored change
+    const auto saved = directory / version.fixture;
+    PostMessageW(window, WM_COMMAND, kSaveAs, 0);
+    chooseFile(app, L"Save graph", saved);
+    waitContains(window, kStatus, L"Graph saved");
+    require(fileBytes(fixture) == original, "opening an older graph rewrote it");
+    const auto bytes = fileBytes(saved);
+    require(bytes.rfind("MODULAR_GRAPH 3\n", 0) == 0, "Save did not write version 3");
+    require(bytes.find("POSITION") == std::string::npos,
+            "a version 3 graph part still holds positions");
+    require(bytes.find("ANNOTATIONS 7\n") != std::string::npos,
+            "the saved app part does not hold one entry per node");
+    for (const auto& [node, position] : version.positions) {
+      const auto record = std::string("ANNOTATION 0 ") + node +
+          " 0 \"graph-editor.position\" \"" + position + "\"\n";
+      require(bytes.find(record) != std::string::npos,
+              "an older position was not saved as an annotation: " + record);
+    }
+    // The version 3 file shows the same layout.
+    PostMessageW(window, WM_COMMAND, kOpen, 0);
+    chooseFile(app, L"Open graph", saved);
+    waitContains(window, kStatus, L"Graph opened");
+    const auto& first = version.shown.front();
+    click(window, first.x, first.y);
+    contains(window, kSelection, first.id);
+    contains(window, kSelection, first.at);
+    send(window, WM_COMMAND, kNew);
+    contains(window, kSummary, L"0 nodes | 0 wires");
+  }
+}
+
 int wmain(int argc, wchar_t** argv) {
   try {
     const PrivateDesktop desktop;
@@ -747,6 +835,7 @@ int wmain(int argc, wchar_t** argv) {
     contains(window, kMode, L"Run");
 
     persistenceChecks(app);
+    olderVersionLayoutChecks(app);
 
     // Palette drag, creation settings, and the actual canvas selection inspector.
     click(window, 100, 131);
