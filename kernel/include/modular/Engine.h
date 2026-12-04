@@ -29,7 +29,8 @@ public:
   Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames);
 
   // Recompiles: compiles the edited graph and takes over from `running`,
-  // which must have been built on the same graph.
+  // which must have been built on the same graph and not yet taken over;
+  // otherwise this throws std::invalid_argument and touches nothing.
   //
   //   in both           carried over: no prepare, no release, state kept
   //   only in the graph prepared once, before its first block
@@ -42,6 +43,10 @@ public:
   // building afresh. Storage an Engine owns (wire buffers, held values,
   // events) starts empty here, so a node driving a value wire writes it
   // every block.
+  //
+  // New nodes are prepared before removed ones are released, so that a
+  // failure can still leave `running` whole; a new node cannot count on a
+  // resource a removed one still holds.
   //
   // On success `running` is spent: it runs no node, releases none at
   // teardown, and only waits to be destroyed. If this throws (a cycle, a

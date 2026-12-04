@@ -1860,6 +1860,48 @@ TEST_CASE("a node that fires at stream frame zero does not fire again after the 
   CHECK(count->seen() == 1);
 }
 
+namespace {
+// Writes its value output once, in the first block of its running life, and
+// reports what a value input reads each block.
+class WriteOnceNode : public Node {
+public:
+  explicit WriteOnceNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Float), "in");
+    out_ = addOutput(PortType::value(subtype::Float), "out");
+  }
+  PortId in() const { return in_; }
+  PortId out() const { return out_; }
+  float read() const { return read_; }
+  void prepare(const PrepareInfo&) override { written_ = false; }
+  void process(ProcessContext& ctx) override {
+    read_ = ctx.valueIn(in_).valueAt<float>(0);
+    if (!std::exchange(written_, true)) ctx.valueOut(out_).set(0.75f);
+  }
+
+private:
+  PortId in_ = kNoPort, out_ = kNoPort;
+  float read_ = 0.0f;
+  bool written_ = false;
+};
+} // namespace
+
+TEST_CASE("a value held on a wire starts empty in the next Engine") {
+  Graph g;
+  const auto writer = place<WriteOnceNode>(g);
+  const auto reader = place<WriteOnceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  auto engine = std::make_unique<Engine>(g, 48000.0, 61);
+  engine->process(61);
+  engine->process(61);
+  REQUIRE(reader->read() == 0.75f); // held from the first block
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  engine->process(61);
+  // The wire's storage is the Engine's, so a carried node that drives a value
+  // wire writes it every block.
+  CHECK(reader->read() == 0.0f);
+}
+
 TEST_CASE("a render with recompiles in the middle equals an uninterrupted render") {
   // Each edit lands between two blocks, at a prime frame no block size below
   // divides: a node is added and wired elsewhere in the graph, then removed.
@@ -1978,6 +2020,28 @@ TEST_CASE("a recompile refused for a cycle releases nothing and prepares nothing
   recompile(engine, g);
   CHECK(added.life.prepared == 1);
   CHECK(kept.life.prepared == 1);
+}
+
+TEST_CASE("a recompile refuses a spent Engine and one built on another graph") {
+  Graph g, other;
+  Counted kept, elsewhere;
+  addCounted(g, kept);
+  addCounted(other, elsewhere);
+  auto engine = std::make_unique<Engine>(g, 48000.0, 61);
+  Engine foreign(other, 48000.0, 61);
+  CHECK_THROWS_WITH_AS(Engine(g, std::move(foreign)),
+                       "engine: recompile from an Engine built on another graph",
+                       std::invalid_argument);
+
+  auto next = std::make_unique<Engine>(g, std::move(*engine));
+  CHECK_THROWS_WITH_AS(Engine(g, std::move(*engine)),
+                       "engine: recompile from an Engine that was already taken over",
+                       std::invalid_argument);
+  // Neither refusal prepared or released anything.
+  CHECK(kept.life.prepared == 1);
+  CHECK(kept.life.released == 0);
+  CHECK(elsewhere.life.prepared == 1);
+  CHECK(elsewhere.life.released == 0);
 }
 
 TEST_CASE("a node whose port call failed is told again once the edit is taken back") {

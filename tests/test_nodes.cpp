@@ -815,7 +815,8 @@ TEST_CASE("an allocator that loses an output while it runs keeps the notes it ho
                                            {300, MidiMsg{0x90, 67, 100}},
                                            {2000, MidiMsg{0x80, 67, 0}},
                                            {2100, MidiMsg{0x80, 60, 0}},
-                                           {2200, MidiMsg{0x90, 72, 100}}});
+                                           {2203, MidiMsg{0x90, 72, 100}},
+                                           {2903, MidiMsg{0x80, 72, 0}}});
   const auto alloc = place<VoiceAllocatorNode>(g, 3);
   const auto log = place<EventLogNode>(g, 2);
   g.connect(trig.id, trig->trigger(), blk.id, blk->trigger());
@@ -835,7 +836,8 @@ TEST_CASE("an allocator that loses an output while it runs keeps the notes it ho
                                                         {300, 1, 0x90, 67},
                                                         {2000, 1, 0x80, 67},
                                                         {2100, 0, 0x80, 60},
-                                                        {2200, 0, 0x90, 72}});
+                                                        {2203, 0, 0x90, 72},
+                                                        {2903, 0, 0x80, 72}});
 }
 
 // --- the timeline: a timer node and clip nodes -----------------------------

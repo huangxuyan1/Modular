@@ -164,9 +164,11 @@ struct Engine::Impl {
       running.pop_back();
     }
   }
-  void compile(Graph& graph);
+  void compile(Graph& authored);
 
   PrepareInfo info;
+  const Graph* graph = nullptr; // identity only: which graph this was compiled from
+  bool spent = false;           // a recompile took this Engine's nodes over
   // Every node this Engine must release, in the order they were prepared. It
   // equals `nodes` except while a constructor runs and once a recompile has
   // taken this Engine's nodes over, which leaves it empty.
@@ -188,9 +190,10 @@ struct Engine::Impl {
 
 // Builds the executed graph: flatten, order, wiring. It calls no node hook, so
 // a throw from here has changed nothing outside this Impl.
-void Engine::Impl::compile(Graph& graph) {
+void Engine::Impl::compile(Graph& authored) {
+  graph = &authored;
   const std::uint32_t maxBlockFrames = info.maxBlockFrames;
-  nodes = flatten(graph);
+  nodes = flatten(authored);
   const std::size_t n = nodes.size();
 
   // --- topological order (Kahn) ---
@@ -291,7 +294,6 @@ void Engine::Impl::compile(Graph& graph) {
       }
     }
   }
-
 }
 
 Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
@@ -314,6 +316,14 @@ Engine::Engine(Graph& graph, Engine&& running)
       streamTime_(running.streamTime_),
       maxBlockFrames_(running.maxBlockFrames_) {
   Impl& old = *running.impl_;
+  // Either mistake would find no node to carry over and prepare every running
+  // node a second time, so both are refused before anything is touched.
+  if (old.spent)
+    throw std::invalid_argument(
+        "engine: recompile from an Engine that was already taken over");
+  if (old.graph != &graph)
+    throw std::invalid_argument(
+        "engine: recompile from an Engine built on another graph");
   impl_->info = old.info;
   impl_->compile(graph);
   const std::size_t n = impl_->nodes.size();
@@ -364,6 +374,7 @@ Engine::Engine(Graph& graph, Engine&& running)
   old.wiring.clear();
   old.order.clear();
   old.nodes.clear();
+  old.spent = true;
   impl_->running = std::move(next);
 }
 
@@ -379,6 +390,7 @@ std::string Engine::errorMessage() const {
 
 void Engine::process(std::uint32_t numFrames) {
   assert(numFrames <= maxBlockFrames_);
+  assert(!impl_->spent && "process(): this Engine was taken over by a recompile");
   // Events are per-block; values persist across blocks.
   for (auto& w : impl_->wiring)
     for (auto& e : w.eventOuts)
