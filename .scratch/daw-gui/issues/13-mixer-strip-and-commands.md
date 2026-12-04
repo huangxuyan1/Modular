@@ -122,3 +122,16 @@ reviewers.
 - Spec: the same race (fixed as above); the song level not from a meter node and the
   strip given to every strip-less track at once (both recorded above as decisions);
   `gesture` carrying any batched command (kept: a gesture is not mixer-specific).
+
+**2026-12-04 — checks.** At the review fixes: `scripts/build_windows.ps1` full suite,
+26/26 in Debug and 26/26 in Release, desktop tests included. `check_docs.py`,
+`check_line_length.py`, `check_public_content.py` and `git diff --check` pass.
+
+**Left open**
+
+- Mixer commands while playing: refused until ticket 09's lock; ticket 09 then lifts
+  them with every other edit, and a value change there must not rebuild the Engine.
+- The song's level is read from the main output's block, not from a meter node before
+  the main output as the spec words it (see the decision above).
+- The session tests' ids change again once ticket 14's transport supernode lands; the
+  later of the two merges renumbers.
