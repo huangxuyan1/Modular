@@ -80,7 +80,8 @@ void leaveSolo(Workspace& project, const std::vector<PortId>& inputs);
 
 // Gives every track without a strip one, through the workspace's edit calls,
 // so inside a batch it is one step of undo with the command that asked for it.
-// Returns whether it changed anything.
+// A track whose stereo audio output is not fed by exactly one wire is left
+// without. Returns whether it changed anything.
 bool ensureStrips(Workspace& project);
 
 // Set one value of the track's strip as a setting change of its value source:

@@ -272,8 +272,10 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
   heard. A volume or pan change is smoothed over 5 ms by the gain and pan nodes, and a
   mute is a 5 ms fade; a bounce starts at its values with no ramp.
 - **A value change** is one batch and sets its value source's setting: no node, wire or
-  port changes, so it needs no compile, and while playing it is heard from the next
-  block (see [Play](#play)). A value it already has is no step of undo.
+  port changes, so it needs no compile. A value it already has is no step of undo.
+  While playing, a mixer command still answers `error: stop before editing`: setting a
+  node the play loop is running needs the lock between blocks that edits while playing
+  (DAW GUI ticket 09) brings.
 - **`mixer`** prints every strip, and the [view data](#view-data) carries the four
   values per track:
 
@@ -286,9 +288,10 @@ daw> mixer
 - **A project saved before strips** has tracks with none. It opens, plays and bounces
   the bytes it did; the views show such a track's defaults. The first mixer command on
   any track gives every track without a strip one, in that command's batch, so solo
-  reaches every track and one `undo` takes the strips back with the command. While
-  playing that would change the graph's shape, so a mixer command on a project with a
-  strip-less track answers `error: stop before editing` there.
+  reaches every track and one `undo` takes the strips back with the command. A track
+  whose stereo output is not fed by exactly one wire has nothing a strip could follow:
+  it is left without one, and a mixer command naming it says
+  `error: track: it has no mixer strip`.
 
 ## Save, Open and linked files
 
@@ -527,9 +530,7 @@ bar 10:2.375, tempo 140, stopped
   [node-io.md](node-io.md)).
 - **Stop before editing.** While playing, `stop`, `seek`, `tempo`, `status`, `tracks`,
   `arrangement`, `mixer`, `problems`, `view`, `help`, `save` and `quit` run, since none
-  changes the project's shape, and so do `track volume`, `pan`, `mute` and `solo`, alone
-  or in a `gesture`: each sets its value source between two commands of the play loop
-  and is heard from the next block, smoothed, on the running Engine. `quit` stops the sound before the program ends. Every other command, `new`,
+  changes the project. `quit` stops the sound before the program ends. Every other command, `new`,
   `open`, `undo` and `redo` included, and a mistyped
   one, answers `error: stop before editing` and changes nothing: one check, in one
   place, in the session. Editing while playing is the live editing that roadmap map
@@ -580,8 +581,9 @@ Save and Open and with every annotation stripped; undo of each command giving ba
 view, the saved bytes and the bounce; a value change leaving the graph's shape alone; a
 `gesture` run undone as one step; a project saved before strips, held in the test as the
 bytes `daw_cli` wrote, bouncing as a song made today does, gaining its strips at its first
-mixer command and saving its own bytes again after `undo`; and, while playing, a value
-change heard from the next block, a strip-less track refused, and the meter levels.
+mixer command and saving its own bytes again after `undo`; a track that cannot take a
+strip left without one; and, while playing, a mixer command refused and the meter
+levels.
 
 Play is tested without a sound card: the tests give the session a device of their own
 and step the play loop by hand, one block at a time. Play, Stop and Play again match a

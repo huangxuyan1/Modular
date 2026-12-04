@@ -37,10 +37,10 @@ std::string instrumentOfTrack(const Workspace& project, NodeId track) {
 // Whether a top-level node is one the views know: a track, a timer, a main
 // output, a mix node feeding a main output, or the solo node. Rule 3 reports
 // more than one timer or main output; the views still know them.
-bool known(const Workspace& project, NodeId id, const std::vector<NodeId>& shown) {
-  const auto& graph = project.graph();
+bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown,
+           std::optional<NodeId> solo) {
   const auto& node = graph.node(id);
-  if (soloNodeOf(project) == id) return true;
+  if (solo == id) return true;
   if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
     return true;
   if (typeid(node) == typeid(MixNode)) {
@@ -119,8 +119,9 @@ ViewData readView(const Workspace& project, bool playing,
   // A generic entry for each top-level node the views do not know, such as a
   // supernode declaring Track without the track's shape or a clip outside any
   // track, so nothing in the project goes unseen.
+  const auto solo = soloNodeOf(project);
   for (const auto node : graph.nodeIds()) {
-    if (known(project, node, all)) continue;
+    if (known(graph, node, all, solo)) continue;
     const auto& held = graph.node(node);
     std::string kind;
     if (dynamic_cast<const Supernode*>(&held)) kind = "supernode";

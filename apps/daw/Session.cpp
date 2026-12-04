@@ -375,8 +375,8 @@ bool parseOnOff(const Words& words, const char* usage) {
 
 // track volume, pan, mute and solo. A track without a strip gains one, as
 // does every other such track, in the command's batch, so solo reaches every
-// track; while playing that would change the graph's shape, so it is refused.
-std::string trackMixer(Workspace& project, const Words& words, bool playing) {
+// track. The reply reads back what the strip now holds.
+std::string trackMixer(Workspace& project, const Words& words) {
   const auto& sub = words[1];
   const char* usage = sub == "volume" ? kTrackVolumeUsage
                       : sub == "pan"  ? kTrackPanUsage
@@ -393,17 +393,15 @@ std::string trackMixer(Workspace& project, const Words& words, bool playing) {
   if (sub == "volume") number = parseVolume(words[3]);
   else if (sub == "pan") number = parsePan(words[3]);
   else set = parseOnOff(words, usage);
-  if (playing)
-    for (const auto other : tracks(project))
-      if (!stripOf(project, other)) throw std::invalid_argument("stop before editing");
   ensureStrips(project);
+  const auto now = [&] { return stripValuesOf(project, track); };
   if (sub == "volume") {
     setVolume(project, track, *number);
-    return name + " volume " + volumeText(*number) + '\n';
+    return name + " volume " + volumeText(now().volume) + '\n';
   }
   if (sub == "pan") {
     setPan(project, track, *number);
-    return name + " pan " + formatNumber(*number) + '\n';
+    return name + " pan " + formatNumber(now().pan) + '\n';
   }
   if (sub == "mute") setMute(project, track, *set);
   else setSolo(project, track, *set);
@@ -463,9 +461,10 @@ std::string labelOf(const std::string& line) {
 // editing". Live editing, roadmap map ticket 10 (prepare on recompile), is
 // what would lift this. problems and help are listed for the tickets that
 // add them; new and open replace the project, so they are refused.
+// A mixer command is a value change, but setting a node while the play loop
+// runs it needs the lock that ticket 09 (edits while playing) brings, so
+// until then it is refused like any edit.
 bool runsWhilePlaying(const Words& words) {
-  // A mixer value is a value change: it sets its node between blocks.
-  if (isMixerCommand(words)) return true;
   for (const char* allowed : {"play", "stop", "seek", "tempo", "status", "tracks",
                               "arrangement", "mixer", "problems", "view", "save", "help",
                               "quit"})
@@ -649,7 +648,7 @@ std::string Session::batched(const Words& words) {
     if (sub == "move") return trackMove(project_, words);
     if (sub == "remove") return trackRemove(project_, words);
     if (sub == "sound") return trackSound(project_, words);
-    if (isMixerCommand(words)) return trackMixer(project_, words, playback_.playing());
+    if (isMixerCommand(words)) return trackMixer(project_, words);
     throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
   }
   if (command == "clip") {

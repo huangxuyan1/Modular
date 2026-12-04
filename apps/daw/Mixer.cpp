@@ -98,6 +98,13 @@ void setSource(Workspace& project, NodeId track, NodeId StripPlace::*which, floa
 
 float flag(bool set) { return set ? 1.0f : 0.0f; }
 
+std::vector<NodeId> anySetNodes(const Graph& graph) {
+  std::vector<NodeId> found;
+  for (const auto id : graph.nodeIds())
+    if (typeid(graph.node(id)) == typeid(AnySetNode)) found.push_back(id);
+  return found;
+}
+
 // The strip's nodes and wires, made through `edit`: a plain graph for a track
 // not yet in the project, the workspace's edit calls for one already in it.
 template <class Edit>
@@ -229,14 +236,9 @@ StripValues stripValuesOf(const Workspace& project, NodeId track) {
 }
 
 std::optional<NodeId> soloNodeOf(const Workspace& project) {
-  const auto& graph = project.graph();
-  std::optional<NodeId> found;
-  for (const auto id : graph.nodeIds()) {
-    if (typeid(graph.node(id)) != typeid(AnySetNode)) continue;
-    if (found) return std::nullopt;
-    found = id;
-  }
-  return found;
+  const auto found = anySetNodes(project.graph());
+  if (found.size() != 1) return std::nullopt;
+  return found[0];
 }
 
 void buildStrip(Graph& track, NodeId fromNode, PortId fromPort, NodeId audioOut,
@@ -249,18 +251,16 @@ void joinSolo(Workspace& project, NodeId track) {
   auto& graph = project.graph();
   const auto soloOut = facePort(project, track, BoundaryDirection::Output, kSoloOut);
   const auto anySolo = facePort(project, track, BoundaryDirection::Input, kAnySoloIn);
-  auto solo = soloNodeOf(project);
-  if (!solo) {
-    for (const auto id : graph.nodeIds())
-      if (typeid(graph.node(id)) == typeid(AnySetNode))
-        throw std::invalid_argument("mixer: the project needs at most one solo node");
-    solo = project.addNode<AnySetNode>({}, 0u);
-  }
-  const auto input = project.addPorts({}, *solo, [](Graph& top, NodeId node) {
+  const auto found = anySetNodes(graph);
+  if (found.size() > 1)
+    throw std::invalid_argument("mixer: the project needs at most one solo node");
+  const auto solo =
+      found.empty() ? project.addNode<AnySetNode>({}, 0u) : found[0];
+  const auto input = project.addPorts({}, solo, [](Graph& top, NodeId node) {
     static_cast<AnySetNode&>(top.node(node)).appendInput();
   }).at(0);
-  project.connect({}, track, soloOut, *solo, input);
-  project.connect({}, *solo, nodeAs<AnySetNode>(graph, *solo).out(), track, anySolo);
+  project.connect({}, track, soloOut, solo, input);
+  project.connect({}, solo, nodeAs<AnySetNode>(graph, solo).out(), track, anySolo);
 }
 
 std::vector<PortId> soloInputsOf(const Workspace& project, NodeId track) {
@@ -287,14 +287,15 @@ bool ensureStrips(Workspace& project) {
   bool changed = false;
   for (const auto track : tracks(project)) {
     if (stripOf(project, track)) continue;
+    // A track whose stereo output is not fed by one wire has nothing a strip
+    // could sit after; it is left as it is, and a command naming it says it
+    // has no strip, so it never stops the others' mixer.
     const auto& inner = innerOf(project, track);
     const auto out = audioOutOf(inner);
-    if (out == kNoNode)
-      throw std::invalid_argument("track: needs exactly one stereo audio output");
+    if (out == kNoNode) continue;
     const auto outPort = portOf(inner, out);
     const auto wires = inner.connectionsOf(out, outPort);
-    if (wires.size() != 1)
-      throw std::invalid_argument("track: its audio output must be fed by one wire");
+    if (wires.size() != 1) continue;
     const auto from = wires[0];
     project.disconnect({track}, out, outPort);
     JournalEdit edit{project, {track}};

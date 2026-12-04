@@ -828,44 +828,51 @@ float peak(const std::vector<float>& samples, std::size_t from, std::size_t to) 
 
 } // namespace
 
-TEST_CASE("while playing, a value change is heard from the next block, smoothed, and "
-          "changes no node") {
+TEST_CASE("while playing, the mixer view runs and a mixer command answers stop before "
+          "editing") {
+  // Setting a node while the play loop runs it waits for the lock of ticket 09
+  // (edits while playing).
   Player player;
+  player.run("track volume Bass -6");
+  const auto mixer = player.run("mixer");
   player.run("play");
-  player.steps(8);
+  player.steps(2);
   const auto shape = shapeOf(player.session);
-  CHECK(player.run("track volume Bass -inf") == "Bass volume -inf dB\n");
-  CHECK(player.run("gesture g track pan Bass 0.5") == "Bass pan 0.5\n");
-  CHECK(player.run("track mute Keys") == "Keys mute on\n");
-  CHECK(player.run("mixer").find("Bass: volume -inf dB, pan 0.5") != std::string::npos);
-  CHECK(shapeOf(player.session) == shape);
-  player.steps(4);
-  const auto& left = player.heard->left;
-  // The running Engine went on: the volume falls over the gain's ramp, not at
-  // once, and is silent after it.
-  CHECK(peak(left, 4000, 4100) > 0.0f);
-  CHECK(peak(left, 4500, 6000) == 0.0f);
+  for (const auto& command :
+       std::vector<std::string>{"track volume Bass -inf", "track pan Bass 0.5",
+                                "track mute Keys", "track solo Keys",
+                                "gesture g track volume Bass -1"}) {
+    CAPTURE(command);
+    CHECK(player.session.run(command) == "error: stop before editing\n");
+    CHECK(shapeOf(player.session) == shape);
+  }
+  CHECK(player.run("mixer") == mixer);
   player.run("stop");
+  CHECK(player.run("track volume Bass -inf") == "Bass volume -inf dB\n");
 }
 
-TEST_CASE("while playing, a track without a strip answers stop before editing") {
+TEST_CASE("a track that cannot take a strip is left without one and does not stop the "
+          "others' mixer") {
   Folder folder;
   folder.write("tone.sf2", toneFont());
-  const auto file = folder.write("old.modular", std::string(kSavedBeforeStrips));
-  auto heard = std::make_shared<Heard>();
-  Session session{Session::Options{
-      500,
-      [heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
-        return std::make_unique<TestDevice>(heard);
-      },
-      true}};
-  runOk(session, "open " + file);
-  runOk(session, "play");
-  const auto shape = shapeOf(session);
-  CHECK(session.run("track volume Keys -3") == "error: stop before editing\n");
-  CHECK(shapeOf(session) == shape);
-  runOk(session, "stop");
-  runOk(session, "track volume Keys -3");
+  Session old;
+  runOk(old, "open " + folder.write("old.modular", std::string(kSavedBeforeStrips)));
+  // Bass, made before strips, loses the wire into its audio output, so a strip
+  // would have nothing to follow.
+  auto& workspace = old.workspace();
+  const auto bass = old.view().tracks[0].id;
+  const auto& inner = trackAt(old, bass).inner();
+  for (const auto id : nodesOf<BoundaryNode>(inner)) {
+    const auto& boundary = as<BoundaryNode>(inner, id);
+    if (boundary.direction() == BoundaryDirection::Output)
+      workspace.disconnect({bass}, id, boundary.port());
+  }
+  // The reply goes on with Bass's violation: it cannot be heard.
+  CHECK(runOk(old, "track volume Keys -3").rfind("Keys volume -3 dB\n", 0) == 0);
+  CHECK(nodesOf<LevelMeterNode>(trackAt(old, old.view().tracks[1].id).inner()).size() ==
+        1);
+  CHECK(nodesOf<LevelMeterNode>(inner).empty());
+  CHECK(old.run("track volume Bass -3") == "error: track: it has no mixer strip\n");
 }
 
 TEST_CASE("the transport status carries each track's meter level and the song's while "
