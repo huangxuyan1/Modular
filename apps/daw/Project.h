@@ -13,6 +13,7 @@
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
+#include "modular/nodes/TimelineNodes.h"
 
 // The DAW's project policy: what a project, a track, an instrument and a clip
 // are in graph terms, the templates that build them, and the queries the views
@@ -77,6 +78,13 @@ NodeId makeTrack(Workspace& project, const std::string& name,
 // transport input and one MIDI merge node, or for a start the clip refuses.
 NodeId importClip(Workspace& project, NodeId track, double start,
                   const nodes::MidiFile& file, const std::string& name);
+
+// Adds a clip of the entries, in content beats, playing the window from
+// `offset` into them, `length` long, at `start`: wired, named and refused as
+// importClip's clip is, and refused for a window the clip refuses.
+NodeId addClip(Workspace& project, NodeId track, double start, double length,
+               std::vector<nodes::ClipNode::Entry> entries, double offset,
+               const std::string& name);
 
 // --- queries -----------------------------------------------------------------
 

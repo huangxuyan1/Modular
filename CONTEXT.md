@@ -268,6 +268,13 @@ The DAW role of a supernode that turns MIDI events into audio. A track holds one
 clips and its output.
 _Avoid_: synth, sound source, plugin (each is one kind of instrument)
 
+**Clip window**:
+The part of a clip's content that the clip plays: from its content offset, for its
+length, placed at its start on the timeline. Trimming moves an edge of the window and
+keeps every message; a split is a copy and two trims. An imported clip's window is its
+whole file.
+_Avoid_: region, crop (the content is not cut); window alone (the DAW's window is the GUI)
+
 **Note**:
 What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity
 and a channel. A clip keeps it as the MIDI messages that start and end it.

@@ -131,4 +131,53 @@ void removeClip(Workspace& project, NodeId track, NodeId clip) {
   project.removeNode({track}, clip); // its annotations go with it
 }
 
+void setClipWindow(Workspace& project, NodeId track, NodeId clip, double start,
+                   double length, double offset) {
+  const auto& node = requireClip(innerOf(project, track), clip);
+  const auto wasStart = node.start(), wasLength = node.length(),
+             wasOffset = node.offset();
+  if (start == wasStart && length == wasLength && offset == wasOffset) return;
+  const auto setWindow = [](double start, double length, double offset) -> SettingStep {
+    return [=](Graph& graph, NodeId node) {
+      static_cast<ClipNode&>(graph.node(node)).setWindow(start, length, offset);
+    };
+  };
+  project.changeSetting({track}, clip, setWindow(start, length, offset),
+                        setWindow(wasStart, wasLength, wasOffset));
+}
+
+void trimClip(Workspace& project, NodeId track, NodeId clip, ClipEdge edge, double at) {
+  const auto& node = requireClip(innerOf(project, track), clip);
+  const double origin = node.start() - node.offset(); // where the content begins
+  const double end = node.start() + node.length();
+  if (edge == ClipEdge::Start) {
+    if (!(at >= origin && at < end))
+      throw std::invalid_argument("clip: the start edge must lie in the content, "
+                                  "before the end");
+    setClipWindow(project, track, clip, at, end - at, at - origin);
+  } else {
+    if (!(at > node.start()))
+      throw std::invalid_argument("clip: the end edge must be after the start");
+    setClipWindow(project, track, clip, node.start(), at - node.start(), node.offset());
+  }
+}
+
+NodeId copyClip(Workspace& project, NodeId track, NodeId clip, NodeId to, double start) {
+  const auto& node = requireClip(innerOf(project, track), clip);
+  innerOf(project, to); // refuses anything but a supernode
+  return addClip(project, to, start, node.length(), node.entries(), node.offset(),
+                 nameOf(project, {track}, clip));
+}
+
+NodeId splitClip(Workspace& project, NodeId track, NodeId clip, double at) {
+  const auto& node = requireClip(innerOf(project, track), clip);
+  const double start = node.start();
+  if (!(at > start && at < start + node.length()))
+    throw std::invalid_argument("clip: a split must fall inside the clip");
+  const auto copy = copyClip(project, track, clip, track, start);
+  trimClip(project, track, copy, ClipEdge::Start, at);
+  trimClip(project, track, clip, ClipEdge::End, at);
+  return copy;
+}
+
 } // namespace modular::daw

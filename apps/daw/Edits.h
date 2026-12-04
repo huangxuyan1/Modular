@@ -8,10 +8,11 @@
 
 // The DAW's edits to tracks and clips that already exist: the graph and
 // annotation changes behind `track move`, `track remove`, `track sound`,
-// `clip move` and `clip remove`. Each makes its changes through the
-// workspace's edit calls, so inside a batch, as the session runs every
-// command, it is one step of undo, and an edit that throws part-way leaves
-// what it had changed for the batch's rollback to take back (ADR-0010).
+// `clip move`, `clip remove` and the clip window's edits. Each makes its
+// changes through the workspace's edit calls, so inside a batch, as the
+// session runs every command, it is one step of undo, and an edit that throws
+// part-way leaves what it had changed for the batch's rollback to take back
+// (ADR-0010).
 // Called with no batch open, they are applied and not recorded.
 namespace modular::daw {
 
@@ -44,5 +45,36 @@ void moveClip(Workspace& project, NodeId track, NodeId clip, double start);
 // Removes the clip node with its annotations, its two wires and the merge
 // input it fed.
 void removeClip(Workspace& project, NodeId track, NodeId clip);
+
+// --- the clip's window --------------------------------------------------------
+//
+// A clip plays a window of its content (ClipNode): `start` and `length` on the
+// timeline, from `offset` into the content. The content sits on the timeline
+// from start - offset, and no edit here moves it, so a trim keeps every
+// message and trimming back gives the window back.
+
+// Sets the clip's window as one setting change. The window it already has
+// changes nothing and records nothing. Throws for a window the clip refuses.
+void setClipWindow(Workspace& project, NodeId track, NodeId clip, double start,
+                   double length, double offset);
+
+// One edge of a clip's window.
+enum class ClipEdge { Start, End };
+
+// Moves one edge of the window to the timeline beat `at`. The start edge
+// stays at or after where the content begins and before the end; the end edge
+// stays after the start, and may pass the content's last message, which plays
+// silence. Throws otherwise.
+void trimClip(Workspace& project, NodeId track, NodeId clip, ClipEdge edge, double at);
+
+// Adds a copy of the clip, with all its content, its window's length and
+// offset, and its name, at `start` on the track `to`, the same track or
+// another. The copy shares nothing with the clip. Returns its id.
+NodeId copyClip(Workspace& project, NodeId track, NodeId clip, NodeId to, double start);
+
+// Cuts the clip in two at the timeline beat `at`, which must lie inside its
+// window: a copy from `at` to the end, and the clip itself trimmed to end at
+// `at`. Both keep the whole content. Returns the copy's id.
+NodeId splitClip(Workspace& project, NodeId track, NodeId clip, double at);
 
 } // namespace modular::daw
