@@ -475,11 +475,11 @@ endif()
 if(EMSCRIPTEN)
   foreach(target kernel_tests node_tests authoring_tests midi_file_tests soundfont_tests
                  web_core_tests daw_tests daw_project_tests daw_rules_tests
-                 daw_gui_core_tests)
+                 daw_transport_tests daw_gui_core_tests)
     target_link_options(${target} PRIVATE -sALLOW_MEMORY_GROWTH=1)
   endforeach()
   foreach(target node_tests authoring_tests midi_file_tests soundfont_tests daw_tests
-                 daw_project_tests daw_rules_tests)
+                 daw_project_tests daw_rules_tests daw_transport_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
 endif()
