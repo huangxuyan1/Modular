@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -11,6 +12,7 @@
 #include "modular/Graph.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MidiNodes.h"
+#include "modular/nodes/TimelineNodes.h"
 #include "modular/nodes/WavRecorderNode.h"
 #include "WavTestFiles.h"
 #include "modular/nodes/ManualTriggerNode.h"
@@ -762,4 +764,436 @@ TEST_CASE("removing a middle allocator output preserves sound through the surviv
   REQUIRE(std::any_of(reference.begin(), reference.end(), [](float s) { return s != 0; }));
   CHECK(renderAfterEdit(true, 127) == reference);
   CHECK(renderAfterEdit(true, 331) == reference);
+}
+
+// --- the timeline: a timer node and clip nodes -----------------------------
+
+namespace {
+
+using Kind = TransportAnchor::Kind;
+
+// (stream frame, kind, beat, tempo) of one anchor.
+using AnchorRec = std::tuple<std::uint64_t, Kind, double, double>;
+
+// Logs every anchor a transport wire carries, in arrival order.
+class AnchorLog : public Node {
+public:
+  explicit AnchorLog(Graph& graph) : Node(graph) {
+    in = addInput(PortType::event(subtype::Transport), "transport");
+  }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in)) {
+      const auto anchor = e.as<TransportAnchor>();
+      seen.push_back({ctx.blockStartFrame() + e.offset, anchor.kind, anchor.beat,
+                      anchor.tempo});
+    }
+  }
+  PortId in;
+  std::vector<AnchorRec> seen;
+};
+
+// Sends each listed anchor at its stream frame: a transport with no timer, so
+// a clip can be tested with anchors that fall inside a block.
+class AnchorsAt : public Node {
+public:
+  AnchorsAt(Graph& graph, std::vector<AnchorRec> anchors)
+      : Node(graph), anchors_(std::move(anchors)) {
+    out = addOutput(PortType::event(subtype::Transport), "transport");
+  }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t start = ctx.blockStartFrame();
+    for (const auto& [frame, kind, beat, tempo] : anchors_)
+      if (frame >= start && frame < start + ctx.numFrames())
+        ctx.eventsOut(out).push(Event::make(static_cast<std::uint32_t>(frame - start),
+                                            TransportAnchor{kind, beat, tempo}));
+  }
+  PortId out;
+
+private:
+  std::vector<AnchorRec> anchors_;
+};
+
+// (stream frame, status, key) of one MIDI message, in arrival order.
+using MidiRec = std::tuple<std::uint64_t, int, int>;
+
+std::vector<MidiRec> arrivals(const EventLogNode& log) {
+  std::vector<MidiRec> out;
+  for (const auto& [frame, port, status, key] : log.log)
+    out.push_back({frame, status, key});
+  return out;
+}
+
+// What one clip sends when the listed anchors drive it.
+std::vector<MidiRec> playClip(double start, std::vector<ClipNode::Entry> entries,
+                              std::vector<AnchorRec> anchors, std::uint64_t frames,
+                              std::uint32_t block, double length = 8.0) {
+  Graph graph;
+  const auto transport = place<AnchorsAt>(graph, std::move(anchors));
+  const auto clip = place<ClipNode>(graph, start, length, std::move(entries));
+  const auto log = place<EventLogNode>(graph, 1);
+  graph.connect(transport.id, transport->out, clip.id, clip->transport());
+  graph.connect(clip.id, clip->midi(), log.id, log->in(0));
+  Engine engine(graph, 48000, block);
+  render(engine, frames, block);
+  return arrivals(*log.node);
+}
+
+constexpr MidiMsg on(std::uint8_t key, std::uint8_t channel = 0) {
+  return {static_cast<std::uint8_t>(0x90 | channel), key, 100};
+}
+constexpr MidiMsg off(std::uint8_t key, std::uint8_t channel = 0) {
+  return {static_cast<std::uint8_t>(0x80 | channel), key, 0};
+}
+
+// Two notes whose beats need rounding at tempo 133 (21654.135... frames a beat).
+std::vector<ClipNode::Entry> roundedNotes() {
+  return {{1.0 / 3.0, on(62)}, {1.0, on(60)}, {2.5, off(62)}, {7.75, off(60)}};
+}
+
+const std::uint32_t kBlocks[]{1, 7, 64, 331, 4096};
+
+} // namespace
+
+TEST_CASE("a timer has one transport output and a clip turns transport into MIDI") {
+  static_assert(sizeof(TransportAnchor) <= Event::kInlineBytes);
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  CHECK(timer->inputs().empty());
+  REQUIRE(timer->outputs().size() == 1);
+  CHECK(timer->outputs()[0].id == timer->transport());
+  CHECK(timer->outputs()[0].type == PortType::event(subtype::Transport));
+
+  const auto clip = place<ClipNode>(graph, 4.0, 8.0, roundedNotes());
+  REQUIRE(clip->inputs().size() == 1);
+  REQUIRE(clip->outputs().size() == 1);
+  CHECK(clip->inputs()[0].id == clip->transport());
+  CHECK(clip->inputs()[0].type == PortType::event(subtype::Transport));
+  CHECK(clip->outputs()[0].id == clip->midi());
+  CHECK(clip->outputs()[0].type == PortType::event(subtype::Midi));
+  CHECK(clip->start() == 4.0);
+  CHECK(clip->length() == 8.0);
+  REQUIRE(clip->entries().size() == 4);
+  CHECK(clip->entries()[0].beat == 1.0 / 3.0);
+  CHECK(clip->entries()[3].message.data1 == 60);
+  clip->setStart(12.5);
+  CHECK(clip->start() == 12.5);
+}
+
+TEST_CASE("a clip's notes land on the frames the anchor gives, at any block size") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // Anchor at frame 101: beat 0, tempo 133.
+    CHECK(playClip(0.0, roundedNotes(), {{101, Kind::PlayFrom, 0.0, 133.0}}, 170000,
+                   block) ==
+          std::vector<MidiRec>{{7319, 0x90, 62},
+                               {21755, 0x90, 60},
+                               {54236, 0x80, 62},
+                               {167921, 0x80, 60}});
+    // A clip that starts at beat 8.5, played from beat 8.25 at frame 977.
+    CHECK(playClip(8.5, roundedNotes(), {{977, Kind::PlayFrom, 8.25, 133.0}}, 176000,
+                   block) ==
+          std::vector<MidiRec>{{13609, 0x90, 62},
+                               {28045, 0x90, 60},
+                               {60526, 0x80, 62},
+                               {174210, 0x80, 60}});
+  }
+}
+
+TEST_CASE("a clip sends nothing before its first play-from anchor") {
+  CHECK(playClip(0.0, {{0.0, on(60)}, {1.0, off(60)}}, {}, 60000, 331).empty());
+  CHECK(playClip(0.0, {{0.0, on(60)}, {1.0, off(60)}}, {{101, Kind::Tempo, 0.0, 120.0}},
+                 60000, 331)
+            .empty());
+}
+
+TEST_CASE("nothing heard depends on a clip's length") {
+  const std::vector<AnchorRec> play{{101, Kind::PlayFrom, 0.0, 133.0}};
+  const auto whole = playClip(0.0, roundedNotes(), play, 170000, 331);
+  REQUIRE(whole.size() == 4);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 0.0) == whole);
+  CHECK(playClip(0.0, roundedNotes(), play, 170000, 331, 2.0) == whole);
+}
+
+TEST_CASE("a tempo anchor moves later notes, holds held notes and repeats none") {
+  const std::vector<ClipNode::Entry> notes{{0.5, on(60)}, {1.0, on(64)}, {1.5, off(64)},
+                                           {2.0, on(67)}, {2.5, off(67)}, {3.0, off(60)}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // Tempo 120 is 24000 frames a beat. At frame 30011 the timeline is at beat
+    // 1.24625 and the tempo becomes 133: key 60 stays held across the change.
+    CHECK(playClip(0.0, notes,
+                   {{101, Kind::PlayFrom, 0.0, 120.0},
+                    {30011, Kind::Tempo, (30011 - 101) / 24000.0, 133.0}},
+                   70000, block) ==
+          std::vector<MidiRec>{{12101, 0x90, 60}, {24101, 0x90, 64}, {35506, 0x80, 64},
+                               {46333, 0x90, 67}, {57160, 0x80, 67}, {67987, 0x80, 60}});
+    // The change falls exactly on a note's beat: that note is sent once.
+    CHECK(playClip(0.0, notes,
+                   {{101, Kind::PlayFrom, 0.0, 120.0}, {24101, Kind::Tempo, 1.0, 133.0}},
+                   70000, block) ==
+          std::vector<MidiRec>{{12101, 0x90, 60}, {24101, 0x90, 64}, {34928, 0x80, 64},
+                               {45755, 0x90, 67}, {56582, 0x80, 67}, {67409, 0x80, 60}});
+  }
+}
+
+TEST_CASE("stop and a seek release every held note, two of one key included") {
+  const std::vector<ClipNode::Entry> notes{
+      {0.0, on(60)},  {0.25, on(60)},    {0.5, on(72, 1)}, {4.0, off(60)},
+      {4.25, off(60)}, {4.5, off(72, 1)}, {5.0, on(65)}};
+  const std::vector<MidiRec> struck{{101, 0x90, 60}, {6101, 0x90, 60}, {12101, 0x91, 72}};
+  const std::vector<MidiRec> released{
+      {20011, 0x80, 60}, {20011, 0x80, 60}, {20011, 0x81, 72}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    auto stopped = struck;
+    stopped.insert(stopped.end(), released.begin(), released.end());
+    CHECK(playClip(0.0, notes,
+                   {{101, Kind::PlayFrom, 0.0, 120.0}, {20011, Kind::Stop, 0.0, 120.0}},
+                   150000, block) == stopped);
+    // A seek to beat 3.9 releases the same notes and plays on from there. The
+    // note-offs at beats 4 to 4.5 have nothing left to release and are not sent.
+    auto sought = stopped;
+    sought.push_back({46411, 0x90, 65});
+    CHECK(playClip(0.0, notes,
+                   {{101, Kind::PlayFrom, 0.0, 120.0},
+                    {20011, Kind::PlayFrom, 3.9, 120.0}},
+                   60000, block) == sought);
+  }
+}
+
+TEST_CASE("a note that began before the start beat is not sounded or released") {
+  const std::vector<ClipNode::Entry> notes{
+      {0.0, on(60)}, {1.0, on(62)}, {2.0, off(60)}, {3.0, off(62)}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // The clip starts at beat 4; play starts at beat 4.5, inside key 60.
+    CHECK(playClip(4.0, notes, {{53, Kind::PlayFrom, 4.5, 120.0}}, 70000, block) ==
+          std::vector<MidiRec>{{12053, 0x90, 62}, {60053, 0x80, 62}});
+  }
+}
+
+TEST_CASE("a clip refuses content it cannot play") {
+  Graph graph;
+  const auto bad = [&](double start, double length, std::vector<ClipNode::Entry> notes) {
+    CHECK_THROWS_AS(graph.addNode<ClipNode>(start, length, std::move(notes)),
+                    std::invalid_argument);
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  bad(-1.0, 4.0, {});
+  bad(nan, 4.0, {});
+  bad(0.0, -1.0, {});
+  bad(0.0, inf, {});
+  bad(0.0, 4.0, {{-0.5, on(60)}});
+  bad(0.0, 4.0, {{nan, on(60)}});
+  bad(0.0, 4.0, {{1.0, on(60)}, {0.5, off(60)}});      // not in beat order
+  bad(0.0, 4.0, {{0.0, MidiMsg{0x90, 128, 100}}});     // no such key
+  bad(0.0, 4.0, {{0.0, MidiMsg{0xf0, 0, 0}}});         // not a channel message
+  const auto clip = place<ClipNode>(graph, 0.0, 4.0, std::vector<ClipNode::Entry>{});
+  CHECK_THROWS_AS(clip->setStart(-2.0), std::invalid_argument);
+  CHECK_THROWS_AS(clip->setStart(inf), std::invalid_argument);
+  CHECK(clip->start() == 0.0);
+}
+
+TEST_CASE("a timer sends one anchor per change, at the start of the next block") {
+  std::vector<AnchorRec> first;
+  for (const std::uint32_t block : {7u, 64u, 331u}) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto log = place<AnchorLog>(graph);
+    graph.connect(timer.id, timer->transport(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+
+    render(engine, 101, block);
+    CHECK(log->seen.empty());
+    CHECK_FALSE(timer->playing());
+    timer->play();
+    CHECK(timer->playing());
+    render(engine, 12101, block);
+    REQUIRE(log->seen.size() == 1); // nothing is sent between anchors
+    CHECK(log->seen[0] == AnchorRec{101, Kind::PlayFrom, 0.0, 120.0});
+    CHECK(timer->position() == 0.5);
+
+    timer->setTempo(133.0); // while playing: a tempo anchor from the current beat
+    render(engine, 20011, block);
+    REQUIRE(log->seen.size() == 2);
+    CHECK(log->seen[1] == AnchorRec{12101, Kind::Tempo, 0.5, 133.0});
+
+    timer->setPosition(8.25); // while playing: a play-from anchor
+    CHECK(timer->position() == 8.25);
+    render(engine, 30011, block);
+    REQUIRE(log->seen.size() == 3);
+    CHECK(log->seen[2] == AnchorRec{20011, Kind::PlayFrom, 8.25, 133.0});
+
+    timer->stop();
+    render(engine, 40009, block);
+    REQUIRE(log->seen.size() == 4);
+    // 10000 frames at tempo 133 after beat 8.25.
+    CHECK(std::get<0>(log->seen[3]) == 30011);
+    CHECK(std::get<1>(log->seen[3]) == Kind::Stop);
+    CHECK(std::get<2>(log->seen[3]) == doctest::Approx(8.711805555555555).epsilon(1e-14));
+    const double reached = std::get<2>(log->seen[3]);
+    CHECK(timer->position() == reached); // it remembers where it stopped
+
+    timer->play(); // and starts there
+    render(engine, 50021, block);
+    REQUIRE(log->seen.size() == 5);
+    CHECK(log->seen[4] == AnchorRec{40009, Kind::PlayFrom, reached, 133.0});
+
+    timer->stop();
+    render(engine, 50033, block);
+    REQUIRE(log->seen.size() == 6);
+    timer->setPosition(2.0); // while stopped: nothing is sent
+    timer->setTempo(90.0);
+    render(engine, 60013, block);
+    CHECK(log->seen.size() == 6);
+    CHECK(timer->position() == 2.0);
+    CHECK(timer->tempo() == 90.0);
+    timer->play();
+    render(engine, 60029, block);
+    REQUIRE(log->seen.size() == 7);
+    CHECK(log->seen[6] == AnchorRec{60013, Kind::PlayFrom, 2.0, 90.0});
+
+    if (first.empty()) first = log->seen;
+    CHECK(log->seen == first);
+  }
+}
+
+TEST_CASE("changes made together before a block become one anchor") {
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  const auto log = place<AnchorLog>(graph);
+  graph.connect(timer.id, timer->transport(), log.id, log->in);
+  Engine engine(graph, 48000, 64);
+  timer->play();
+  timer->stop(); // never started
+  engine.process(64);
+  CHECK(log->seen.empty());
+  timer->setTempo(90.0);
+  timer->setPosition(3.0);
+  timer->play();
+  engine.process(64);
+  REQUIRE(log->seen.size() == 1);
+  CHECK(log->seen[0] == AnchorRec{64, Kind::PlayFrom, 3.0, 90.0});
+  timer->stop(); // stop then play before one block: it keeps playing
+  timer->play();
+  engine.process(64);
+  CHECK(log->seen.size() == 1);
+  CHECK(timer->position() == 3.0 + 128 / 32000.0);
+  timer->setTempo(100.0); // a seek carries the new tempo with it
+  timer->setPosition(1.0);
+  engine.process(64);
+  REQUIRE(log->seen.size() == 2);
+  CHECK(log->seen[1] == AnchorRec{192, Kind::PlayFrom, 1.0, 100.0});
+  timer->stop(); // a stop with a seek: stop where it was, then move
+  timer->setPosition(7.0);
+  engine.process(64);
+  REQUIRE(log->seen.size() == 3);
+  CHECK(std::get<1>(log->seen[2]) == Kind::Stop);
+  CHECK(std::get<2>(log->seen[2]) == doctest::Approx(1.0 + 64 / 28800.0));
+  CHECK(timer->position() == 7.0);
+}
+
+TEST_CASE("a timer's position survives a rebuilt Engine") {
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  const auto log = place<AnchorLog>(graph);
+  graph.connect(timer.id, timer->transport(), log.id, log->in);
+  timer->setPosition(0.5); // with no Engine at all
+  CHECK(timer->position() == 0.5);
+  {
+    Engine engine(graph, 48000, 331);
+    timer->play();
+    render(engine, 12000, 331);
+    timer->stop();
+    engine.process(7);
+    CHECK(timer->position() == 1.0);
+  }
+  log->seen.clear();
+  {
+    Engine engine(graph, 48000, 64);
+    engine.process(64);
+    CHECK(log->seen.empty()); // stopped stays stopped
+    timer->play();
+    render(engine, 12064, 64);
+    REQUIRE(log->seen.size() == 1);
+    CHECK(log->seen[0] == AnchorRec{64, Kind::PlayFrom, 1.0, 120.0});
+  }
+  // An Engine that ends while playing leaves the beat it reached, and the next
+  // one plays on from there.
+  CHECK(timer->position() == 1.5);
+  log->seen.clear();
+  Engine engine(graph, 48000, 64);
+  engine.process(64);
+  REQUIRE(log->seen.size() == 1);
+  CHECK(log->seen[0] == AnchorRec{0, Kind::PlayFrom, 1.5, 120.0});
+}
+
+TEST_CASE("a timer refuses a tempo that is not finite and positive") {
+  Graph graph;
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (const double tempo : {0.0, -120.0, inf, nan})
+    CHECK_THROWS_AS(graph.addNode<TimerNode>(tempo), std::invalid_argument);
+  const auto timer = place<TimerNode>(graph, 120.0);
+  for (const double tempo : {0.0, -120.0, inf, nan})
+    CHECK_THROWS_AS(timer->setTempo(tempo), std::invalid_argument);
+  CHECK(timer->tempo() == 120.0);
+  for (const double beat : {-1.0, inf, nan})
+    CHECK_THROWS_AS(timer->setPosition(beat), std::invalid_argument);
+  CHECK(timer->position() == 0.0);
+}
+
+TEST_CASE("a timer and a clip play, change tempo, seek and stop at any block size") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 133.0);
+    const auto clip = place<ClipNode>(graph, 0.5, 8.0, roundedNotes());
+    const auto log = place<EventLogNode>(graph, 1);
+    graph.connect(timer.id, timer->transport(), clip.id, clip->transport());
+    graph.connect(clip.id, clip->midi(), log.id, log->in(0));
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->play();
+    render(engine, 40009, block);
+    timer->setTempo(120.0); // at beat 1.84297..., with keys 62 and 60 held
+    render(engine, 70001, block);
+    timer->setPosition(0.75); // key 60 is still held, and is struck again later
+    render(engine, 90001, block);
+    timer->stop();
+    render(engine, 120000, block);
+    CHECK(arrivals(*log.node) ==
+          std::vector<MidiRec>{{18146, 0x90, 62}, {32582, 0x90, 60}, {67778, 0x80, 62},
+                               {70001, 0x80, 60}, {72001, 0x90, 62}, {88001, 0x90, 60},
+                               {90001, 0x80, 60}, {90001, 0x80, 62}});
+  }
+}
+
+TEST_CASE("two clips on one timer, merged, play in the right order") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto first = place<ClipNode>(
+        graph, 0.0, 1.0, std::vector<ClipNode::Entry>{{0.0, on(60)}, {1.0, off(60)}});
+    const auto second = place<ClipNode>(
+        graph, 1.0, 1.0, std::vector<ClipNode::Entry>{{0.0, on(62)}, {1.0, off(62)}});
+    const auto merge = place<EventMergeNode>(graph, subtype::Midi, 2);
+    const auto log = place<EventLogNode>(graph, 1);
+    graph.connect(timer.id, timer->transport(), first.id, first->transport());
+    graph.connect(timer.id, timer->transport(), second.id, second->transport());
+    graph.connect(first.id, first->midi(), merge.id, merge->in(0));
+    graph.connect(second.id, second->midi(), merge.id, merge->in(1));
+    graph.connect(merge.id, merge->out(), log.id, log->in(0));
+    Engine engine(graph, 48000, block);
+    render(engine, 53, block);
+    timer->play();
+    render(engine, 60000, block);
+    // At beat 1 the first clip's note ends on the frame the second's begins.
+    CHECK(arrivals(*log.node) ==
+          std::vector<MidiRec>{
+              {53, 0x90, 60}, {24053, 0x80, 60}, {24053, 0x90, 62}, {48053, 0x80, 62}});
+  }
 }
