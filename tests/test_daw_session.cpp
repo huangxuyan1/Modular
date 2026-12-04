@@ -873,8 +873,8 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   CHECK(song.run("clip remove Bass 1") == "removed clip riff from Bass\n");
   const auto& inner = trackGraph(song.session, 0);
   CHECK(nodesOf<ClipNode>(inner).size() == 1);
-  const auto& merge =
-      static_cast<const EventMergeNode&>(inner.node(nodesOf<EventMergeNode>(inner).at(0)));
+  const auto mergeId = nodesOf<EventMergeNode>(inner).at(0);
+  const auto& merge = static_cast<const EventMergeNode&>(inner.node(mergeId));
   CHECK(merge.inputCount() == 1);
   // In to the clip, the clip to the merge, the merge to the instrument, out.
   CHECK(inner.connections().size() == 4);

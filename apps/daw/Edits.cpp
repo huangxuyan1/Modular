@@ -96,7 +96,8 @@ void removeClip(Workspace& project, NodeId track, NodeId clip) {
   for (const auto& wire : inner.connectionsOf(clip))
     inner.disconnect(wire.dstNode, wire.dstPort);
   for (const auto& [merge, port] : fed)
-    if (typeid(inner.node(merge)) == typeid(EventMergeNode)) inner.removePort(merge, port);
+    if (typeid(inner.node(merge)) == typeid(EventMergeNode))
+      inner.removePort(merge, port);
   // A node removed from an inner graph directly keeps its annotations out of
   // reach but present, so they go first.
   for (const auto& entry : project.annotations({track}, clip))

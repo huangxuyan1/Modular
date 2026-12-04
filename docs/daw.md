@@ -8,8 +8,9 @@ tracks is kept anywhere beside it. It is the walking skeleton of
 decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
 to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
 
-Status: walking-skeleton ticket 07 (the first song). Saving and opening, the rules and
-problems, Play and Stop, and the remaining commands and scripts are tickets 08 to 11.
+Status: walking-skeleton tickets 07 (the first song) and 11 (the remaining commands and
+scripts). Saving and opening, the rules and problems, and Play and Stop are tickets 08
+to 10.
 
 ## Layers
 
@@ -82,10 +83,38 @@ and nothing is escaped, so a Windows path reads as typed.
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
 | `arrangement` | Lists the tempo, the tracks and their clips |
+| `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
+| `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
+| `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
+| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays |
+| `clip move <track> <clip> <position>` | Sets the clip's start; nothing else changes |
+| `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
 | `bounce <WAV file>` | Writes the song to a WAV file |
+| `help` | Lists every command, one line each |
 
-A track is named by its name, or by the number the views print. A name that more than
-one track has is an error that lists their numbers.
+A track is named by its name, or by the number the views print. A clip is named the
+same way within its track: by its name, or by its number in the arrangement. A name is
+looked for first, so a number is used only when nothing has that name. A name that more
+than one track, or more than one clip of the track, has is an error that lists their
+numbers.
+
+`track remove` frees the mix input the track fed: trailing free inputs of the mix node
+go, down to the one input a new project has, and a free input left between wired ones
+is taken by the next `track add`. `track sound` repairs a track whose soundfont file
+was missing: once the new file is read, the node plays again and its warning goes. It
+reads and checks the file before it changes the track, so a file that does not parse
+or lacks the preset changes nothing.
+
+### Scripts
+
+`daw_cli --script <file>` runs each line of the file as a command, prints what the
+prompt would print, without the `daw> ` prompt, and exits. Blank lines and lines whose
+first character other than spaces and tabs is `#` are skipped. A failed command does
+not stop the script. The exit status is 1 when any command failed and 0 otherwise,
+also when there are violations or warnings; a script that cannot be read prints one
+`error:` line and exits with 1, and other arguments print the usage and exit with 2.
+`Session::failed()` says whether the last command failed, and `runScript` in
+`Script.h` is the loop the program runs, so tests run scripts without the program.
 
 ## Views
 
@@ -139,4 +168,11 @@ project's and the track's shape node by node, the views character by character, 
 naming and position rules, that each failed command changes nothing at any depth, and
 the bounce: the WAV's format, the ring-out, the same bytes at four block sizes, the
 graph and the playhead left as they were, the clipped-sample count and an empty
-project. `main_output_tests` covers the main output node and its codec.
+project. It also drives each of ticket 11's commands: its effect on the views, the
+graph and the bounce (a renamed or moved track bounces the same bytes; a removed clip
+bounces as a song that never had it; a removed track leaves nothing in a saved file),
+each refusal changing nothing, the naming rules, `help` and scripts.
+`daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
+with a script that builds a song of three tracks and bounces it, and checks the exit
+status, the WAV and that the program prints and bounces what the session does.
+`main_output_tests` covers the main output node and its codec.
