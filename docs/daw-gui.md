@@ -7,10 +7,12 @@ the same DAW session and drives it with the same command text. Its spec is
 changes the project only by handing command lines to the session's `run()`, the call
 `daw_cli` makes, and it draws from the session's view data, never from printed text.
 
-Status: daw-gui tickets 04 (the shell) and 08 (the transport bar, the arrangement and
-the File menu). The window opens, plays, seeks, sets the tempo, saves, opens and
-bounces; the arrangement's editing gestures, the piano roll and the mixer come with
-later tickets.
+Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
+the File menu) and 10 (the arrangement's gestures at parity with the walking
+skeleton's commands). The window opens, plays, seeks, sets the tempo, saves, opens and
+bounces, and adds, renames, reorders, resounds and removes tracks and imports, moves,
+renames and removes clips by mouse; trimming, splitting and copying clips, the piano
+roll and the mixer come with later tickets.
 
 ## Starting it
 
@@ -32,8 +34,10 @@ One window, top to bottom:
 - the arrangement, in the middle;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console, and the other two are empty for now;
-- a status line: `Working...` while a line runs, otherwise the count of violations
-  and warnings, or `Ready` when there are none.
+- a status line: `Working...` while a line runs; otherwise the `error:` line of the
+  last command when the session refused it, then the count of violations and
+  warnings, or `Ready` when there are none. Clicking the count lists every problem,
+  `violation: ...` and `warning: ...` as the `problems` command prints them.
 
 The window's title is the project's file name, or `Untitled`, with a `*` while the
 project has unsaved changes: `song.modular* - daw_gui`. Both come from the session
@@ -62,7 +66,11 @@ The arrangement draws from the view data alone:
 
 - a **header** per track on the left, with its name and, below it, its instrument
   (`soundfont bass.sf2, preset 0:33`), in the order of `tracks`; then one plain row
-  per node the DAW does not recognize, `other #7 supernode Bass`;
+  per node the DAW does not recognize, `other #7 supernode Bass`; then the **Add
+  track** button. A track that a problem concerns, such as a soundfont whose file is
+  missing, is marked: its name reads `! Bass` and the problem's text, which names the
+  missing file, stands in place of the instrument, with `(+N more)` when there are
+  others;
 - the **bar ruler** along the top, a line and a number for each bar, every second or
   fourth bar when they would crowd, and faint beat lines once a beat is 16 pixels wide;
 - each **clip** in its track's row from its start, as long as its length, with its
@@ -71,11 +79,62 @@ The arrangement draws from the view data alone:
 
 Clicking the ruler sends `seek <bar>:<beat>` to the start of the beat under the
 pointer, stopped or playing: a click anywhere in a beat seeks to its start, so the
-playhead lands on a beat, not between two. Clicking a clip selects it and sends nothing; clicking
-anywhere else in the arrangement selects nothing. The mouse wheel scrolls the tracks;
+playhead lands on a beat, not between two. Clicking a clip selects it and sends
+nothing; clicking a header selects its track; clicking anywhere else in the
+arrangement selects nothing. The mouse wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
 around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
 where the user is looking: they never reach the project and are not saved.
+
+### The arrangement's gestures
+
+Each gesture ends in one command line, naming tracks and clips by id (`#8`), so the
+console's lines replay with `daw_cli --script` whatever names the user gave. A drag
+in progress, the open menu and a name being typed are the window's own state; only
+the finished gesture's line reaches the session.
+
+| Gesture | Line sent |
+| --- | --- |
+| **Add track**, a soundfont chosen, then OK | `track add "<name>" "<soundfont>" <preset>` |
+| A MIDI file dropped on a track's lane or clip | `clip import #<track> "<file>" <bar>:<beat>` |
+| A clip dragged along its track and let go | `clip move #<track> #<clip> <bar>:<beat>` |
+| A header dragged up or down and let go | `track move #<track> <place>` |
+| A name double-clicked, edited and ended | `track rename #<track> "<name>"` or `clip rename #<track> #<clip> "<name>"` |
+| Delete, or **Remove** in the right-click menu | `clip remove #<track> #<clip>` or `track remove #<track>` |
+| **Sound...** in a header's right-click menu, then OK | `track sound #<track> "<soundfont>" [preset]` |
+
+- **The grid.** Positions snap to the grid the ruler draws: a beat while beat lines
+  show (16 pixels a beat or more), a bar when zoomed out further. A dropped file
+  lands at the grid cell under the pointer; a dragged clip's start moves by the beats
+  the pointer moved and snaps to the nearest grid line, never before bar 1.
+- **Add track** opens the system's soundfont chooser, then a small form: the
+  soundfont (with **Choose...** to pick another), the name, which is the file's name
+  until typed, and the preset, `program` or `bank:program`, 0:0 unless typed. OK sends
+  the line; Cancel, Escape or a cancelled chooser sends nothing.
+- **Sound...** works the same way for a track that exists: the chosen soundfont and,
+  when one is typed, a preset; left empty, the track keeps the preset it plays. It
+  also repairs a track whose soundfont went missing.
+- **Dropping files.** Files dropped from Windows Explorer each become a `clip import`
+  at the same place, sent as one batch. A drop on the ruler, a header, an other row or
+  empty space below the tracks sends nothing. A file that is not MIDI is the
+  session's error.
+- **Dragging.** A press on a clip or a header becomes a drag once the pointer has
+  moved 4 pixels; a press and release closer together is a click, which moves
+  nothing. While a clip is dragged it is drawn as an outline where it is and whole
+  where it would land; a dragged header shows a line where the track would land.
+  Letting go sends the one line, or nothing when the clip or track would end where it
+  started. **Escape** during a drag cancels it and sends nothing.
+- **Renaming.** Double-clicking a header or a clip opens its name in place; Enter, or
+  a click elsewhere, sends the rename when the name changed, and Escape leaves the
+  old name. A double quote cannot be typed into a name, since a command's word cannot
+  hold one. **Rename** in the right-click menus does the same.
+- **Removing.** Delete removes the selected clip, or the selected track with
+  everything on it, unless something is being typed or a form is open. The
+  right-click menus of a clip (**Rename**, **Remove**) and of a header (**Rename**,
+  **Sound...**, **Remove**) do the same for what was right-clicked.
+- **Refusals.** A line the session refuses, such as a rename to `#5`, which reads as an
+  id, shows its `error:` line in red in the console and in the status line, and the
+  window, drawn from the session's view data, shows the project unchanged.
 
 ### The File menu
 
@@ -146,14 +205,15 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout, the arrangement's geometry, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code | `Window` (`modular_daw_gui_window`) | Dear ImGui | Windows |
-| The program: a Win32 window drawn with Direct3D 11 | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
+| The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler
-click's `seek`, the File menu's lines and question); later tickets add keys to pixels
-and the drags. Positions are written `bar:beat` there by the window's own code, at four
+click's `seek`, the File menu's lines and question, and in `Gestures` the grid, the
+drop, the clip and header drags with their previews and every arrangement line); later
+tickets add keys to pixels and the piano roll's drags. Positions are written `bar:beat` there by the window's own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
 
@@ -213,7 +273,12 @@ in CTest beside the purity check, on every platform.
   test answers: New, Open and closing without unsaved changes; New with each of the
   three answers, a cancelled chooser and a failing save; Open asking before choosing;
   Save, Save As and Bounce; and `stop` before New, Open and Bounce while playing. The
-  title.
+  title. The gestures: the grid at each zoom and snapping; each line's words, ids and
+  quoting, and that the session reads them; a drop on a lane and a clip, at both
+  grids, and nowhere else; a clip pressed, dragged and released giving exactly one
+  `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
+  with no drag, a drag back to where it began, and Escape giving none; and a header
+  dragged giving one `track move`, to the first and last places.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -231,8 +296,18 @@ in CTest beside the purity check, on every platform.
   answer clicked sends its lines; that Ctrl+S and the File menu's Bounce send theirs
   and the title follows the file; that closing asks, then quits; that the window keeps
   drawing while a slow line runs and its gestures send nothing meanwhile; and that
-  selection, scroll and zoom send nothing and leave the project unchanged. It runs in
-  hosted CI.
+  selection, scroll and zoom send nothing and leave the project unchanged. Each
+  arrangement gesture, checked by the console's lines and the view data afterwards:
+  Add track with a cancelled chooser, with a typed name and preset, and with the
+  defaults after a Cancel; a MIDI file dropped on a lane, and on places that send
+  nothing; a clip dragged, with its preview and nothing sent until the drop, Escape
+  cancelling a second drag, and a click moving nothing; a header dragged; a track and a
+  clip renamed in place, Escape keeping the name and a quote left out; Delete and both
+  menus removing clips and tracks; a track's soundfont and preset changed from its
+  menu; a project with a missing soundfont, a violation and an unknown node showing the
+  marked header, the other row, the count and, clicked, the list; and a refused rename
+  showing its error in the console and the status line with the project unchanged. It
+  runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
@@ -245,5 +320,7 @@ is not checked by a test.
 
 The spec asks for Dear ImGui's test engine to perform the input. It is not used here;
 its licence differs from Dear ImGui's, and the user has not approved fetching it. The
-null-backend test covers the console, the transport bar, the arrangement's clicks and
-wheel and the File menu without it.
+null-backend test covers the console, the transport bar, the arrangement's clicks,
+wheel and gestures and the File menu without it. Drag and drop from Windows Explorer
+(`WM_DROPFILES` in `main.cpp`) is not driven by a test: the test calls the window's
+`drop()`, which the program calls with the files and the point the system gives.
