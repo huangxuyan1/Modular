@@ -1917,7 +1917,7 @@ TEST_CASE("a graph saved by version 2 opens with its nodes ports wires and posit
   }
 }
 
-TEST_CASE("a reopened version 2 graph saves as version 3 with positions in the app part") {
+TEST_CASE("a reopened version 2 graph saves as version 3 with app-part positions") {
   const auto path =
       std::filesystem::path(MODULAR_TEST_FIXTURES) / "graph-version-2.modular";
   const auto original = fileBytes(path);
