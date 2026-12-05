@@ -41,9 +41,12 @@ void scrollBy(Timeline& timeline, float pixels);
 
 // The arrangement's parts: the bar ruler along the top, the track headers on
 // the left below it and the lanes, where clips lie, beside them. Each row, a
-// track's or an unknown node's, is `rowHeight` tall.
+// track's or an unknown node's, is `rowHeight` tall. The loop strip is the top
+// of the ruler, where the loop's handles are (LoopRegion.h); the bar numbers
+// and the playhead's head are below it.
 struct ArrangementFrame {
   Area ruler;
+  Area loopStrip;
   Area headers;
   Area lanes;
   float rowHeight = 0;

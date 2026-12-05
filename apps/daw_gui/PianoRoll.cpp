@@ -87,6 +87,16 @@ void zoomKeysAt(RollView& view, float y, float factor) {
                            mostKeyScroll(view));
 }
 
+void zoomRollTime(RollView& view, float factor) {
+  const Area& grid = view.frame.grid;
+  zoomAt(view.timeline, grid.x + grid.width / 2, factor);
+}
+
+void zoomRollKeys(RollView& view, float factor) {
+  const Area& grid = view.frame.grid;
+  zoomKeysAt(view, grid.y + grid.height / 2, factor);
+}
+
 void showClip(RollView& view, const ClipView& clip) {
   Timeline& timeline = view.timeline;
   if (clip.length > 0)
@@ -168,6 +178,20 @@ std::string keyName(int key) {
                                       "F#", "G",  "G#", "A",  "A#", "B"};
   const int octave = key / 12 - 1;
   return names[key % 12] + std::to_string(octave);
+}
+
+std::vector<KeyLabel> octaveLabels(const RollView& view, float textHeight) {
+  std::vector<KeyLabel> labels;
+  const Area& keyboard = view.frame.keyboard;
+  const float rowHeight = view.keys.pixelsPerKey;
+  for (int key = kHighestKey - kHighestKey % 12; key >= 0; key -= 12) {
+    const float top = view.keys.y(key);
+    if (top + rowHeight <= keyboard.y || top >= keyboard.y + keyboard.height) continue;
+    const float height = std::max(rowHeight, textHeight);
+    const Area box{keyboard.x, top + rowHeight - height, keyboard.width, height};
+    labels.push_back({key, keyName(key), box});
+  }
+  return labels;
 }
 
 bool blackKey(int key) {

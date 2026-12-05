@@ -153,6 +153,117 @@ TEST_CASE("the keys scroll from key 127 to key 0 and zoom around the pointer") {
   CHECK(view.keys.scroll >= 0);
 }
 
+TEST_CASE("the zoom buttons zoom time and keys around the grid's middle") {
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {0, 0, 600, 300}, 20);
+  view.timeline.pixelsPerBeat = 20;
+  view.timeline.scroll = 8;
+  view.keys.pixelsPerKey = 10;
+  view.keys.scroll = 40;
+  const auto& grid = view.frame.grid;
+  const float across = grid.x + grid.width / 2;
+  const float down = grid.y + grid.height / 2;
+  const double beat = view.timeline.beat(across);
+  const int key = view.keys.key(down);
+
+  daw_gui::zoomRollTime(view, daw_gui::kZoomButtonFactor);
+  CHECK(view.timeline.pixelsPerBeat ==
+        doctest::Approx(20 * daw_gui::kZoomButtonFactor));
+  CHECK(view.timeline.beat(across) == doctest::Approx(beat));
+  daw_gui::zoomRollTime(view, 1 / daw_gui::kZoomButtonFactor);
+  CHECK(view.timeline.pixelsPerBeat == doctest::Approx(20));
+  daw_gui::zoomRollKeys(view, daw_gui::kZoomButtonFactor);
+  CHECK(view.keys.pixelsPerKey == doctest::Approx(10 * daw_gui::kZoomButtonFactor));
+  CHECK(view.keys.key(down) == key);
+
+  // Pressed often enough, each stops at its limit.
+  for (int i = 0; i < 40; ++i) {
+    daw_gui::zoomRollTime(view, daw_gui::kZoomButtonFactor);
+    daw_gui::zoomRollKeys(view, daw_gui::kZoomButtonFactor);
+  }
+  CHECK(view.timeline.pixelsPerBeat == daw_gui::kMostPixelsPerBeat);
+  CHECK(view.keys.pixelsPerKey == daw_gui::kMostPixelsPerKey);
+  for (int i = 0; i < 40; ++i) {
+    daw_gui::zoomRollTime(view, 1 / daw_gui::kZoomButtonFactor);
+    daw_gui::zoomRollKeys(view, 1 / daw_gui::kZoomButtonFactor);
+  }
+  CHECK(view.timeline.pixelsPerBeat == daw_gui::kFewestPixelsPerBeat);
+  CHECK(view.keys.pixelsPerKey == daw_gui::kFewestPixelsPerKey);
+}
+
+TEST_CASE("zoomed in all the way, a 1/32 note is wide enough to draw, move and resize") {
+  // The finest snap, an eighth of a beat.
+  const double finest = daw_gui::snapChoices()[1].beats;
+  CHECK(finest == 0.125);
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {0, 0, 900, 300}, 20);
+  view.timeline.pixelsPerBeat = daw_gui::kMostPixelsPerBeat;
+  view.timeline.scroll = 0;
+  view.keys.pixelsPerKey = 10;
+  view.keys.scroll = 127 - 79;
+  ClipView clip;
+  clip.start = 0;
+  clip.length = 4;
+  clip.notes = {note(1, 1, finest, 72)};
+  const auto area = daw_gui::noteArea(view, clip, clip.notes[0]);
+  // Its body and its end each have room of their own.
+  CHECK(area.width >= 4 * daw_gui::kNoteEndPixels);
+  const float y = keyY(view, 72);
+  CHECK(daw_gui::hitRoll(view, clip, area.x + 2, y).kind == RollHit::Kind::Note);
+  CHECK(daw_gui::hitRoll(view, clip, area.x + area.width - 2, y).kind ==
+        RollHit::Kind::NoteEnd);
+}
+
+TEST_CASE("every C on the keyboard is named with its octave at every key zoom") {
+  constexpr float kText = 16;
+  for (const float perKey : {daw_gui::kFewestPixelsPerKey, daw_gui::kStartPixelsPerKey,
+                             daw_gui::kMostPixelsPerKey}) {
+    CAPTURE(perKey);
+    daw_gui::RollView view;
+    daw_gui::placeRoll(view, {0, 0, 600, 400}, 20);
+    view.keys.pixelsPerKey = perKey;
+    for (const double scroll : {0.0, 31.5, 1000.0}) {
+      view.keys.scroll = scroll;
+      daw_gui::scrollKeys(view, 0);
+      const auto& keyboard = view.frame.keyboard;
+      const auto labels = daw_gui::octaveLabels(view, kText);
+      // One label for each C whose row shows, highest first, and no other.
+      std::vector<int> shown;
+      for (int key = 120; key >= 0; key -= 12) {
+        const float top = view.keys.y(key);
+        if (top + perKey > keyboard.y && top < keyboard.y + keyboard.height)
+          shown.push_back(key);
+      }
+      REQUIRE(labels.size() == shown.size());
+      for (std::size_t i = 0; i < labels.size(); ++i) {
+        const auto& label = labels[i];
+        CHECK(label.key == shown[i]);
+        CHECK(label.text == daw_gui::keyName(shown[i]));
+        // As tall as a line of text, its foot on the C's row's foot, across the
+        // keyboard.
+        CHECK(label.box.height >= kText);
+        CHECK(label.box.y + label.box.height ==
+              doctest::Approx(view.keys.y(label.key) + perKey));
+        CHECK(label.box.x == keyboard.x);
+        CHECK(label.box.width == keyboard.width);
+        // No two overlap.
+        if (i > 0) CHECK(labels[i - 1].box.y + labels[i - 1].box.height <=
+                         label.box.y + 0.01f);
+      }
+    }
+  }
+  // C9 down to C-1, middle C being C4.
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {0, 0, 600, 20000}, 20);
+  view.keys.pixelsPerKey = daw_gui::kFewestPixelsPerKey;
+  const auto all = daw_gui::octaveLabels(view, kText);
+  REQUIRE(all.size() == 11);
+  CHECK(all.front().text == "C9");
+  CHECK(all[5].text == "C4");
+  CHECK(all[5].key == 60);
+  CHECK(all.back().text == "C-1");
+}
+
 TEST_CASE("a clip shown fills the grid with its window and centres its keys") {
   daw_gui::RollView view;
   daw_gui::placeRoll(view, {0, 0, 840, 300}, 20);

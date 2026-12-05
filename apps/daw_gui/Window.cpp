@@ -46,10 +46,12 @@ constexpr ImU32 kSelectedHeaderColour = IM_COL32(52, 70, 98, 255);
 constexpr ImU32 kProblemColour = IM_COL32(245, 175, 70, 255);
 constexpr ImU32 kLandingColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
-// The loop's range on the ruler, on and off, and a range being dragged.
+// The loop's range and its handles, on and off, and a handle being dragged.
 constexpr ImU32 kLoopColour = IM_COL32(230, 160, 60, 120);
 constexpr ImU32 kLoopOffColour = IM_COL32(150, 150, 150, 45);
-constexpr ImU32 kLoopDragColour = IM_COL32(110, 160, 225, 150);
+constexpr ImU32 kLoopHandleColour = IM_COL32(240, 175, 70, 255);
+constexpr ImU32 kLoopHandleOffColour = IM_COL32(170, 170, 170, 140);
+constexpr ImU32 kLoopDragColour = IM_COL32(110, 160, 225, 200);
 
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
@@ -173,20 +175,43 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
   }
 }
 
-// The loop's range across the ruler, a band between two edges, and how a drag
-// across the ruler would set it.
-void drawLoop(ImDrawList* draw, const ArrangementView& view,
-              const modular::daw::TransportView& transport, const RulerDrag& drag) {
-  const auto band = [&](double start, double end, ImU32 colour) {
-    const Area box = loopArea(view, start, end);
-    draw->AddRectFilled(topLeft(box), bottomRight(box), colour);
-    draw->AddLine({box.x, box.y}, {box.x, box.y + box.height}, colour, 2.0f);
-    draw->AddLine({box.x + box.width, box.y}, bottomRight(box), colour, 2.0f);
-  };
-  if (const auto& loop = transport.loop)
-    band(loop->start, loop->end, loop->on ? kLoopColour : kLoopOffColour);
-  if (drag.dragging() && drag.start() < drag.end())
-    band(drag.start(), drag.end(), kLoopDragColour);
+// The loop's range in the loop strip, a band between its two handles: amber
+// while the loop is on, dimmed while it is off, and blue where a handle being
+// dragged would put it.
+void drawLoop(ImDrawList* draw, const ArrangementView& view, const LoopRange& loop,
+              const RulerPress& press) {
+  const bool dragged = press.dragging();
+  const double start = dragged ? press.start() : loop.start;
+  const double end = dragged ? press.end() : loop.end;
+  const ImU32 band = dragged ? kLoopDragColour : loop.on ? kLoopColour : kLoopOffColour;
+  const ImU32 handle = dragged   ? kLoopDragColour
+                       : loop.on ? kLoopHandleColour
+                                 : kLoopHandleOffColour;
+  const Area box = loopArea(view, start, end);
+  draw->AddRectFilled(topLeft(box), bottomRight(box), band);
+  // Each handle a flag pointing into the range, as wide as half its grip.
+  const float reach = kHandlePixels;
+  const float top = box.y;
+  const float foot = box.y + box.height;
+  const float left = box.x;
+  const float right = box.x + box.width;
+  draw->AddTriangleFilled({left, top}, {left + reach, top}, {left, foot}, handle);
+  draw->AddTriangleFilled({right, top}, {right - reach, top}, {right, foot}, handle);
+  draw->AddLine({left, top}, {left, foot}, handle, 2.0f);
+  draw->AddLine({right, top}, {right, foot}, handle, 2.0f);
+}
+
+// The playhead: a head on the ruler below the loop strip, the grip a press on
+// the ruler takes, and a line down through the lanes.
+void drawPlayhead(ImDrawList* draw, const ArrangementView& view, double beat) {
+  const ArrangementFrame& frame = view.frame;
+  const float x = view.timeline.x(beat);
+  if (x < frame.lanes.x || x >= frame.lanes.x + frame.lanes.width) return;
+  const float top = frame.loopStrip.y + frame.loopStrip.height;
+  const float foot = frame.ruler.y + frame.ruler.height;
+  const float half = (foot - top) / 2;
+  draw->AddTriangleFilled({x - half, top}, {x + half, top}, {x, foot}, kPlayheadColour);
+  draw->AddLine({x, top}, {x, frame.lanes.y + frame.lanes.height}, kPlayheadColour, 2.0f);
 }
 
 // A clip with its notes in miniature (miniatureNotes) and its name over them.
@@ -279,14 +304,15 @@ Window::Window(Console& console, FileChoosers choosers)
 void Window::draw() {
   console_.update();
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
-  const Layout layout = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
-                                    ImGui::GetFrameHeight());
+  layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
+                        ImGui::GetFrameHeight(), pane_);
   keys();
-  area("##transport", layout.transport, [this] { drawTransport(); });
-  area("##arrangement", layout.middle, [this] { drawArrangement(); },
+  area("##transport", layout_.transport, [this] { drawTransport(); });
+  area("##arrangement", layout_.middle, [this] { drawArrangement(); },
        ImGuiWindowFlags_NoScrollWithMouse);
-  area("##bottom", layout.bottom, [this] { drawBottomPane(); });
-  area("##status", layout.status, [this] { drawStatus(); });
+  area("##bottom", layout_.bottom, [this] { drawBottomPane(); },
+       pane_.folded ? ImGuiWindowFlags_NoScrollbar : 0);
+  area("##status", layout_.status, [this] { drawStatus(); });
   drawQuestion();
   drawTrackForm();
   firstFrame_ = false;
@@ -444,8 +470,8 @@ void Window::drawArrangement() {
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.lanes), true);
   drawRuler(draw, arrangement_);
   draw->PopClipRect();
-  draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.ruler), true);
-  drawLoop(draw, arrangement_, view.transport, ruler_);
+  draw->PushClipRect(topLeft(frame.loopStrip), bottomRight(frame.loopStrip), true);
+  if (const auto loop = shownLoop(view)) drawLoop(draw, arrangement_, *loop, ruler_);
   draw->PopClipRect();
 
   const Area rowsArea{frame.headers.x, frame.headers.y,
@@ -480,12 +506,11 @@ void Window::drawArrangement() {
   }
   draw->PopClipRect();
 
-  if (view.transport.position) {
-    const float x = arrangement_.timeline.x(*view.transport.position);
-    if (x >= frame.lanes.x && x < frame.lanes.x + frame.lanes.width)
-      draw->AddLine({x, frame.ruler.y}, {x, frame.lanes.y + frame.lanes.height},
-                    kPlayheadColour, 2.0f);
-  }
+  // While the ruler holds the playhead, it is drawn where the press puts it.
+  if (ruler_.kind() == RulerPress::Kind::Playhead)
+    drawPlayhead(draw, arrangement_, ruler_.playhead());
+  else if (view.transport.position)
+    drawPlayhead(draw, arrangement_, *view.transport.position);
   draw->ChannelsMerge();
 }
 
@@ -498,7 +523,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     // A click in the arrangement leaves no note selected, so Delete acts here.
     piano_.clearSelection();
     if (hit.kind == Hit::Kind::Ruler) {
-      // A click seeks and a drag sets the loop, on release.
+      // The playhead, or a loop handle in the loop strip; its line on release.
       if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
@@ -544,9 +569,12 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   }
 
   if (!ImGui::IsItemHovered()) return;
-  // Over a clip's edge, and while trimming, the pointer shows the edge moves.
-  if (edit_.kind() == ClipEdit::Kind::Trim ||
-      (!pressed() && edgeAt(arrangement_, view, x, y)))
+  // Over a clip's edge or a loop handle, and while trimming or dragging a
+  // handle, the pointer shows the edge moves.
+  const bool edge =
+      edgeAt(arrangement_, view, x, y) || handleAt(arrangement_, view, x, y);
+  if (edit_.kind() == ClipEdit::Kind::Trim || ruler_.holdsHandle() ||
+      (!pressed() && edge))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {
@@ -706,23 +734,59 @@ void Window::drawTrackForm() {
 
 void Window::drawBottomPane() {
   pianoOpen_ = false;
+  drawSplitter();
+  // The fold button, then the tabs; a tab clicked opens a folded pane.
+  if (ImGui::ArrowButton("##fold", pane_.folded ? ImGuiDir_Up : ImGuiDir_Down))
+    pane_.folded = !pane_.folded;
+  ImGui::SetItemTooltip(pane_.folded ? "Show the pane" : "Fold the pane away");
+  ImGui::SameLine();
   if (!ImGui::BeginTabBar("##panes")) return;
-  if (ImGui::BeginTabItem("Piano roll")) {
-    pianoOpen_ = true;
-    piano_.draw(selection_.track, selection_.clip);
+  const bool open = !pane_.folded;
+  const auto tab = [this](const char* name, ImGuiTabItemFlags flags = 0) {
+    const bool selected = ImGui::BeginTabItem(name, nullptr, flags);
+    if (pane_.folded && ImGui::IsItemClicked()) pane_.folded = false;
+    return selected;
+  };
+  if (tab("Piano roll")) {
+    pianoOpen_ = open;
+    if (open) piano_.draw(selection_.track, selection_.clip);
     ImGui::EndTabItem();
   }
-  if (ImGui::BeginTabItem("Mixer")) {
-    mixer_.drawPane();
+  if (tab("Mixer")) {
+    if (open) mixer_.drawPane();
     ImGui::EndTabItem();
   }
   // The console is the pane the window opens on.
-  const ImGuiTabItemFlags opening = firstFrame_ ? ImGuiTabItemFlags_SetSelected : 0;
-  if (ImGui::BeginTabItem("Console", nullptr, opening)) {
-    drawConsole();
+  if (tab("Console", firstFrame_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+    if (open) drawConsole();
     ImGui::EndTabItem();
   }
   ImGui::EndTabBar();
+}
+
+void Window::drawSplitter() {
+  // Along the pane's top edge, in its padding: dragged, the pane's top follows
+  // the pointer where it took hold.
+  const ImVec2 work = ImGui::GetMainViewport()->WorkPos;
+  const Area& strip = layout_.splitter;
+  const ImVec2 cursor = ImGui::GetCursorScreenPos();
+  const ImVec2 min{work.x + strip.x, work.y + strip.y};
+  const ImVec2 max{min.x + strip.width, min.y + strip.height};
+  ImGui::SetCursorScreenPos(min);
+  ImGui::InvisibleButton("##splitter", ImVec2(std::max(strip.width, 1.0f),
+                                              std::max(strip.height, 1.0f)));
+  const float y = ImGui::GetIO().MousePos.y - work.y;
+  if (ImGui::IsItemActivated()) splitterGrab_ = y - strip.y;
+  if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+    dragSplitter(pane_, layout_, y - splitterGrab_);
+  const bool held = ImGui::IsItemActive() || ImGui::IsItemHovered();
+  if (held) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  const float middle = (min.y + max.y) / 2;
+  ImGui::GetWindowDrawList()->AddLine(
+      {min.x, middle}, {max.x, middle},
+      ImGui::GetColorU32(held ? ImGuiCol_SeparatorActive : ImGuiCol_Separator),
+      held ? 3.0f : 1.0f);
+  ImGui::SetCursorScreenPos({cursor.x, std::max(cursor.y, max.y)});
 }
 
 void Window::drawConsole() {

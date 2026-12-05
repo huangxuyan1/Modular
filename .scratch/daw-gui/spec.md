@@ -189,8 +189,10 @@ undo and redo from a journal the workspace keeps, and edits applied while the so
     so that I can jump to the chorus.
 51. As a musician, I want to see the playhead move while the song plays, so that I can
     follow it.
-52. As a musician, I want to drag across the ruler to set a loop range and switch the
-    loop on, so that I can work on four bars.
+52. As a musician, I want to drag the loop's start and end handles on the ruler to set
+    its range, and switch it on only with the loop button, so that I can work on four
+    bars and a drag on the ruler still moves the playhead. (Ticket 22 replaced a drag
+    across the ruler that set the range and switched the loop on.)
 53. As a musician, I want the loop to jump back on the exact sample with held notes
     released, so that it goes round cleanly.
 54. As a musician, I want to edit notes, clips and tracks while the song plays and hear

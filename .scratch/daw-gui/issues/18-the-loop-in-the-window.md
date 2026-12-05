@@ -11,6 +11,11 @@ playhead jumps back with the sound.
 
 **Status:** done
 
+**Changed by ticket 22.** On the user's first try by hand, a drag across the ruler
+switched the loop on when they meant to move the playhead. Ticket 22 removed that
+gesture: a ruler drag moves the playhead, the loop's range is set by a start and an
+end handle, and only **Loop** switches it.
+
 **Behaviour**
 
 - [x] A drag across the ruler previews a range and sends the loop commands on release,

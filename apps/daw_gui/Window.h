@@ -60,12 +60,17 @@ public:
   const Drag& drag() const { return drag_; }
   // The trim or copy being dragged, if any, and its preview.
   const ClipEdit& clipEdit() const { return edit_; }
-  // A press on the ruler in progress, if any, and the loop range it previews.
-  const RulerDrag& rulerDrag() const { return ruler_; }
+  // A press on the ruler in progress, if any: the playhead or a loop handle,
+  // and where it would put them.
+  const RulerPress& rulerPress() const { return ruler_; }
   // The mixer's controls, in the headers and the mixer pane.
   const MixerView& mixer() const { return mixer_; }
   // The piano roll, in the bottom pane.
   const PianoRollView& pianoRoll() const { return piano_; }
+  // The frame as last laid out, and the bottom pane's height and fold as the
+  // user set them: window layout, never in the project.
+  const Layout& layout() const { return layout_; }
+  const BottomPane& bottomPane() const { return pane_; }
 
 private:
   void keys();
@@ -81,6 +86,7 @@ private:
   void startTrackForm(modular::NodeId track);
   void removeSelected();
   void drawBottomPane();
+  void drawSplitter();
   void drawConsole();
   void drawStatus();
   void drawQuestion();
@@ -110,9 +116,14 @@ private:
   Selection selection_;
   Drag drag_;
   ClipEdit edit_;
-  RulerDrag ruler_;
+  RulerPress ruler_;
   MixerView mixer_;
   PianoRollView piano_;
+  // The frame, the bottom pane's size as the user dragged or folded it, and
+  // where on the splitter a drag of it took hold.
+  Layout layout_;
+  BottomPane pane_;
+  float splitterGrab_ = 0;
   // Whether the bottom pane showed the piano roll in the last frame, so Delete
   // removes its selected notes.
   bool pianoOpen_ = false;

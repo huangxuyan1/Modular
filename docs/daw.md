@@ -827,8 +827,9 @@ loop bar 2:3 to bar 3:1, off
 
 - **`loop`** prints the range and the switch. `loop on` and `loop off` switch it;
   `loop <start> <end>` sets the range, from the start up to, not including, the end,
-  so `loop 5 9` goes round bars 5 to 8; `loop <start> <end> on|off` does both in one
-  step, as a window's drag across the ruler will. Positions are typed as everywhere
+  so `loop 5 9` goes round bars 5 to 8, and keeps the switch as it was, as the
+  window's loop handles send it; `loop <start> <end> on|off` does both in one
+  step. Positions are typed as everywhere
   else. The end must be at least 1/16 beat after the start. Each form that sets
   something is one step of undo, and setting what the loop already holds is none.
 - **The beat heard.** While playing, `status`, the views and the view data read the
