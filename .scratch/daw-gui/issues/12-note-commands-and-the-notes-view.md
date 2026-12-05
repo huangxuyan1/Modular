@@ -80,8 +80,14 @@ documented in [daw.md](../../../docs/daw.md#notes),
   ring-out), and plays it on a sound device of its own, beside Play's, on a worker
   thread. It ignores the track's mixer strip and anything else in its chain, and works
   for soundfont instruments only. It is no batch, runs while playing and changes nothing.
-- `notes` and `audition` run while playing; note edits answer `stop before editing` until
-  ticket 09.
+- **While playing** (ticket 09 merged in): the note commands are value changes that run
+  between two blocks and build no Engine. `setEntries` marks the clip edited, as
+  `setWindow` does, so a clip that follows finds its place in the new content at its next
+  block: it releases what it holds and plays on with what is not yet due. An edit to one
+  note so also ends the clip's other held notes, as a trim does. `audition` runs before
+  the play loop is held, so rendering a key never stalls it; its worker thread reads only
+  its own samples and device, never the project (PR 79's rule), and the notes code runs on
+  the session thread under the hold.
 
 **Checks**
 
@@ -107,8 +113,6 @@ documented in [daw.md](../../../docs/daw.md#notes),
 
 **Left open**
 
-- **Edits while playing** (ticket 09): after `setEntries` a running clip must find its
-  cursor again, as after `setWindow`.
 - An unpaired note-on's length follows the content's end, so it grows when a later note
   extends the content.
 - Audition re-parses the soundfont's bytes for each key; a large font may lag a click.

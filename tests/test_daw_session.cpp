@@ -3100,3 +3100,21 @@ TEST_CASE("note commands run while playing and are heard from the next block, un
     line.run("stop");
   }
 }
+
+TEST_CASE("a note removed while it sounds is silent from the next block, and its clip "
+          "plays on") {
+  Line line;
+  line.run("note add Steady line 2 1 60 127");
+  line.run("note add Steady line 2:3 0.5 64 127");
+  line.run("play");
+  // Frame 108000 is beat 4.5, inside key 60.
+  line.steps(216);
+  REQUIRE(sounding(line.heard->left, 96000 + 100, 108000));
+  CHECK(line.run("note remove Steady line 1") == "removed note 1 from line on Steady\n");
+  line.steps(144);
+  // Key 60 is released at once; key 64 plays at beat 6 as the edited song's bounce.
+  const auto edited = bounced(line.session, 0);
+  CHECK(silent(line.heard->left, 108000 + 500, 144000));
+  CHECK(sounding(line.heard->left, 144000 + 100, 156000));
+  CHECK(sameAs(line.heard->left, edited, 140000, 180000));
+}
