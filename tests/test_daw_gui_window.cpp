@@ -1603,7 +1603,8 @@ TEST_CASE("the snap is chosen in the bar; with it off, notes go where the pointe
   // The pointer at a whole pixel near beat 10.37, as the toolkit reads it: the
   // note starts at the beat under it, to a thousandth, off the old grid.
   const float x = std::round(phrase.x(10.37));
-  const double beat = daw_gui::snapTo(phrase.window.pianoRoll().roll().timeline.beat(x), 0);
+  const auto& timeline = phrase.window.pianoRoll().roll().timeline;
+  const double beat = daw_gui::snapTo(timeline.beat(x), 0);
   CHECK(std::abs(beat - 10.37) < 0.01);
   CHECK(std::fmod(beat, 0.25) != 0);
   phrase.click(x, phrase.y(60));
@@ -1639,6 +1640,27 @@ TEST_CASE("a clip's other messages are counted, and a note is edited while playi
   CHECK(clip.notes[0].key == 62);
   CHECK(clip.others == 2);
   roll.run("stop");
+}
+
+TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending nothing") {
+  Phrase phrase;
+  const auto sentBefore = phrase.sent().size();
+  const auto& roll = phrase.window.pianoRoll().roll();
+  const float x = phrase.x(6), y = phrase.y(62);
+  const double keys = roll.keys.scroll;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiKey_None);
+  CHECK(roll.keys.scroll > keys);
+  const double time = roll.timeline.scroll;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Shift);
+  CHECK(roll.timeline.scroll > time);
+  const float beatWidth = roll.timeline.pixelsPerBeat;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Ctrl);
+  CHECK(roll.timeline.pixelsPerBeat < beatWidth);
+  const float keyHeight = roll.keys.pixelsPerKey;
+  phrase.toolkit.wheel(phrase.window, x, y, 1, ImGuiMod_Alt);
+  CHECK(roll.keys.pixelsPerKey > keyHeight);
+  phrase.finish();
+  CHECK(phrase.sent().size() == sentBefore);
 }
 
 TEST_CASE("the piano roll asks for a clip while none is selected") {

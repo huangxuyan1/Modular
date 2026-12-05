@@ -305,10 +305,11 @@ void Window::keys() {
   // Delete removes the notes selected in the piano roll while it shows, else
   // the selected clip, or the selected track, unless a form is open or
   // anything is being typed, even in an empty prompt.
-  if (!ImGui::GetIO().WantTextInput && !form_ && !dragging &&
-      ImGui::IsKeyPressed(ImGuiKey_Delete, false) &&
-      !(pianoOpen_ && piano_.removeSelected()))
-    removeSelected();
+  if (ImGui::GetIO().WantTextInput || form_ || dragging ||
+      !ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+    return;
+  const bool notesRemoved = pianoOpen_ && piano_.removeSelected();
+  if (!notesRemoved) removeSelected();
 }
 
 void Window::removeSelected() {

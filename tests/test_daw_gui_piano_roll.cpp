@@ -412,10 +412,14 @@ TEST_CASE("a box selection then a drag gives one command naming every selected n
   CHECK_FALSE(drag.release(selection));
   CHECK(selection.numbers(clip) == Numbers{2, 3});
   // The modifier on note 4 adds it, and on note 3 takes it out again.
-  drag.press(view, kTrack, clip, selection, beatX(view, 11.1), keyY(view, 72), true, 0.25);
+  const auto modifierPress = [&](double beat, int key) {
+    drag.press(view, kTrack, clip, selection, beatX(view, beat), keyY(view, key), true,
+               0.25);
+  };
+  modifierPress(11.1, 72);
   CHECK(drag.kind() == NoteDrag::Kind::None);
-  drag.press(view, kTrack, clip, selection, beatX(view, 10.1), keyY(view, 67), true, 0.25);
-  drag.press(view, kTrack, clip, selection, beatX(view, 10.2), keyY(view, 67), true, 0.25);
+  modifierPress(10.1, 67);
+  modifierPress(10.2, 67);
   CHECK(selection.numbers(clip) == Numbers{2, 3, 4});
 
   // A drag of note 3 moves all three: the first, note 2, from beat 9 by the

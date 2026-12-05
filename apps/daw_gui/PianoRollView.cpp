@@ -86,6 +86,9 @@ bool PianoRollView::removeSelected() {
   if (!clip) return false;
   const auto numbers = selection_.numbers(*clip);
   if (numbers.empty()) return false;
+  // While a line runs, Delete is taken and the selection kept, as no line can
+  // be sent.
+  if (console_.busy()) return true;
   send(noteRemoveLine(track->id, clip->id, numbers));
   selection_.clear();
   return true;
@@ -113,7 +116,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
   // Between lines, the selection holds only notes the clip has.
   if (!console_.busy()) selection_.keepOnly(*clip);
 
-  bar(*track, *clip);
+  drawTopBar(*track, *clip);
   if (ImGui::BeginChild("##roll", ImVec2(0, 0), 0,
                         ImGuiWindowFlags_NoScrollbar |
                             ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -132,7 +135,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
   ImGui::EndChild();
 }
 
-void PianoRollView::bar(const TrackView& track, const ClipView& clip) {
+void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   const bool idle = !console_.busy();
   ImGui::AlignTextToFramePadding();
   ImGui::Text("%s on %s", clip.name.c_str(), track.name.c_str());
@@ -185,11 +188,12 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
   const float y = io.MousePos.y;
   const RollFrame& frame = roll_.frame;
 
-  // The keyboard: a press sounds the key under the pointer, once.
+  // The keyboard: a press sounds the key under the pointer, once, and only
+  // when its line can be sent.
   ImGui::SetCursorScreenPos(topLeft(frame.keyboard));
   ImGui::InvisibleButton("##keyboard", ImVec2(std::max(frame.keyboard.width, 1.0f),
                                                std::max(frame.keyboard.height, 1.0f)));
-  if (ImGui::IsItemActivated()) {
+  if (ImGui::IsItemActivated() && !console_.busy()) {
     const RollHit hit = hitRoll(roll_, clip, x, y);
     if (hit.kind == RollHit::Kind::Keyboard) {
       heldKey_ = hit.key;
@@ -288,7 +292,8 @@ void PianoRollView::drawGrid(const ClipView& clip) {
   const double barWidth = kBeatsPerBar * timeline.pixelsPerBeat;
   int every = 1;
   while (barWidth * every < ImGui::GetFontSize() * kBarLabelLines) every *= 2;
-  const auto firstBar = static_cast<long long>(std::floor(timeline.scroll / kBeatsPerBar));
+  const auto firstBar =
+      static_cast<long long>(std::floor(timeline.scroll / kBeatsPerBar));
   for (long long bar = firstBar;; ++bar) {
     const float x = timeline.x(static_cast<double>(bar) * kBeatsPerBar);
     if (x >= right) break;

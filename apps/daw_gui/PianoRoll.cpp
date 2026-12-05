@@ -274,13 +274,11 @@ std::vector<std::size_t> NoteSelection::numbers(const ClipView& clip) const {
 }
 
 void NoteSelection::keepOnly(const ClipView& clip) {
-  marks_.erase(std::remove_if(marks_.begin(), marks_.end(),
-                              [&](const Mark& mark) {
-                                return std::none_of(
-                                    clip.notes.begin(), clip.notes.end(),
-                                    [&](const NoteView& note) { return same(mark, note); });
-                              }),
-               marks_.end());
+  const auto gone = [&](const Mark& mark) {
+    return std::none_of(clip.notes.begin(), clip.notes.end(),
+                        [&](const NoteView& note) { return same(mark, note); });
+  };
+  marks_.erase(std::remove_if(marks_.begin(), marks_.end(), gone), marks_.end());
 }
 
 void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
@@ -288,7 +286,8 @@ void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
                      double snap) {
   *this = NoteDrag{};
   const RollHit hit = hitRoll(view, clip, x, y);
-  const bool onNote = hit.kind == RollHit::Kind::Note || hit.kind == RollHit::Kind::NoteEnd;
+  const bool onNote =
+      hit.kind == RollHit::Kind::Note || hit.kind == RollHit::Kind::NoteEnd;
   if (!onNote && hit.kind != RollHit::Kind::Grid) return;
   if (onNote && modifier) {
     selection.toggle(clip.notes[hit.note]);
@@ -361,7 +360,8 @@ void NoteDrag::move(const RollView& view, float x, float y) {
   // already was.
   const double length = std::max(snapTo(beat_, snap_) - grabbedStart, shortest);
   double change = length - grabbed.length;
-  if (numbers_.size() > 1) change = std::max(change, std::min(0.0, shortest - shortestSelected));
+  if (numbers_.size() > 1)
+    change = std::max(change, std::min(0.0, shortest - shortestSelected));
   change_ = thousandth(change);
 }
 

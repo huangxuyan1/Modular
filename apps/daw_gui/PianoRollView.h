@@ -39,7 +39,8 @@ public:
   const Area& snapField() const { return snapField_; }
 
 private:
-  void bar(const modular::daw::TrackView& track, const modular::daw::ClipView& clip);
+  void drawTopBar(const modular::daw::TrackView& track,
+                  const modular::daw::ClipView& clip);
   void pointer(const modular::daw::TrackView& track, const modular::daw::ClipView& clip);
   void drawGrid(const modular::daw::ClipView& clip);
   void drawNotes(const modular::daw::ClipView& clip);
