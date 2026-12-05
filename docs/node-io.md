@@ -409,7 +409,7 @@ zones, such as a kit's hi-hats, of which one sounds at a time.
 | `restoreLink(file, bytes or nothing, bank, program)` | Edit-only; what Open uses. Never fails for the file's sake: see Linking |
 | `warnings()` | One text while a linked file cannot be played; otherwise none |
 | `ready()` | Whether the node holds a soundfont |
-| `soundFont()` | The loaded file, whose `bytes()` are the node's content; throws while empty |
+| `soundFont()` | The loaded file, whose `bytes()` are the node's content; throws while empty. Copies of a `SoundFont` share its bytes, so loading a copy into another node neither parses nor copies the file |
 | `midiIn()` input | `midi`, `event<midi>`: notes on every channel |
 | `out()` output | `out`, `audio<2>`: the voices' sum, dry |
 | `setPreset(bank, program)` | Edit-only; throws for a preset the file lacks |

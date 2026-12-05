@@ -255,12 +255,20 @@ resized note 3 of riff on Bass
 **Audition.** `audition <track> <key> [velocity]` sounds one key on the track's
 instrument, for the piano roll's keyboard, and changes nothing: it is no batch, no step
 of undo and no change, and it runs while playing. The key is rendered apart from the
-project (`Audition.h`): a private project holding a track with the same soundfont and
-preset plays one note of the key, held for a beat at 120 beats per minute (half a
-second), and rings out by the bounce's rule; its samples go to a sound device of their
-own, beside Play's, and a new key cuts the one still sounding. Only a soundfont
-instrument can be auditioned, and only one whose file is loaded. Without a sound
-device it answers `error: audition: there is no sound device`.
+project (`Audition.h`): a private project holding a track with the same soundfont,
+shared rather than parsed again, and preset plays one note of the key, held for a beat
+at 120 beats per minute (half a second), and rings out by the bounce's rule. Its
+samples are added to what the sound device plays, from its next block: silence while
+stopped, the song's blocks while playing (see [The sound device](#the-sound-device)).
+The song, and what Play makes of it, is the same with an audition or without. A new
+key cuts the one still sounding. The key is rendered on the session's thread before
+the play loop is held, which it is only to hand the samples over: with a 236 MB
+soundfont, about 8 ms. The key is then heard after what the device has queued: under
+three blocks stopped, so about 40 ms from the command, and Play's queue while playing,
+about 100 ms. Only a
+soundfont instrument can be auditioned, and only one whose file is loaded. It does not
+pass through the track's mixer strip. Without a sound device it answers
+`error: audition: there is no sound device`.
 
 ### Undo and redo
 
@@ -722,6 +730,12 @@ sound device opens at play, closed
   the setting on, opens it again. A change of the Windows default output is followed
   when the device next opens: turn the setting off and on, or restart.
 - **`quit`** stops Play and closes the device once its queue has played out.
+- **Audition** sounds through the same device, added to what it plays. With the
+  setting off, an audition opens the device, as Play does, and it closes once the key
+  has played out and nothing plays.
+- **Stopped, the queue stays short.** Silence is made only as the device needs it,
+  never more than three blocks ahead, so a sound added to it is heard soon and Play's
+  first block follows little silence.
 - **Commands wait for a block, not for the device.** The device's thread holds the
   play loop's lock while it makes a block and lets it go before it hands the block to
   the device, which may wait while its queue is full. A command while playing waits at
@@ -896,7 +910,10 @@ remove, of one note and of several, reads and bounces as the expected notes impo
 that every message that is not a note stays in place through each note command; when
 the content and the window grow; that each refusal changes nothing; undo and redo of
 each; and that `audition` sounds a one-note bounce of the key on the test's device,
-changes nothing, is no step of undo and runs while playing.
+changes nothing, is no step of undo and runs while playing. While playing, what the
+device hears is the song's blocks with the key added, sample for sample, and a new key
+cuts the last; the device is opened once across Play, Stop and auditions, and with the
+setting off an audition opens it and it closes after the key.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also
