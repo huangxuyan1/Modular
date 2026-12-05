@@ -720,9 +720,11 @@ std::string Session::play(const Words& words) {
   if (playback_.playing()) return "already playing\n";
   // What is wrong comes first, so a silent track cannot be missed.
   auto said = problemLines(view());
+  // Found here, on the session's thread, and again after each command while
+  // playing (findMeters); read on the play loop's own thread, between its
+  // blocks.
   meters_.clear();
   meters_.find(project_);
-  // The meters are read on the play loop's own thread, between its blocks.
   const auto from = playback_.start(project_, [this] { meters_.take(); });
   return said + "playing from bar " + formatPosition(from) + '\n';
 }

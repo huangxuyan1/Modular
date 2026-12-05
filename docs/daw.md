@@ -540,13 +540,15 @@ missing loop is `loop none`, with no range; an `other` node of no known kind has
 playing, the transport record ends with the song's `level` and a `meter` record follows
 for each track with a strip, `meter track #7 level 0.25`: the largest sample magnitude of
 the last block, the song's read from the main output and a track's from its strip's
-level meter, between blocks on the play loop's thread. The session tells the loop
-where the meters are when Play starts and after each command, while it holds the
-loop; the loop's thread never walks the project. Stopped, there are none. A later
-field is a new pair, so the form only grows. Printed by a script, saved, and printed
-again by a fresh `daw_cli` that opens the file, it is the same bytes: nothing the views
-show lives outside the project file, except the playhead, which is where the user is
-and is not saved.
+level meter, between blocks on the play loop's thread. Play finds those meters and the
+main output when it starts, and the session finds them again after each command while
+it holds the play loop, since an edit may add or take away a track; the play loop reads
+only those nodes and never looks anything up in the project, because the views read the
+project at the same time and a lookup, such as a track's ports, is not safe beside them.
+Stopped, there are none. A later field is a new pair, so the form only grows. Printed
+by a script, saved, and printed again by a fresh `daw_cli` that opens the file, it is
+the same bytes: nothing the views show lives outside the project file, except the
+playhead, which is where the user is and is not saved.
 
 ## Bounce
 
@@ -794,7 +796,9 @@ bounce of the same passages sample for sample; a seek while playing falls silent
 plays the new beat as the bounce does; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
-and stop. Real sound is checked by hand (walking-skeleton ticket 12).
+and stop. One test plays on the worker thread, unpaced, while the session reads
+`status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
+meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 
 Editing while playing is tested the same way: a clip removed mid-song is silent from the
 next block and its held note released, and `undo` brings it back; a removed track comes
@@ -806,7 +810,7 @@ moved while it holds a note releases it and plays on as the bounce of the moved 
 does; a clip trimmed, split, copied, made and renamed, and a gesture's run, each with
 `undo` and `redo`; a value change builds no Engine and a structural edit builds one; a
 transport replaced while playing plays on from the same place; an edit the loop cannot follow is refused
-and, taken back, leaves the song playing; and forty rounds of thirteen commands run
+and, taken back, leaves the song playing; and forty rounds of fifteen commands, a track added and removed with the meters read among them, run
 beside a real play thread with no deadlock and no failure. `daw_transport_tests` plays
 the loop switched on, off and moved mid-song, and the first `loop` on a project saved
 before it, with its `undo` and `redo`, all while playing.

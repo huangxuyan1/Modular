@@ -36,6 +36,11 @@
 #include "SoundFontTestFiles.h"
 #include "WavTestFiles.h"
 
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
+
 // The DAW session, driven by command text as the prompt drives it, with no
 // sound card. Every soundfont and MIDI file is built here and written to a
 // folder of the test's own; the repository ships none.
@@ -47,6 +52,20 @@ using sf2test::set;
 namespace gen = sf2test::gen;
 
 namespace {
+
+#if defined(_MSC_VER) && defined(_DEBUG)
+// A Debug build's runtime reports, such as a heap corruption found at a free,
+// go to stderr and end the run, instead of a dialog that waits for a click:
+// the play tests run threads, and a crash there must fail at once.
+const bool kReportsToStderr = [] {
+  for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+    _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+  }
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  return true;
+}();
+#endif
 
 // --- files ---------------------------------------------------------------
 
@@ -1822,6 +1841,47 @@ TEST_CASE("play gives the prompt back at once and runs on a worker until stop") 
   CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
 }
 
+// Counts the blocks it is given and keeps none, so a play loop that runs as
+// fast as it can for a while holds no growing memory.
+struct CountingDevice : daw::SoundDevice {
+  explicit CountingDevice(std::shared_ptr<std::atomic<std::size_t>> blocks)
+      : blocks(std::move(blocks)) {}
+  std::string write(std::span<const float>, std::span<const float>) override {
+    ++*blocks;
+    return {};
+  }
+  std::shared_ptr<std::atomic<std::size_t>> blocks;
+};
+
+TEST_CASE("the views read the project while the worker plays and meters it") {
+#ifdef __EMSCRIPTEN__
+  return; // no threads to play on
+#endif
+  Folder folder;
+  const auto blocks = std::make_shared<std::atomic<std::size_t>>(0);
+  Session session(Session::Options{
+      64, [blocks](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<CountingDevice>(blocks);
+      }});
+  const auto font = folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto song = folder.write("song.mid", notes(4));
+  for (const char* name : {"One", "Two", "Three", "Four"}) {
+    session.run(std::string("track add ") + name + " " + font);
+    session.run(std::string("clip import ") + name + " " + song);
+  }
+  REQUIRE(session.run("play") == "playing from bar 1:1\n");
+  // The device does not pace the loop: it meters block after block, reading
+  // every track, while this thread reads the same tracks for its views.
+  for (int i = 0; i < 400; ++i) {
+    REQUIRE(session.run("status").ends_with(", playing\n"));
+    REQUIRE(session.run("tracks").find("Four") != std::string::npos);
+    REQUIRE(session.run("mixer").find("Four") != std::string::npos);
+    REQUIRE(session.run("arrangement").find("Four") != std::string::npos);
+  }
+  session.run("stop");
+  CHECK(*blocks > 0);
+}
+
 TEST_CASE("while playing, save runs and new and open, even repeated, are refused") {
   Player player;
   player.song(notes(4));
@@ -2339,10 +2399,14 @@ TEST_CASE("commands run beside a real play thread, again and again, with no dead
     run("seek 1");
     run("status");
     run("arrangement");
+    run("view");
     run("track sound Other " + font);
     run("clip remove Other 1");
     run("undo");
     run("track remove Other");
+    // The play thread reads the meters every block: the removed track's must
+    // be gone from what it reads before it runs again.
+    run("view");
     // The loop goes on between the commands.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (*blocks < before + 2 && std::chrono::steady_clock::now() < deadline)

@@ -326,6 +326,7 @@ void setSolo(Workspace& project, NodeId track, bool solo) {
 }
 
 void LevelMeters::find(Workspace& project) {
+  // Found apart and then put in place, so a throw leaves what was found before.
   std::vector<Meter> meters;
   auto& graph = project.graph();
   for (const auto track : tracks(project)) {
@@ -334,18 +335,34 @@ void LevelMeters::find(Workspace& project) {
     auto& inner = static_cast<Supernode&>(graph.node(track)).inner();
     meters.push_back({track, &static_cast<LevelMeterNode&>(inner.node(place->meter))});
   }
-  const auto output = mainOutputOf(project);
-  output_ = output ? &nodeAs<MainOutputNode>(graph, *output) : nullptr;
+  const auto found = mainOutputOf(project);
+  const MainOutputNode* output = found ? &nodeAs<MainOutputNode>(graph, *found) : nullptr;
+  // Room for every level, so take() fills them in place.
+  Levels taken;
+  taken.tracks.assign(meters.size(), TrackLevel{});
+  const bool same = output == output_ &&
+                    std::equal(meters.begin(), meters.end(), meters_.begin(),
+                               meters_.end(), [](const Meter& a, const Meter& b) {
+                                 return a.track == b.track && a.node == b.node;
+                               });
   meters_ = std::move(meters);
+  output_ = output;
+  taken_ = std::move(taken);
+  // The same meters keep their levels: a command that changed none of them
+  // does not blank what the views show until the next block.
+  if (same) return;
+  const std::lock_guard lock(mutex_);
+  levels_ = {};
+  levels_.tracks.reserve(meters_.size());
 }
 
 void LevelMeters::take() {
-  Levels levels;
-  for (const Meter& meter : meters_)
-    levels.tracks.push_back({meter.track, meter.node->takePeak()});
-  if (output_) levels.song = std::max(peakOf(output_->left()), peakOf(output_->right()));
+  for (std::size_t i = 0; i < meters_.size(); ++i)
+    taken_.tracks[i] = {meters_[i].track, meters_[i].node->takePeak()};
+  taken_.song.reset();
+  if (output_) taken_.song = std::max(peakOf(output_->left()), peakOf(output_->right()));
   const std::lock_guard lock(mutex_);
-  levels_ = std::move(levels);
+  levels_ = taken_;
 }
 
 Levels LevelMeters::read() const {
@@ -356,6 +373,7 @@ Levels LevelMeters::read() const {
 void LevelMeters::clear() {
   meters_.clear();
   output_ = nullptr;
+  taken_ = {};
   const std::lock_guard lock(mutex_);
   levels_ = {};
 }
