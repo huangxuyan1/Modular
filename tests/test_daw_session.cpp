@@ -2044,6 +2044,36 @@ TEST_CASE("on a real play thread, commands answer while the device's write waits
   CHECK(shared->opened == 1);
 }
 
+TEST_CASE("on a real play thread, a device turned on again as it closes stays open") {
+#ifdef __EMSCRIPTEN__
+  return; // no threads to play on
+#endif
+  const auto shared = std::make_shared<GateDevice::Shared>();
+  Session session(Session::Options{
+      256, [shared](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        ++shared->opened;
+        return std::make_unique<GateDevice>(shared);
+      }});
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  auto waitFor = [&](auto done) {
+    while (!done() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return done();
+  };
+  for (int i = 0; i < 20; ++i) {
+    CAPTURE(i);
+    session.openDevice();
+    REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+    // Off, it starts to close; on at once, it must end open, not closed.
+    session.run("device always-on off");
+    session.run("device always-on on");
+    REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+    const std::size_t blocks = shared->blocks;
+    REQUIRE(waitFor([&] { return shared->blocks > blocks + 2; }));
+    CHECK(session.run("device") == "sound device always on, open\n");
+  }
+}
+
 // Counts the blocks it is given and keeps none, so a play loop that runs as
 // fast as it can for a while holds no growing memory.
 struct CountingDevice : daw::SoundDevice {

@@ -95,7 +95,8 @@ public:
   // Ends Play: the song's blocks the device queued play out, and the timer
   // stops at the beat its last block reached, or, where the transport has a
   // loop node, is set to the beat the loop node last made heard, so the next
-  // Play continues from what was heard. It does not wait for the device.
+  // Play continues from what was heard. It does not wait for the device,
+  // but for one stepped by hand that is off, which it plays out and closes.
   void stop();
   // Ends a play loop that stopped by itself on a failure, as stop() does,
   // and returns its message once. Returns nothing otherwise.
@@ -118,7 +119,7 @@ public:
   };
   DeviceState device() const;
   // Plays out what the device queued and closes it: Play stops first. The
-  // next Play, or openDevice(), opens it again.
+  // next Play, or openDevice(), opens it again. It may wait for the device.
   void close();
 
   // While playing, the beat the device plays now: the beat made, less what
@@ -162,7 +163,8 @@ private:
   struct Loop;
   enum class Block { Song, Silence, None };
   Block make();
-  Block makeHeld();
+  std::optional<Block> makeHeld();
+  std::unique_ptr<SoundDevice> openNow(std::string& failure) const;
   void write(Block block);
   void serve();
   void startThread();
@@ -186,6 +188,7 @@ private:
   bool wantOpen_ = false; // open it, or keep it open
   bool closing_ = false;  // playing out its queue before it closes
   bool quit_ = false;     // the thread ends
+  std::atomic<bool> ending_{false}; // as quit_, read while it waits for the lock
   std::string failure_;
   std::thread thread_;
   std::vector<float> left_, right_; // the block being written

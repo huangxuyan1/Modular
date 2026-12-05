@@ -856,8 +856,8 @@ input recording, ASIO, and multiple-device synchronization are not implemented.
 Runtime write failures and bounded wait timeouts are stored rather than thrown by
 `process()`. The host must check `failed()`; `errorMessage()` supplies details outside
 processing. Call `drain()` on the processing thread after the final block to finish
-queued playback. `queued()`, on the processing thread, counts the blocks written that
-the device has not yet played: a host finds the position heard from it. Engine teardown calls `release()`, which resets playback and
+queued playback. `queued()`, on the processing thread, counts the blocks written
+that the device has not yet played: a host finds the position heard from it. Engine teardown calls `release()`, which resets playback and
 closes the device while retaining the authored node. Destruction also releases it. Preparing,
 processing, draining, and destruction must not run concurrently; failure reporting
 can be read from another thread.

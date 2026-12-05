@@ -143,8 +143,9 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   const auto held = hold();
   if (stepByHand_) {
     if (!device_) {
-      auto device = open_(kPlayRate, blockFrames_);
-      if (!device) throw std::invalid_argument("play: there is no sound device");
+      std::string failure;
+      auto device = openNow(failure);
+      if (!device) throw std::invalid_argument(failure);
       const std::lock_guard<std::mutex> state(state_);
       device_ = std::move(device);
       failure_.clear();
@@ -176,12 +177,25 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   return from;
 }
 
+// Opens the device, or says why it cannot.
+std::unique_ptr<SoundDevice> Playback::openNow(std::string& failure) const {
+  try {
+    auto device = open_(kPlayRate, blockFrames_);
+    if (!device) failure = "play: there is no sound device";
+    return device;
+  } catch (const std::exception& error) {
+    failure = error.what();
+    return nullptr;
+  }
+}
+
 void Playback::startThread() {
   if (thread_.joinable()) return;
   {
     const std::lock_guard<std::mutex> state(state_);
     quit_ = false;
   }
+  ending_.store(false, std::memory_order_release);
   try {
     thread_ = std::thread([this] { serve(); });
   } catch (const std::system_error&) {
@@ -196,6 +210,7 @@ void Playback::stopThread() {
     const std::lock_guard<std::mutex> state(state_);
     quit_ = true;
   }
+  ending_.store(true, std::memory_order_release);
   changed_.notify_all();
   thread_.join();
 }
@@ -234,8 +249,11 @@ Playback::Block Playback::make() {
 
 // make(), under the lock, after any caller of hold() that is waiting: the
 // thread never waits for the lock, so a caller holding it is let in first.
-Playback::Block Playback::makeHeld() {
+// Nothing when the thread is told to end meanwhile, as by close() called
+// while holding the lock.
+std::optional<Playback::Block> Playback::makeHeld() {
   for (;;) {
+    if (ending_.load(std::memory_order_acquire)) return std::nullopt;
     std::unique_lock<std::recursive_mutex> block(block_, std::defer_lock);
     if (waiting_.load(std::memory_order_acquire) > 0 || !block.try_lock()) {
       std::this_thread::yield();
@@ -251,7 +269,8 @@ Playback::Block Playback::makeHeld() {
 }
 
 // Hands the block made to the device, outside the lock: whoever edits does
-// not wait for the device. A device that fails closes, and stops Play.
+// not wait for the device. A device that fails closes, and stops Play. No
+// block means the device closes, once it has played out its queue.
 void Playback::write(Block block) {
   if (block == Block::None) {
     device_->finish();
@@ -295,14 +314,8 @@ void Playback::serve() {
     if (quit_) return;
     if (!device_) {
       state.unlock();
-      std::unique_ptr<SoundDevice> device;
       std::string message;
-      try {
-        device = open_(kPlayRate, blockFrames_);
-        if (!device) message = "play: there is no sound device";
-      } catch (const std::exception& error) {
-        message = error.what();
-      }
+      auto device = openNow(message);
       state.lock();
       if (device) {
         device_ = std::move(device);
@@ -315,7 +328,12 @@ void Playback::serve() {
       continue;
     }
     state.unlock();
-    const auto block = makeHeld();
+    const auto made = makeHeld();
+    if (!made) {
+      state.lock();
+      continue;
+    }
+    const auto block = *made;
     if (block == Block::Silence) {
       const auto now = Clock::now();
       silenceDue = std::max(silenceDue, now) + period;
@@ -375,13 +393,8 @@ void Playback::openDevice() {
   if (!open_ || !alwaysOn() || blockFrames_ == 0) return;
   if (stepByHand_) {
     if (device_) return;
-    std::unique_ptr<SoundDevice> device;
-    std::string message = "play: there is no sound device";
-    try {
-      device = open_(kPlayRate, blockFrames_);
-    } catch (const std::exception& error) {
-      message = error.what();
-    }
+    std::string message;
+    auto device = openNow(message);
     const std::lock_guard<std::mutex> state(state_);
     if (device) device_ = std::move(device);
     failure_ = device_ ? std::string() : message;
@@ -392,8 +405,9 @@ void Playback::openDevice() {
   } catch (const std::invalid_argument&) {
     return; // no threads: Play says so when asked
   }
+  // One playing out its queue to close opens again once it has closed.
   const std::lock_guard<std::mutex> state(state_);
-  if (!device_ && !wantOpen_) {
+  if ((!device_ || closing_) && !wantOpen_) {
     wantOpen_ = true;
     changed_.notify_all();
   }
