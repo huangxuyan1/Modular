@@ -180,7 +180,7 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `offset()` | Where in the content the window begins |
 | `setWindow(start, length, offset)` | All three at once; set between blocks |
 | `releases()` | The note-offs that would release what it holds now; read between blocks |
-| `entries()` | `(beat in the content, MidiMsg)`, in beat order |
+| `entries()` / `setEntries(entries)` | `(beat in the content, MidiMsg)`, in beat order; the setter replaces the content whole, set between blocks |
 
 Status of the window: DAW GUI ticket 11
 (`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
@@ -193,8 +193,8 @@ Status of the window: DAW GUI ticket 11
   own frame; then every note still held is released on the end's frame, after them.
   Nothing past the end is sent. A clip made from a MIDI file has the whole file as
   its window, so the file's last note-offs, at its end, are sent as before.
-- **Edits.** `setStart()` and `setWindow()` are made between two blocks, as every edit
-  is. A clip that is following finds its place again at its next block: on that
+- **Edits.** `setStart()`, `setWindow()` and `setEntries()` are made between two
+  blocks, as every edit is. A clip that is following finds its place again at its next block: on that
   block's first frame it releases what it holds, then goes on with the entries of its
   window not yet due there under its anchor; a window whose end is already behind
   that frame has ended. So no note that began earlier is sounded, and none is sent
@@ -206,8 +206,8 @@ Status of the window: DAW GUI ticket 11
   so it cannot release what it holds. Whoever removes it reads `releases()` first and
   sends those note-offs where the clip's output went; see `sendNext()` on
   [the merge](#eventmergenode).
-- **Content.** Construction and `setWindow()` refuse a start, a length, an offset or an
-  entry beat that is not finite or is below zero, entries out of beat order, and a
+- **Content.** Construction, `setWindow()` and `setEntries()` refuse a start, a
+  length, an offset or an entry beat that is not finite or is below zero, entries out of beat order, and a
   message that is not a valid MIDI channel message, and change nothing. The clip never
   knows a tempo.
 - **Play from.** It releases what it holds, then sends every message of the window

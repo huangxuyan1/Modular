@@ -45,6 +45,10 @@ constexpr ImU32 kSelectedHeaderColour = IM_COL32(52, 70, 98, 255);
 constexpr ImU32 kProblemColour = IM_COL32(245, 175, 70, 255);
 constexpr ImU32 kLandingColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
+// The loop's range on the ruler, on and off, and a range being dragged.
+constexpr ImU32 kLoopColour = IM_COL32(230, 160, 60, 120);
+constexpr ImU32 kLoopOffColour = IM_COL32(150, 150, 150, 45);
+constexpr ImU32 kLoopDragColour = IM_COL32(110, 160, 225, 150);
 
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
@@ -168,6 +172,22 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
   }
 }
 
+// The loop's range across the ruler, a band between two edges, and how a drag
+// across the ruler would set it.
+void drawLoop(ImDrawList* draw, const ArrangementView& view,
+              const modular::daw::TransportView& transport, const RulerDrag& drag) {
+  const auto band = [&](double start, double end, ImU32 colour) {
+    const Area box = loopArea(view, start, end);
+    draw->AddRectFilled(topLeft(box), bottomRight(box), colour);
+    draw->AddLine({box.x, box.y}, {box.x, box.y + box.height}, colour, 2.0f);
+    draw->AddLine({box.x + box.width, box.y}, bottomRight(box), colour, 2.0f);
+  };
+  if (const auto& loop = transport.loop)
+    band(loop->start, loop->end, loop->on ? kLoopColour : kLoopOffColour);
+  if (drag.dragging() && drag.start() < drag.end())
+    band(drag.start(), drag.end(), kLoopDragColour);
+}
+
 void drawClip(ImDrawList* draw, const ArrangementView& view, Area box,
               const std::string& name, ImU32 colour) {
   const float inset = ImGui::GetStyle().FramePadding.y / 2;
@@ -243,7 +263,8 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
 Window::Window(Console& console, FileChoosers choosers)
     : console_(console),
       chooseSoundFont_(choosers.soundFont),
-      files_(console, std::move(choosers)) {}
+      files_(console, std::move(choosers)),
+      mixer_(console) {}
 
 void Window::draw() {
   console_.update();
@@ -273,7 +294,7 @@ void Window::drop(const std::vector<std::string>& files, float x, float y) {
 }
 
 bool Window::live() const {
-  return console_.busy() || console_.view().transport.playing;
+  return console_.busy() || console_.view().transport.playing || mixer_.waiting();
 }
 
 std::string Window::title() const {
@@ -333,6 +354,14 @@ void Window::drawTransport() {
   ImGui::SameLine();
   drawUndoRedo();
 
+  // The loop's switch, from the view data. A project whose transport is a bare
+  // timer has no loop yet; switching it on gives it one.
+  ImGui::SameLine();
+  bool looping = view.transport.loop && view.transport.loop->on;
+  ImGui::BeginDisabled(!idle || !view.transport.position);
+  if (ImGui::Checkbox("Loop", &looping)) send(loopSwitchLine(looping));
+  ImGui::EndDisabled();
+
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   const std::string position =
@@ -381,9 +410,15 @@ void Window::drawArrangement() {
   // A selected clip or track that is gone is no longer selected.
   if (!locate(view, selection_.track, selection_.clip)) selection_ = {};
 
-  // The name being edited and the button come before the item over the whole
-  // arrangement, so the pointer finds them first.
+  // The name being edited, the headers' mixer controls and the button come
+  // before the item over the whole arrangement, so the pointer finds them
+  // first; the first two are drawn in front of the rows drawn after them.
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  draw->ChannelsSplit(2);
+  draw->ChannelsSetCurrent(1);
   drawRename(view);
+  mixer_.drawHeaders(arrangement_);
+  draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
   ImGui::SetCursorScreenPos(origin);
@@ -392,10 +427,12 @@ void Window::drawArrangement() {
   pointer(view, rows);
   drawMenus();
 
-  ImDrawList* draw = ImGui::GetWindowDrawList();
   const ArrangementFrame& frame = arrangement_.frame;
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.lanes), true);
   drawRuler(draw, arrangement_);
+  draw->PopClipRect();
+  draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.ruler), true);
+  drawLoop(draw, arrangement_, view.transport, ruler_);
   draw->PopClipRect();
 
   const Area rowsArea{frame.headers.x, frame.headers.y,
@@ -436,6 +473,7 @@ void Window::drawArrangement() {
       draw->AddLine({x, frame.ruler.y}, {x, frame.lanes.y + frame.lanes.height},
                     kPlayheadColour, 2.0f);
   }
+  draw->ChannelsMerge();
 }
 
 void Window::pointer(const ViewData& view, std::size_t rows) {
@@ -445,7 +483,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   if (ImGui::IsItemActivated()) {
     const Hit hit = hitTest(arrangement_, view, x, y);
     if (hit.kind == Hit::Kind::Ruler) {
-      send(seekLine(hit.beat));
+      // A click seeks and a drag sets the loop, on release.
+      if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
       selection_ = {track.id, track.clips[hit.clip].id};
@@ -479,9 +518,14 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       edit_.move(arrangement_, x, y);
     }
   }
+  if (ImGui::IsItemActive() && ruler_.pressed()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ruler_.cancel();
+    else ruler_.move(arrangement_, x, y);
+  }
   if (ImGui::IsItemDeactivated()) {
     if (const auto line = drag_.release()) send(*line);
     if (const auto line = edit_.release()) send(*line);
+    if (const auto line = ruler_.release()) send(*line);
   }
 
   if (!ImGui::IsItemHovered()) return;
@@ -652,7 +696,7 @@ void Window::drawBottomPane() {
     ImGui::EndTabItem();
   }
   if (ImGui::BeginTabItem("Mixer")) {
-    ImGui::TextDisabled("Mixer");
+    mixer_.drawPane();
     ImGui::EndTabItem();
   }
   // The console is the pane the window opens on.

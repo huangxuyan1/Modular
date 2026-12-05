@@ -190,8 +190,9 @@ private:
 // - place: a clip that follows nothing starts as at a play-from, with nothing
 //   held to release. One that follows keeps its anchor, and so its frames.
 //
-// A clip is edited between blocks, as every node is. One whose start or
-// window changed while it follows finds its place from its anchor at its next block: it
+// A clip is edited between blocks, as every node is. One whose start, window
+// or content changed while it follows finds its place from its anchor at its
+// next block: it
 // releases what it holds and goes on with the entries not yet due, so no note
 // that began earlier is sounded and none is sent twice (ADR-0011).
 //
@@ -206,19 +207,8 @@ public:
 
   ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
            double offset = 0.0)
-      : Node(graph), entries_(std::move(entries)) {
+      : Node(graph), entries_(checkedEntries(std::move(entries))) {
     setWindow(start, length, offset);
-    double last = 0.0;
-    for (const Entry& entry : entries_) {
-      if (!std::isfinite(entry.beat) || entry.beat < 0)
-        throw std::invalid_argument(
-            "clip: an entry's beat must be finite, zero or later");
-      if (entry.beat < last)
-        throw std::invalid_argument("clip: entries must be in beat order");
-      if (!entry.message.isValidChannelMessage())
-        throw std::invalid_argument("clip: not a MIDI channel message");
-      last = entry.beat;
-    }
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
   }
@@ -269,6 +259,14 @@ public:
     start_ = start;
     length_ = length;
     offset_ = offset;
+    edited_ = true;
+  }
+
+  // Replaces the content whole, set between blocks as setStart is: what a note
+  // edit writes. A clip that follows finds its place in the new content at its
+  // next block. Throws, changing nothing, for entries a new clip refuses.
+  void setEntries(std::vector<Entry> entries) {
+    entries_ = checkedEntries(std::move(entries));
     edited_ = true;
   }
 
@@ -345,6 +343,22 @@ private:
     entries.reserve(file.entries().size());
     for (std::size_t i = 0; i < file.entries().size(); ++i)
       entries.push_back({file.beats()[i], file.entries()[i].message});
+    return entries;
+  }
+
+  // Finite beats, zero or later, in order, each a MIDI channel message.
+  static std::vector<Entry> checkedEntries(std::vector<Entry> entries) {
+    double last = 0.0;
+    for (const Entry& entry : entries) {
+      if (!std::isfinite(entry.beat) || entry.beat < 0)
+        throw std::invalid_argument(
+            "clip: an entry's beat must be finite, zero or later");
+      if (entry.beat < last)
+        throw std::invalid_argument("clip: entries must be in beat order");
+      if (!entry.message.isValidChannelMessage())
+        throw std::invalid_argument("clip: not a MIDI channel message");
+      last = entry.beat;
+    }
     return entries;
   }
 

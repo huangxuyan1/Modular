@@ -10,6 +10,8 @@
 #include "Console.h"
 #include "FileMenu.h"
 #include "Gestures.h"
+#include "LoopRegion.h"
+#include "MixerView.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -38,7 +40,7 @@ public:
   void drop(const std::vector<std::string>& files, float x, float y);
 
   // Whether frames are wanted without input: the song plays, so the playhead
-  // moves, or a line runs.
+  // moves, a line runs, or a fader let go has its last line to send.
   bool live() const;
   // The project's file and whether it has unsaved changes (windowTitle).
   std::string title() const;
@@ -57,6 +59,10 @@ public:
   const Drag& drag() const { return drag_; }
   // The trim or copy being dragged, if any, and its preview.
   const ClipEdit& clipEdit() const { return edit_; }
+  // A press on the ruler in progress, if any, and the loop range it previews.
+  const RulerDrag& rulerDrag() const { return ruler_; }
+  // The mixer's controls, in the headers and the mixer pane.
+  const MixerView& mixer() const { return mixer_; }
 
 private:
   void keys();
@@ -81,8 +87,8 @@ private:
   void playOrStop();
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
-  // Whether a press on the arrangement has taken a clip, an edge or a header,
-  // dragged yet or not.
+  // Whether a press on the arrangement has taken a clip, an edge, a header or
+  // the ruler, dragged yet or not.
   bool pressed() const;
   void editKeys();
   void drawEditMenu();
@@ -100,6 +106,8 @@ private:
   Selection selection_;
   Drag drag_;
   ClipEdit edit_;
+  RulerDrag ruler_;
+  MixerView mixer_;
   // The clip or track whose menu is open, and the beat it was opened at.
   Selection menuTarget_;
   double menuBeat_ = 0;

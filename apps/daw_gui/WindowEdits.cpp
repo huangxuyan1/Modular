@@ -33,7 +33,8 @@ bool Window::typing() const {
 }
 
 bool Window::pressed() const {
-  return drag_.kind() != Drag::Kind::None || edit_.kind() != ClipEdit::Kind::None;
+  return drag_.kind() != Drag::Kind::None || edit_.kind() != ClipEdit::Kind::None ||
+         ruler_.pressed();
 }
 
 void Window::editKeys() {

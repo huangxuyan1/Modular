@@ -186,7 +186,8 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
   apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
-  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/GraphShape.cpp apps/daw/Mixer.cpp)
+  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/GraphShape.cpp apps/daw/Mixer.cpp
+  apps/daw/Notes.cpp apps/daw/Audition.cpp)
 # The transport supernode and the loop commands.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
@@ -204,7 +205,8 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 # Its plain C++ layer, with no toolkit type: the console onto the session, the frame's
 # layout and when the window draws. It builds on every platform, as its tests run.
 add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
-  apps/daw_gui/FileMenu.cpp apps/daw_gui/Gestures.cpp apps/daw_gui/Layout.cpp)
+  apps/daw_gui/Faders.cpp apps/daw_gui/FileMenu.cpp apps/daw_gui/Gestures.cpp
+  apps/daw_gui/Layout.cpp apps/daw_gui/LoopRegion.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
@@ -212,7 +214,7 @@ target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 if(WIN32 AND NOT EMSCRIPTEN)
   include(cmake/DearImGui.cmake)
   # The drawing code, apart from the program, so a test runs it with no window.
-  add_library(modular_daw_gui_window apps/daw_gui/Window.cpp)
+  add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp apps/daw_gui/Window.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
@@ -396,7 +398,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 # The DAW window's plain C++ layer, on every platform.
-add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp)
+add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp
+  tests/test_daw_gui_faders.cpp tests/test_daw_gui_loop.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_clip_edits.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
