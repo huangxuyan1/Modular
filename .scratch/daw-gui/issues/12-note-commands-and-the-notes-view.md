@@ -94,7 +94,7 @@ documented in [daw.md](../../../docs/daw.md#notes),
 - Red then green: the node test failed to compile before `setEntries`. The session tests
   were written with the code, so red was shown by mutation instead: disabling the window
   follow fails the content-growth test; pairing newest-first fails the overlap reading.
-- Full Windows suite, `scripts/build_windows.ps1`, after merging `origin/main` (tickets 13 and 14):
+- Full Windows suite, `scripts/build_windows.ps1`, after merging `origin/main` (tickets 13, 14, 10, 09 and the meters fix):
   Debug 27 of 27, Release 27 of 27, the `desktop` tests included.
 - `python scripts/check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check`: clean.
