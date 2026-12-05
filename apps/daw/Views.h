@@ -29,6 +29,18 @@ std::string tracksView(const ViewData& view);
 // counted in the content.
 std::string arrangementView(const ViewData& view);
 
+// A clip's notes, one line each, by number, then the count of its other
+// messages:
+//
+//   1. bar 9:1, 0.5 beats, key 60, velocity 100, channel 1
+//   2. bar 9:2, 1 beat, key 64, velocity 90, channel 2, not heard
+//   1 other message
+//
+// A note's place is its bar and beat on the timeline; its length is in
+// beats. A note that starts outside the clip's window is not heard. "no
+// notes" when there are none, and "no other messages".
+std::string notesView(const ClipView& clip);
+
 // One line per track's strip, by number and id, or "no tracks":
 //
 //   1. #4 Bass: volume -6 dB, pan 0, mute off, solo off

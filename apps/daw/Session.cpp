@@ -18,6 +18,7 @@
 
 #include "Edits.h"
 #include "LoopCommand.h"
+#include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
 #include "ProjectFile.h"
@@ -91,6 +92,14 @@ constexpr char kClipRenameUsage[] = "clip rename <track> <clip> <name>";
 constexpr char kClipCopyUsage[] = "clip copy <track> <clip> <position> [to track]";
 constexpr char kClipSplitUsage[] = "clip split <track> <clip> <position>";
 constexpr char kClipTrimUsage[] = "clip trim <track> <clip> start|end <position>";
+constexpr char kNotesUsage[] = "notes <track> <clip>";
+constexpr char kNoteAddUsage[] =
+    "note add <track> <clip> <position> <beats> <key> [velocity] [channel]";
+constexpr char kNoteMoveUsage[] = "note move <track> <clip> <notes> <position> [key]";
+constexpr char kNoteResizeUsage[] = "note resize <track> <clip> <notes> [+|-]<beats>";
+constexpr char kNoteVelocityUsage[] = "note velocity <track> <clip> <notes> <velocity>";
+constexpr char kNoteRemoveUsage[] = "note remove <track> <clip> <notes>";
+constexpr char kAuditionUsage[] = "audition <track> <key> [velocity]";
 constexpr char kTrackVolumeUsage[] = "track volume <track> <decibels>";
 constexpr char kTrackPanUsage[] = "track pan <track> <pan>";
 constexpr char kTrackMuteUsage[] = "track mute <track> [on|off]";
@@ -99,6 +108,7 @@ constexpr char kGestureUsage[] = "gesture <key> <command>";
 constexpr char kTrackUsage[] =
     "track add|rename|move|remove|sound|volume|pan|mute|solo ...";
 constexpr char kClipUsage[] = "clip import|new|move|rename|copy|split|trim|remove ...";
+constexpr char kNoteUsage[] = "note add|move|resize|velocity|remove ...";
 
 // What `help` prints: every command's usage and what it does, one line each.
 struct HelpLine {
@@ -133,6 +143,13 @@ constexpr HelpLine kHelp[] = {
     {kClipSplitUsage, "cuts the clip in two at the position"},
     {kClipTrimUsage, "moves the clip's start or end edge and keeps its notes"},
     {kClipRemoveUsage, "removes the clip"},
+    {kNotesUsage, "lists the clip's notes by number and counts its other messages"},
+    {kNoteAddUsage, "adds a note, velocity 100 and channel 1 unless told"},
+    {kNoteMoveUsage, "moves the notes together, the first to the position and key"},
+    {kNoteResizeUsage, "sets the notes' length in beats, or changes it by + or -"},
+    {kNoteVelocityUsage, "sets the notes' velocity"},
+    {kNoteRemoveUsage, "removes the notes"},
+    {kAuditionUsage, "sounds the key on the track; changes nothing"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
     {"mixer", "lists every track's volume, pan, mute and solo"},
@@ -576,6 +593,195 @@ std::string clipTrim(Workspace& project, const Words& words) {
          formatPosition(node.start() + node.length()) + '\n';
 }
 
+// --- notes: the notes view and the note commands (Notes.h) ---------------------
+
+// The longest note, in beats: as long as the longest clip `clip new` makes.
+constexpr double kMostBeats = kMostBars * kBeatsPerBar;
+
+// A number of beats more than zero, with a fraction if wanted. With `withSign`,
+// a leading + or - says to change by it: the sign is returned apart.
+double parseBeats(const std::string& text, bool withSign, int* sign = nullptr) {
+  std::size_t from = 0;
+  if (withSign && !text.empty() && (text[0] == '+' || text[0] == '-')) {
+    *sign = text[0] == '+' ? 1 : -1;
+    from = 1;
+  }
+  double beats = 0;
+  const auto begin = text.data() + from, end = text.data() + text.size();
+  // Digits first: no sign, no "nan", no "inf".
+  const bool number = begin < end && *begin >= '0' && *begin <= '9' &&
+                      std::from_chars(begin, end, beats).ptr == end;
+  if (!number || !(beats > 0 && beats <= kMostBeats))
+    throw std::invalid_argument("beats: must be more than 0 and at most " +
+                                formatNumber(kMostBeats) + ": " + text);
+  return beats;
+}
+
+// A whole number from `least` to `most`, refused in the words of `what`:
+// "key: must be from 0 to 127: 128".
+int parseInRange(const std::string& text, int least, int most, const char* what) {
+  const auto value = wholeNumber<int>(text);
+  if (!value || *value < least || *value > most)
+    throw std::invalid_argument(std::string(what) + ": must be from " +
+                                std::to_string(least) + " to " + std::to_string(most) +
+                                ": " + text);
+  return *value;
+}
+
+// The clip's view data, which the notes view prints and note numbers name.
+const ClipView& clipView(const ViewData& view, NodeId track, NodeId clip) {
+  for (const auto& shown : view.tracks)
+    if (shown.id == track)
+      for (const auto& each : shown.clips)
+        if (each.id == clip) return each;
+  throw std::logic_error("note: the clip is not in the view data");
+}
+
+// "riff on Bass".
+std::string clipOnTrack(const Workspace& project, NodeId track, NodeId clip) {
+  return nameOf(project, {track}, clip) + " on " + nameOf(project, {}, track);
+}
+
+// Note numbers as the notes view prints them: "3", "1,4" or "2-5", and any
+// mix of them, "1,3-5". Each must name one of the clip's `count` notes. In
+// the order given, each once.
+std::vector<std::size_t> parseNoteNumbers(const std::string& text, std::size_t count,
+                                          const std::string& clip) {
+  const auto malformed = [&]() -> std::invalid_argument {
+    return std::invalid_argument("note: notes are numbers such as 3, 1,4 or 2-5: " +
+                                 text);
+  };
+  std::vector<std::size_t> numbers;
+  std::vector<bool> named(count + 1);
+  std::size_t from = 0;
+  while (from <= text.size()) {
+    const auto comma = std::min(text.find(',', from), text.size());
+    const auto part = text.substr(from, comma - from);
+    const auto dash = part.find('-');
+    const auto first = wholeNumber<std::size_t>(part.substr(0, dash));
+    const auto last = dash == std::string::npos
+                          ? first
+                          : wholeNumber<std::size_t>(part.substr(dash + 1));
+    if (!first || !last || *last < *first) throw malformed();
+    for (const auto number : {*first, *last})
+      if (number < 1 || number > count)
+        throw std::invalid_argument("note: " + clip + " has no note " +
+                                    std::to_string(number));
+    for (auto number = *first; number <= *last; ++number) {
+      if (named[number])
+        throw std::invalid_argument("note: note " + std::to_string(number) +
+                                    " is named twice");
+      named[number] = true;
+      numbers.push_back(number);
+    }
+    from = comma + 1;
+  }
+  return numbers;
+}
+
+// "note 3" or "2 notes".
+std::string notesText(const std::vector<std::size_t>& numbers) {
+  return numbers.size() == 1 ? "note " + std::to_string(numbers[0])
+                             : std::to_string(numbers.size()) + " notes";
+}
+
+// A typed timeline position as a beat of the clip's content, which must begin
+// there or earlier.
+double contentBeat(const ClipView& clip, const std::string& typed) {
+  const double at = parsePosition(typed);
+  const double origin = clip.start - clip.offset;
+  if (at < origin)
+    throw std::invalid_argument("note: a note must start from " +
+                                formatPosition(origin) +
+                                ", where the clip's content begins: " + typed);
+  return at - origin;
+}
+
+// What every note command names first: the track and the clip, and the
+// clip's view data as it is before the command.
+struct NoteTarget {
+  NodeId track = kNoNode;
+  NodeId clip = kNoNode;
+  ClipView view;
+  std::string name; // "riff on Bass"
+};
+
+NoteTarget noteTarget(const Workspace& project, const Words& words) {
+  NoteTarget target;
+  target.track = findTrack(project, words[2]);
+  target.clip = findClip(project, target.track, words[3]);
+  target.view = clipView(readView(project, false), target.track, target.clip);
+  target.name = clipOnTrack(project, target.track, target.clip);
+  return target;
+}
+
+std::string notesList(const Workspace& project, const ViewData& view,
+                      const Words& words) {
+  expect(words, 3, 3, kNotesUsage);
+  const auto track = findTrack(project, words[1]);
+  const auto clip = findClip(project, track, words[2]);
+  return notesView(clipView(view, track, clip));
+}
+
+std::string noteAdd(Workspace& project, const Words& words) {
+  expect(words, 7, 9, kNoteAddUsage);
+  const auto target = noteTarget(project, words);
+  Note note;
+  note.start = contentBeat(target.view, words[4]);
+  note.length = parseBeats(words[5], false);
+  note.key = static_cast<std::uint8_t>(parseInRange(words[6], 0, 127, "key"));
+  note.velocity = static_cast<std::uint8_t>(
+      words.size() >= 8 ? parseInRange(words[7], 1, 127, "velocity") : 100);
+  note.channel = static_cast<std::uint8_t>(
+      words.size() == 9 ? parseInRange(words[8], 1, 16, "channel") : 1);
+  addNote(project, target.track, target.clip, note);
+  return "added a note to " + target.name + " at " +
+         formatPosition(parsePosition(words[4])) + ", key " + std::to_string(note.key) +
+         '\n';
+}
+
+std::string noteMove(Workspace& project, const Words& words) {
+  expect(words, 6, 7, kNoteMoveUsage);
+  const auto target = noteTarget(project, words);
+  const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
+  const auto start = contentBeat(target.view, words[5]);
+  std::optional<int> key;
+  if (words.size() == 7) key = parseInRange(words[6], 0, 127, "key");
+  moveNotes(project, target.track, target.clip, numbers, start, key);
+  return "moved " + notesText(numbers) + " of " + target.name + " to " +
+         formatPosition(parsePosition(words[5])) +
+         (key ? ", key " + std::to_string(*key) : std::string()) + '\n';
+}
+
+std::string noteResize(Workspace& project, const Words& words) {
+  expect(words, 6, 6, kNoteResizeUsage);
+  const auto target = noteTarget(project, words);
+  const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
+  int sign = 0;
+  const auto beats = parseBeats(words[5], true, &sign);
+  resizeNotes(project, target.track, target.clip, numbers, sign < 0 ? -beats : beats,
+              sign != 0);
+  return "resized " + notesText(numbers) + " of " + target.name + '\n';
+}
+
+std::string noteVelocity(Workspace& project, const Words& words) {
+  expect(words, 6, 6, kNoteVelocityUsage);
+  const auto target = noteTarget(project, words);
+  const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
+  const auto velocity = parseInRange(words[5], 1, 127, "velocity");
+  setNoteVelocity(project, target.track, target.clip, numbers, velocity);
+  return "set velocity " + std::to_string(velocity) + " on " + notesText(numbers) +
+         " of " + target.name + '\n';
+}
+
+std::string noteRemove(Workspace& project, const Words& words) {
+  expect(words, 5, 5, kNoteRemoveUsage);
+  const auto target = noteTarget(project, words);
+  const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
+  removeNotes(project, target.track, target.clip, numbers);
+  return "removed " + notesText(numbers) + " from " + target.name + '\n';
+}
+
 std::string help(const Words& words) {
   expect(words, 1, 1, "help");
   std::size_t width = 0;
@@ -686,6 +892,7 @@ Session::Session() : Session(Options{}) {}
 
 Session::Session(Options options)
     : options_(options), project_(newProject()), saved_(projectSnapshot(project_)),
+      audition_(options_.device, options_.blockFrames, options_.stepByHand),
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
 ViewData Session::view() const {
@@ -735,6 +942,22 @@ std::string Session::stop(const Words& words) {
   return "stopped at bar " + formatPosition(timer(project_, "stop").position()) + '\n';
 }
 
+std::string Session::audition(const Words& words) {
+  expect(words, 3, 4, kAuditionUsage);
+  const auto track = findTrack(project_, words[1]);
+  const auto key = parseInRange(words[2], 0, 127, "key");
+  const auto velocity =
+      words.size() == 4 ? parseInRange(words[3], 1, 127, "velocity") : 100;
+  const auto* font = soundFontOf(project_, track);
+  if (!font) throw std::invalid_argument("track: its instrument holds no soundfont node");
+  const auto name = nameOf(project_, {}, track);
+  if (!font->ready())
+    throw std::invalid_argument("audition: " + name + ": its soundfont is not loaded");
+  audition_.play(renderKey(*font, static_cast<std::uint8_t>(key),
+                           static_cast<std::uint8_t>(velocity)));
+  return "sounded key " + std::to_string(key) + " on " + name + '\n';
+}
+
 std::string Session::command(const std::string& line) {
   failed_ = false;
   // A notice arms its command for the very next line that is not blank only.
@@ -764,6 +987,9 @@ std::string Session::command(const std::string& line) {
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
+    // audition changes nothing: no batch, and the play loop is not held
+    // while the key renders.
+    if (command == "audition") return audition(words);
     const bool walks = command == "undo" || command == "redo";
     // What the command reads and builds apart from the project comes first,
     // so the play loop is held for the change alone.
@@ -859,6 +1085,15 @@ std::string Session::batched(const Words& words) {
     if (sub == "remove") return clipRemove(project_, words);
     throw std::invalid_argument(std::string("usage: ") + kClipUsage);
   }
+  if (command == "note") {
+    if (sub == "add") return noteAdd(project_, words);
+    if (sub == "move") return noteMove(project_, words);
+    if (sub == "resize") return noteResize(project_, words);
+    if (sub == "velocity") return noteVelocity(project_, words);
+    if (sub == "remove") return noteRemove(project_, words);
+    throw std::invalid_argument(std::string("usage: ") + kNoteUsage);
+  }
+  if (command == "notes") return notesList(project_, view(), words);
   if (command == "tracks") {
     expect(words, 1, 1, "tracks");
     return tracksView(view());

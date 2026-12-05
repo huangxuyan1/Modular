@@ -1238,17 +1238,29 @@ TEST_CASE("the session's view data holds what every view shows") {
 TEST_CASE("view prints the view data in one stable form") {
   Song song;
   const SongIds ids(song.session);
+  // One note a beat, half a beat long, as notes() writes them.
+  const auto noteLines = [](int count, int key) {
+    std::string lines;
+    for (int i = 0; i < count; ++i)
+      lines += "    note number " + std::to_string(i + 1) + " start " +
+               std::to_string(i) + " length 0.5 key " + std::to_string(key) +
+               " velocity 100 channel 1\n";
+    return lines;
+  };
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"
         "track " + ids.bass + " number 1 name \"Bass\" instrument \"soundfont tone.sf2, "
         "preset 0:33\" volume 0 pan 0 mute off solo off\n"
-        "  clip " + ids.riff + " number 1 name \"riff\" start 0 length 16 offset 0\n"
-        "  clip " + ids.late + " number 2 name \"riff\" start 32 length 16 offset 0\n"
+        "  clip " + ids.riff + " number 1 name \"riff\" start 0 length 16 offset 0 "
+        "others 0\n" + noteLines(16, 60) +
+        "  clip " + ids.late + " number 2 name \"riff\" start 32 length 16 offset 0 "
+        "others 0\n" + noteLines(16, 60) +
         "track " + ids.keys + " number 2 name \"Keys\" instrument \"soundfont tone.sf2, "
         "preset 0:0\" volume 0 pan 0 mute off solo off\n"
         "  clip " + ids.chorus +
-            " number 1 name \"chorus\" start 18 length 6 offset 0\n");
+            " number 1 name \"chorus\" start 18 length 6 offset 0 others 0\n" +
+        noteLines(6, 67));
   song.run("seek 2:2.5");
   auto& workspace = song.session.workspace();
   const auto stray =
@@ -1312,7 +1324,8 @@ TEST_CASE("help lists every command with one line each") {
         "track mute", "track solo", "clip import", "clip move", "clip remove",
         "clip new", "clip rename", "clip copy", "clip split", "clip trim", "tracks",
         "arrangement", "mixer", "problems", "view", "bounce", "help", "undo", "redo",
-        "gesture"}) {
+        "gesture", "notes", "note add", "note move", "note resize",
+        "note velocity", "note remove", "audition"}) {
     CAPTURE(expected);
     CHECK(std::count(commands.begin(), commands.end(), expected) == 1);
   }
@@ -2603,7 +2616,8 @@ TEST_CASE("clip trim moves either edge and keeps the notes outside, so trimming 
   CHECK(trackLines(song, "1. ").find("   1. " + daw::idText(clip.id) +
                                      " riff: bar 2:1 at 1.875 s, 1.5 bars, content from "
                                      "2:1\n") != std::string::npos);
-  CHECK(song.run("view").find("start 4 length 6 offset 4\n") != std::string::npos);
+  CHECK(song.run("view").find("start 4 length 6 offset 4 others 0\n") !=
+        std::string::npos);
   CHECK(reopenedView(song) == song.run("view"));
   // It sounds as six of its notes imported at bar 2: the note on at the new
   // end is not sounded.
@@ -2684,4 +2698,423 @@ TEST_CASE("undo gives back the views, the saved bytes and the bounce from before
     CHECK(song.run("redo") == "redid " + command + '\n');
     CHECK(stateOf(song) == after);
   }
+}
+
+// --- notes: the notes view, the note commands and audition -----------------------
+
+namespace {
+
+// A note as a test writes it into a MIDI file: beats, a key, a velocity and a
+// channel counted from 1.
+struct Written {
+  double beat, length;
+  int key, velocity = 100, channel = 1;
+};
+
+// The notes as a MIDI file `beats` long. At one tick the note-offs come before
+// the note-ons, as the note commands write them.
+sf2test::Bytes midiOf(const std::vector<Written>& notes, int beats) {
+  std::vector<miditest::Event> offs, ons;
+  const auto tick = [](double beat) { return static_cast<std::uint32_t>(beat * 480); };
+  for (const auto& note : notes) {
+    ons.push_back(miditest::noteOn(tick(note.beat), note.key, note.velocity,
+                                   note.channel - 1));
+    offs.push_back(
+        miditest::noteOff(tick(note.beat + note.length), note.key, note.channel - 1));
+  }
+  offs.insert(offs.end(), ons.begin(), ons.end());
+  return miditest::midiFile(offs, 480 * beats);
+}
+
+miditest::Event message(std::uint32_t tick, std::uint8_t status, std::uint8_t data1,
+                        std::uint8_t data2) {
+  return {tick, {status, data1, data2}};
+}
+
+// A played part with a pedal, a pitch bend, a note-on that never ends and a
+// note-off that ends nothing, four beats long.
+sf2test::Bytes performance() {
+  return miditest::midiFile(
+      {message(0, 0xb0, 64, 127), miditest::noteOn(0, 64, 90),
+       miditest::noteOn(0, 60, 100), message(240, 0xe0, 0, 0x50),
+       miditest::noteOff(480, 60), miditest::noteOff(720, 64),
+       miditest::noteOn(960, 67, 80, 1), miditest::noteOff(1200, 67, 1),
+       message(1440, 0xb0, 64, 0), miditest::noteOn(1440, 72, 70),
+       miditest::noteOff(1680, 50)},
+      480 * 4);
+}
+
+// The Song with the performance on Keys at bar 9, its second clip.
+struct Performed : Song {
+  Performed() {
+    run("clip import Keys " + folder.write("perform.mid", performance()) + " 9");
+  }
+};
+
+const ClipNode& clipNodeOf(const Session& session, std::size_t track, std::size_t clip) {
+  const auto view = session.view();
+  const auto& shown = view.tracks.at(track);
+  const auto& inner =
+      static_cast<const Supernode&>(session.workspace().graph().node(shown.id)).inner();
+  return static_cast<const ClipNode&>(inner.node(shown.clips.at(clip).id));
+}
+
+// The clip's messages that are not note-ons or note-offs, as "beat status
+// data1 data2" lines.
+std::vector<std::string> nonNotes(const Session& session, std::size_t track,
+                                  std::size_t clip) {
+  std::vector<std::string> found;
+  for (const auto& entry : clipNodeOf(session, track, clip).entries()) {
+    const auto kind = entry.message.status & 0xf0;
+    if (kind == 0x80 || kind == 0x90) continue;
+    found.push_back(std::to_string(entry.beat) + ' ' +
+                    std::to_string(entry.message.status) + ' ' +
+                    std::to_string(entry.message.data1) + ' ' +
+                    std::to_string(entry.message.data2));
+  }
+  return found;
+}
+
+// A Player with one track on the steady font and an empty clip `line`, one
+// bar long at bar 2, or the given notes imported there as `line`.
+struct Line : Player {
+  explicit Line(const std::vector<Written>* imported = nullptr) {
+    run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
+    if (imported)
+      run("clip import Steady " + folder.write("line.mid", midiOf(*imported, 4)) +
+          " 2 line");
+    else
+      run("clip new Steady 2 1 line");
+  }
+};
+
+} // namespace
+
+TEST_CASE("notes lists a clip's notes by start and then key, and counts its other "
+          "messages") {
+  Performed song;
+  CHECK(song.run("notes Keys perform") ==
+        "1. bar 9:1, 1 beat, key 60, velocity 100, channel 1\n"
+        "2. bar 9:1, 1.5 beats, key 64, velocity 90, channel 1\n"
+        "3. bar 9:3, 0.5 beats, key 67, velocity 80, channel 2\n"
+        "4. bar 9:4, 1 beat, key 72, velocity 70, channel 1\n"
+        "4 other messages\n");
+  // The view data carries the same, in the clip's content beats.
+  const auto clip = song.session.view().tracks.at(1).clips.at(1);
+  CHECK(clip.others == 4);
+  REQUIRE(clip.notes.size() == 4);
+  CHECK(clip.notes[1].number == 2);
+  CHECK(clip.notes[1].start == 0);
+  CHECK(clip.notes[1].length == 1.5);
+  CHECK(clip.notes[1].key == 64);
+  CHECK(clip.notes[1].velocity == 90);
+  CHECK(clip.notes[2].channel == 2);
+  // A note-on with no note-off ends at the content's end.
+  CHECK(clip.notes[3].start == 3);
+  CHECK(clip.notes[3].length == 1);
+  CHECK(song.run("view").find(" name \"perform\" start 32 length 4 offset 0 others 4\n"
+                              "    note number 1 start 0 length 1 key 60 velocity 100 "
+                              "channel 1\n") != std::string::npos);
+  // Notes outside the window are listed and marked; an empty clip has none.
+  song.run("clip trim Keys perform start 9:2");
+  CHECK(song.run("notes Keys perform").find(
+            "2. bar 9:1, 1.5 beats, key 64, velocity 90, channel 1, not heard\n"
+            "3. bar 9:3,") != std::string::npos);
+  song.run("clip new Keys 13 1 empty");
+  CHECK(song.run("notes Keys empty") == "no notes\nno other messages\n");
+  // Two note-ons of one key before their note-offs pair oldest first.
+  song.run("clip import Bass " +
+           song.folder.write("overlap.mid", miditest::midiFile(
+                                                {miditest::noteOn(0, 60, 100),
+                                                 miditest::noteOn(480, 60, 90),
+                                                 miditest::noteOff(960, 60),
+                                                 miditest::noteOff(1440, 60)},
+                                                480 * 4)) +
+           " 17");
+  CHECK(song.run("notes Bass overlap") ==
+        "1. bar 17:1, 2 beats, key 60, velocity 100, channel 1\n"
+        "2. bar 17:2, 2 beats, key 60, velocity 90, channel 1\n"
+        "no other messages\n");
+  checkRefused(song, {"notes", "notes Keys", "notes Keys perform x", "notes Keys 9",
+                      "notes Drums 1"});
+}
+
+TEST_CASE("notes written into an empty clip bounce on the frames the clip formula "
+          "gives") {
+  Line written;
+  CHECK(written.run("note add Steady line 2 1 60 127") ==
+        "added a note to line on Steady at 2:1, key 60\n");
+  CHECK(written.run("note add Steady line 2:3 0.5 64 90 2") ==
+        "added a note to line on Steady at 2:3, key 64\n");
+  CHECK(written.run("notes Steady line") ==
+        "1. bar 2:1, 1 beat, key 60, velocity 127, channel 1\n"
+        "2. bar 2:3, 0.5 beats, key 64, velocity 90, channel 2\n"
+        "no other messages\n");
+  // They read and sound as the same notes imported there.
+  const std::vector<Written> notes{{0, 1, 60, 127}, {2, 0.5, 64, 90, 2}};
+  Line made(&notes);
+  CHECK(written.run("view") == made.run("view"));
+  const auto left = bounced(written.session, 0);
+  CHECK(left == bounced(made.session, 0));
+  // Bar 2 at tempo 120 is beat 4, frame 96000; the second note is at beat 6.
+  REQUIRE(left.size() > 156000);
+  CHECK(silent(left, 0, 96000));
+  CHECK(sounding(left, 96000 + 50, 120000));
+  CHECK(silent(left, 120000 + 200, 144000));
+  CHECK(sounding(left, 144000 + 50, 156000));
+}
+
+TEST_CASE("note move, resize, velocity and remove, of one note or several") {
+  const auto editing = [](const std::vector<std::string>& commands,
+                          const std::vector<Written>& expected) {
+    CAPTURE(commands.back());
+    Line written;
+    for (const auto& command : {"note add Steady line 2 1 60 127",
+                                "note add Steady line 2:2 0.5 62 127",
+                                "note add Steady line 2:3 0.5 64 127"})
+      written.run(command);
+    for (const auto& command : commands) written.run(command);
+    Line made(&expected);
+    CHECK(written.run("notes Steady line") == made.run("notes Steady line"));
+    CHECK(bounced(written.session, 0) == bounced(made.session, 0));
+  };
+  editing({"note move Steady line 1 2:4"},
+          {{1, 0.5, 62, 127}, {2, 0.5, 64, 127}, {3, 1, 60, 127}});
+  editing({"note move Steady line 2 2:2 67"},
+          {{0, 1, 60, 127}, {1, 0.5, 67, 127}, {2, 0.5, 64, 127}});
+  // Several together: the first to the position and key, the others with it.
+  editing({"note move Steady line 2,3 2:1.5 63"},
+          {{0, 1, 60, 127}, {0.5, 0.5, 63, 127}, {1.5, 0.5, 65, 127}});
+  editing({"note resize Steady line 1 0.25"},
+          {{0, 0.25, 60, 127}, {1, 0.5, 62, 127}, {2, 0.5, 64, 127}});
+  editing({"note resize Steady line 2-3 +0.25"},
+          {{0, 1, 60, 127}, {1, 0.75, 62, 127}, {2, 0.75, 64, 127}});
+  editing({"note resize Steady line 1,3 -0.25"},
+          {{0, 0.75, 60, 127}, {1, 0.5, 62, 127}, {2, 0.25, 64, 127}});
+  editing({"note velocity Steady line 1,3 40"},
+          {{0, 1, 60, 40}, {1, 0.5, 62, 127}, {2, 0.5, 64, 40}});
+  editing({"note remove Steady line 2"}, {{0, 1, 60, 127}, {2, 0.5, 64, 127}});
+  editing({"note remove Steady line 1-3"}, {});
+
+  Line line;
+  line.run("note add Steady line 2 1 60 127");
+  line.run("note add Steady line 2:2 0.5 62 127");
+  CHECK(line.run("note move Steady line 1,2 3 61") ==
+        "moved 2 notes of line on Steady to 3:1, key 61\n");
+  CHECK(line.run("note move Steady line 2 3:3") ==
+        "moved note 2 of line on Steady to 3:3\n");
+  CHECK(line.run("note resize Steady line 1 2") == "resized note 1 of line on Steady\n");
+  CHECK(line.run("note velocity Steady line 1-2 64") ==
+        "set velocity 64 on 2 notes of line on Steady\n");
+  CHECK(line.run("note remove Steady line 2,1") ==
+        "removed 2 notes from line on Steady\n");
+}
+
+TEST_CASE("an imported clip keeps every message that is not a note, in place, through "
+          "each note command") {
+  Performed song;
+  const auto others = nonNotes(song.session, 1, 1);
+  REQUIRE(others.size() == 3);
+  for (const auto& command : std::vector<std::string>{
+           "note add Keys perform 9:2.5 0.5 48", "note move Keys perform 1,2 9:1.5 59",
+           "note resize Keys perform 3-4 +0.25", "note velocity Keys perform 1,5 33",
+           "note remove Keys perform 2", "note move Keys perform 4 9:4 40",
+           "note resize Keys perform 1 3"}) {
+    CAPTURE(command);
+    song.run(command);
+    CHECK(nonNotes(song.session, 1, 1) == others);
+    CHECK(song.session.view().tracks.at(1).clips.at(1).others == 4);
+  }
+}
+
+TEST_CASE("a note past the content's end extends it, and the window follows only when "
+          "it ended there") {
+  Performed song;
+  // The window ends at the content's end: it follows.
+  CHECK(song.run("note add Keys perform 10:2 1 60") ==
+        "added a note to perform on Keys at 10:2, key 60\n");
+  auto keys = song.session.view().tracks.at(1);
+  CHECK(keys.clips.at(1).length == 6);
+  CHECK(song.run("note move Keys perform 5 11") ==
+        "moved note 5 of perform on Keys to 11:1\n");
+  CHECK(song.session.view().tracks.at(1).clips.at(1).length == 9);
+  // A window trimmed short of its content stays where it ends.
+  song.run("clip trim Keys perform end 9:3");
+  song.run("note add Keys perform 12 1 62");
+  CHECK(song.session.view().tracks.at(1).clips.at(1).length == 2);
+  // An empty clip's content ends with its window, so its window follows.
+  song.run("clip new Keys 13 1 empty");
+  song.run("note add Keys empty 13:3 1 60");
+  CHECK(song.session.view().tracks.at(1).clips.at(2).length == 4);
+  song.run("note add Keys empty 14 2 60");
+  CHECK(song.session.view().tracks.at(1).clips.at(2).length == 6);
+  CHECK(reopenedView(song) == song.run("view"));
+}
+
+TEST_CASE("each note refusal changes nothing") {
+  Performed song;
+  checkRefused(
+      song,
+      {"note", "note fly", "note add", "note add Keys perform 9 1",
+       "note add Keys perform 9 1 128",
+       "note add Keys perform 9 1 -1", "note add Keys perform 9 1 60 0",
+       "note add Keys perform 9 1 60 128", "note add Keys perform 9 1 60 100 0",
+       "note add Keys perform 9 1 60 100 17", "note add Keys perform 9 0 60",
+       "note add Keys perform 9 -1 60", "note add Keys perform 9 x 60",
+       "note add Keys perform 9 nan 60", "note add Keys perform 8 1 60",
+       "note add Keys perform 9 1 60 100 1 x", "note add Drums perform 9 1 60",
+       "note add Keys nothing 9 1 60", "note move Keys perform 9 9",
+       "note move Keys perform 0 9", "note move Keys perform 1,1 9",
+       "note move Keys perform 1,2-1 9", "note move Keys perform 2-1 9",
+       "note move Keys perform x 9", "note move Keys perform 1, 9",
+       "note move Keys perform 4 9 128", "note move Keys perform 1,2 9 125",
+       "note move Keys perform 4 8", "note move Keys perform 1",
+       "note resize Keys perform 1 0",
+       "note resize Keys perform 1 -1", "note resize Keys perform 1 x",
+       "note resize Keys perform 1 +x", "note resize Keys perform 9 1",
+       "note velocity Keys perform 1 0", "note velocity Keys perform 1 128",
+       "note velocity Keys perform 9 64", "note remove Keys perform",
+       "note remove Keys perform 9", "note remove Keys perform 1 2",
+       "note add Keys perform 9:1.5 1 60", "note add Keys perform 9:4 0.5 72",
+       "note move Keys perform 1 9:2 64", "note move Keys perform 1 9:4 72"});
+  CHECK(song.session.run("note move Keys perform 9 9") ==
+        "error: note: perform on Keys has no note 9\n");
+  CHECK(song.session.run("note add Keys perform 9 1 128") ==
+        "error: key: must be from 0 to 127: 128\n");
+  CHECK(song.session.run("note add Keys perform 8 1 60") ==
+        "error: note: a note must start from 9:1, where the clip's content begins: 8\n");
+  CHECK(song.session.run("note move Keys perform 1,2 9 125") ==
+        "error: note: a key must be from 0 to 127\n");
+  CHECK(song.session.run("note resize Keys perform 1 -1") ==
+        "error: note: a length must be more than 0 beats\n");
+  // Overlapping a note of its key and channel would pair their messages anew.
+  CHECK(song.session.run("note add Keys perform 9:1.5 1 60") ==
+        "error: note: a note may not overlap another of its key and channel\n");
+  CHECK(song.session.run("note fly") ==
+        "error: usage: note add|move|resize|velocity|remove ...\n");
+}
+
+TEST_CASE("undo gives back the views, the saved bytes and the bounce from before each "
+          "note command, and redo those from after it") {
+  Performed song;
+  for (const auto& command : std::vector<std::string>{
+           "note add Keys perform 9:2 0.5 70", "note add Keys perform 11 1 60 20 3",
+           "note move Keys perform 1,3 9:3 61", "note resize Keys perform 2 2",
+           "note resize Keys perform 1-4 -0.25", "note velocity Keys perform 2,4 10",
+           "note remove Keys perform 1", "note remove Keys perform 1-3"}) {
+    CAPTURE(command);
+    const auto before = stateOf(song);
+    song.run(command);
+    const auto after = stateOf(song);
+    CHECK(after != before);
+    CHECK(song.run("undo") == "undid " + command + '\n');
+    CHECK(stateOf(song) == before);
+    CHECK(song.run("redo") == "redid " + command + '\n');
+    CHECK(stateOf(song) == after);
+  }
+  // A velocity a note already has changes nothing and is no step of undo.
+  const auto velocity = song.session.view().tracks.at(1).clips.at(1).notes.at(0).velocity;
+  song.run("note velocity Keys perform 1 " + std::to_string(velocity));
+  CHECK(song.run("undo") == "undid note remove Keys perform 1-3\n");
+}
+
+TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes nothing") {
+  Line line;
+  line.run("note add Steady line 2 1 60 127");
+  const auto before = fingerprint(line.session);
+  const auto view = line.run("view");
+  CHECK(line.run("audition Steady 64 127") == "sounded key 64 on Steady\n");
+  CHECK(line.heard->rate == 48000);
+  CHECK(line.heard->finished == 1);
+  CHECK(fingerprint(line.session) == before);
+  CHECK(line.run("view") == view);
+  // It sounds as a song of that one key, a beat long at tempo 120.
+  Line key;
+  key.run("clip remove Steady line");
+  key.run("clip new Steady 1 0.25 key");
+  key.run("note add Steady key 1 1 64 127");
+  const auto expected = bounced(key.session, 0);
+  REQUIRE(expected.size() > 24000);
+  CHECK(line.heard->left == expected);
+  // It is no step of undo and drops nothing that could be redone.
+  CHECK(line.run("undo") == "undid note add Steady line 2 1 60 127\n");
+  line.run("audition Steady 60");
+  CHECK(line.run("redo") == "redid note add Steady line 2 1 60 127\n");
+  // Saved, an audition leaves nothing unsaved.
+  line.run("save " + line.folder.quoted("line.mg"));
+  line.run("audition Steady 62");
+  CHECK_FALSE(line.session.unsaved());
+  // It runs while playing, and Play goes on.
+  line.run("play");
+  line.steps(2);
+  CHECK(line.run("audition 1 60") == "sounded key 60 on Steady\n");
+  CHECK(line.run("notes Steady line").rfind("1. bar 2:1", 0) == 0);
+  line.steps(2);
+  line.run("stop");
+
+  const auto unchanged = fingerprint(line.session);
+  for (const auto* refused : {"audition", "audition Steady", "audition Steady 128",
+                              "audition Steady 60 0", "audition Steady 60 128",
+                              "audition Steady x", "audition Drums 60",
+                              "audition Steady 60 100 1"}) {
+    CAPTURE(refused);
+    CHECK(line.session.run(refused).rfind("error: ", 0) == 0);
+  }
+  CHECK(fingerprint(line.session) == unchanged);
+  Session::Options silentOptions;
+  silentOptions.device = {};
+  Session silentSession(silentOptions);
+  silentSession.run("track add Steady " + line.folder.quoted("steady.sf2"));
+  CHECK(silentSession.run("audition Steady 60") ==
+        "error: audition: there is no sound device\n");
+}
+
+TEST_CASE("note commands run while playing and are heard from the next block, undo and "
+          "redo included, and no Engine is built") {
+  for (const auto* command :
+       {"note add Steady line 2:1.5 1 67 127", "note move Steady line 1 2:2 62",
+        "note move Steady line 1,2 2:1.5", "note resize Steady line 1 1.5",
+        "note velocity Steady line 1 40", "note remove Steady line 1"}) {
+    CAPTURE(command);
+    Line line;
+    line.run("note add Steady line 2 1 60 127");
+    line.run("note add Steady line 2:3 0.5 64 127");
+    const auto before = bounced(line.session, 0);
+    line.run("play");
+    // Frame 48000 is beat 2; the clip starts at beat 4.
+    line.steps(96);
+    const auto built = line.session.enginesBuilt();
+    line.run(command);
+    // To frame 140000, beat 5.83: heard as the edited song's bounce.
+    line.steps(184);
+    const auto edited = bounced(line.session, 0);
+    CHECK(edited != before);
+    CHECK(sameAs(line.heard->left, edited, 48000, 140000));
+    // Undone at beat 5.83, the song plays on as it was: key 64 at beat 6.
+    CHECK(line.run("undo") == std::string("undid ") + command + '\n');
+    line.steps(120);
+    CHECK(sameAs(line.heard->left, before, 142000, 190000));
+    CHECK(line.run("redo") == std::string("redid ") + command + '\n');
+    line.steps(2);
+    CHECK(line.session.enginesBuilt() == built);
+    line.run("stop");
+  }
+}
+
+TEST_CASE("a note removed while it sounds is silent from the next block, and its clip "
+          "plays on") {
+  Line line;
+  line.run("note add Steady line 2 1 60 127");
+  line.run("note add Steady line 2:3 0.5 64 127");
+  line.run("play");
+  // Frame 108000 is beat 4.5, inside key 60.
+  line.steps(216);
+  REQUIRE(sounding(line.heard->left, 96000 + 100, 108000));
+  CHECK(line.run("note remove Steady line 1") == "removed note 1 from line on Steady\n");
+  line.steps(144);
+  // Key 60 is released at once; key 64 plays at beat 6 as the edited song's bounce.
+  const auto edited = bounced(line.session, 0);
+  CHECK(silent(line.heard->left, 108000 + 500, 144000));
+  CHECK(sounding(line.heard->left, 144000 + 100, 156000));
+  CHECK(sameAs(line.heard->left, edited, 140000, 180000));
 }

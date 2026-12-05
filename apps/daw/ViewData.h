@@ -17,10 +17,23 @@
 // members with defaults, so code reading the members it knows is unchanged.
 namespace modular::daw {
 
+// A note of a clip (Notes.h), by its number, counted from 1 by start and then
+// key. `start` is in the clip's content beats: the note sits on the timeline
+// at the clip's start - offset + start. `channel` counts from 1.
+struct NoteView {
+  std::size_t number = 0;
+  double start = 0.0;
+  double length = 0.0;
+  int key = 0;
+  int velocity = 0;
+  int channel = 1;
+};
+
 // A clip, by its place in its track. `id` is the clip node's id inside the
 // track's graph; `number` counts from 1 by start. The window it plays, in
 // beats: from `offset` into its content, `length` long, at `start` on the
-// timeline.
+// timeline. `notes` are all its notes, inside the window or not, and `others`
+// counts its messages that are no part of a note.
 struct ClipView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -28,6 +41,8 @@ struct ClipView {
   double start = 0.0;
   double length = 0.0;
   double offset = 0.0;
+  std::vector<NoteView> notes;
+  std::size_t others = 0;
 };
 
 // A track, in the order the views list them. `id` is its supernode's id at
@@ -125,7 +140,8 @@ ViewData readView(const Workspace& project, bool playing,
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
-//     clip #9 number 1 name "riff" start 0 length 16 offset 0
+//     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
+//       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
 //   other #7 kind supernode name "Bass"
 //   violation track #7 text "Bass: track: needs exactly one audio output, has 0"
 //   warning text "..."
