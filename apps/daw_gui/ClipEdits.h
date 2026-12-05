@@ -27,6 +27,11 @@ std::string clipSplitLine(modular::NodeId track, modular::NodeId clip, double be
 std::string clipCopyLine(modular::NodeId track, modular::NodeId clip, double beat,
                          modular::NodeId to);
 
+// The clip of the track the ids name, or nothing when the view has no such
+// clip.
+const modular::daw::ClipView* findClip(const modular::daw::ViewData& data,
+                                       modular::NodeId track, modular::NodeId clip);
+
 // The line a double click at (x, y) sends: `clip new` on the track whose lane
 // is there, at the grid cell under the pointer. Nothing on a clip or anywhere
 // else.

@@ -52,6 +52,15 @@ std::string clipCopyLine(NodeId track, NodeId clip, double beat, NodeId to) {
   return line;
 }
 
+const ClipView* findClip(const ViewData& data, NodeId track, NodeId clip) {
+  for (const auto& each : data.tracks) {
+    if (each.id != track) continue;
+    for (const ClipView& candidate : each.clips)
+      if (candidate.id == clip) return &candidate;
+  }
+  return nullptr;
+}
+
 std::optional<std::string> newClipLine(const ArrangementView& view, const ViewData& data,
                                        float x, float y) {
   const Hit hit = hitTest(view, data, x, y);

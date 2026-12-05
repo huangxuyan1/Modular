@@ -1060,3 +1060,287 @@ TEST_CASE("a refused gesture shows its error and the project stays as it was") {
   CHECK(song.session.run("view") == before);
   CHECK(song.track(0).name == "Bass");
 }
+
+// --- clip editing and undo --------------------------------------------------------
+
+namespace {
+
+std::string idOf(modular::NodeId node) { return modular::daw::idText(node); }
+
+// Holds Ctrl down until it goes, as a modified drag needs, with the frames
+// the program would draw for each.
+struct HeldCtrl {
+  Song& song;
+  explicit HeldCtrl(Song& held) : song(held) { press(true); }
+  ~HeldCtrl() { press(false); }
+  HeldCtrl(const HeldCtrl&) = delete;
+  HeldCtrl& operator=(const HeldCtrl&) = delete;
+  void press(bool down) {
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, down);
+    const ImVec2 at = ImGui::GetIO().MousePos;
+    song.toolkit.move(song.window, at.x, at.y);
+  }
+};
+
+// Ctrl+Z, run to its end.
+void undo(Song& song) {
+  song.toolkit.key(song.window, ImGuiKey_Z, true);
+  song.finish();
+  CHECK(song.sent().back() == "undo");
+}
+
+} // namespace
+
+TEST_CASE("a double click on an empty lane makes a clip there; Ctrl+Z takes it back") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto before = song.session.run("view");
+  // Bass is empty from beat 16 to 32.
+  song.toolkit.doubleClick(song.window, song.beatX(20.4), song.rowMiddle(0));
+  song.finish();
+  CHECK(song.sent() == Lines{"clip new " + idOf(bass) + " 6:1"});
+  REQUIRE(song.track(0).clips.size() == 3);
+  CHECK(song.track(0).clips[1].start == 20);
+  CHECK(song.track(0).clips[1].length == 16);
+
+  undo(song);
+  CHECK(song.session.run("view") == before);
+  CHECK_FALSE(song.session.unsaved());
+}
+
+TEST_CASE("a clip's edge dragged previews the trim and sends one clip trim on drop") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto clip = song.track(0).clips.at(1);
+  REQUIRE(clip.start == 32);
+  REQUIRE(clip.length == 16);
+  const float y = song.rowMiddle(0);
+  const auto before = song.session.run("view");
+
+  // The right edge, from beat 48 to 44.3: the end snaps to 44.
+  song.toolkit.press(song.window, song.beatX(48) - 2, y);
+  for (const double beat : {47.0, 45.2, 44.3})
+    song.toolkit.move(song.window, song.beatX(beat) - 2, y + 3);
+  const auto& edit = song.window.clipEdit();
+  CHECK(edit.kind() == daw_gui::ClipEdit::Kind::Trim);
+  CHECK(edit.dragging());
+  CHECK(edit.preview().length == 12);
+  CHECK(song.sent().empty());
+  CHECK(song.session.run("view") == before);
+  song.toolkit.release(song.window);
+  song.finish();
+  const auto trim = "clip trim " + idOf(bass) + ' ' + idOf(clip.id);
+  CHECK(song.sent() == Lines{trim + " end 12:1"});
+  CHECK(song.track(0).clips.at(1).length == 12);
+  CHECK(song.track(0).clips.at(1).id == clip.id);
+  const auto trimmed = song.session.run("view");
+
+  // A clip is drawn at its window: past its new end is the lane.
+  const auto& arrangement = song.window.arrangement();
+  CHECK(daw_gui::hitTest(arrangement, song.console.view(), song.beatX(46), y).kind ==
+        daw_gui::Hit::Kind::Lane);
+  const auto box = daw_gui::clipArea(arrangement, 0, song.track(0).clips.at(1));
+  CHECK(box.x + box.width == doctest::Approx(song.beatX(44)));
+
+  // The left edge, from 32 to 34: the window starts later into the content.
+  song.toolkit.press(song.window, song.beatX(32) + 1, y);
+  song.toolkit.move(song.window, song.beatX(34.2) + 1, y);
+  song.toolkit.release(song.window);
+  song.finish();
+  CHECK(song.sent().back() == trim + " start 9:3");
+  CHECK(song.track(0).clips.at(1).start == 34);
+  CHECK(song.track(0).clips.at(1).length == 10);
+  CHECK(song.track(0).clips.at(1).offset == 2);
+  CHECK(daw_gui::hitTest(arrangement, song.console.view(), song.beatX(33), y).kind ==
+        daw_gui::Hit::Kind::Lane);
+
+  // Escape during a trim sends nothing.
+  song.toolkit.press(song.window, song.beatX(44) - 2, y);
+  song.toolkit.move(song.window, song.beatX(40), y);
+  song.toolkit.key(song.window, ImGuiKey_Escape);
+  song.toolkit.release(song.window);
+  song.finish();
+  CHECK(song.sent().size() == 2);
+
+  // Each Ctrl+Z gives back the view data from before its trim.
+  undo(song);
+  CHECK(song.session.run("view") == trimmed);
+  undo(song);
+  CHECK(song.session.run("view") == before);
+}
+
+TEST_CASE("a clip dragged with Ctrl sends one clip copy, to its track or another") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto clip = song.track(0).clips.at(0);
+  const auto before = song.session.run("view");
+
+  {
+    HeldCtrl ctrl(song);
+    song.toolkit.press(song.window, song.beatX(4), song.rowMiddle(0));
+    song.toolkit.move(song.window, song.beatX(20), song.rowMiddle(1));
+    song.toolkit.move(song.window, song.beatX(36.3), song.rowMiddle(1) + 4);
+    const auto& edit = song.window.clipEdit();
+    CHECK(edit.kind() == daw_gui::ClipEdit::Kind::Copy);
+    CHECK(edit.to() == keys);
+    CHECK(edit.preview().start == 32);
+    CHECK(song.sent().empty());
+    song.toolkit.release(song.window);
+  }
+  song.finish();
+  CHECK(song.sent() ==
+        Lines{"clip copy " + idOf(bass) + ' ' + idOf(clip.id) + " 9:1 " + idOf(keys)});
+  REQUIRE(song.track(1).clips.size() == 2);
+  CHECK(song.track(1).clips[1].start == 32);
+  CHECK(song.track(1).clips[1].length == 16);
+  // The source stays where it was.
+  CHECK(song.track(0).clips.at(0).start == 0);
+  const auto copied = song.session.run("view");
+
+  // On its own track.
+  {
+    HeldCtrl ctrl(song);
+    song.toolkit.press(song.window, song.beatX(4), song.rowMiddle(0));
+    song.toolkit.move(song.window, song.beatX(20), song.rowMiddle(0));
+    song.toolkit.release(song.window);
+  }
+  song.finish();
+  CHECK(song.sent().back() == "clip copy " + idOf(bass) + ' ' + idOf(clip.id) + " 5:1");
+  CHECK(song.track(0).clips.size() == 3);
+
+  undo(song);
+  CHECK(song.session.run("view") == copied);
+  undo(song);
+  CHECK(song.session.run("view") == before);
+}
+
+TEST_CASE("split and duplicate from the clip's menu, the Edit menu and the keys") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto clip = song.track(0).clips.at(1);
+  const auto chorus = song.track(1).clips.at(0);
+  const float y = song.rowMiddle(0);
+  const auto before = song.session.run("view");
+  const auto split = "clip split " + idOf(bass) + ' ' + idOf(clip.id);
+
+  // Split here, at the grid line nearest the right click.
+  song.toolkit.rightClick(song.window, song.beatX(40.2), y);
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Split here");
+  song.finish();
+  CHECK(song.sent() == Lines{split + " 11:1"});
+  REQUIRE(song.track(0).clips.size() == 3);
+  CHECK(song.track(0).clips[1].length == 8);
+  CHECK(song.track(0).clips[2].start == 40);
+  undo(song);
+  CHECK(song.session.run("view") == before);
+
+  // Ctrl+E splits the selected clip at the playhead.
+  song.toolkit.click(song.window, song.beatX(34.5),
+                     middle(song.window.arrangement().frame.ruler));
+  song.toolkit.click(song.window, song.beatX(37), y);
+  song.finish();
+  const auto seeked = song.session.run("view");
+  song.toolkit.key(song.window, ImGuiKey_E, true);
+  song.finish();
+  CHECK(song.sent().back() == split + " 9:3");
+  CHECK(song.track(0).clips.size() == 3);
+  undo(song);
+  CHECK(song.session.run("view") == seeked);
+
+  // Split at playhead in the clip's menu. With the playhead outside the
+  // selected clip, Ctrl+E sends nothing.
+  song.toolkit.rightClick(song.window, song.beatX(37), y);
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu",
+                             "Split at playhead");
+  song.finish();
+  CHECK(song.sent().back() == split + " 9:3");
+  undo(song);
+  const auto sent = song.sent().size();
+  song.toolkit.click(song.window, song.beatX(20), song.rowMiddle(1));
+  song.toolkit.key(song.window, ImGuiKey_E, true);
+  song.finish();
+  CHECK(song.sent().size() == sent);
+
+  // Duplicate puts a copy where the clip ends: from its menu, the Edit menu
+  // and Ctrl+D.
+  const auto duplicate = "clip copy " + idOf(keys) + ' ' + idOf(chorus.id) + " 7:1";
+  song.toolkit.rightClick(song.window, song.beatX(20), song.rowMiddle(1));
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Duplicate");
+  song.finish();
+  CHECK(song.sent().back() == duplicate);
+  REQUIRE(song.track(1).clips.size() == 2);
+  CHECK(song.track(1).clips[1].start == 24);
+  undo(song);
+  song.toolkit.clickItem(song.window, "##transport", "Edit");
+  song.toolkit.clickMenuItem(song.window, "##transport", "##edit", "Duplicate");
+  song.finish();
+  CHECK(song.sent().back() == duplicate);
+  undo(song);
+  song.toolkit.key(song.window, ImGuiKey_D, true);
+  song.finish();
+  CHECK(song.sent().back() == duplicate);
+  undo(song);
+  CHECK(song.session.run("view") == seeked);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("Undo and Redo are greyed with nothing to take, and send undo and redo") {
+  Song song;
+  // A project just opened has nothing to undo or redo.
+  song.toolkit.clickItem(song.window, "##transport", "Undo");
+  song.toolkit.clickItem(song.window, "##transport", "Redo");
+  song.toolkit.key(song.window, ImGuiKey_Z, true);
+  song.toolkit.key(song.window, ImGuiKey_Y, true);
+  song.finish();
+  CHECK(song.sent().empty());
+
+  song.console.send("tempo 90");
+  song.finish();
+  song.toolkit.clickItem(song.window, "##transport", "Undo");
+  song.finish();
+  CHECK(*song.console.view().tempo == 128);
+  song.toolkit.clickItem(song.window, "##transport", "Redo");
+  song.finish();
+  CHECK(*song.console.view().tempo == 90);
+  CHECK(song.sent() == Lines{"tempo 90", "undo", "redo"});
+
+  // The Edit menu.
+  song.toolkit.clickItem(song.window, "##transport", "Edit");
+  song.toolkit.clickMenuItem(song.window, "##transport", "##edit", "Undo");
+  song.finish();
+  CHECK(song.sent().back() == "undo");
+  song.toolkit.clickItem(song.window, "##transport", "Edit");
+  song.toolkit.clickMenuItem(song.window, "##transport", "##edit", "Redo");
+  song.finish();
+  CHECK(song.sent().back() == "redo");
+  CHECK(*song.console.view().tempo == 90);
+}
+
+TEST_CASE("Ctrl+Z and Ctrl+Y work from an empty prompt, not from a line being typed") {
+  Song song;
+  // The prompt has the keyboard as the window opens.
+  song.toolkit.type(song.window, "tempo 90");
+  song.finish();
+  // It keeps the keyboard, empty: the keys undo and redo.
+  song.toolkit.key(song.window, ImGuiKey_Z, true);
+  song.finish();
+  CHECK(*song.console.view().tempo == 128);
+  song.toolkit.key(song.window, ImGuiKey_Y, true);
+  song.finish();
+  CHECK(*song.console.view().tempo == 90);
+  CHECK(song.sent() == Lines{"tempo 90", "undo", "redo"});
+  // Enter in the prompt sends nothing: the keys put no text back into it.
+  song.toolkit.key(song.window, ImGuiKey_Enter);
+  song.finish();
+  CHECK(song.sent().size() == 3);
+
+  // A line begun keeps Ctrl+Z for its text.
+  song.toolkit.characters(song.window, "tempo");
+  song.toolkit.key(song.window, ImGuiKey_Z, true);
+  song.finish();
+  CHECK(song.sent().size() == 3);
+  CHECK(*song.console.view().tempo == 90);
+}

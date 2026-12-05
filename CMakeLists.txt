@@ -213,6 +213,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   include(cmake/DearImGui.cmake)
   # The drawing code, apart from the program, so a test runs it with no window.
   add_library(modular_daw_gui_window apps/daw_gui/Window.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
