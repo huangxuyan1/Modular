@@ -12,6 +12,7 @@
 #include "Gestures.h"
 #include "LoopRegion.h"
 #include "MixerView.h"
+#include "PianoRollView.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -63,6 +64,8 @@ public:
   const RulerDrag& rulerDrag() const { return ruler_; }
   // The mixer's controls, in the headers and the mixer pane.
   const MixerView& mixer() const { return mixer_; }
+  // The piano roll, in the bottom pane.
+  const PianoRollView& pianoRoll() const { return piano_; }
 
 private:
   void keys();
@@ -88,7 +91,8 @@ private:
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
   // Whether a press on the arrangement has taken a clip, an edge, a header or
-  // the ruler, dragged yet or not.
+  // the ruler, or one on the piano roll's grid a note or its end, dragged yet
+  // or not.
   bool pressed() const;
   void editKeys();
   void drawEditMenu();
@@ -108,6 +112,10 @@ private:
   ClipEdit edit_;
   RulerDrag ruler_;
   MixerView mixer_;
+  PianoRollView piano_;
+  // Whether the bottom pane showed the piano roll in the last frame, so Delete
+  // removes its selected notes.
+  bool pianoOpen_ = false;
   // The clip or track whose menu is open, and the beat it was opened at.
   Selection menuTarget_;
   double menuBeat_ = 0;

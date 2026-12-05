@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -19,6 +20,7 @@
 #include "Faders.h"
 #include "FileMenu.h"
 #include "Pacer.h"
+#include "PianoRoll.h"
 #include "Session.h"
 #include "Window.h"
 #include "imgui.h"
@@ -1751,4 +1753,355 @@ TEST_CASE("Ctrl+Z takes back a whole fader drag in one step") {
   mix.finish();
   CHECK(mix.sent().back() == "redo");
   CHECK(mix.track(0).volume != 0);
+}
+
+namespace {
+
+// A window on the song songFile() saves, its play loop stepped by hand, with
+// the piano roll to open on a clip.
+struct Roll {
+  Folder folder;
+  std::string file = songFile(folder);
+  Toolkit toolkit;
+  modular::daw::Session session{steppedSession()};
+  Console console{session, Console::Running::OnWorker};
+  daw_gui::Window window{console};
+
+  Roll() {
+    console.open(file);
+    console.finish();
+    toolkit.settle(window);
+  }
+
+  const modular::daw::TrackView& track(std::size_t row) const {
+    return console.view().tracks.at(row);
+  }
+  std::string trackId(std::size_t row) const {
+    return modular::daw::idText(track(row).id);
+  }
+  // The clip of the track in that row with that name.
+  const modular::daw::ClipView& clip(std::size_t row, const std::string& name) const {
+    for (const auto& each : track(row).clips)
+      if (each.name == name) return each;
+    FAIL("no clip " << name);
+    return track(row).clips.front();
+  }
+  Lines sent() const {
+    const Lines all = linesOf(console);
+    return Lines(all.begin() + 1, all.end());
+  }
+  void finish() {
+    console.finish();
+    toolkit.settle(window);
+  }
+  std::string run(const std::string& line) {
+    console.send(line);
+    finish();
+    return console.entries().back().reply;
+  }
+
+  // Clicks the bottom pane's Piano roll tab.
+  void openPianoRoll() {
+    ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+    REQUIRE(bottom);
+    const ImGuiID tab = ImHashStr("Piano roll", 0, bottom->GetID("##panes"));
+    const ImVec2 at = toolkit.find(window, "##bottom", tab, "Piano roll");
+    toolkit.click(window, at.x, at.y);
+  }
+  // Clicks the clip in the arrangement, then opens the piano roll.
+  void open(std::size_t row, const std::string& name) {
+    const auto& shown = clip(row, name);
+    const auto& view = window.arrangement();
+    toolkit.click(window, view.timeline.x(shown.start + shown.length / 2),
+                  middle(daw_gui::rowArea(view, row)));
+    REQUIRE(window.selection().clip == shown.id);
+    openPianoRoll();
+    REQUIRE(window.pianoRoll().roll().frame.grid.height > 100);
+  }
+
+  // Where a beat and a key lie on the piano roll's grid: the middle of the
+  // key's row.
+  float x(double beat) const { return window.pianoRoll().roll().timeline.x(beat); }
+  float y(int key) const {
+    const auto& keys = window.pianoRoll().roll().keys;
+    return keys.y(key) + keys.pixelsPerKey / 2;
+  }
+  // Presses at the first point, moves through the others and lets go at the
+  // last, with Ctrl held when asked.
+  void drag(const std::vector<ImVec2>& points, bool ctrl = false) {
+    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    toolkit.press(window, points.front().x, points.front().y);
+    for (std::size_t i = 1; i < points.size(); ++i)
+      toolkit.move(window, points[i].x, points[i].y);
+    toolkit.release(window);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    finish();
+  }
+  void click(float atX, float atY, bool ctrl = false) { drag({{atX, atY}}, ctrl); }
+};
+
+// The notes view's line for a note of a clip, as `notes` prints it.
+std::string noteText(int number, const std::string& at, const std::string& length,
+                     int key, int velocity = 100) {
+  return std::to_string(number) + ". bar " + at + ", " + length + ", key " +
+         std::to_string(key) + ", velocity " + std::to_string(velocity) +
+         ", channel 1\n";
+}
+
+} // namespace
+
+TEST_CASE("a four-note phrase drawn in an empty clip reads back as the phrase") {
+  Roll roll;
+  const auto keys = roll.trackId(1);
+  roll.run("clip new " + keys + " 2 2 phrase");
+  roll.open(1, "phrase");
+  const auto clipId = modular::daw::idText(roll.clip(1, "phrase").id);
+  const std::string shown = roll.toolkit.frame(roll.window);
+  CHECK(contains(shown, "phrase on Keys"));
+  CHECK(contains(shown, "0 other messages, not editable here"));
+  CHECK(roll.window.pianoRoll().snap() == 0.25);
+
+  // A click draws a grid step; a drag stretches the note along the grid.
+  roll.click(roll.x(4.1), roll.y(60));
+  roll.drag(
+      {{roll.x(5.1), roll.y(62)}, {roll.x(5.5), roll.y(62)}, {roll.x(5.9), roll.y(62)}});
+  roll.drag({{roll.x(6.1), roll.y(64)}, {roll.x(6.45), roll.y(64)}});
+  roll.drag({{roll.x(7.05), roll.y(65)}, {roll.x(7.95), roll.y(65)}});
+  const std::string add = "note add " + keys + ' ' + clipId + ' ';
+  CHECK(roll.sent() == Lines{"clip new " + keys + " 2 2 phrase", add + "2:1 0.25 60",
+                             add + "2:2 1 62", add + "2:3 0.5 64", add + "2:4 1 65"});
+  CHECK(roll.run("notes " + keys + ' ' + clipId) ==
+        noteText(1, "2:1", "0.25 beats", 60) + noteText(2, "2:2", "1 beat", 62) +
+            noteText(3, "2:3", "0.5 beats", 64) + noteText(4, "2:4", "1 beat", 65) +
+            "no other messages\n");
+  // The last note drawn is selected.
+  CHECK(roll.window.pianoRoll().selection().numbers(roll.clip(1, "phrase")) ==
+        std::vector<std::size_t>{4});
+  for (const auto& entry : roll.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+
+  // Each is a step of undo.
+  for (int i = 0; i < 4; ++i) roll.run("undo");
+  CHECK(roll.clip(1, "phrase").notes.empty());
+}
+
+namespace {
+
+// The phrase of the test above, typed into a new clip, and the piano roll open
+// on it.
+struct Phrase : Roll {
+  std::string keys = trackId(1);
+  std::string clipId;
+  std::string before;
+
+  Phrase() {
+    run("clip new " + keys + " 2 2 phrase");
+    clipId = modular::daw::idText(clip(1, "phrase").id);
+    for (const char* note : {"2:1 0.25 60", "2:2 1 62", "2:3 0.5 64", "2:4 1 65"})
+      run("note add " + keys + ' ' + clipId + ' ' + note);
+    open(1, "phrase");
+    before = notes();
+  }
+  std::string notes() { return run("notes " + keys + ' ' + clipId); }
+  std::string line(const std::string& command, const std::string& rest) const {
+    return "note " + command + ' ' + keys + ' ' + clipId + ' ' + rest;
+  }
+  // The last line the window sent before `notes`, which must have run, then
+  // Ctrl+Z, which sends `undo` and gives the phrase back.
+  void undoLast(const std::string& expected) {
+    const auto& entries = console.entries();
+    REQUIRE(entries.size() >= 2);
+    const auto& last = entries[entries.size() - 2];
+    CHECK(last.line == expected);
+    CHECK_MESSAGE(!last.failed, last.reply);
+    toolkit.key(window, ImGuiKey_Z, true);
+    finish();
+    CHECK(console.entries().back().line == "undo");
+    CHECK(notes() == before);
+  }
+};
+
+} // namespace
+
+TEST_CASE("notes are moved, resized, given a velocity and deleted, each undone") {
+  Phrase phrase;
+  const auto sentBefore = phrase.sent().size();
+
+  SUBCASE("a note dragged previews, then sends one move on drop") {
+    phrase.toolkit.press(phrase.window, phrase.x(5.3), phrase.y(62));
+    phrase.toolkit.move(phrase.window, phrase.x(5.8), phrase.y(63));
+    phrase.toolkit.move(phrase.window, phrase.x(6.3), phrase.y(63));
+    CHECK(phrase.window.pianoRoll().drag().dragging());
+    CHECK(phrase.window.pianoRoll().drag().beats() == 1);
+    CHECK(phrase.window.pianoRoll().drag().keys() == 1);
+    // Space and Delete do nothing during the drag, and nothing is sent.
+    phrase.toolkit.key(phrase.window, ImGuiKey_Space);
+    phrase.toolkit.key(phrase.window, ImGuiKey_Delete);
+    CHECK(phrase.sent().size() == sentBefore);
+    phrase.toolkit.release(phrase.window);
+    phrase.finish();
+    CHECK(phrase.sent().size() == sentBefore + 1);
+    CHECK(contains(phrase.notes(), noteText(2, "2:3", "1 beat", 63)));
+    phrase.undoLast(phrase.line("move", "2 2:3 63"));
+  }
+  SUBCASE("Escape cancels a drag") {
+    phrase.toolkit.press(phrase.window, phrase.x(5.3), phrase.y(62));
+    phrase.toolkit.move(phrase.window, phrase.x(6.3), phrase.y(63));
+    phrase.toolkit.key(phrase.window, ImGuiKey_Escape);
+    phrase.toolkit.release(phrase.window);
+    phrase.finish();
+    CHECK(phrase.sent().size() == sentBefore);
+  }
+  SUBCASE("a note's end dragged resizes it") {
+    phrase.drag({{phrase.x(8) - 2, phrase.y(65)}, {phrase.x(8.2), phrase.y(65)},
+                 {phrase.x(8.55), phrase.y(66)}});
+    CHECK(contains(phrase.notes(), noteText(4, "2:4", "1.5 beats", 65)));
+    phrase.undoLast(phrase.line("resize", "4 1.5"));
+  }
+  SUBCASE("a velocity typed in the bar is set on the selected notes") {
+    phrase.click(phrase.x(4.1), phrase.y(60));
+    phrase.click(phrase.x(6.1), phrase.y(64), true);
+    CHECK(phrase.sent().size() == sentBefore);
+    const auto field = phrase.window.pianoRoll().velocityField();
+    phrase.toolkit.click(phrase.window, centre(field), middle(field));
+    phrase.toolkit.retype(phrase.window, "64");
+    phrase.finish();
+    const std::string notes = phrase.notes();
+    CHECK(contains(notes, noteText(1, "2:1", "0.25 beats", 60, 64)));
+    CHECK(contains(notes, noteText(2, "2:2", "1 beat", 62, 100)));
+    CHECK(contains(notes, noteText(3, "2:3", "0.5 beats", 64, 64)));
+    phrase.undoLast(phrase.line("velocity", "1,3 64"));
+  }
+  SUBCASE("a box with Ctrl selects notes, and Delete removes them") {
+    phrase.drag({{phrase.x(6.2), phrase.y(66)}, {phrase.x(7.2), phrase.y(64)},
+                 {phrase.x(7.6), phrase.y(63)}},
+                true);
+    CHECK(phrase.sent().size() == sentBefore);
+    phrase.toolkit.key(phrase.window, ImGuiKey_Delete);
+    phrase.finish();
+    CHECK(phrase.notes() == noteText(1, "2:1", "0.25 beats", 60) +
+                                noteText(2, "2:2", "1 beat", 62) + "no other messages\n");
+    // The clip itself stays.
+    CHECK(phrase.window.selection().clip == phrase.clip(1, "phrase").id);
+    phrase.undoLast(phrase.line("remove", "3-4"));
+  }
+  SUBCASE("several notes dragged together send one move naming them all") {
+    phrase.click(phrase.x(5.1), phrase.y(62));
+    phrase.click(phrase.x(7.1), phrase.y(65), true);
+    phrase.drag({{phrase.x(7.2), phrase.y(65)}, {phrase.x(7.5), phrase.y(66)},
+                 {phrase.x(8.2), phrase.y(66)}});
+    // Note 2 a beat later and a key up, and note 4 with it.
+    const std::string notes = phrase.notes();
+    CHECK(contains(notes, noteText(2, "2:3", "1 beat", 63)));
+    CHECK(contains(notes, noteText(4, "3:1", "1 beat", 66)));
+    phrase.undoLast(phrase.line("move", "2,4 2:3 63"));
+  }
+  SUBCASE("a click in the arrangement leaves no note selected for Delete") {
+    phrase.click(phrase.x(4.1), phrase.y(60));
+    const auto& arrangement = phrase.window.arrangement();
+    const auto& shown = phrase.clip(1, "phrase");
+    phrase.toolkit.click(phrase.window, arrangement.timeline.x(shown.start + 1),
+                         middle(daw_gui::rowArea(arrangement, 1)));
+    CHECK(phrase.window.pianoRoll().selection().empty());
+    phrase.toolkit.key(phrase.window, ImGuiKey_Delete);
+    phrase.finish();
+    CHECK(phrase.sent().back() == "clip remove " + phrase.keys + ' ' + phrase.clipId);
+  }
+}
+
+TEST_CASE("the keyboard sounds a key on the selected track and changes nothing") {
+  Phrase phrase;
+  const std::string view = phrase.session.run("view");
+  const auto& keyboard = phrase.window.pianoRoll().roll().frame.keyboard;
+  // Held and moved over other keys, a press sounds once.
+  phrase.toolkit.press(phrase.window, keyboard.x + 4, phrase.y(62));
+  phrase.toolkit.move(phrase.window, keyboard.x + 4, phrase.y(64));
+  phrase.toolkit.move(phrase.window, keyboard.x + 4, phrase.y(65));
+  phrase.toolkit.release(phrase.window);
+  phrase.finish();
+  CHECK(phrase.sent().back() == "audition " + phrase.keys + " 62");
+  CHECK(phrase.console.entries().back().reply == "sounded key 62 on Keys\n");
+  CHECK(phrase.session.run("view") == view);
+  // Undo still takes back the last note added, not the audition.
+  CHECK(phrase.run("undo") ==
+        "undid note add " + phrase.keys + ' ' + phrase.clipId + " 2:4 1 65\n");
+}
+
+TEST_CASE("the snap is chosen in the bar; with it off, notes go where the pointer is") {
+  Phrase phrase;
+  const auto sentBefore = phrase.sent().size();
+  const auto field = phrase.window.pianoRoll().snapField();
+  phrase.toolkit.click(phrase.window, centre(field), middle(field));
+  phrase.toolkit.clickItem(phrase.window, "##Combo_00", "Off");
+  CHECK(phrase.window.pianoRoll().snap() == 0);
+  // The snap is the window's: nothing was sent to choose it.
+  CHECK(phrase.sent().size() == sentBefore);
+  // The pointer at a whole pixel near beat 10.37, as the toolkit reads it: the
+  // note starts at the beat under it, to a thousandth, off the old grid.
+  const float x = std::round(phrase.x(10.37));
+  const auto& timeline = phrase.window.pianoRoll().roll().timeline;
+  const double beat = daw_gui::snapTo(timeline.beat(x), 0);
+  CHECK(std::abs(beat - 10.37) < 0.01);
+  CHECK(std::fmod(beat, 0.25) != 0);
+  phrase.click(x, phrase.y(60));
+  CHECK(phrase.sent().back() ==
+        phrase.line("add", daw_gui::positionText(beat) + " 0.125 60"));
+  CHECK_FALSE(phrase.console.entries().back().failed);
+}
+
+TEST_CASE("a clip's other messages are counted, and a note is edited while playing") {
+  Roll roll;
+  // A part with a pedal down and up: two messages that are not notes.
+  const std::vector<miditest::Event> events{miditest::noteOn(0, 60, 100),
+                                            {0, {0xb0, 64, 127}},
+                                            miditest::noteOff(480, 60),
+                                            {960, {0xb0, 64, 0}}};
+  const auto pedal =
+      quoted(roll.folder.write("pedal.mid", miditest::midiFile(events, 1920)));
+  roll.run("clip import " + roll.trackId(1) + ' ' + pedal + " 2");
+  roll.open(1, "pedal");
+  CHECK(contains(roll.toolkit.frame(roll.window), "2 other messages, not editable here"));
+
+  roll.run("play");
+  REQUIRE(roll.console.view().transport.playing);
+  for (int block = 0; block < 4; ++block) REQUIRE(roll.session.step());
+  roll.drag(
+      {{roll.x(4.2), roll.y(60)}, {roll.x(4.6), roll.y(61)}, {roll.x(5.2), roll.y(62)}});
+  const auto& entry = roll.console.entries().back();
+  CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(roll.console.view().transport.playing);
+  const auto& clip = roll.clip(1, "pedal");
+  REQUIRE(clip.notes.size() == 1);
+  CHECK(clip.notes[0].start == 1);
+  CHECK(clip.notes[0].key == 62);
+  CHECK(clip.others == 2);
+  roll.run("stop");
+}
+
+TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending nothing") {
+  Phrase phrase;
+  const auto sentBefore = phrase.sent().size();
+  const auto& roll = phrase.window.pianoRoll().roll();
+  const float x = phrase.x(6), y = phrase.y(62);
+  const double keys = roll.keys.scroll;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiKey_None);
+  CHECK(roll.keys.scroll > keys);
+  const double time = roll.timeline.scroll;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Shift);
+  CHECK(roll.timeline.scroll > time);
+  const float beatWidth = roll.timeline.pixelsPerBeat;
+  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Ctrl);
+  CHECK(roll.timeline.pixelsPerBeat < beatWidth);
+  const float keyHeight = roll.keys.pixelsPerKey;
+  phrase.toolkit.wheel(phrase.window, x, y, 1, ImGuiMod_Alt);
+  CHECK(roll.keys.pixelsPerKey > keyHeight);
+  phrase.finish();
+  CHECK(phrase.sent().size() == sentBefore);
+}
+
+TEST_CASE("the piano roll asks for a clip while none is selected") {
+  Roll roll;
+  roll.openPianoRoll();
+  CHECK(contains(roll.toolkit.frame(roll.window), "Select a clip"));
+  CHECK(roll.sent().empty());
 }

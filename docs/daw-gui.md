@@ -9,12 +9,12 @@ changes the project only by handing command lines to the session's `run()`, the 
 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
 the File menu), 10 (the arrangement's gestures at parity with the walking
-skeleton's commands), 15 (clip editing and undo), 17 (the mixer) and 18 (the loop).
-The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
-renames, reorders, resounds and removes tracks, makes, imports, moves, trims, splits,
-copies, renames and removes clips by mouse, undoes and redoes, and sets each track's
-volume, pan, mute and solo with meters to watch; the piano roll comes with a later
-ticket.
+skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer)
+and 18 (the loop). The window opens, plays, seeks, loops, sets the tempo, saves, opens
+and bounces, adds, renames, reorders, resounds and removes tracks, makes, imports,
+moves, trims, splits, copies, renames and removes clips by mouse, writes and edits
+notes in the piano roll, undoes and redoes, and sets each track's volume, pan, mute
+and solo with meters to watch.
 
 ## Starting it
 
@@ -35,7 +35,7 @@ One window, top to bottom:
   **Undo**, **Redo**, the playhead's position as `Bar <bar>:<beat>` and the **Tempo**;
 - the arrangement, in the middle;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
-  window opens on the console, and the piano roll is empty for now;
+  window opens on the console;
 - a status line: `Working...` while a line runs; otherwise the `error:` line of the
   last command when the session refused it, then the count of violations and
   warnings, or `Ready` when there are none. Clicking the count lists every problem,
@@ -93,7 +93,9 @@ The arrangement draws from the view data alone:
 - the **bar ruler** along the top, a line and a number for each bar, every second or
   fourth bar when they would crowd, and faint beat lines once a beat is 16 pixels wide;
 - each **clip** in its track's row from its start, as long as its length, with its
-  name; a clip later in the track's list is drawn over an earlier one it overlaps;
+  name over its notes in miniature: each note its window plays, across the time it
+  sounds there, its keys spread over the clip's height from its lowest to its
+  highest; a clip later in the track's list is drawn over an earlier one it overlaps;
 - the **loop's range** on the ruler, from its start to its end: an amber band while
   the loop is on, a dim grey one while it is off, read from the view data; none for a
   project whose transport is a bare timer;
@@ -193,7 +195,8 @@ the finished gesture's line reaches the session.
   old name. A double quote cannot be typed into a name, since a command's word cannot
   hold one. **Rename** in the right-click menus does the same.
 - **Removing.** Delete removes the selected clip, or the selected track with
-  everything on it, unless something is being typed (the console's prompt has the
+  everything on it (but the notes selected in the [piano roll](#the-piano-roll) while
+  it shows; a click in the arrangement leaves no note selected), unless something is being typed (the console's prompt has the
   keyboard until a click elsewhere), a form is open or a drag is under way; Space
   does nothing during a drag either. The
   right-click menus of a clip (**Rename**, **Split at playhead**, **Split here**,
@@ -202,6 +205,86 @@ the finished gesture's line reaches the session.
 - **Refusals.** A line the session refuses, such as a rename to `#5`, which reads as an
   id, shows its `error:` line in red in the console and in the status line, and the
   window, drawn from the session's view data, shows the project unchanged.
+
+### The piano roll
+
+The **Piano roll** tab shows the notes of the clip selected in the arrangement, from
+the view data alone; with no clip selected it says to select one. Along its top, a bar
+names the clip and its track (`riff on Bass`) and holds the **Snap**, the selected
+notes' **Velocity** and the count of the clip's other messages, such as a pedal or a
+pitch bend: `2 other messages, not editable here`. Every note command keeps them as
+they are, and the piano roll does not show them otherwise.
+
+Below the bar, the keyboard runs down the left side, the highest key at the top and
+each C named (`C4` is key 60, middle C), and the grid of keys and beats lies beside
+it, under a ruler of the song's bars: a note lies at the clip's start, less its
+offset, plus its own start, the same place on the timeline as in the arrangement.
+Black keys' rows are darker; a line marks each bar, a fainter one each beat and each
+step of the snap while they stand 8 pixels apart. Time outside the clip's window is
+shaded, darker before its content begins, where no note can start; a note the window
+does not play is drawn faint, as `notes` lists it `not heard`. Selected notes are
+orange, and the playhead crosses the grid too.
+
+Opening a clip shows its window across the grid's width and its notes' keys, or
+middle C, in the middle. The wheel scrolls the keys; Shift with the wheel, or a
+sideways wheel, scrolls time; Ctrl with the wheel zooms time around the pointer, and
+Alt with the wheel zooms the keys, from 6 to 40 pixels a key. Scroll, zoom, the snap,
+the selected notes and a drag are where the user is looking and never reach the
+project.
+
+| Gesture | Line sent |
+| --- | --- |
+| A click on empty grid, or a drag along it | `note add #<track> #<clip> <bar>:<beat> <beats> <key>` |
+| A note dragged and let go | `note move #<track> #<clip> <notes> <bar>:<beat> <key>` |
+| A note's end dragged and let go | `note resize #<track> #<clip> <notes> <beats>`, or `+<beats>` or `-<beats>` for several |
+| A velocity typed in the bar, then Enter or a click elsewhere | `note velocity #<track> #<clip> <notes> <velocity>` |
+| Delete with notes selected | `note remove #<track> #<clip> <notes>` |
+| A key of the keyboard pressed | `audition #<track> <key>` |
+
+- **Notes by number.** A line names notes by their numbers in the view data read when
+  the gesture began, ascending, with runs as ranges (`1,3-5`), as the note commands
+  take them. The selection keeps each note by its start, key and channel, since
+  numbers change with every edit, and follows the notes a move sends.
+- **The snap.** **Off**, **1/32**, **1/16** (to start with), **1/8**, **Beat** and
+  **Bar**, on the song's bars. With it off, a position is the beat under the pointer
+  to a thousandth, as fine as a position is typed.
+- **Drawing.** A press on empty grid starts a note in the snap's cell under the
+  pointer, on that key, one step long (an eighth of a beat with the snap off); a drag
+  stretches its end to the grid line nearest the pointer, never shorter than a step.
+  Letting go sends `note add`, velocity 100 and channel 1 by default, and the new
+  note is selected. A press before the clip's content begins draws nothing.
+- **Moving.** A press on a note selects it alone, unless it is selected already, and
+  a drag moves every selected note: the pressed note's start follows the pointer,
+  snapped, its key is the key under the pointer, and the others keep their distance
+  from it. The line names the first selected note's new place and key. No note moves
+  before the content's start or past key 0 or 127. A press and release without a drag
+  selects the note alone.
+- **Resizing.** A press within 6 pixels of a note's right edge, in its right half,
+  takes its end, which follows the pointer to the nearest grid line, never shorter
+  than a step. One note is set to its new length; several change by the same beats,
+  none shorter than a step unless it already was.
+- **Selecting.** Ctrl with a click on a note adds it to the selection or takes it out;
+  Ctrl with a drag on empty grid draws a box, and every note it touches is added.
+- **Velocity.** The field shows the first selected note's velocity, and is greyed
+  while no note is selected; a velocity typed, from 1 to 127, is set on every
+  selected note.
+- **The keyboard** sends `audition` once for each press, for the clip's track, and
+  shows the key held. The session sounds it on a device of its own beside Play's;
+  only a soundfont track can be auditioned. `audition` changes nothing, so it is no
+  step of undo.
+- **Dragging.** As in the arrangement, a press becomes a drag once the pointer has
+  moved 4 pixels. While dragging, moved or resized notes are drawn as an outline
+  where they are and whole where they would land, a drawn note whole, and a box as
+  its outline. Nothing is sent until the release; Escape cancels the drag, and Space
+  and Delete do nothing meanwhile. A drag does not start while a line runs.
+- **Refusals.** A line the session refuses, such as a note that would overlap another
+  of the same key and channel, shows its `error:` line, and the notes stay as the view
+  data has them.
+- **Undo.** Ctrl+Z, **Undo** or a typed `undo` takes back a note line, one gesture at
+  a time; neither Ctrl+Z nor Ctrl+Y acts during a note drag.
+- **While playing,** each note line is an edit the session makes between two blocks
+  ([editing while playing](daw.md#editing-while-playing)); editing a note of a clip
+  that is playing releases the clip's held notes.
 
 ### The mixer
 
@@ -317,8 +400,8 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the clip edits, the mixer's controls, the loop on the ruler, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `ClipEdits`, `Faders`, `LoopRegion`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
-| The drawing code | `Window`, `WindowEdits`, `MixerView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the clip edits, the mixer's controls, the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The drawing code | `Window`, `WindowEdits`, `MixerView`, `PianoRollView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -328,9 +411,11 @@ drop, the clip and header drags with their previews and every arrangement line, 
 `ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
 the pointer and the split and copy lines, in `Faders` the mixer's lines, a fader's
 drag as one gesture, the meters' scale and where the controls lie in a header and a
-strip, and in `LoopRegion` the loop's band on the ruler, the ruler's press, click and
-drag and the `loop` lines); later tickets add keys to pixels and the piano roll's
-drags. Positions are written `bar:beat` there by the window's own code, at four
+strip, in `LoopRegion` the loop's band on the ruler, the ruler's press, click and drag
+and the `loop` lines, and in `PianoRoll` keys and beats to pixels and back, the snap,
+the selected notes, the note drags with their previews, every note line and the notes
+a clip shows in miniature). Positions are written `bar:beat` there by the window's
+own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
 
@@ -351,8 +436,8 @@ comments are removed, a source fails on:
   a Dear ImGui header, or an angle `#include` of a Modular header (`modular/...`) or of another
   header of `apps/daw/`;
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
-  the view data's records (`ViewData`, `TrackView`, `ClipView`, `OtherView`,
-  `ProblemView`, `TransportView`), `idText` and `kindWord`, and the id type and no-node
+  the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
+  `OtherView`, `ProblemView`, `TransportView`), `idText` and `kindWord`, and the id type and no-node
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable
@@ -416,7 +501,17 @@ in CTest beside the purity check, on every platform.
   takes them; the band on the ruler at several scrolls and zooms; a ruler drag giving
   one `loop` line with both ends snapped, forwards, backwards, before bar 1 and at a
   bar's grid; a click giving a `seek`; and a drag snapped to one line, Escape and a
-  press off the ruler giving none.
+  press off the ruler giving none. The piano roll
+  (`tests/test_daw_gui_piano_roll.cpp`): keys and beats to pixels and back; the
+  layout, the keys' scroll and zoom and a clip shown whole; where a note lies; what is
+  under the pointer, a note, its end, the grid or the keyboard; the snap and the key
+  names; each note line's words and that the session reads them; a click and a drag
+  drawing a note; a note dragged giving one `note move` to the snapped time and the
+  key under the pointer, a click selecting it alone, and a drag back or Escape giving
+  none; a box selection then a drag giving one command naming every selected note; a
+  move held at the content's start and the keys' ends; a note's end resized, one note
+  and several; the selection kept through renumbering; the miniature; and a drawn
+  phrase moved, resized and removed in a real session by the lines the drags send.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -469,8 +564,19 @@ in CTest beside the purity check, on every platform.
   the band follows; **Loop** showing the switch and turning it off and on; Escape
   during a drag and a click that seeks; and, with a stepped device, a song looping
   bar 1 whose position drawn is inside the loop before the wrap and back near its
-  start after it, then a range dragged and **Loop** switched while it plays. It runs
-  in hosted CI.
+  start after it, then a range dragged and **Loop** switched while it plays.
+  The piano roll, opened on a clip by a click in the arrangement and its tab: a
+  four-note phrase drawn in an empty clip by clicks and drags, read back by `notes`
+  as the expected phrase, each note a step of undo; a note dragged, previewed with
+  nothing sent until the drop, Space and Delete doing nothing meanwhile, and Escape
+  cancelling another; a note's end dragged; a velocity typed for two notes selected
+  with Ctrl; a box drawn with Ctrl and Delete removing its notes; two notes moved
+  together by one line; each of these undone by Ctrl+Z to the phrase as it was; a
+  click in the arrangement leaving Delete to the clip; the keyboard sending one
+  `audition` for a press held over several keys, changing nothing; the snap chosen as
+  Off, a note then placed at the beat under the pointer; the wheel scrolling and
+  zooming both axes; an imported clip's pedal counted as two other messages, and its
+  note moved while playing; and the hint with no clip selected. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
@@ -486,6 +592,9 @@ its licence differs from Dear ImGui's, and the user has not approved fetching it
 null-backend test covers the console, the transport bar, the arrangement's clicks,
 wheel and gestures, the mixer and the File menu without it. The marks of a muted,
 soloed or unheard track and the meters' bars are colours, which the text log does not
-show; the tests check the view data and the rule (`heard`) they are drawn from. Drag and drop from Windows Explorer
+show; the tests check the view data and the rule (`heard`) they are drawn from. So
+it is with the piano roll's shading, its selected notes' colour and the arrangement's
+miniatures: the tests check the geometry (`noteArea`, `miniatureNotes`) and the
+selection they are drawn from, not the pixels. Drag and drop from Windows Explorer
 (`WM_DROPFILES` in `main.cpp`) is not driven by a test: the test calls the window's
 `drop()`, which the program calls with the files and the point the system gives.

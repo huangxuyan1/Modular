@@ -71,6 +71,7 @@ expect_check("#include \"ViewData.h\"\nconst modular::daw::ViewData* view = null
 expect_check("void f(const modular::daw::TrackView& t) { modular::daw::idText(t.id); }"
   passes)
 expect_check("auto k = modular::daw::ProblemView::Kind::Warning;" passes)
+expect_check("void f(const modular::daw::NoteView& n) { int key = n.key; }" passes)
 expect_check("modular::NodeId id = modular::kNoNode;" passes)
 # Not reading the project, nor the printed form.
 expect_check("auto v = modular::daw::readView(project, false);" fails)
