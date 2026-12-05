@@ -59,6 +59,7 @@ struct TransportAnchor {
     PlayFrom, // the timeline jumped: release held notes, go on from `beat`
     Tempo,    // the tempo changed, the timeline did not jump
     Stop,     // release held notes
+    Place,    // nothing changed: the timeline is at `beat`, for one that joins late
   };
 
   Kind kind = Kind::Stop;

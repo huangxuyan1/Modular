@@ -145,7 +145,11 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
 
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument) {
-  auto& graph = project.graph();
+  return insertTrack(project, buildTrack(project, name, instrument));
+}
+
+BuiltTrack buildTrack(const Workspace& project, const std::string& name,
+                      const InstrumentTemplate& instrument) {
   const auto source = transportOf(project);
   if (!source)
     throw std::invalid_argument("track: the project needs exactly one transport");
@@ -171,8 +175,14 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   long long order = 0;
   for (const auto other : tracks(project))
     if (const auto number = orderOf(project, other)) order = std::max(order, *number);
+  return {name,         std::move(inner), ports.node, transportPort, audioPort,
+          source->node, source->out,      mix,        order + 1};
+}
 
-  // From here the project changes, through the workspace's edit calls.
+NodeId insertTrack(Workspace& project, BuiltTrack built) {
+  auto& graph = project.graph();
+  const auto mix = built.mix;
+  // The project changes here, through the workspace's edit calls.
   // A free mix input, or a new one.
   const auto& mixNode = static_cast<const MixNode&>(graph.node(mix));
   std::optional<PortId> free;
@@ -186,16 +196,16 @@ NodeId makeTrack(Workspace& project, const std::string& name,
 
   const auto track = project.addNode({}, [&](Graph& top) {
     const auto id = top.addNode<Supernode>();
-    static_cast<Supernode&>(top.node(id)).inner() = std::move(inner);
+    static_cast<Supernode&>(top.node(id)).inner() = std::move(built.inner);
     return id;
   });
-  project.connect({}, source->node, source->out, track, transportPort);
-  project.connect({}, track, audioPort, mix, *free);
+  project.connect({}, built.transport, built.transportOut, track, built.transportIn);
+  project.connect({}, track, built.audioOut, mix, *free);
   joinSolo(project, track);
   project.setAnnotation(track, kRoleKey, kTrackRole);
-  project.setAnnotation(track, kNameKey, name);
-  project.setAnnotation(track, kOrderKey, std::to_string(order + 1));
-  project.setAnnotation({track}, ports.node, kNoPort, kRoleKey, kInstrumentRole);
+  project.setAnnotation(track, kNameKey, built.name);
+  project.setAnnotation(track, kOrderKey, std::to_string(built.order));
+  project.setAnnotation({track}, built.instrument, kNoPort, kRoleKey, kInstrumentRole);
   return track;
 }
 

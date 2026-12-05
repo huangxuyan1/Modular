@@ -41,7 +41,7 @@ std::string loopView(const ViewData& view) {
          formatPosition(loop->end) + (loop->on ? ", on\n" : ", off\n");
 }
 
-void runLoop(Workspace& project, const std::vector<std::string>& words, bool playing) {
+void runLoop(Workspace& project, const std::vector<std::string>& words) {
   const auto refuse = [] {
     throw std::invalid_argument(std::string("usage: ") + kLoopUsage);
   };
@@ -63,9 +63,8 @@ void runLoop(Workspace& project, const std::vector<std::string>& words, bool pla
   }
 
   if (!on && !range) return;
-  // The range and the switch are plain settings, set between blocks; the play
-  // loop runs beside the prompt, so nothing is set while it plays.
-  if (playing) throw std::invalid_argument("stop before editing");
+  // The range and the switch are plain settings, set between blocks: the
+  // session holds the play loop for the command.
   const auto place = upgradeTransport(project);
   const auto& loop = *loopAt(project, place);
   const double start = range ? range->first : loop.start();
