@@ -160,6 +160,14 @@ bool AudioOutputNode::drain() {
   return true;
 }
 
+std::size_t AudioOutputNode::queued() const {
+  if (!impl_) return 0;
+  return static_cast<std::size_t>(std::count_if(
+      impl_->buffers.begin(), impl_->buffers.end(), [](const Impl::Buffer& buffer) {
+        return buffer.pending && (buffer.header.dwFlags & WHDR_DONE) == 0;
+      }));
+}
+
 std::string AudioOutputNode::errorMessage() const {
   const auto error = error_.load();
   if (error == 0) return {};

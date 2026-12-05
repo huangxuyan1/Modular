@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,9 @@ public:
   // Call on the processing thread after the last block to let queued audio finish.
   // Destruction instead discards queued audio and closes the device.
   bool drain();
+  // How many blocks written the device has not played yet. Call on the
+  // processing thread; none before prepare().
+  std::size_t queued() const;
   bool failed() const { return error_.load() != 0; }
   std::string errorMessage() const override; // may allocate; never call from process()
   std::uint32_t channels() const { return channels_; }
