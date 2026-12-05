@@ -1,0 +1,361 @@
+#include "doctest.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "Arrangement.h"
+#include "ClipEdits.h"
+#include "Console.h"
+#include "Gestures.h"
+#include "Session.h"
+
+#include "SoundFontTestFiles.h"
+
+// The arrangement's clip edits as plain C++, with no toolkit: the lines a new
+// clip, a trim, a split and a copy send, and the trim and copy drags. Part of
+// daw_gui_core_tests, beside test_daw_gui_core.cpp.
+namespace {
+
+using modular::daw::ClipView;
+using modular::daw::ViewData;
+using Kind = daw_gui::ClipEdit::Kind;
+
+ClipView window(modular::NodeId id, double start, double length, double offset = 0) {
+  ClipView view;
+  view.id = id;
+  view.name = "riff";
+  view.start = start;
+  view.length = length;
+  view.offset = offset;
+  return view;
+}
+
+// Bass with a clip at beats 8 to 24, its content from beat 6; Keys with a clip
+// at beats 18 to 24 and a narrow one, two pixels a beat wide at the start zoom
+// being 24, at beats 30 to 30.25.
+ViewData clips() {
+  ViewData view;
+  modular::daw::TrackView bass;
+  bass.id = 8;
+  bass.clips = {window(9, 8, 16, 2)};
+  modular::daw::TrackView keys;
+  keys.id = 12;
+  keys.clips = {window(13, 18, 6), window(14, 30, 0.25)};
+  view.tracks = {bass, keys};
+  return view;
+}
+
+daw_gui::ArrangementView arrangement() {
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  return view;
+}
+
+float rowMiddle(const daw_gui::ArrangementView& view, std::size_t row) {
+  const auto area = daw_gui::rowArea(view, row);
+  return area.y + area.height / 2;
+}
+
+modular::daw::Session::Options quietSession() {
+  modular::daw::Session::Options options;
+  options.device = {};
+  options.stepByHand = true;
+  return options;
+}
+
+// A soundfont of one looping tone on preset 0:0.
+std::vector<std::uint8_t> toneFont() {
+  sf2test::File file;
+  std::vector<std::int16_t> points(400);
+  for (std::size_t i = 0; i < points.size(); ++i) points[i] = (i / 20) % 2 ? 9000 : -9000;
+  sf2test::Sample tone{"tone", points};
+  tone.loop = sf2test::Loop{100, 300};
+  file.samples = {tone};
+  file.instruments.push_back(
+      {"tone", {sf2test::Zone{{sf2test::set(sf2test::gen::kSampleModes, 1),
+                               sf2test::set(sf2test::gen::kSampleId, 0)}}}});
+  file.presets.push_back(
+      {"piano", 0, 0, {{{sf2test::set(sf2test::gen::kInstrument, 0)}}}});
+  return sf2test::build(file);
+}
+
+} // namespace
+
+TEST_CASE("the clip edits' lines name tracks and clips by id") {
+  CHECK(daw_gui::clipNewLine(8, 12) == "clip new #8 4:1");
+  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::Start, 9) ==
+        "clip trim #8 #9 start 3:2");
+  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::End, 20) ==
+        "clip trim #8 #9 end 6:1");
+  CHECK(daw_gui::clipSplitLine(8, 9, 16) == "clip split #8 #9 5:1");
+  CHECK(daw_gui::clipCopyLine(8, 9, 33, 8) == "clip copy #8 #9 9:2");
+  CHECK(daw_gui::clipCopyLine(8, 9, 33, 12) == "clip copy #8 #9 9:2 #12");
+
+  const ClipView clip = window(9, 8, 16, 2);
+  CHECK(daw_gui::duplicateLine(8, clip) == "clip copy #8 #9 7:1");
+  CHECK(daw_gui::splitLine(8, clip, 12) == "clip split #8 #9 4:1");
+  // On an edge or outside the window, no split.
+  for (const double beat : {8.0, 24.0, 4.0, 30.0})
+    CHECK_FALSE(daw_gui::splitLine(8, clip, beat));
+}
+
+TEST_CASE("the clip edits' lines are commands the session takes") {
+  const auto font = std::filesystem::temp_directory_path() /
+      ("modular-daw-gui-clip-edits-" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+       ".sf2");
+  {
+    std::ofstream out(font, std::ios::binary);
+    const auto bytes = toneFont();
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+  modular::daw::Session session(quietSession());
+  session.run("track add Bass " + daw_gui::quotedWord(font.string()));
+  std::error_code error;
+  std::filesystem::remove(font, error);
+  REQUIRE_FALSE(session.failed());
+  const auto track = session.view().tracks.at(0).id;
+  session.run(daw_gui::clipNewLine(track, 8));
+  REQUIRE_FALSE(session.failed());
+  auto clip = session.view().tracks[0].clips.at(0);
+  CHECK(clip.start == 8);
+  CHECK(clip.length == 16);
+
+  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::Start, 12));
+  REQUIRE_FALSE(session.failed());
+  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::End, 20));
+  REQUIRE_FALSE(session.failed());
+  clip = session.view().tracks[0].clips.at(0);
+  CHECK(clip.start == 12);
+  CHECK(clip.length == 8);
+  CHECK(clip.offset == 4);
+
+  session.run(*daw_gui::splitLine(track, clip, 16));
+  REQUIRE_FALSE(session.failed());
+  session.run(daw_gui::duplicateLine(track, session.view().tracks[0].clips.at(1)));
+  REQUIRE_FALSE(session.failed());
+  session.run(daw_gui::clipCopyLine(track, clip.id, 40, track));
+  REQUIRE_FALSE(session.failed());
+  const auto clips = session.view().tracks[0].clips;
+  REQUIRE(clips.size() == 4);
+  CHECK(clips[0].start == 12);
+  CHECK(clips[0].length == 4);
+  CHECK(clips[1].start == 16);
+  CHECK(clips[2].start == 20);
+  CHECK(clips[3].start == 40);
+}
+
+TEST_CASE("the console reads whether undo and redo have a step to take") {
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  CHECK_FALSE(console.canUndo());
+  CHECK_FALSE(console.canRedo());
+  console.send("tempo 90");
+  CHECK(console.canUndo());
+  CHECK_FALSE(console.canRedo());
+  console.send("undo");
+  CHECK_FALSE(console.canUndo());
+  CHECK(console.canRedo());
+  console.send("redo");
+  CHECK(console.canUndo());
+  CHECK_FALSE(console.canRedo());
+  // A new project starts with an empty journal.
+  console.send("new");
+  console.send("new");
+  CHECK_FALSE(console.canUndo());
+}
+
+TEST_CASE("a double click on an empty lane makes a clip at the grid cell there") {
+  const auto data = clips();
+  auto view = arrangement();
+  const auto& timeline = view.timeline;
+  const float bass = rowMiddle(view, 0);
+  const float keys = rowMiddle(view, 1);
+  CHECK(daw_gui::newClipLine(view, data, timeline.x(2.7), bass) == "clip new #8 1:3");
+  CHECK(daw_gui::newClipLine(view, data, timeline.x(40.2), keys) == "clip new #12 11:1");
+  view.timeline.pixelsPerBeat = 6;
+  CHECK(daw_gui::newClipLine(view, data, timeline.x(43.9), keys) == "clip new #12 11:1");
+  // On a clip, a header, the ruler or below the tracks: nothing.
+  view.timeline.pixelsPerBeat = 24;
+  CHECK_FALSE(daw_gui::newClipLine(view, data, timeline.x(10), bass));
+  CHECK_FALSE(daw_gui::newClipLine(view, data, view.frame.headers.x + 1, bass));
+  CHECK_FALSE(daw_gui::newClipLine(view, data, timeline.x(2), view.frame.ruler.y + 1));
+  CHECK_FALSE(daw_gui::newClipLine(view, data, timeline.x(2), rowMiddle(view, 2)));
+}
+
+TEST_CASE("a press near a clip's edge takes the edge, and in its middle the clip") {
+  const auto data = clips();
+  const auto view = arrangement();
+  const float bass = rowMiddle(view, 0);
+  const float keys = rowMiddle(view, 1);
+  const auto box = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  const float right = box.x + box.width;
+
+  auto edge = daw_gui::edgeAt(view, data, box.x, bass);
+  REQUIRE(edge);
+  CHECK(edge->track == 0);
+  CHECK(edge->clip == 0);
+  CHECK(edge->edge == daw_gui::Edge::Start);
+  CHECK(daw_gui::edgeAt(view, data, box.x + daw_gui::kEdgePixels - 1, bass));
+  CHECK_FALSE(daw_gui::edgeAt(view, data, box.x + daw_gui::kEdgePixels + 1, bass));
+  edge = daw_gui::edgeAt(view, data, right - 1, bass);
+  REQUIRE(edge);
+  CHECK(edge->edge == daw_gui::Edge::End);
+  CHECK_FALSE(daw_gui::edgeAt(view, data, right - daw_gui::kEdgePixels - 1, bass));
+  // Past the right edge is the lane.
+  CHECK_FALSE(daw_gui::edgeAt(view, data, right, bass));
+
+  // A clip six pixels wide: two pixels at each side are edges, the middle is
+  // the clip.
+  const auto narrow = daw_gui::clipArea(view, 1, data.tracks[1].clips[1]);
+  REQUIRE(narrow.width == doctest::Approx(6));
+  CHECK(daw_gui::edgeAt(view, data, narrow.x + 1, keys)->edge == daw_gui::Edge::Start);
+  CHECK(daw_gui::edgeAt(view, data, narrow.x + 5, keys)->edge == daw_gui::Edge::End);
+  CHECK_FALSE(daw_gui::edgeAt(view, data, narrow.x + 3, keys));
+}
+
+TEST_CASE("an edge dragged and let go sends one clip trim to the snapped edge") {
+  const auto data = clips();
+  auto view = arrangement();
+  const auto& timeline = view.timeline;
+  const float bass = rowMiddle(view, 0);
+  const auto box = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  daw_gui::ClipEdit edit;
+
+  // The right edge, at beat 24, dragged 3.4 beats left: 20.6 snaps to 21.
+  REQUIRE(edit.press(view, data, box.x + box.width - 2, bass, false));
+  CHECK(edit.kind() == Kind::Trim);
+  CHECK(edit.edge() == daw_gui::Edge::End);
+  CHECK(edit.track() == 8);
+  CHECK(edit.clip() == 9);
+  CHECK_FALSE(edit.dragging());
+  edit.move(view, box.x + box.width - 2 - 3.4f * 24, bass + 5);
+  CHECK(edit.dragging());
+  CHECK(edit.preview().start == 8);
+  CHECK(edit.preview().length == 13);
+  CHECK(edit.preview().offset == 2);
+  CHECK(edit.release() == "clip trim #8 #9 end 6:2");
+  CHECK(edit.kind() == Kind::None);
+  CHECK_FALSE(edit.release());
+
+  // The left edge, at beat 8, dragged 2.6 beats right: the window starts at
+  // 11 and its offset grows by 3.
+  REQUIRE(edit.press(view, data, box.x + 1, bass, false));
+  CHECK(edit.edge() == daw_gui::Edge::Start);
+  edit.move(view, box.x + 1 + 2.6f * 24, bass);
+  CHECK(edit.preview().start == 11);
+  CHECK(edit.preview().length == 13);
+  CHECK(edit.preview().offset == 5);
+  CHECK(edit.release() == "clip trim #8 #9 start 3:4");
+
+  // The start edge goes no earlier than where the content begins, beat 6,
+  // and stays before the end; the end edge stays after the start.
+  edit.press(view, data, box.x + 1, bass, false);
+  edit.move(view, timeline.x(-20), bass);
+  CHECK(edit.preview().start == 6);
+  CHECK(edit.preview().offset == 0);
+  edit.move(view, timeline.x(60), bass);
+  CHECK(edit.preview().start == 23);
+  CHECK(edit.preview().length == 1);
+  CHECK(edit.release() == "clip trim #8 #9 start 6:4");
+  edit.press(view, data, box.x + box.width - 1, bass, false);
+  edit.move(view, timeline.x(-20), bass);
+  CHECK(edit.preview().length == 1);
+  edit.move(view, timeline.x(70.2), bass);
+  CHECK(edit.preview().length == 62);
+  CHECK(edit.release() == "clip trim #8 #9 end 18:3");
+
+  // Zoomed out, a bar's grid: the content's start, beat 6, is off it, so the
+  // start edge goes no earlier than beat 8, where it is.
+  view.timeline.pixelsPerBeat = 6;
+  const auto small = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  edit.press(view, data, small.x + 1, bass, false);
+  edit.move(view, timeline.x(-20), bass);
+  CHECK(edit.preview().start == 8);
+  CHECK_FALSE(edit.release());
+  edit.press(view, data, small.x + 1, bass, false);
+  edit.move(view, small.x + 1 + 9 * 6, bass);
+  CHECK(edit.preview().start == 16);
+  CHECK(edit.release() == "clip trim #8 #9 start 5:1");
+}
+
+TEST_CASE("a trim without a drag, back to the edge, or cancelled sends nothing") {
+  const auto data = clips();
+  const auto view = arrangement();
+  const float bass = rowMiddle(view, 0);
+  const auto box = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  const float x = box.x + box.width - 1;
+  daw_gui::ClipEdit edit;
+
+  edit.press(view, data, x, bass, false);
+  edit.move(view, x - daw_gui::kDragPixels + 1, bass);
+  CHECK_FALSE(edit.dragging());
+  CHECK_FALSE(edit.release());
+
+  edit.press(view, data, x, bass, false);
+  edit.move(view, x - 100, bass);
+  edit.move(view, x + 3, bass);
+  CHECK(edit.dragging());
+  CHECK_FALSE(edit.release());
+
+  edit.press(view, data, x, bass, false);
+  edit.move(view, x - 100, bass);
+  edit.cancel();
+  CHECK(edit.kind() == Kind::None);
+  CHECK_FALSE(edit.release());
+
+  // Not on an edge, without the copy modifier, the press is the move drag's.
+  CHECK_FALSE(edit.press(view, data, box.x + 50, bass, false));
+  CHECK(edit.kind() == Kind::None);
+  CHECK_FALSE(edit.press(view, data, view.timeline.x(40), bass, false));
+  CHECK_FALSE(edit.press(view, data, view.timeline.x(40), bass, true));
+}
+
+TEST_CASE("a clip dragged with the copy modifier sends one clip copy") {
+  const auto data = clips();
+  const auto view = arrangement();
+  const auto& timeline = view.timeline;
+  const float bass = rowMiddle(view, 0);
+  const float keys = rowMiddle(view, 1);
+  daw_gui::ClipEdit edit;
+
+  // Grabbed at beat 12, moved 20.3 beats later on its own track: the copy
+  // starts at 28.
+  REQUIRE(edit.press(view, data, timeline.x(12), bass, true));
+  CHECK(edit.kind() == Kind::Copy);
+  CHECK(edit.track() == 8);
+  CHECK(edit.clip() == 9);
+  edit.move(view, timeline.x(32.3), bass);
+  CHECK(edit.dragging());
+  CHECK(edit.to() == 8);
+  CHECK(edit.preview().start == 28);
+  CHECK(edit.preview().length == 16);
+  CHECK(edit.preview().offset == 2);
+  CHECK(edit.release() == "clip copy #8 #9 8:1");
+
+  // To another track, even at the same start; below the last track it is the
+  // last one.
+  edit.press(view, data, timeline.x(12), bass, true);
+  edit.move(view, timeline.x(12), keys);
+  CHECK(edit.dragging());
+  CHECK(edit.to() == 12);
+  CHECK(edit.preview().start == 8);
+  edit.move(view, timeline.x(12), rowMiddle(view, 5));
+  CHECK(edit.to() == 12);
+  CHECK(edit.release() == "clip copy #8 #9 3:1 #12");
+
+  // An edge with the modifier copies too; back where it began, nothing.
+  const auto box = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  edit.press(view, data, box.x + 1, bass, true);
+  CHECK(edit.kind() == Kind::Copy);
+  edit.move(view, box.x + 60, bass);
+  edit.move(view, box.x + 1, bass);
+  CHECK_FALSE(edit.release());
+}

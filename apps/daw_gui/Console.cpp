@@ -114,6 +114,8 @@ void Console::read() {
   view_ = session_.view();
   file_ = session_.file();
   unsaved_ = session_.unsaved();
+  canUndo_ = session_.canUndo();
+  canRedo_ = session_.canRedo();
   quitting_ = session_.quitting();
   read_ = batches_;
 }
