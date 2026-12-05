@@ -11,7 +11,7 @@ found the story unmet: the console's text is drawn and cannot be selected.
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Policy** (window policy, decided in this ticket)
 
@@ -31,17 +31,56 @@ found the story unmet: the console's text is drawn and cannot be selected.
 
 **Behaviour**
 
-- [ ] The console gives its lines as script text: every line sent that did not fail,
+- [x] The console gives its lines as script text: every line sent that did not fail,
       in order, one to a line, without replies.
-- [ ] The console pane has a **Copy lines** button that puts that text on the
+- [x] The console pane has a **Copy lines** button that puts that text on the
       clipboard; it is disabled while the console holds no line to copy.
-- [ ] Nothing else changes: no selectable log, no file dialog.
+- [x] Nothing else changes: no selectable log, no file dialog.
 
 **Proof**
 
-- [ ] Core tests in plain C++: typed and gesture lines in order, replies out, failed
+- [x] Core tests in plain C++: typed and gesture lines in order, replies out, failed
       lines out, a notice line in, lines kept across `new` and `open`.
-- [ ] Window test: the button's text, fed to `daw_cli --script` on a new project, gives
+- [x] Window test: the button's text, fed to `daw_cli --script` on a new project, gives
       a project file and bounce identical byte for byte to the window's.
-- [ ] Ticket 19's by-hand script gains the manual replay step, and the `daw_gui` doc
+- [x] Ticket 19's by-hand script gains the manual replay step, and the `daw_gui` doc
       follows.
+
+**Built**
+
+**2026-12-05 — implementation.** Branch `claude/gui-20-copy-console-lines-232299`, from
+`origin/main` at `daf5ac2`.
+
+- *What.* `Console::script()` (`apps/daw_gui/Console.{h,cpp}`, `modular_daw_gui_core`):
+  each listed line that did not fail, in order, with a newline after each. `Window`'s
+  console row ends in a **Copy lines** button, disabled while no line would be copied,
+  that calls `ImGui::SetClipboardText` with that text and hands the keyboard back to
+  the prompt. The prompt is narrowed by the button's width.
+- *Proof.* A core test sends typed lines, a failing line, a save, a `new` twice with the
+  notice between, a batch stopped by its failure, an `open` and a line after it, and
+  checks the text exactly. A window test clicks the disabled button (the clipboard
+  stays empty), types `tempo 0` (fails) and `tempo 100`, adds a track, drops a MIDI
+  file, saves with Ctrl+S and bounces, clicks **Copy lines**, writes the clipboard to
+  a file, removes the project and WAV and runs the real `daw_cli --script` on it: exit
+  0, and both files are the window's bytes. The test harness points the toolkit's
+  clipboard at a string of its own, so no test touches the system clipboard.
+- *Red/green.* Core test red against a stub returning nothing (1 failed assertion);
+  window test red without the button (no item `Copy lines`); both green after.
+- *Checks.* `scripts/build_windows.ps1` Debug and Release, 27 of 27 each;
+  `check_docs.py`, `check_line_length.py origin/main HEAD`,
+  `check_public_content.py origin/main HEAD`, `git diff --check`.
+- *Docs.* `docs/daw-gui.md` (the console, the claim, Verification), `docs/daw.md`
+  (a window's console log), ticket 19's by-hand script step 13.
+- *Not verified.* The real program's clipboard: the Win32 build relies on Dear
+  ImGui's default Windows clipboard functions, which no test exercises; step 13 of
+  ticket 19's by-hand script checks it.
+
+**2026-12-05 — review.** Over `git diff origin/main...HEAD`, Standards and Spec, by the
+implementing session itself in turn rather than by parallel review agents.
+
+- *Standards.* Plain logic in the core library with its own test; the toolkit part is
+  one button. Comments say what and why; two-space indent; lines within 90. The
+  disabled check walks the entries each frame, as the log's drawing already does; the
+  text is built only on a click.
+- *Spec.* Every policy point is in the core test or the window test; no selectable
+  log and no file dialog were added. Nothing found to fix.
