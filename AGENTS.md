@@ -25,7 +25,10 @@ relevant linked contract instead of treating this summary as the complete design
   Read `.scratch/graph-editor/spec.md` for agreed scope,
   `.scratch/graph-editor/planning.md` for ticket/review evidence,
   `docs/graph-editor.md` for app behavior, `docs/node-io.md` for nodes and
-  `docs/graph-persistence.md` for Save/Open.
+  `docs/graph-persistence.md` for Save/Open. The DAW's window, `daw_gui`, is built
+  (daw-gui tickets 01–19): a console log replays through `daw_cli --script` to the same
+  project and bounce; its claim waits on the user's by-hand song. Read
+  `.scratch/daw-gui/spec.md` and `docs/daw-gui.md`.
 - **Build and tests:** On Windows run
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1`.
   Read `docs/windows.md` for focused checks and environment details, and `docs/web.md`

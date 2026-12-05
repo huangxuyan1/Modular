@@ -9,12 +9,15 @@ changes the project only by handing command lines to the session's `run()`, the 
 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
 the File menu), 10 (the arrangement's gestures at parity with the walking
-skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer)
-and 18 (the loop). The window opens, plays, seeks, loops, sets the tempo, saves, opens
-and bounces, adds, renames, reorders, resounds and removes tracks, makes, imports,
-moves, trims, splits, copies, renames and removes clips by mouse, writes and edits
-notes in the piano roll, undoes and redoes, and sets each track's volume, pan, mute
-and solo with meters to watch.
+skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
+18 (the loop) and 19 (the claim's automated proof). The window opens, plays, seeks,
+loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
+removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
+by mouse, writes and edits notes in the piano roll, undoes and redoes, and sets each
+track's volume, pan, mute and solo with meters to watch. The spec's claim, that the
+window drives the DAW system through command text alone and holds nothing the graph
+does not, is [proved by test](#the-claim) but for the user's song written by hand,
+which closes it in the roadmap.
 
 ## Starting it
 
@@ -394,6 +397,44 @@ resting window draws nothing, Dear ImGui's timed effects, such as a tooltip's de
 wait for the next message. The interface is scaled once, for the primary monitor's
 DPI at start; a window moved to a monitor of another DPI is not rescaled yet.
 
+## The claim
+
+The spec's claim is that the window drives the DAW system through command text alone
+and holds nothing the graph does not. It would be falsified by an edit that reaches
+the project without a command line, by a window session whose console log, replayed
+by `daw_cli --script`, does not give the same project file and the same bounce, or by
+anything the window shows that save and reopen lose or change, where selection,
+scroll, zoom, the open pane and the playhead are where the user is looking. Each is
+checked:
+
+- **No other way in.** The [build check](#the-build-check) fails a `daw_gui` source
+  that reaches past the session's calls and the view data.
+- **The log replays.** A window test performs one session of gestures covering every
+  feature, by the pointer and the keys, with no line typed: two tracks added with
+  **Add track**, a MIDI file dropped on a lane (through `drop()`, as the program
+  passes a drop on), an empty clip made by a double click and three notes
+  drawn in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and
+  duplicated with Ctrl+D, a volume fader dragged in a header and a pan fader in a
+  strip, a mute clicked and taken back by Ctrl+Z, a solo clicked on and off, a loop
+  dragged on the ruler, switched off by **Loop**, undone, redone with Ctrl+Y and undone
+  with **Undo**, a seek, Ctrl+S through the chooser and **Bounce...**. The console's
+  lines, written to a file as they stand, go to the real `daw_cli --script` on a new
+  project, which saves and bounces to the same files: both are the window's bytes.
+- **Nothing shown lives outside the project.** The view data the window drew from,
+  printed by `view`, is printed again byte for byte by a fresh `daw_cli` that opens
+  the saved project, but the playhead, which is [not saved](daw.md#view-data).
+- **Edits while playing.** A window test plays with a stepped device, draws a note in
+  the piano roll and drags a fader between two blocks, and from the block after the
+  edit, past the fader's few milliseconds of smoothing, the samples heard are the
+  edited song's bounce from the same place, sample for sample; before the edit they
+  are the bounce of the song before it. The song is never stopped for an edit: the
+  window sends `stop` only from **Stop**, Space and before New, Open and Bounce, which
+  the session refuses while playing.
+
+The user writes a short song in the window by hand, once, and judges how it looks,
+feels and sounds; that, not a test, closes the claim in the
+[roadmap](roadmap.md).
+
 ## Layers
 
 Toolkit calls stay in the drawing code, so a later framework replaces that code alone.
@@ -576,7 +617,13 @@ in CTest beside the purity check, on every platform.
   `audition` for a press held over several keys, changing nothing; the snap chosen as
   Off, a note then placed at the beat under the pointer; the wheel scrolling and
   zooming both axes; an imported clip's pedal counted as two other messages, and its
-  note moved while playing; and the hint with no clip selected. It runs in hosted CI.
+  note moved while playing; and the hint with no clip selected. The claim
+  ([above](#the-claim)): the session of gestures on a new project whose console log,
+  run by the real `daw_cli --script` (the build makes `daw_cli` first and gives the
+  test its path), saves and bounces the window's bytes, and whose view data a fresh
+  `daw_cli` prints again from the saved file; and a note drawn and a fader dragged
+  while a stepped device plays, heard as the edited song's bounce from the next
+  block, with no `stop` sent. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
@@ -590,7 +637,9 @@ is not checked by a test.
 The spec asks for Dear ImGui's test engine to perform the input. It is not used here;
 its licence differs from Dear ImGui's, and the user has not approved fetching it. The
 null-backend test covers the console, the transport bar, the arrangement's clicks,
-wheel and gestures, the mixer and the File menu without it. The marks of a muted,
+wheel and gestures, the mixer, the File menu and the claim's replay without it. Its
+input goes into Dear ImGui's queue as the Win32 backend would put it there, so a
+dropped file is the one exception: the test calls `drop()` (below). The marks of a muted,
 soloed or unheard track and the meters' bars are colours, which the text log does not
 show; the tests check the view data and the rule (`heard`) they are drawn from. So
 it is with the piano roll's shading, its selected notes' colour and the arrangement's
