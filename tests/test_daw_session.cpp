@@ -21,6 +21,8 @@
 
 #include "Script.h"
 #include "Bounce.h"
+#include "Playback.h"
+#include "Project.h"
 #include "Session.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
@@ -1686,7 +1688,7 @@ TEST_CASE("a tempo change while playing moves later notes by the anchor's beat a
   CHECK(player.run("status") == "bar 1:2.25, tempo 60, playing\n");
 }
 
-TEST_CASE("while playing, the timeline commands and views work and an edit answers "
+TEST_CASE("while playing, every command runs but new, open and bounce, which answer "
           "stop before editing") {
   Player player;
   player.song(notes(4));
@@ -1697,14 +1699,18 @@ TEST_CASE("while playing, the timeline commands and views work and an edit answe
   player.run("play");
   player.steps(3);
   const auto before = fingerprint(player.session);
-  for (const auto& edit : std::vector<std::string>{
-           "track add Other " + font, "clip import Steady " + midi, "new",
-           "bounce " + player.folder.quoted("song.wav"), "track", "frobnicate"}) {
-    CAPTURE(edit);
-    CHECK(player.session.run(edit) == "error: stop before editing\n");
+  for (const auto& refused : std::vector<std::string>{
+           "new", "open " + player.folder.quoted("song.modular"),
+           "bounce " + player.folder.quoted("song.wav")}) {
+    CAPTURE(refused);
+    CHECK(player.session.run(refused) == "error: stop before editing\n");
     CHECK(fingerprint(player.session) == before);
   }
   CHECK_FALSE(std::filesystem::exists(player.folder.path / "song.wav"));
+  // A command that is not one fails as it does when stopped.
+  CHECK(player.session.run("frobnicate") == "error: unknown command: frobnicate\n");
+  CHECK(player.session.run("track").rfind("error: usage: track ", 0) == 0);
+  CHECK(fingerprint(player.session) == before);
   CHECK(player.run("tracks") == tracks);
   CHECK(player.run("arrangement") == arrangement);
   CHECK(player.run("tempo") == "tempo 120\n");
@@ -1716,8 +1722,23 @@ TEST_CASE("while playing, the timeline commands and views work and an edit answe
                                 "level ") == 0);
   CHECK(player.session.view().transport.playing);
   player.steps(3);
+  // Every edit runs, and says what it says when stopped.
+  CHECK(player.run("track add Other " + font) == "added track Other\n");
+  CHECK(player.run("clip import Other " + midi + " 3 second") ==
+        "imported second onto Other at 3:1\n");
+  CHECK(player.run("track rename Other Keys") == "renamed track Other to Keys\n");
+  CHECK(player.run("track move Keys 1") == "moved track Keys to 1\n");
+  CHECK(player.run("clip move Keys second 5") == "moved clip second on Keys to 5:1\n");
+  CHECK(player.run("track sound Keys " + font) ==
+        "Keys plays soundfont steady.sf2, preset 0:0\n");
+  CHECK(player.run("undo") == "undid track sound Keys " + font + "\n");
+  CHECK(player.run("redo") == "redid track sound Keys " + font + "\n");
+  CHECK(player.run("clip remove Keys second") == "removed clip second from Keys\n");
+  CHECK(player.run("track remove Keys") == "removed track Keys\n");
+  player.steps(3);
+  CHECK(player.run("status").ends_with(", tempo 90, playing\n"));
+  CHECK(player.run("tracks") == tracks);
   player.run("stop");
-  CHECK(player.run("track add Other " + font).rfind("added", 0) == 0);
 }
 
 TEST_CASE("the project graph gains no node from playing") {
@@ -1897,29 +1918,508 @@ TEST_CASE("quit while playing stops the sound before the program ends") {
   CHECK(player.heard->finished == 1);
 }
 
-// --- ticket 11 with ticket 10: editing and scripts while playing ---------------
+// --- edits while playing (DAW GUI ticket 09) -----------------------------------
 
-TEST_CASE("while playing, ticket 11's edits answer stop before editing") {
+namespace {
+
+// A note held for eight beats, and a short one at beat 16.
+std::vector<std::uint8_t> heldNote() {
+  return miditest::midiFile({miditest::noteOn(0, 60, 127), miditest::noteOff(3840, 60),
+                             miditest::noteOn(7680, 64, 127),
+                             miditest::noteOff(7920, 64)},
+                            480 * 17);
+}
+
+} // namespace
+
+TEST_CASE("a clip removed while playing is silent from the next block, and undo brings "
+          "it back") {
+  Player player;
+  player.song(heldNote());
+  player.run("play");
+  player.steps(50);
+  REQUIRE(sounding(player.heard->left, 100, 25000));
+  // The clip holds key 60 when it goes: its note is released, not left to
+  // sound on in the instrument.
+  player.run("clip remove Steady 1");
+  player.steps(50);
+  CHECK(silent(player.heard->left, 25000 + 500, 50000));
+  // Back at beat 2.08, inside the held note, which began earlier and is not
+  // sounded; the note at beat 16 plays as the bounce plays it.
+  CHECK(player.run("undo") == "undid clip remove Steady 1\n");
+  player.steps(750);
+  const auto& heard = player.heard->left;
+  CHECK(silent(heard, 25000 + 500, 16 * 24000));
+  const auto left = bounced(player.session, 0);
+  REQUIRE(left.size() > 16 * 24000 + 20000);
+  CHECK(sounding(heard, 16 * 24000 + 100, 16 * 24000 + 5000));
+  CHECK(std::equal(heard.begin() + 16 * 24000, heard.begin() + 16 * 24000 + 20000,
+                   left.begin() + 16 * 24000));
+}
+
+TEST_CASE("a track removed while playing is silent at once, and undo brings it back "
+          "sounding") {
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  player.steps(50); // frame 25000, inside the second note
+  player.run("track remove Steady");
+  player.steps(10);
+  CHECK(silent(player.heard->left, 25000, 30000));
+  CHECK(player.run("undo") == "undid track remove Steady\n");
+  player.steps(140);
+  // The second note began before the track came back and is not sounded;
+  // from the third on the track plays as the bounce does.
+  const auto& heard = player.heard->left;
+  CHECK(silent(heard, 25000, 48000));
+  const auto left = bounced(player.session, 0);
+  REQUIRE(heard.size() == 100000);
+  CHECK(sounding(heard, 48000 + 100, 48000 + 11000));
+  CHECK(std::equal(heard.begin() + 48000, heard.end(), left.begin() + 48000));
+  CHECK(player.run("redo") == "redid track remove Steady\n");
+  player.steps(4);
+  CHECK(silent(player.heard->left, 100000, 102000));
+}
+
+TEST_CASE("a track added while playing sounds from the current place and no note that "
+          "began earlier") {
+  Player player;
+  const auto font = player.folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto midi = player.folder.write("song.mid", notes(8, 60, 127));
+  player.run("play"); // an empty project plays silence
+  player.steps(50);
+  player.run("track add Late " + font);
+  player.run("clip import Late " + midi);
+  player.steps(150);
+  const auto& heard = player.heard->left;
+  REQUIRE(heard.size() == 100000);
+  CHECK(silent(heard, 0, 48000));
+  CHECK(player.run("status") == "bar 2:1.167, tempo 120, playing\n");
+  const auto left = bounced(player.session, 0);
+  CHECK(sounding(heard, 48000 + 100, 48000 + 11000));
+  CHECK(std::equal(heard.begin() + 48000, heard.end(), left.begin() + 48000));
+}
+
+TEST_CASE("a clip added between the same two blocks as a tempo change still plays") {
+  Player player;
+  const auto font = player.folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto midi = player.folder.write("song.mid", notes(8, 60, 127));
+  player.run("track add Late " + font);
+  player.run("play");
+  player.steps(50); // beat 1.0417 at frame 25000
+  player.run("clip import Late " + midi);
+  player.run("tempo 60"); // no block between: the timer has two things to say
+  player.steps(150);
+  // From the anchor a beat is 48000 frames: the note at beat 2 starts at
+  // 25000 + 0.9583 * 48000 = 71000 and ends half a beat later.
+  const auto& heard = player.heard->left;
+  CHECK(silent(heard, 0, 71000));
+  CHECK(sounding(heard, 71000 + 100, 95000));
+  CHECK(silent(heard, 95000 + 500, 100000));
+}
+
+TEST_CASE("a track that is not touched plays through edits elsewhere exactly as an "
+          "uninterrupted run") {
+  const auto play = [](bool edited) {
+    Player player;
+    player.song(notes(8, 60, 127));
+    const auto font = player.folder.quoted("steady.sf2");
+    const auto late = player.folder.write("late.mid", notes(2, 67, 127));
+    player.run("play");
+    // Each edit falls between two blocks, at frames that are no beat's.
+    const std::vector<std::string> edits{
+        "track add Other " + font,
+        "clip import Other " + late + " 90",
+        "clip move Other 1 80",
+        "undo",
+        "redo",
+        "track rename Other Pad",
+        "clip import Pad " + late + " 95 again",
+        "clip remove Pad 1",
+        "track sound Pad " + font,
+        "undo",
+        "track move Pad 1",
+        "track remove Pad",
+        "undo",
+        "redo",
+    };
+    for (const auto& edit : edits) {
+      player.steps(13);
+      if (edited) player.run(edit);
+    }
+    player.steps(100);
+    player.run("stop");
+    return std::pair{player.heard->left, player.heard->right};
+  };
+  const auto plain = play(false);
+  const auto edited = play(true);
+  REQUIRE(plain.first.size() == 500 * (14 * 13 + 100));
+  CHECK(sounding(plain.first, 100, 11000));
+  CHECK(edited.first == plain.first);
+  CHECK(edited.second == plain.second);
+}
+
+TEST_CASE("a clip moved while it holds a note releases it and plays on, each note "
+          "once") {
+  Player player;
+  player.song(heldNote());
+  player.run("play");
+  player.steps(50);
+  REQUIRE(sounding(player.heard->left, 100, 25000));
+  const auto built = player.session.enginesBuilt();
+  // Four beats later: the held note is released at once and starts again at
+  // beat 4, frame 96000, as the bounce of the moved song plays it.
+  CHECK(player.run("clip move Steady 1 2") == "moved clip song on Steady to 2:1\n");
+  player.steps(250);
+  const auto& heard = player.heard->left;
+  REQUIRE(heard.size() == 150000);
+  CHECK(silent(heard, 25000 + 500, 96000));
+  const auto left = bounced(player.session, 0);
+  CHECK(sounding(heard, 96000 + 100, 150000));
+  CHECK(std::equal(heard.begin() + 96000, heard.end(), left.begin() + 96000));
+  // Back where it was, at beat 6.25: the note held from beat 4 is released,
+  // and it began before now in its old place, so it is not struck again.
+  CHECK(player.run("undo") == "undid clip move Steady 1 2\n");
+  player.steps(100);
+  CHECK(silent(player.heard->left, 150000 + 500, 200000));
+  CHECK(player.session.enginesBuilt() == built);
+}
+
+TEST_CASE("a value change while playing builds no Engine, and a structural edit builds "
+          "one") {
+  Player player;
+  CHECK(player.session.enginesBuilt() == 0);
+  player.song(notes(8));
+  const auto font = player.folder.quoted("steady.sf2");
+  const auto midi = player.folder.quoted("song.mid");
+  CHECK(player.session.enginesBuilt() == 0); // stopped, nothing runs
+  player.run("play");
+  player.steps(3);
+  auto built = player.session.enginesBuilt();
+  CHECK(built == 1);
+  for (const auto& value : std::vector<std::string>{
+           "tempo 90", "clip move Steady 1 2", "seek 3", "track rename Steady Lead",
+           "track move Lead 1", "undo", "redo", "status", "tracks",
+           "arrangement", "problems", "view", "help"}) {
+    CAPTURE(value);
+    player.run(value);
+    player.steps(1);
+    CHECK(player.session.enginesBuilt() == built);
+  }
+  for (const auto& structural : std::vector<std::string>{
+           "clip import Lead " + midi + " 5", "undo", "redo", "clip remove Lead 2",
+           "track add Other " + font, "track sound Other " + font,
+           "track remove Other"}) {
+    CAPTURE(structural);
+    player.run(structural);
+    player.steps(1);
+    CHECK(player.session.enginesBuilt() == ++built);
+  }
+  // A command that fails changes nothing and builds nothing.
+  CHECK(player.session.run("clip remove Lead 9") == "error: clip: Lead has no clip 9\n");
+  CHECK(player.session.enginesBuilt() == built);
+  player.run("stop");
+  player.run("track add Third " + font);
+  CHECK(player.session.enginesBuilt() == built);
+}
+
+namespace {
+
+// A song of eight notes, one per beat and half a beat long, played alone for
+// `blocks` blocks: what a test's edited run is compared with.
+std::vector<float> playedAlone(std::size_t blocks) {
+  Player plain;
+  plain.song(notes(8, 60, 127));
+  plain.run("play");
+  plain.steps(blocks);
+  return plain.heard->left;
+}
+
+// Whether heard[from, to) is whole[from - shift, to - shift).
+bool sameAs(const std::vector<float>& heard, const std::vector<float>& whole,
+            std::size_t from, std::size_t to, std::size_t shift = 0) {
+  REQUIRE(to <= heard.size());
+  REQUIRE(to - shift <= whole.size());
+  return std::equal(heard.begin() + from, heard.begin() + to,
+                    whole.begin() + (from - shift));
+}
+
+} // namespace
+
+TEST_CASE("a clip trimmed while playing plays its window from the next block, undo and "
+          "redo included, and no Engine is built") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50); // frame 25000, inside the second note
+  player.run("clip trim Steady 1 end 2"); // the window ends at beat 4, frame 96000
+  player.steps(170);
+  CHECK(sameAs(heard, whole, 0, 25000));
+  // The clip found its place again: the held note is released, the third and
+  // fourth play on their frames, and nothing sounds past the window's end.
+  CHECK(silent(heard, 25100, 48000));
+  CHECK(sameAs(heard, whole, 48000, 96000));
+  CHECK(silent(heard, 96000, 110000));
+  CHECK(player.run("undo") == "undid clip trim Steady 1 end 2\n");
+  player.steps(40);
+  // Frame 110000 is inside the fifth beat's rest; the sixth note is whole.
+  CHECK(silent(heard, 110000, 120000));
+  CHECK(sameAs(heard, whole, 120000, 130000));
+  CHECK(player.run("redo") == "redid clip trim Steady 1 end 2\n");
+  player.steps(40);
+  // The window's end is behind: the sixth note is released and no more play.
+  CHECK(silent(heard, 130100, 150000));
+  CHECK(player.session.enginesBuilt() == built);
+  player.run("stop");
+}
+
+TEST_CASE("a clip split while playing plays both parts on their frames, and undo joins "
+          "them again") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("clip split Steady 1 2"); // at beat 4, frame 96000
+  CHECK(player.session.enginesBuilt() == built + 1);
+  CHECK(player.session.view().tracks.at(0).clips.size() == 2);
+  player.steps(170);
+  // The first part is a trimmed clip and releases what it held; from the
+  // third note on, both parts play as the one clip did.
+  CHECK(sameAs(heard, whole, 0, 25000));
+  CHECK(silent(heard, 25100, 48000));
+  CHECK(sameAs(heard, whole, 48000, 110000));
+  CHECK(player.run("undo") == "undid clip split Steady 1 2\n");
+  CHECK(player.session.enginesBuilt() == built + 2);
+  CHECK(player.session.view().tracks.at(0).clips.size() == 1);
+  player.steps(40);
+  CHECK(sameAs(heard, whole, 120000, 130000));
+  CHECK(player.run("redo") == "redid clip split Steady 1 2\n");
+  CHECK(player.session.enginesBuilt() == built + 3);
+  player.steps(40);
+  // The second part came back while the sixth note sounded: it is cut, and
+  // the seventh is whole.
+  CHECK(sameAs(heard, whole, 144000, 150000));
+  player.run("stop");
+}
+
+TEST_CASE("a clip copied, a clip made and a clip renamed while playing leave the playing "
+          "clip untouched") {
+  const auto whole = playedAlone(500);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("clip copy Steady 1 3"); // a copy at beat 8, frame 192000
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(10);
+  player.run("clip new Steady 5 1 fill");
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(10);
+  player.run("clip rename Steady fill gap");
+  CHECK(player.session.enginesBuilt() == built);
+  CHECK(player.run("undo") == "undid clip rename Steady fill gap\n");
+  CHECK(player.run("redo") == "redid clip rename Steady fill gap\n");
+  CHECK(player.session.enginesBuilt() == built);
+  CHECK(player.run("undo") == "undid clip rename Steady fill gap\n");
+  CHECK(player.run("undo") == "undid clip new Steady 5 1 fill\n");
+  CHECK(player.session.enginesBuilt() == ++built);
+  CHECK(player.run("redo") == "redid clip new Steady 5 1 fill\n");
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(430);
+  REQUIRE(heard.size() == 250000);
+  // The clip that was playing never noticed, and the copy plays the same
+  // notes two bars later.
+  CHECK(sameAs(heard, whole, 0, 192000));
+  CHECK(sameAs(heard, whole, 192000, 250000, 192000));
+  player.run("stop");
+}
+
+TEST_CASE("a gesture's commands run while playing and are one step of undo") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("gesture drag clip move Steady 1 2");
+  player.steps(2);
+  player.run("gesture drag clip move Steady 1 3");
+  player.steps(48);
+  // The clip now starts at beat 8: nothing sounds once the held note is cut.
+  CHECK(silent(heard, 25100, 50000));
+  CHECK(player.run("undo") == "undid clip move Steady 1 3\n");
+  CHECK(player.run("undo") == "undid clip import Steady " +
+                                  player.folder.quoted("song.mid") + "\n");
+  CHECK(player.run("redo").rfind("redid clip import Steady ", 0) == 0);
+  player.steps(100);
+  // Back at bar 1 from frame 50000: the fourth note, at frame 72000, is whole.
+  CHECK(sameAs(heard, whole, 72000, 100000));
+  CHECK(player.session.enginesBuilt() == built + 2);
+  CHECK(player.session.run("gesture drag undo") ==
+        "error: gesture: undo is not one step\n");
+  player.run("stop");
+}
+
+TEST_CASE("a transport replaced while playing plays on from the same place") {
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  player.steps(50);
+  // What a command may do, as the loop's upgrade and its undo do, made here
+  // through the workspace's edit calls: a bare timer in the transport
+  // supernode's place, in one batch.
+  auto& project = player.session.workspace();
+  auto& graph = project.graph();
+  const auto old = transportNode(graph);
+  const auto track = trackNodes(graph).at(0);
+  const auto wire = graph.connectionsOf(old).at(0);
+  project.beginBatch("replace the timer");
+  project.disconnect({}, wire.dstNode, wire.dstPort);
+  project.removeNode({}, old);
+  const auto fresh = project.addNode<TimerNode>({}, 120.0);
+  project.connect({}, fresh, static_cast<TimerNode&>(graph.node(fresh)).transport(),
+                  track, wire.dstPort);
+  project.commitBatch();
+  // The next command finds the project changed and follows it.
+  player.run("tracks");
+  CHECK(player.run("status") == "bar 1:2.042, tempo 120, playing\n");
+  player.steps(100);
+  CHECK(player.run("status") == "bar 1:4.125, tempo 120, playing\n");
+  // The new timer's play-from releases the second note; the third and fourth
+  // land on their frames.
+  const auto left = bounced(player.session, 0);
+  const auto& heard = player.heard->left;
+  REQUIRE(heard.size() == 75000);
+  CHECK(std::equal(heard.begin() + 48000, heard.end(), left.begin() + 48000));
+  CHECK(sounding(heard, 48000 + 100, 48000 + 11000));
+  // And back: the old timer returns and goes on from where the new one was.
+  CHECK(player.run("undo") == "undid replace the timer\n");
+  player.steps(50);
+  CHECK(player.run("stop") == "stopped at bar 2:1.167\n");
+  CHECK(std::equal(heard.begin() + 96000, heard.end(), left.begin() + 96000));
+}
+
+TEST_CASE("a change the play loop cannot follow is refused; taken back, the song plays "
+          "on") {
+  auto heard = std::make_shared<Heard>();
+  Workspace project = daw::newProject();
+  daw::Playback playback(testDevice(heard), 500, true);
+  playback.start(project);
+  REQUIRE(playback.step());
+  // A soundfont node never given a file refuses to prepare.
+  project.beginBatch();
+  project.addNode<SoundFontNode>({});
+  CHECK_THROWS_AS(playback.follow(project), std::invalid_argument);
+  project.rollbackBatch();
+  playback.settle(project);
+  CHECK(playback.step());
+  CHECK(playback.reap().empty());
+  CHECK(playback.enginesBuilt() == 2); // the one that failed built nothing
+  playback.stop();
+  CHECK(heard->blocks == 2);
+}
+
+TEST_CASE("a project the play loop cannot run stops playback with the reason") {
   Player player;
   player.song(notes(4));
-  player.run("clip import Steady " + player.folder.quoted("song.mid") + " 3 second");
-  const auto font = player.folder.quoted("steady.sf2");
   player.run("play");
   player.steps(2);
-  const auto before = fingerprint(player.session);
-  for (const auto& edit : std::vector<std::string>{
-           "track rename Steady Other", "track move Steady 1", "track remove Steady",
-           "track sound Steady " + font, "clip move Steady 1 2",
-           "clip remove Steady 1", "undo", "redo"}) {
-    CAPTURE(edit);
-    CHECK(player.session.run(edit) == "error: stop before editing\n");
-    CHECK(player.session.failed());
-    CHECK(fingerprint(player.session) == before);
-  }
-  CHECK(player.run("help").find("track rename") != std::string::npos);
-  player.run("stop");
-  CHECK(player.run("track rename Steady Other") == "renamed track Steady to Other\n");
+  // Around the session and its journal, so no command can take it back.
+  player.session.workspace().addNode<SoundFontNode>({});
+  const auto reply = player.session.run("tracks");
+  CHECK(reply.rfind("error: soundfont: ", 0) == 0);
+  CHECK_FALSE(player.session.step());
+  CHECK(player.session.run("status").rfind("playback stopped: soundfont: ", 0) == 0);
+  CHECK(player.run("status").ends_with(", stopped\n"));
 }
+
+namespace {
+
+// A device that takes each block in about a fifth of a millisecond and keeps
+// none of it: a real play thread runs against it for as long as a test likes.
+class PacedDevice : public daw::SoundDevice {
+public:
+  explicit PacedDevice(std::shared_ptr<std::atomic<std::size_t>> blocks)
+      : blocks_(std::move(blocks)) {}
+  std::string write(std::span<const float>, std::span<const float>) override {
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    ++*blocks_;
+    return {};
+  }
+
+private:
+  std::shared_ptr<std::atomic<std::size_t>> blocks_;
+};
+
+} // namespace
+
+TEST_CASE("commands run beside a real play thread, again and again, with no deadlock "
+          "and no failure") {
+#ifdef __EMSCRIPTEN__
+  return; // the web build has no threads; Play refuses there (see above)
+#endif
+  Folder folder;
+  const auto blocks = std::make_shared<std::atomic<std::size_t>>(0);
+  Session session(Session::Options{
+      256,
+      [blocks](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<PacedDevice>(blocks);
+      },
+      false});
+  const auto font = folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto midi = folder.write("song.mid", notes(64, 60, 127));
+  const auto run = [&](const std::string& command) {
+    const auto reply = session.run(command);
+    REQUIRE_MESSAGE(reply.rfind("error:", 0) != 0, command << " -> " << reply);
+    REQUIRE_MESSAGE(reply.find("playback stopped") == std::string::npos,
+                    command << " -> " << reply);
+  };
+  run("track add Steady " + font);
+  run("clip import Steady " + midi);
+  run("play");
+  const auto tracks = session.run("tracks");
+  for (int round = 0; round < 40; ++round) {
+    CAPTURE(round);
+    const std::size_t before = *blocks;
+    run("track add Other " + font);
+    run("clip import Other " + midi + " 2");
+    run("clip move Other 1 3");
+    run("tempo " + std::to_string(100 + round));
+    run("undo");
+    run("redo");
+    run("seek 1");
+    run("status");
+    run("arrangement");
+    run("view");
+    run("track sound Other " + font);
+    run("clip remove Other 1");
+    run("undo");
+    run("track remove Other");
+    // The play thread reads the meters every block: the removed track's must
+    // be gone from what it reads before it runs again.
+    run("view");
+    // The loop goes on between the commands.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (*blocks < before + 2 && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
+    REQUIRE(*blocks >= before + 2);
+  }
+  CHECK(session.enginesBuilt() == 1 + 40 * 6);
+  CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
+  CHECK(session.run("tracks") == tracks);
+  CHECK_FALSE(session.failed());
+}
+
+// --- ticket 11 with ticket 10: scripts while playing ---------------------------
 
 TEST_CASE("play in a script starts playing and the script goes on; its end stops it") {
   // Stepped by hand, nothing plays between lines, so what the script prints is

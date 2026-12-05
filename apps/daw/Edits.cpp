@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 #include "Mixer.h"
@@ -68,30 +69,29 @@ void removeTrack(Workspace& project, NodeId track) {
 }
 
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
-                   std::span<const std::uint8_t> bytes, std::uint16_t bank,
-                   std::uint16_t program) {
+                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program) {
   const auto place = soundFontPlaceOf(project, track);
   if (!place)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
   const auto& path = place->path;
   const auto old = place->node;
   auto& graph = project.graphAt(path);
-  const auto& font = static_cast<const SoundFontNode&>(graph.node(old));
+  const auto& was = static_cast<const SoundFontNode&>(graph.node(old));
   // What the new node takes over, read before the old one goes.
   const auto wires = graph.connectionsOf(old);
-  const auto oldMidi = font.midiIn();
-  const auto oldOut = font.out();
-  const auto voices = font.voiceLimit();
+  const auto oldMidi = was.midiIn();
+  const auto oldOut = was.out();
+  const auto voices = was.voiceLimit();
 
   for (const auto& wire : wires) project.disconnect(path, wire.dstNode, wire.dstPort);
   project.removeNode(path, old); // kept by the journal, with what it had loaded
-  // The file is read here, after the old node went: a file that does not
-  // parse or lacks the preset throws, and the command's batch puts it back.
+  // The preset is chosen here, after the old node went: a file that lacks it
+  // throws, and the command's batch puts the old node back.
   const auto fresh = project.addNode(path, [&](Graph& inner) {
     const auto id = inner.addNode<SoundFontNode>();
     auto& node = static_cast<SoundFontNode&>(inner.node(id));
     node.setVoiceLimit(voices);
-    node.loadLinked(file, bytes);
+    node.loadLinked(file, std::move(font));
     node.setPreset(bank, program);
     return id;
   });

@@ -326,19 +326,31 @@ void setSolo(Workspace& project, NodeId track, bool solo) {
 }
 
 void LevelMeters::find(Workspace& project) {
-  meters_.clear();
-  output_ = nullptr;
+  // Found apart and then put in place, so a throw leaves what was found before.
+  std::vector<Meter> meters;
   auto& graph = project.graph();
   for (const auto track : tracks(project)) {
     const auto place = stripOf(project, track);
     if (!place) continue;
     auto& inner = static_cast<Supernode&>(graph.node(track)).inner();
-    meters_.push_back({track, &static_cast<LevelMeterNode&>(inner.node(place->meter))});
+    meters.push_back({track, &static_cast<LevelMeterNode&>(inner.node(place->meter))});
   }
-  if (const auto output = mainOutputOf(project))
-    output_ = &nodeAs<MainOutputNode>(graph, *output);
+  const auto found = mainOutputOf(project);
+  const MainOutputNode* output = found ? &nodeAs<MainOutputNode>(graph, *found) : nullptr;
   // Room for every level, so take() fills them in place.
-  taken_.tracks.assign(meters_.size(), TrackLevel{});
+  Levels taken;
+  taken.tracks.assign(meters.size(), TrackLevel{});
+  const bool same = output == output_ &&
+                    std::equal(meters.begin(), meters.end(), meters_.begin(),
+                               meters_.end(), [](const Meter& a, const Meter& b) {
+                                 return a.track == b.track && a.node == b.node;
+                               });
+  meters_ = std::move(meters);
+  output_ = output;
+  taken_ = std::move(taken);
+  // The same meters keep their levels: a command that changed none of them
+  // does not blank what the views show until the next block.
+  if (same) return;
   const std::lock_guard lock(mutex_);
   levels_ = {};
   levels_.tracks.reserve(meters_.size());
@@ -356,6 +368,14 @@ void LevelMeters::take() {
 Levels LevelMeters::read() const {
   const std::lock_guard lock(mutex_);
   return levels_;
+}
+
+void LevelMeters::clear() {
+  meters_.clear();
+  output_ = nullptr;
+  taken_ = {};
+  const std::lock_guard lock(mutex_);
+  levels_ = {};
 }
 
 } // namespace modular::daw

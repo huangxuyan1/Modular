@@ -98,9 +98,14 @@ void setMute(Workspace& project, NodeId track, bool mute);
 void setSolo(Workspace& project, NodeId track, bool solo);
 
 // The meter levels while playing: each track's strip meter and the song's
-// main output, as the largest sample magnitude of the last block. find() runs
-// on the session's thread before Play starts; take() on the thread that runs
-// the Engine, between blocks; read() on any thread.
+// main output, as the largest sample magnitude of the last block.
+//
+// find() runs on the session's thread: before Play starts, and after each
+// command while the play loop is held, since an edit may add or take away a
+// meter. take() runs on the thread that runs the Engine, between blocks, and
+// reads those nodes only: it never looks anything up in the project, which the
+// session's thread may be reading then (a supernode re-derives its ports on
+// every read). read() runs on any thread.
 struct TrackLevel {
   NodeId track = kNoNode;
   double level = 0.0;
@@ -111,8 +116,10 @@ struct Levels {
 };
 class LevelMeters {
 public:
-  // Finds each track's strip meter and the main output, and clears the
-  // levels. The nodes found must outlive every take() until the next find().
+  // Finds each track's strip meter and the main output. Never beside take().
+  // The nodes found must outlive every take() until the next find() or
+  // clear(). The levels are kept when the meters found are the ones found
+  // before, and cleared otherwise.
   void find(Workspace& project);
   // Takes each found strip meter's peak and the main output's block peak.
   // It reads only the nodes find() found, never the project: a lookup there
@@ -120,6 +127,8 @@ public:
   // reads of the same project.
   void take();
   Levels read() const;
+  // Forgets the levels and the meters. Never beside take().
+  void clear();
 
 private:
   struct Meter {
