@@ -119,6 +119,34 @@ TEST_CASE("a failed command is listed as failed and changes nothing") {
   CHECK(session.run("arrangement") == before);
 }
 
+TEST_CASE("the console's lines copy as a script: every line that did not fail, in "
+          "order, without replies") {
+  Folder folder;
+  const std::string project = quoted(folder.file("song.modular"));
+  modular::daw::Session session(quietSession());
+  daw_gui::Console console(session);
+  CHECK(console.script().empty());
+
+  console.send("tempo 90");
+  console.send("arrangement");
+  console.send("tempo -4");  // fails: not copied
+  console.send("save " + project);
+  console.send("tempo 100");
+  // Unsaved changes: the first `new` gets the notice, the second acts. Neither
+  // failed, so both are copied, and the lines before stay.
+  console.send(Lines{"new", "new"});
+  REQUIRE(console.entries()[5].reply.rfind("notice: ", 0) == 0);
+  CHECK_FALSE(console.entries()[5].failed);
+  // A batch stops at its first failure: the line after it is never sent.
+  console.send(Lines{"tempo 0", "tempo 120"});
+  console.send("open " + project);
+  console.send("tempo 80");
+
+  CHECK(console.script() == "tempo 90\narrangement\nsave " + project +
+                                "\ntempo 100\nnew\nnew\nopen " + project +
+                                "\ntempo 80\n");
+}
+
 TEST_CASE("a blank line is not sent") {
   modular::daw::Session session(quietSession());
   daw_gui::Console console(session);
