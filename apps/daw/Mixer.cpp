@@ -325,32 +325,37 @@ void setSolo(Workspace& project, NodeId track, bool solo) {
   setSource(project, track, &StripPlace::solo, flag(solo));
 }
 
-void LevelMeters::take(Workspace& project) {
-  Levels levels;
+void LevelMeters::find(Workspace& project) {
+  meters_.clear();
+  output_ = nullptr;
   auto& graph = project.graph();
   for (const auto track : tracks(project)) {
     const auto place = stripOf(project, track);
     if (!place) continue;
     auto& inner = static_cast<Supernode&>(graph.node(track)).inner();
-    auto& meter = static_cast<LevelMeterNode&>(inner.node(place->meter));
-    levels.tracks.push_back({track, meter.takePeak()});
+    meters_.push_back({track, &static_cast<LevelMeterNode&>(inner.node(place->meter))});
   }
-  if (const auto output = mainOutputOf(project)) {
-    const auto& node = nodeAs<MainOutputNode>(graph, *output);
-    levels.song = std::max(peakOf(node.left()), peakOf(node.right()));
-  }
+  if (const auto output = mainOutputOf(project))
+    output_ = &nodeAs<MainOutputNode>(graph, *output);
+  // Room for every level, so take() fills them in place.
+  taken_.tracks.assign(meters_.size(), TrackLevel{});
   const std::lock_guard lock(mutex_);
-  levels_ = std::move(levels);
+  levels_ = {};
+  levels_.tracks.reserve(meters_.size());
+}
+
+void LevelMeters::take() {
+  for (std::size_t i = 0; i < meters_.size(); ++i)
+    taken_.tracks[i] = {meters_[i].track, meters_[i].node->takePeak()};
+  taken_.song.reset();
+  if (output_) taken_.song = std::max(peakOf(output_->left()), peakOf(output_->right()));
+  const std::lock_guard lock(mutex_);
+  levels_ = taken_;
 }
 
 Levels LevelMeters::read() const {
   const std::lock_guard lock(mutex_);
   return levels_;
-}
-
-void LevelMeters::clear() {
-  const std::lock_guard lock(mutex_);
-  levels_ = {};
 }
 
 } // namespace modular::daw

@@ -542,11 +542,14 @@ missing loop is `loop none`, with no range; an `other` node of no known kind has
 playing, the transport record ends with the song's `level` and a `meter` record follows
 for each track with a strip, `meter track #7 level 0.25`: the largest sample magnitude of
 the last block, the song's read from the main output and a track's from its strip's
-level meter, between blocks on the play loop's thread. Stopped, there are none. A later
-field is a new pair, so the form only grows. Printed by a script, saved, and printed
-again by a fresh `daw_cli` that opens the file, it is the same bytes: nothing the views
-show lives outside the project file, except the playhead, which is where the user is
-and is not saved.
+level meter, between blocks on the play loop's thread. Play finds those meters and the
+main output when it starts, on the session's thread; the play loop then reads only
+those nodes and never looks anything up in the project, because the views read the
+project at the same time and a lookup, such as a track's ports, is not safe beside them.
+Stopped, there are none. A later field is a new pair, so the form only grows. Printed
+by a script, saved, and printed again by a fresh `daw_cli` that opens the file, it is
+the same bytes: nothing the views show lives outside the project file, except the
+playhead, which is where the user is and is not saved.
 
 ## Bounce
 
@@ -718,7 +721,9 @@ bounce of the same passages sample for sample; a seek while playing falls silent
 plays the new beat as the bounce does; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
-and stop. Real sound is checked by hand (walking-skeleton ticket 12).
+and stop. One test plays on the worker thread, unpaced, while the session reads
+`status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
+meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 
 `daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
 saved and reopened prints the same `tracks` and `arrangement` and bounces the same

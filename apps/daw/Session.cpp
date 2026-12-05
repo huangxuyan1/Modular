@@ -693,9 +693,10 @@ std::string Session::play(const Words& words) {
   if (playback_.playing()) return "already playing\n";
   // What is wrong comes first, so a silent track cannot be missed.
   auto said = problemLines(view());
-  meters_.clear();
-  // The meters are read on the play loop's own thread, between its blocks.
-  const auto from = playback_.start(project_, [this] { meters_.take(project_); });
+  // Found here, on the session's thread; read on the play loop's own thread,
+  // between its blocks. The graph keeps its shape while playing.
+  meters_.find(project_);
+  const auto from = playback_.start(project_, [this] { meters_.take(); });
   return said + "playing from bar " + formatPosition(from) + '\n';
 }
 
