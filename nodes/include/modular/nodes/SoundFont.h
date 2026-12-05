@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -160,8 +161,12 @@ public:
   // Every instrument zone the preset can play. Throws if the file lacks it.
   std::vector<Zone> zones(PresetNumber preset) const;
 
-  // The file's bytes as loaded, whole: what a soundfont node saves.
-  std::span<const std::uint8_t> bytes() const { return bytes_; }
+  // The file's bytes as loaded, whole: what a soundfont node saves. Copies of
+  // a SoundFont share them, so a copy costs its tables, not the file.
+  std::span<const std::uint8_t> bytes() const {
+    if (!bytes_) return {};
+    return *bytes_;
+  }
 
   // What the file uses that the reader ignores or skips, each kind once, in the
   // errors' short form: "soundfont: reverb and chorus sends are ignored".
@@ -169,7 +174,7 @@ public:
 
   // One 16-bit point of the sample data.
   std::int16_t point(std::size_t index) const {
-    const auto* p = bytes_.data() + sample_data_ + 2 * index;
+    const auto* p = data_ + sample_data_ + 2 * index;
     return static_cast<std::int16_t>(static_cast<std::uint16_t>(p[0] | (p[1] << 8)));
   }
 
@@ -197,7 +202,8 @@ private:
     bool rom = false;           // its points are in a ROM, not in the file
   };
 
-  std::vector<std::uint8_t> bytes_;
+  std::shared_ptr<const std::vector<std::uint8_t>> bytes_;
+  const std::uint8_t* data_ = nullptr; // bytes_'s, read by point()
   std::size_t sample_data_ = 0; // byte offset of the first point
   std::vector<Preset> presets_;
   std::vector<Zones> instruments_;
