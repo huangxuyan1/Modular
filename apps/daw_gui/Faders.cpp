@@ -34,13 +34,10 @@ std::string oneDecimal(double value) {
   return text;
 }
 
-// A value as a line writes it: "-inf", or its shortest form, never "-0".
+// A value as a line writes it: "-inf" for silence, or its shortest form.
 std::string valueWord(double value) {
-  if (std::isinf(value)) return value < 0 ? "-inf" : "inf";
-  return numberText(value + 0.0);
+  return std::isinf(value) ? "-inf" : numberText(value);
 }
-
-std::string id(NodeId track) { return idText(track).substr(1); }
 
 } // namespace
 
@@ -120,7 +117,7 @@ bool FaderDrag::press(NodeId track, Fader fader, double value) {
   fader_ = fader;
   released_ = false;
   value_ = sent_ = fader == Fader::Volume ? volumeValue(value) : panValue(value);
-  key_ = (fader == Fader::Volume ? "volume-" : "pan-") + id(track) + '-' +
+  key_ = (fader == Fader::Volume ? "volume-" : "pan-") + std::to_string(track) + '-' +
          std::to_string(gestures_);
   return true;
 }
