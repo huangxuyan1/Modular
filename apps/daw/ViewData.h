@@ -33,12 +33,20 @@ struct ClipView {
 // A track, in the order the views list them. `id` is its supernode's id at
 // the top level; `number` counts from 1. `instrument` describes what plays:
 // "soundfont bass.sf2, preset 0:33", "instrument" or "no instrument".
+//
+// Its strip's values (Mixer.h), or the defaults for a track without one:
+// `volume` in decibels, minus infinity for silence; `pan` from -1, full
+// left, to 1, full right.
 struct TrackView {
   NodeId id = kNoNode;
   std::size_t number = 0;
   std::string name;
   std::string instrument;
   std::vector<ClipView> clips;
+  double volume = 0.0;
+  double pan = 0.0;
+  bool mute = false;
+  bool solo = false;
 };
 
 // A top-level node the DAW does not recognize. `kind` is "supernode", "clip"
@@ -59,15 +67,36 @@ struct ProblemView {
   std::string text;
 };
 
-// Whether the song plays, and the timer's position in beats; no position
-// without exactly one timer.
+// The loop: its range in beats, start included and end not, and whether it
+// is on.
+struct LoopView {
+  double start = 0.0;
+  double end = 0.0;
+  bool on = false;
+};
+
+// A track's meter level while playing: `track` is its id at the top level.
+struct MeterView {
+  NodeId track = kNoNode;
+  double level = 0.0;
+};
+
+// Whether the song plays, and the position heard in beats: the loop node's
+// while playing, the timer's otherwise (Transport.h). No position without
+// exactly one transport; no loop for a bare timer. While playing, `level` is
+// the song's and `levels` each track's with a strip, in the order of the
+// tracks: the largest sample magnitude of the last block played. Stopped,
+// there are none.
 struct TransportView {
   bool playing = false;
   std::optional<double> position;
+  std::optional<LoopView> loop;
+  std::optional<double> level;
+  std::vector<MeterView> levels;
 };
 
 struct ViewData {
-  // In beats per minute; none without exactly one timer.
+  // In beats per minute; none without exactly one transport.
   std::optional<double> tempo;
   TransportView transport;
   std::vector<TrackView> tracks;
@@ -91,18 +120,24 @@ ViewData readView(const Workspace& project, bool playing,
 // the same data:
 //
 //   tempo 128
-//   transport stopped position 0
+//   transport stopped position 0 loop off start 0 end 16
+//   transport playing position 4.5 loop on start 16 end 32 level 0.25
+//   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
+//     volume -6 pan 0 mute off solo off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0
 //   other #7 kind supernode name "Bass"
 //   violation track #7 text "Bass: track: needs exactly one audio output, has 0"
 //   warning text "..."
 //
 // Each record is a keyword and then pairs of a key and a value. Numbers are
-// written in their shortest exact form; text is quoted, with a quote and a
+// written in their shortest exact form, silence's volume as -inf, and a flag
+// as on or off; text is quoted, with a quote and a
 // backslash escaped by a backslash and a line feed written \n. A missing value
-// is `none`; an empty kind and an absent track are left out. A later field is
-// a new pair, so the form only grows.
+// is `none`; an empty kind, an absent track, the range of an absent loop
+// (`loop none`) and a level while stopped are left out. A track's record is
+// one line; the example above wraps it. A later field is a new pair, so the
+// form only grows.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

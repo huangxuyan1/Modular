@@ -1,5 +1,6 @@
 #include "Views.h"
 
+#include <cmath>
 #include <stdexcept>
 
 #include "Project.h"
@@ -59,9 +60,24 @@ std::string arrangementView(const ViewData& view) {
   return text + otherLines(view);
 }
 
+std::string volumeText(double decibels) {
+  return (std::isfinite(decibels) ? formatNumber(decibels) : std::string("-inf")) + " dB";
+}
+
+std::string mixerView(const ViewData& view) {
+  if (view.tracks.empty()) return "no tracks\n";
+  std::string text;
+  for (const auto& track : view.tracks)
+    text += std::to_string(track.number) + ". " + idText(track.id) + ' ' + track.name +
+            ": volume " + volumeText(track.volume) + ", pan " + formatNumber(track.pan) +
+            ", mute " + (track.mute ? "on" : "off") + ", solo " +
+            (track.solo ? "on" : "off") + '\n';
+  return text;
+}
+
 std::string statusView(const ViewData& view) {
   if (!view.tempo || !view.transport.position)
-    throw std::invalid_argument("status: the project needs exactly one timer");
+    throw std::invalid_argument("status: the project needs exactly one transport");
   return "bar " + formatPosition(*view.transport.position) + ", tempo " +
          formatNumber(*view.tempo) +
          (view.transport.playing ? ", playing\n" : ", stopped\n");

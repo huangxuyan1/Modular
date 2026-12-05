@@ -4,8 +4,10 @@
 #include <charconv>
 #include <typeinfo>
 
+#include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
+#include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -33,12 +35,21 @@ std::string instrumentOfTrack(const Workspace& project, NodeId track) {
   return "soundfont " + std::string(file.begin(), file.end()) + ", " + preset;
 }
 
-// Whether a top-level node is one the views know: a track, a timer, a main
-// output, or a mix node feeding a main output. Rule 3 reports more than one
-// timer or main output; the views still know them.
-bool known(const Graph& graph, NodeId id, const std::vector<NodeId>& shown) {
+// Whether a top-level node is one the views know: a track, a transport, a
+// main output, a mix node feeding a main output, or the solo node. A
+// transport is a bare timer or a supernode declaring the role with the
+// transport's shape. Rule 3 reports more than one transport or main output;
+// the views still know them.
+bool known(const Workspace& project, NodeId id, const std::vector<NodeId>& shown,
+           std::optional<NodeId> solo) {
+  const auto& graph = project.graph();
   const auto& node = graph.node(id);
+  if (solo == id) return true;
   if (typeid(node) == typeid(TimerNode) || typeid(node) == typeid(MainOutputNode))
+    return true;
+  if (const auto* supernode = dynamic_cast<const Supernode*>(&node);
+      supernode && project.annotation(id, kRoleKey) == kTransportRole &&
+      transportProblems(*supernode).empty())
     return true;
   if (typeid(node) == typeid(MixNode)) {
     for (const auto& wire : graph.connectionsOf(id))
@@ -62,6 +73,8 @@ std::string number(std::optional<double> value) {
   return value ? number(*value) : "none";
 }
 
+const char* onOff(bool set) { return set ? "on" : "off"; }
+
 std::string quoted(const std::string& text) {
   std::string out = "\"";
   for (const char c : text) {
@@ -84,10 +97,11 @@ ViewData readView(const Workspace& project, bool playing,
                   const std::filesystem::path& projectFile) {
   ViewData view;
   const auto& graph = project.graph();
-  if (const auto timer = timerOf(project)) {
-    const auto& node = static_cast<const TimerNode&>(graph.node(*timer));
-    view.tempo = node.tempo();
-    view.transport.position = node.position();
+  if (const auto transport = transportOf(project)) {
+    view.tempo = timerAt(project, *transport).tempo();
+    view.transport.position = heardPosition(project, *transport, playing);
+    if (const auto* loop = loopAt(project, *transport))
+      view.transport.loop = LoopView{loop->start(), loop->end(), loop->on()};
   }
   view.transport.playing = playing;
 
@@ -96,6 +110,11 @@ ViewData readView(const Workspace& project, bool playing,
     const auto track = all[i];
     TrackView shown{track, i + 1, nameOf(project, {}, track),
                     instrumentOfTrack(project, track), {}};
+    const auto strip = stripValuesOf(project, track);
+    shown.volume = strip.volume;
+    shown.pan = strip.pan;
+    shown.mute = strip.mute;
+    shown.solo = strip.solo;
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
@@ -109,8 +128,9 @@ ViewData readView(const Workspace& project, bool playing,
   // A generic entry for each top-level node the views do not know, such as a
   // supernode declaring Track without the track's shape or a clip outside any
   // track, so nothing in the project goes unseen.
+  const auto solo = soloNodeOf(project);
   for (const auto node : graph.nodeIds()) {
-    if (known(graph, node, all)) continue;
+    if (known(project, node, all, solo)) continue;
     const auto& held = graph.node(node);
     std::string kind;
     if (dynamic_cast<const Supernode*>(&held)) kind = "supernode";
@@ -125,11 +145,21 @@ ViewData readView(const Workspace& project, bool playing,
 std::string serializeView(const ViewData& view) {
   std::string text = "tempo " + number(view.tempo) + '\n';
   text += std::string("transport ") + (view.transport.playing ? "playing" : "stopped") +
-          " position " + number(view.transport.position) + '\n';
+          " position " + number(view.transport.position);
+  if (const auto& loop = view.transport.loop)
+    text += std::string(" loop ") + (loop->on ? "on" : "off") + " start " +
+            number(loop->start) + " end " + number(loop->end);
+  else
+    text += " loop none";
+  if (view.transport.level) text += " level " + number(*view.transport.level);
+  text += '\n';
+  for (const auto& meter : view.transport.levels)
+    text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {
     text += "track " + idText(track.id) + " number " + std::to_string(track.number) +
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
-            '\n';
+            " volume " + number(track.volume) + " pan " + number(track.pan) + " mute " +
+            onOff(track.mute) + " solo " + onOff(track.solo) + '\n';
     for (const auto& clip : track.clips)
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +

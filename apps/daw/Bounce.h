@@ -23,9 +23,11 @@ struct Rendering {
 // plus the ring-out rule the web render uses: at most two seconds more, cut
 // after the last frame where either channel reaches -80 dBFS. A project with
 // no clip renders no frames. The timer is played from beat 0 and afterwards
-// stopped and set back to where it was, playing or not; nothing else is
-// touched. Throws without exactly one timer and one main output, and when a
-// node reports a failure. The result does not depend on `blockFrames`.
+// stopped and set back to where it was, playing or not; the loop node, where
+// the transport has one, is switched off for the render and back as it was,
+// so a bounce ignores the loop; nothing else is touched. Throws without
+// exactly one timer (transportNodes, Transport.h) and one main output, and
+// when a node reports a failure. The result does not depend on `blockFrames`.
 Rendering renderSong(Workspace& project, std::uint32_t blockFrames = kBounceBlockFrames);
 
 } // namespace modular::daw

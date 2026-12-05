@@ -29,6 +29,18 @@ std::string tracksView(const ViewData& view);
 // counted in the content.
 std::string arrangementView(const ViewData& view);
 
+// One line per track's strip, by number and id, or "no tracks":
+//
+//   1. #4 Bass: volume -6 dB, pan 0, mute off, solo off
+//   2. #10 Keys: volume -inf dB, pan -0.5, mute on, solo on
+//
+// Volume is in decibels, -inf for silence; pan runs from -1, full left, to 1,
+// full right. A track without a strip shows the defaults.
+std::string mixerView(const ViewData& view);
+
+// A volume as the views print it: "-6 dB", "-inf dB".
+std::string volumeText(double decibels);
+
 // "bar 9:3, tempo 128, stopped". Throws without a timer.
 std::string statusView(const ViewData& view);
 

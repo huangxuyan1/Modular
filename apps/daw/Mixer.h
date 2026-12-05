@@ -1,0 +1,136 @@
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "modular/Graph.h"
+#include "modular/Workspace.h"
+
+namespace modular::nodes {
+class LevelMeterNode;
+class MainOutputNode;
+} // namespace modular::nodes
+
+// A track's mixer strip and the solo node: volume, pan, mute and solo made of
+// small nodes on value wires (docs/daw.md, "The mixer"). Inside a track:
+//
+//   instrument --> volume gain --> pan --> gate gain --> meter --> audio out
+//                       ^           ^          ^
+//               volume source  pan source   mute-solo gate <-- mute source
+//                                               ^   ^
+//                     solo source --------------+   +---------- any solo in
+//                          +--> solo out
+//
+// and at the top level one any-set node, the solo node: every strip's solo
+// out feeds one of its inputs and its output feeds every strip's any solo in.
+// A strip is recognized by that chain alone, read upstream from the track's
+// audio output; nothing annotates it. A track made before strips existed has
+// none: it plays as it did, its values read as the defaults, and ensureStrips
+// gives it one.
+namespace modular::daw {
+
+// What a strip holds, and what a track without one reads as. Volume in
+// decibels, minus infinity for silence; pan from -1, full left, to 1.
+struct StripValues {
+  double volume = 0.0;
+  double pan = 0.0;
+  bool mute = false;
+  bool solo = false;
+};
+
+// The loudest volume a user may set, in decibels.
+inline constexpr double kLoudestVolume = 6.0;
+
+// Where a track's strip is: the four value sources and the meter, all in the
+// track's own graph.
+struct StripPlace {
+  NodeId volume = kNoNode;
+  NodeId pan = kNoNode;
+  NodeId mute = kNoNode;
+  NodeId solo = kNoNode;
+  NodeId meter = kNoNode;
+};
+
+// The strip inside the track, if it has one.
+std::optional<StripPlace> stripOf(const Workspace& project, NodeId track);
+
+// The track's strip values, or the defaults when it has no strip.
+StripValues stripValuesOf(const Workspace& project, NodeId track);
+
+// The top level's one any-set node, or nothing when there is none or more
+// than one.
+std::optional<NodeId> soloNodeOf(const Workspace& project);
+
+// Builds a strip in a track's graph that is not yet in the project, between
+// `from`, which feeds the audio output, and `audioOut`, the output boundary.
+// Adds the track's solo output and any solo input boundaries. joinSolo wires
+// them once the track is in the project.
+void buildStrip(Graph& track, NodeId fromNode, PortId fromPort, NodeId audioOut,
+                PortId audioOutPort);
+
+// Wires the track's solo output into a new input of the solo node and the
+// solo node into its any solo input, adding the solo node when the project
+// has none. Throws, before changing anything, when the project has more than
+// one any-set node.
+void joinSolo(Workspace& project, NodeId track);
+
+// The solo node's inputs the track feeds, found before the track goes; then,
+// once its wires are gone, leaveSolo takes those inputs off the solo node, and
+// the solo node too once it has no wire left.
+std::vector<PortId> soloInputsOf(const Workspace& project, NodeId track);
+void leaveSolo(Workspace& project, const std::vector<PortId>& inputs);
+
+// Gives every track without a strip one, through the workspace's edit calls,
+// so inside a batch it is one step of undo with the command that asked for it.
+// A track whose stereo audio output is not fed by exactly one wire is left
+// without. Returns whether it changed anything.
+bool ensureStrips(Workspace& project);
+
+// Set one value of the track's strip as a setting change of its value source:
+// no node, wire or port changes. A value it already has records nothing.
+// Throws for a track without a strip.
+void setVolume(Workspace& project, NodeId track, double decibels);
+void setPan(Workspace& project, NodeId track, double pan);
+void setMute(Workspace& project, NodeId track, bool mute);
+void setSolo(Workspace& project, NodeId track, bool solo);
+
+// The meter levels while playing: each track's strip meter and the song's
+// main output, as the largest sample magnitude of the last block. find() runs
+// on the session's thread before Play starts; take() on the thread that runs
+// the Engine, between blocks; read() on any thread.
+struct TrackLevel {
+  NodeId track = kNoNode;
+  double level = 0.0;
+};
+struct Levels {
+  std::optional<double> song;
+  std::vector<TrackLevel> tracks;
+};
+class LevelMeters {
+public:
+  // Finds each track's strip meter and the main output, and clears the
+  // levels. The nodes found must outlive every take() until the next find().
+  void find(Workspace& project);
+  // Takes each found strip meter's peak and the main output's block peak.
+  // It reads only the nodes find() found, never the project: a lookup there
+  // (a supernode's face, for one) is not safe beside the session thread's
+  // reads of the same project.
+  void take();
+  Levels read() const;
+
+private:
+  struct Meter {
+    NodeId track = kNoNode;
+    nodes::LevelMeterNode* node = nullptr;
+  };
+  std::vector<Meter> meters_;
+  const nodes::MainOutputNode* output_ = nullptr;
+  Levels taken_; // the play loop's own, reused block after block
+  mutable std::mutex mutex_;
+  Levels levels_;
+};
+
+} // namespace modular::daw

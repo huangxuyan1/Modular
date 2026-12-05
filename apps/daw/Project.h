@@ -20,9 +20,11 @@
 // and commands ask. A project is nothing but its authored graph and the
 // annotations on it (ADR-0005); nothing here keeps a list beside the graph.
 //
-//   top level:   timer -+-> Bass -+-> mix --> main output
-//                       +-> Keys -+
-//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> audio out
+//   top level:   transport -+-> Bass -+-> mix --> main output
+//                           +-> Keys -+
+//   inside the transport: timer --> loop node --> transport out (Transport.h)
+//   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
+//                                                                  --> audio out
 //   inside an instrument: MIDI in --> soundfont node --> audio out
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
@@ -36,8 +38,9 @@ inline constexpr char kOrderKey[] = "daw.order";
 inline constexpr char kTrackRole[] = "track";
 inline constexpr char kInstrumentRole[] = "instrument";
 
-// A new project: a timer at 120 beats per minute, a stereo mix node with one
-// free input, and the main output, wired mix to output.
+// A new project: a transport supernode (Transport.h) whose timer runs at 120
+// beats per minute, a stereo mix node with one free input, and the main
+// output, wired mix to output.
 Workspace newProject();
 
 // An instrument template builds an instrument inside a track's graph and
@@ -60,11 +63,13 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 
-// Adds a track named `name` holding the instrument the template builds, after
-// every numbered track in the order. Wires the timer into it and it into a
-// free input of the mix node feeding the main output, adding an input when
-// none is free. Throws, changing nothing, without exactly one timer, without
-// such a mix node, or when the template throws.
+// Adds a track named `name` holding the instrument the template builds and a
+// mixer strip after it (Mixer.h), after every numbered track in the order.
+// Wires the transport into it, it into a free input of the mix node feeding
+// the main output, adding an input when none is free, and its solo flag
+// through the solo node. Throws, changing nothing, without exactly one
+// transport (transportOf), without such a mix node, or when the template
+// throws.
 //
 // This and importClip change the project through the workspace's edit calls,
 // so inside a batch each is one step of undo, which gives back the same
@@ -123,9 +128,8 @@ std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId 
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
 
-// The top level's one node of each kind, or nothing when there is none or
-// more than one.
-std::optional<NodeId> timerOf(const Workspace& project);
+// The top level's one main output, or nothing when there is none or more than
+// one. The transport is found by transportOf (Transport.h).
 std::optional<NodeId> mainOutputOf(const Workspace& project);
 
 // --- musical time --------------------------------------------------------------

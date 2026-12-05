@@ -10,6 +10,8 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Mixer.h"
+#include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -24,7 +26,6 @@ using nodes::EventMergeNode;
 using nodes::MainOutputNode;
 using nodes::MixNode;
 using nodes::SoundFontNode;
-using nodes::TimerNode;
 namespace subtype = nodes::subtype;
 
 template <class T>
@@ -107,7 +108,8 @@ bool hasTrackShape(const Supernode& supernode) {
 Workspace newProject() {
   Workspace project;
   auto& graph = project.graph();
-  graph.addNode<TimerNode>(120.0);
+  const auto transport = addTransport(graph, 120.0);
+  project.setAnnotation(transport, kRoleKey, kTransportRole);
   const auto mix = graph.addNode<MixNode>(1u, 2u);
   const auto output = graph.addNode<MainOutputNode>();
   graph.connect(mix, static_cast<MixNode&>(graph.node(mix)).out(), output,
@@ -144,8 +146,9 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument) {
   auto& graph = project.graph();
-  const auto timer = timerOf(project);
-  if (!timer) throw std::invalid_argument("track: the project needs exactly one timer");
+  const auto source = transportOf(project);
+  if (!source)
+    throw std::invalid_argument("track: the project needs exactly one transport");
   const auto mix = mixOf(project);
 
   // The track's contents, built apart from the project, so a template that
@@ -162,7 +165,7 @@ NodeId makeTrack(Workspace& project, const std::string& name,
   inner.connect(merge, static_cast<EventMergeNode&>(inner.node(merge)).out(), ports.node,
                 ports.midiIn);
   const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
-  inner.connect(ports.node, ports.audioOut, audio, audioPort);
+  buildStrip(inner, ports.node, ports.audioOut, audio, audioPort);
   const auto transportPort = static_cast<BoundaryNode&>(inner.node(transport)).port();
 
   long long order = 0;
@@ -186,9 +189,9 @@ NodeId makeTrack(Workspace& project, const std::string& name,
     static_cast<Supernode&>(top.node(id)).inner() = std::move(inner);
     return id;
   });
-  const auto& timerNode = static_cast<const TimerNode&>(graph.node(*timer));
-  project.connect({}, *timer, timerNode.transport(), track, transportPort);
+  project.connect({}, source->node, source->out, track, transportPort);
   project.connect({}, track, audioPort, mix, *free);
+  joinSolo(project, track);
   project.setAnnotation(track, kRoleKey, kTrackRole);
   project.setAnnotation(track, kNameKey, name);
   project.setAnnotation(track, kOrderKey, std::to_string(order + 1));
@@ -311,10 +314,6 @@ SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
   // The same node the const query finds; the project it is in is not const.
   return const_cast<SoundFontNode*>(
       soundFontOf(static_cast<const Workspace&>(project), track));
-}
-
-std::optional<NodeId> timerOf(const Workspace& project) {
-  return onlyOne<TimerNode>(project.graph());
 }
 
 std::optional<NodeId> mainOutputOf(const Workspace& project) {
