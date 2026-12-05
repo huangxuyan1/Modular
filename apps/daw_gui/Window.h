@@ -9,6 +9,7 @@
 #include "Console.h"
 #include "FileMenu.h"
 #include "Gestures.h"
+#include "LoopRegion.h"
 #include "MixerView.h"
 #include "ViewData.h"
 
@@ -55,6 +56,8 @@ public:
   const ArrangementView& arrangement() const { return arrangement_; }
   // The drag in progress, if any, and its preview.
   const Drag& drag() const { return drag_; }
+  // A press on the ruler in progress, if any, and the loop range it previews.
+  const RulerDrag& rulerDrag() const { return ruler_; }
   // The mixer's controls, in the headers and the mixer pane.
   const MixerView& mixer() const { return mixer_; }
 
@@ -88,6 +91,7 @@ private:
   ArrangementView arrangement_;
   Selection selection_;
   Drag drag_;
+  RulerDrag ruler_;
   MixerView mixer_;
   // The clip or track whose menu is open.
   Selection menuTarget_;
