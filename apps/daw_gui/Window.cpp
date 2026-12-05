@@ -748,7 +748,11 @@ void Window::drawConsole() {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("daw>");
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(-FLT_MIN);
+  // The prompt fills the row but for Copy lines at its end.
+  const char* copy = "Copy lines";
+  const float copyWidth =
+      ImGui::CalcTextSize(copy).x + 2 * ImGui::GetStyle().FramePadding.x;
+  ImGui::SetNextItemWidth(-(copyWidth + ImGui::GetStyle().ItemSpacing.x));
   if (focusPrompt_) {
     ImGui::SetKeyboardFocusHere();
     focusPrompt_ = false;
@@ -771,6 +775,18 @@ void Window::drawConsole() {
     focusPrompt_ = true;
   }
   promptActive_ = ImGui::IsItemActive();
+
+  // The lines sent, as a script for daw_cli --script, onto the clipboard.
+  ImGui::SameLine();
+  const auto& entries = console_.entries();
+  const bool none = std::none_of(entries.begin(), entries.end(),
+                                 [](const ConsoleEntry& entry) { return !entry.failed; });
+  ImGui::BeginDisabled(none);
+  if (ImGui::Button(copy)) {
+    ImGui::SetClipboardText(console_.script().c_str());
+    focusPrompt_ = true;
+  }
+  ImGui::EndDisabled();
 }
 
 void Window::drawStatus() {

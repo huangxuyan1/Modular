@@ -57,6 +57,11 @@ public:
   bool busy() const;
 
   const std::vector<ConsoleEntry>& entries() const { return entries_; }
+  // The lines listed, as a script for `daw_cli --script`: each line that did
+  // not fail, in the order sent, typed or not, ending in a newline. Replies are
+  // left out, and so are failed lines, which changed nothing; a line answered
+  // with a notice did not fail. Nothing resets it: a `new` or `open` replays.
+  std::string script() const;
   // As of the last update().
   const modular::daw::ViewData& view() const { return view_; }
   // The file `save` alone writes to; empty while the project has none.
