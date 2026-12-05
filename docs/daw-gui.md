@@ -50,8 +50,10 @@ project has unsaved changes: `song.modular* - daw_gui`. Both come from the sessi
 and `quit` give their notice.
 
 Every line the window sends, from a button, a key, a click or the File menu, goes
-through the console and is listed there with its reply, as a typed line is. Copied
-into a file, the console's lines replay with `daw_cli --script`.
+through the console and is listed there with its reply, as a typed line is.
+**Copy lines** in the console puts them on the clipboard as a script; pasted into a
+file, they replay with `daw_cli --script` ([Slow commands](#slow-commands) says which
+lines it copies).
 
 ### The transport bar
 
@@ -385,6 +387,17 @@ and keeps the keyboard for the next line. A line of nothing but spaces is not se
 and a line never starts with a space: Space in an empty prompt plays and stops.
 The log scrolls to its end when a line is added.
 
+**Copy lines**, at the prompt's end, puts on the system clipboard the lines the window
+sent, typed or not, in order, one to a line, each ending in a newline, so that pasted
+into a file they are a script `daw_cli --script` replays to the same project file and
+bounce. Replies are left out, and so are lines whose command failed, which changed
+nothing; a line answered with the unsaved-changes notice did not fail and stays, so
+Discard's repeated `new`, `open` or `quit` replays as it ran. New and Open do not
+clear the console: the copy holds every line since the window opened, the first
+`open "<file>"` included, and its `new` or `open` replays as the same fresh start.
+With no line to copy the button is disabled. The log's text itself cannot be
+selected.
+
 Where the user is looking, such as the open tab, is the window's own state and never
 reaches the project; nothing of it is saved between runs.
 
@@ -423,6 +436,8 @@ checked:
   with **Undo**, a seek, Ctrl+S through the chooser and **Bounce...**. The console's
   lines, written to a file as they stand, go to the real `daw_cli --script` on a new
   project, which saves and bounces to the same files: both are the window's bytes.
+  A second test takes the lines as a person would, from **Copy lines**, after typed
+  lines one of which failed, and replays them to the same bytes.
 - **Nothing shown lives outside the project.** The view data the window drew from,
   printed by `view`, is printed again byte for byte by a fresh `daw_cli` that opens
   the saved project, but the playhead, which is [not saved](daw.md#view-data).
@@ -507,7 +522,9 @@ in CTest beside the purity check, on every platform.
 
 - `daw_gui_core_tests` (`tests/test_daw_gui_core.cpp`, every platform): the console
   lists each line with the session's reply and whether it failed, a failed line changes
-  nothing, a blank line is not sent, opening a project first is an `open` line, `quit`
+  nothing, a blank line is not sent, its lines copy as a script (every line that did
+  not fail, in order, without replies, across `new` and `open`), opening a project
+  first is an `open` line, `quit`
   ends the program, a batch of lines stops at the first that fails, and the console
   reads the file, unsaved changes and view data after each line; the frame's four
   areas stack and fill the window, also when it is too small for them; the window
@@ -626,7 +643,12 @@ in CTest beside the purity check, on every platform.
   test its path), saves and bounces the window's bytes, and whose view data a fresh
   `daw_cli` prints again from the saved file; and a note drawn and a fader dragged
   while a stepped device plays, heard as the edited song's bounce from the next
-  block, with no `stop` sent. It runs in hosted CI.
+  block, with no `stop` sent. **Copy lines**: disabled with nothing sent; after a
+  typed line that fails, a typed line and gestures that save and bounce, the clipboard
+  holds the console's script without the failed line, and `daw_cli --script` on it
+  exits 0 and gives the window's project file and bounce byte for byte. The tests set
+  the toolkit's clipboard to a string of their own, never the system's. It runs in
+  hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that

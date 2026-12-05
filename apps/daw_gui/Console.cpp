@@ -45,6 +45,13 @@ void Console::send(const std::vector<std::string>& lines) {
 
 void Console::open(const std::string& file) { send("open \"" + file + '"'); }
 
+std::string Console::script() const {
+  std::string text;
+  for (const ConsoleEntry& entry : entries_)
+    if (!entry.failed) text += entry.line + '\n';
+  return text;
+}
+
 void Console::run(const std::vector<std::string>& lines) {
   for (const std::string& line : lines) {
     if (blank(line)) continue;

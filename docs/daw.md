@@ -347,7 +347,7 @@ the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
 - **A UTF-8 byte order mark**, which some editors write at the start of a file, is
   dropped from the first line of a script and of input piped to the prompt.
 - **A window's console log** is a script: the lines [`daw_gui`](daw-gui.md) sent, one
-  to a line, rebuild on a new project the same project file and the same bounce, on
+  to a line, as its **Copy lines** button copies them, rebuild on a new project the same project file and the same bounce, on
   the machine where the files they name are.
 `Session::failed()` says whether the last command failed, and `runScript` in
 `Script.h` is the loop the program runs, so tests run scripts without the program.

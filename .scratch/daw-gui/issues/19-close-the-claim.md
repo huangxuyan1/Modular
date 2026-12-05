@@ -93,8 +93,13 @@ anything that looks wrong, feels slow or sounds wrong, with the console's lines 
     `! Keys` with the missing file named, and the status line counts a warning; click
     it to list it. **Sound...** with the renamed file repairs it.
 
-The console's lines cannot be copied out of the window yet, so replaying them by hand
-with `daw_cli --script` is not part of this script; the automated replay test covers it.
+13. *Replay.* Start `daw_gui` again on a new project and make a short song as above,
+    ending with Ctrl+S to `song.modular` and **Bounce...** to `song.wav`. Click
+    **Copy lines** at the console's prompt, paste into a new text file `song.txt` and
+    save it. Move `song.modular` and `song.wav` aside, then in PowerShell run
+    `build\windows\Release\daw_cli.exe --script song.txt`: it prints no `error:` line,
+    and writes `song.modular` and `song.wav` again. Compare each with the one set aside,
+    for example `fc.exe /b song.modular <moved copy>`: no differences (ticket 20).
 
 **2026-12-05 — implementation.** Branch `gui-19-close-the-claim`, from `origin/main` at
 `c2e1016`. Tests only; no source under `apps/` changed.
