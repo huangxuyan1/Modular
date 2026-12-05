@@ -151,6 +151,17 @@ public:
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().Fonts->AddFontDefault();
     ImGui_ImplNull_Init();
+    // The clipboard is the test's own string, never the system's.
+    ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+    platform.Platform_ClipboardUserData = &clipboard_;
+    platform.Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text) {
+      *static_cast<std::string*>(ImGui::GetPlatformIO().Platform_ClipboardUserData) =
+          text;
+    };
+    platform.Platform_GetClipboardTextFn = [](ImGuiContext*) -> const char* {
+      return static_cast<std::string*>(ImGui::GetPlatformIO().Platform_ClipboardUserData)
+          ->c_str();
+    };
   }
   ~Toolkit() {
     ImGui_ImplNull_Shutdown();
@@ -307,6 +318,9 @@ public:
     click(window, at.x, at.y);
   }
 
+  // What the window last put on the clipboard.
+  const std::string& clipboard() const { return clipboard_; }
+
 private:
   void input(daw_gui::Window& window) {
     pacer_.input();
@@ -314,6 +328,7 @@ private:
   }
 
   daw_gui::Pacer pacer_;
+  std::string clipboard_;
 };
 
 bool contains(const std::string& text, const std::string& part) {
@@ -2419,6 +2434,74 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   const std::string reopened = textOf(out);
   CHECK(withoutPlayhead(reopened, "0") ==
         "opened " + studio.project + '\n' + withoutPlayhead(view, "9"));
+}
+
+TEST_CASE("Copy lines puts the console's lines on the clipboard, a script daw_cli "
+          "replays to the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+  // Clicks an item of the console's tab of the bottom pane.
+  const auto clickConsole = [&](const char* label) {
+    ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+    REQUIRE(bottom);
+    const ImGuiID tab = ImHashStr("Console", 0, bottom->GetID("##panes"));
+    const ImVec2 at = toolkit.find(window, "##bottom", ImHashStr(label, 0, tab), label);
+    toolkit.click(window, at.x, at.y);
+  };
+
+  // With no line sent, the button is disabled and copies nothing.
+  clickConsole("Copy lines");
+  CHECK(toolkit.clipboard().empty());
+
+  // Typed lines, one of which fails, then gestures: a track, a dropped MIDI
+  // file, a save and a bounce.
+  clickConsole("##prompt");
+  toolkit.type(window, "tempo 0");
+  studio.finish();
+  REQUIRE(studio.console.entries().size() == 1);
+  REQUIRE(studio.console.entries().back().failed);
+  toolkit.type(window, "tempo 100");
+  studio.finish();
+  CHECK(studio.last() == "tempo 100");
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  REQUIRE(studio.console.view().tracks.size() == 1);
+  const auto track = studio.trackId(0);
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + track + ' ' + quoted(studio.riff) + " 1:1");
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  clickConsole("Copy lines");
+  const std::string script = toolkit.clipboard();
+  CHECK(script == studio.console.script());
+  CHECK(startsWith(script, "tempo 100\ntrack add "));
+  CHECK_FALSE(contains(script, "tempo 0"));
+  CHECK_FALSE(contains(script, "error:"));
+  CHECK(script.back() == '\n');
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  // Pasted into a file and replayed on a new project: no command fails, and
+  // the saved project and the bounce are the same bytes.
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  const auto scriptFile = studio.folder.write("copied.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  CAPTURE(textOf(out));
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
 }
 
 namespace {
