@@ -9,10 +9,11 @@ namespace daw_gui {
 namespace {
 
 // The parts' sizes, in lines of text: the headers' width, the ruler's height
-// and a row's height. The headers take at most a third of the arrangement.
-constexpr float kHeaderLines = 10.0f;
+// and a row's height. The headers take at most a third of the arrangement. A
+// header holds the track's name, its instrument and its mixer controls (Faders.h).
+constexpr float kHeaderLines = 12.0f;
 constexpr float kRulerLines = 1.3f;
-constexpr float kRowLines = 2.4f;
+constexpr float kRowLines = 3.4f;
 
 bool inside(const Area& area, float x, float y) {
   return x >= area.x && x < area.x + area.width && y >= area.y &&
