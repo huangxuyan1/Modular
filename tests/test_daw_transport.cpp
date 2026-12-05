@@ -537,21 +537,99 @@ TEST_CASE("a seek while playing with the loop on works inside and outside the ra
   CHECK(run(session, "stop") == "stopped at bar 2:4.191\n");
 }
 
-TEST_CASE("while playing, loop prints and a loop that sets something answers stop "
-          "before editing") {
-  Player player(notes(4));
+TEST_CASE("the loop is switched and moved while playing, undo and redo included, and "
+          "no Engine is built") {
+  // One note per beat, each half a beat long, for twelve beats.
+  Player player(notes(12, 60, 127));
   auto& session = player.session;
+  const auto beat = Player::kBeat;
+  run(session, "loop 2 3");
+  const auto bounce = bounced(session, 0);
   run(session, "play");
-  player.steps(2);
-  CHECK(run(session, "loop") == "loop bar 1:1 to bar 5:1, off\n");
-  for (const auto& line : {"loop on", "loop 2 3", "loop 2 3 on"}) {
-    CAPTURE(line);
-    CHECK(session.run(line) == "error: stop before editing\n");
-  }
-  CHECK(run(session, "loop") == "loop bar 1:1 to bar 5:1, off\n");
+  const auto built = session.enginesBuilt();
+  CHECK(run(session, "loop") == "loop bar 2:1 to bar 3:1, off\n");
+  player.steps(100); // beat 2.17, before the range's end
+  CHECK(run(session, "loop on") == "loop bar 2:1 to bar 3:1, on\n");
+  player.steps(900);
+  // As when the loop was on from the start: to its end, then round bar 2.
+  const auto& heard = *player.heard;
+  REQUIRE(heard.size() == 500000);
+  CHECK(same(heard, 0, bounce, 0, 8 * beat));
+  for (std::size_t pass = 0; pass < 3; ++pass)
+    CHECK(same(heard, 8 * beat + pass * 4 * beat, bounce, 4 * beat, 4 * beat));
+  CHECK(same(heard, 20 * beat, bounce, 4 * beat, 500000 - 20 * beat));
+  CHECK(run(session, "status") == "bar 2:2.701, tempo 125, playing\n");
+
+  // Undo switches it off: the song plays on from the beat heard, past the end.
+  CHECK(run(session, "undo") == "undid loop on\n");
+  player.steps(200);
+  CHECK(same(heard, 500000, bounce, 4 * beat + 39200, 100000));
+  CHECK(run(session, "status") == "bar 3:3.042, tempo 125, playing\n");
+  // Redo switches it on beyond its end: no wrap.
+  CHECK(run(session, "redo") == "redid loop on\n");
+  player.steps(100);
+  CHECK(run(session, "status") == "bar 4:1.212, tempo 125, playing\n");
+  // The range moved round the beat heard: the next wrap is at its new end,
+  // 87280 frames on.
+  CHECK(run(session, "loop 4 5") == "loop bar 4:1 to bar 5:1, on\n");
+  player.steps(200);
+  CHECK(run(session, "status") == "bar 4:1.552, tempo 125, playing\n");
+  CHECK(run(session, "loop 1 2 off") == "loop bar 1:1 to bar 2:1, off\n");
+  player.steps(10);
+  CHECK(run(session, "status") == "bar 4:1.769, tempo 125, playing\n");
+  CHECK(session.enginesBuilt() == built);
   run(session, "stop");
-  CHECK(run(session, "undo") == "undid clip import Steady " +
-                                    player.folder.quoted("song.mid") + "\n");
+}
+
+TEST_CASE("the first loop command on a project saved before it runs while playing: the "
+          "song plays on from the beat heard, and undo gives the timer back the same "
+          "way") {
+  Folder folder;
+  const auto file = oldProject(folder);
+  const auto heard = std::make_shared<std::vector<float>>();
+  Session player{Session::Options{
+      500,
+      [heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<TestDevice>(heard);
+      },
+      true}};
+  run(player, "open " + file);
+  const auto bounce = bounced(player, 0);
+  // At tempo 128 a beat is 22500 frames.
+  constexpr std::size_t beat = 22500;
+  run(player, "play");
+  for (int i = 0; i < 100; ++i) REQUIRE(player.step());
+  const auto built = player.enginesBuilt();
+  const auto before = run(player, "status");
+  CHECK(before == "bar 1:3.222, tempo 128, playing\n");
+  CHECK(run(player, "loop 2 3 on") == "loop bar 2:1 to bar 3:1, on\n");
+  CHECK(player.enginesBuilt() == built + 1);
+  CHECK(nodesOf<TimerNode>(player.workspace().graph()).empty());
+  CHECK(run(player, "status") == before);
+  for (int i = 0; i < 800; ++i) REQUIRE(player.step());
+  REQUIRE(heard->size() == 450000);
+  // Untouched up to the command; then to the loop's end and round bar 2 three
+  // times, each pass as the bounce's.
+  CHECK(same(*heard, 0, bounce, 0, 50000));
+  for (std::size_t pass = 0; pass < 3; ++pass)
+    CHECK(same(*heard, 8 * beat + pass * 4 * beat, bounce, 4 * beat, 4 * beat));
+  CHECK(run(player, "status") == "bar 2:1, tempo 128, playing\n");
+
+  CHECK(run(player, "undo") == "undid loop 2 3 on\n");
+  CHECK(player.enginesBuilt() == built + 2);
+  CHECK(run(player, "loop") == "no loop\n");
+  CHECK(nodesOf<TimerNode>(player.workspace().graph()).size() == 1);
+  CHECK(run(player, "status") == "bar 2:1, tempo 128, playing\n");
+  for (int i = 0; i < 100; ++i) REQUIRE(player.step());
+  // The bare timer went on from bar 2: the bounce's bar 2, with no wrap.
+  CHECK(same(*heard, 450000 + 200, bounce, 4 * beat + 200, 50000 - 200));
+  CHECK(run(player, "status") == "bar 2:3.222, tempo 128, playing\n");
+  CHECK(run(player, "redo") == "redid loop 2 3 on\n");
+  CHECK(player.enginesBuilt() == built + 3);
+  for (int i = 0; i < 100; ++i) REQUIRE(player.step());
+  // 50000 frames from beat 6.222 pass the end at beat 8 and wrap to beat 4.
+  CHECK(run(player, "status") == "bar 2:1.444, tempo 128, playing\n");
+  CHECK(run(player, "stop") == "stopped at bar 2:1.444\n");
 }
 
 // --- a project saved before the transport supernode --------------------------------

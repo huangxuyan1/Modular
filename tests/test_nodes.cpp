@@ -1371,6 +1371,160 @@ TEST_CASE("two clips on one timer, merged, play in the right order") {
   }
 }
 
+// --- the timeline edited while it runs (ADR-0011) ---------------------------------
+
+TEST_CASE("a timer says its place again when asked, and its own anchor does not move") {
+  for (const std::uint32_t block : {7u, 64u, 331u}) {
+    CAPTURE(block);
+    const auto run = [&](bool announce) {
+      Graph graph;
+      const auto timer = place<TimerNode>(graph, 133.0);
+      const auto log = place<AnchorLog>(graph);
+      graph.connect(timer.id, timer->transport(), log.id, log->in);
+      Engine engine(graph, 48000, block);
+      if (announce) timer->announce(); // stopped: there is no place to say
+      render(engine, 101, block);
+      timer->play();
+      if (announce) timer->announce(); // the play-from anchor says it already
+      render(engine, 12101, block);
+      if (announce) timer->announce();
+      render(engine, 20011, block);
+      timer->setTempo(97.0);
+      if (announce) timer->announce(); // after the tempo anchor, which starts nobody
+      render(engine, 30011, block);
+      timer->stop();
+      if (announce) timer->announce(); // a stop says there is no place
+      render(engine, 40009, block);
+      return log->seen;
+    };
+    const auto plain = run(false);
+    auto told = run(true);
+    REQUIRE(plain.size() == 3);
+    REQUIRE(told.size() == 5);
+    CHECK(told[1] ==
+          AnchorRec{12101, Kind::Place, 12000 / framesPerBeat(48000, 133.0), 133.0});
+    CHECK(told[3] == AnchorRec{20011, Kind::Place, std::get<2>(plain[1]), 97.0});
+    // Every other anchor is the same to the last bit.
+    told.erase(told.begin() + 3);
+    told.erase(told.begin() + 1);
+    CHECK(told == plain);
+  }
+}
+
+TEST_CASE("a place anchor starts a clip that follows nothing and moves no clip that "
+          "follows") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // At frame 30011 the timeline is at beat 0.5: key 62 began at beat 1/3 and
+    // is neither sounded nor released; key 60 plays from this anchor.
+    CHECK(playClip(0.0, roundedNotes(), {{30011, Kind::Place, 0.5, 133.0}}, 200000,
+                   block) == std::vector<MidiRec>{{40838, 0x90, 60}, {187003, 0x80, 60}});
+    // A clip that follows keeps its anchor, whatever the place anchor says.
+    const auto plain =
+        playClip(0.0, roundedNotes(), {{101, Kind::PlayFrom, 0.0, 133.0}}, 170000, block);
+    REQUIRE(plain.size() == 4);
+    for (const double beat : {29910 / framesPerBeat(48000, 133.0), 5.0}) {
+      const std::vector<AnchorRec> anchors{{101, Kind::PlayFrom, 0.0, 133.0},
+                                           {30011, Kind::Place, beat, 133.0}};
+      CHECK(playClip(0.0, roundedNotes(), anchors, 170000, block) == plain);
+    }
+  }
+}
+
+TEST_CASE("a clip moved while it runs releases what it holds and plays on from its new "
+          "place") {
+  const std::vector<ClipNode::Entry> notes{
+      {0.5, on(60)}, {1.0, on(64)}, {1.5, off(64)}, {3.0, off(60)}};
+  // Plays from beat 0 at frame 101 and tempo 120, the clip moved at `at`.
+  const auto moved = [&](double start, std::uint64_t at, double to, std::uint32_t block) {
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto clip = place<ClipNode>(graph, start, 4.0, notes);
+    const auto log = place<EventLogNode>(graph, 1);
+    graph.connect(timer.id, timer->transport(), clip.id, clip->transport());
+    graph.connect(clip.id, clip->midi(), log.id, log->in(0));
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->play();
+    render(engine, at, block);
+    clip->setStart(to);
+    render(engine, 200003, block);
+    return arrivals(*log.node);
+  };
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // Two beats later, at beat 1.24625 with both keys held: both are released
+    // on the next block's first frame and every note plays again at its new
+    // beat, once.
+    CHECK(moved(0.0, 30011, 2.0, block) ==
+          std::vector<MidiRec>{{12101, 0x90, 60}, {24101, 0x90, 64}, {30011, 0x80, 60},
+                               {30011, 0x80, 64}, {60101, 0x90, 60}, {72101, 0x90, 64},
+                               {84101, 0x80, 64}, {120101, 0x80, 60}});
+    // Half a beat earlier, at beat 4.6 with key 60 held: it is released, key
+    // 64 now began earlier and is not sounded, and no note-off is left to send.
+    CHECK(moved(4.0, 110501, 3.5, block) ==
+          std::vector<MidiRec>{{108101, 0x90, 60}, {110501, 0x80, 60}});
+  }
+  // A clip that follows nothing has no place to find: it is only moved.
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  const auto clip = place<ClipNode>(graph, 0.0, 4.0, notes);
+  const auto log = place<EventLogNode>(graph, 1);
+  graph.connect(timer.id, timer->transport(), clip.id, clip->transport());
+  graph.connect(clip.id, clip->midi(), log.id, log->in(0));
+  Engine engine(graph, 48000, 331);
+  render(engine, 101, 331);
+  clip->setStart(1.0);
+  render(engine, 5003, 331);
+  CHECK(log->log.empty());
+  timer->play();
+  render(engine, 50000, 331);
+  CHECK(arrivals(*log.node) == std::vector<MidiRec>{{41003, 0x90, 60}});
+}
+
+TEST_CASE("a clip says which note-offs would release what it holds") {
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  const auto clip = place<ClipNode>(
+      graph, 0.0, 4.0,
+      std::vector<ClipNode::Entry>{{0.0, on(60)}, {0.25, on(60)}, {0.5, on(72, 1)},
+                                   {1.0, off(60)}, {3.0, off(60)}, {3.5, off(72, 1)}});
+  graph.connect(timer.id, timer->transport(), clip.id, clip->transport());
+  Engine engine(graph, 48000, 331);
+  CHECK(clip->releases().empty());
+  timer->play();
+  render(engine, 30011, 331); // beat 1.25: one key 60 and key 72 are held
+  const auto releases = clip->releases();
+  REQUIRE(releases.size() == 2);
+  CHECK(releases[0].status == 0x80);
+  CHECK(releases[0].data1 == 60);
+  CHECK(releases[1].status == 0x81);
+  CHECK(releases[1].data1 == 72);
+  CHECK(clip->releases().size() == 2); // asking releases nothing
+  timer->stop();
+  render(engine, 30342, 331);
+  CHECK(clip->releases().empty());
+}
+
+TEST_CASE("what is sent through a merge between blocks leaves first in the next block, "
+          "once") {
+  Graph g;
+  const auto a = place<TaggedEvents>(g, std::vector<Tagged>{{0, 1}, {64, 2}, {130, 3}});
+  const auto merge = place<EventMergeNode>(g, kTagged, 1);
+  const auto log = place<TaggedLog>(g);
+  g.connect(a.id, a->out, merge.id, merge->in(0));
+  g.connect(merge.id, merge->out(), log.id, log->in);
+  Engine engine(g, 48000.0, 64);
+  engine.process(64);
+  merge->sendNext(std::uint32_t{77});
+  merge->sendNext(std::uint32_t{78});
+  engine.process(64);
+  CHECK(log->seen == std::vector<Tagged>{{0, 1}, {64, 77}, {64, 78}, {64, 2}});
+  engine.process(64);
+  CHECK(log->seen.size() == 5);
+  CHECK(log->seen.back() == Tagged{130, 3});
+}
+
 // --- a removed port put back (ADR-0010) ------------------------------------------
 
 TEST_CASE("the variable-port nodes take a removed port back in its place") {
@@ -1772,4 +1926,46 @@ TEST_CASE("a seek on a wrap's own frame is sent alone") {
           std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 133.0},
                                  {54236, Kind::PlayFrom, 1.5, 133.0}});
   }
+}
+
+TEST_CASE("a loop node passes a place anchor on at the beat heard and moves no wrap") {
+  const double beat = framesPerBeat(48000, 133.0);
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    const auto run = [&](bool announce) {
+      LoopRig rig(133.0);
+      Engine engine(rig.graph, 48000, block);
+      render(engine, 101, block);
+      rig.timer->play();
+      render(engine, 30011, block); // before the first wrap
+      if (announce) rig.timer->announce();
+      render(engine, 80021, block); // after it: the timer is at beat 3.69...
+      if (announce) rig.timer->announce();
+      render(engine, 194986, block);
+      return std::pair{rig.anchors->seen, arrivals(*rig.midi.node)};
+    };
+    const auto plain = run(false);
+    auto told = run(true);
+    REQUIRE(plain.first.size() == 4);
+    REQUIRE(told.first.size() == 6);
+    CHECK(told.first[1] == AnchorRec{30011, Kind::Place, 29910 / beat, 133.0});
+    CHECK(told.first[3] ==
+          AnchorRec{80021, Kind::Place, kLoopStart + (80021 - 54236) / beat, 133.0});
+    told.first.erase(told.first.begin() + 3);
+    told.first.erase(told.first.begin() + 1);
+    CHECK(told.first == plain.first);
+    CHECK(told.second == plain.second);
+  }
+  // A loop node that follows nothing starts from a place anchor.
+  Graph graph;
+  const auto source =
+      place<AnchorsAt>(graph, std::vector<AnchorRec>{{101, Kind::Place, 0.0, 133.0}});
+  const auto loop = place<LoopNode>(graph, kLoopStart, kLoopEnd, true);
+  const auto log = place<AnchorLog>(graph);
+  graph.connect(source.id, source->out, loop.id, loop->transportIn());
+  graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+  Engine engine(graph, 48000, 331);
+  render(engine, 60000, 331);
+  CHECK(log->seen == std::vector<AnchorRec>{{101, Kind::Place, 0.0, 133.0},
+                                            {54236, Kind::PlayFrom, kLoopStart, 133.0}});
 }
