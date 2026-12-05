@@ -7,59 +7,91 @@
 #include "Layout.h"
 #include "ViewData.h"
 
-// The loop on the ruler as plain C++, with no toolkit type: where the loop's
-// range lies on the ruler, the lines the loop button and a drag across the
-// ruler send, and the range a drag previews meanwhile. The range itself is the
-// project's, read from the view data; a drag in progress is where the user is
-// looking and never reaches the project until its one line on release.
+// The ruler as plain C++, with no toolkit type: a press that moves the playhead,
+// the loop's two handles, where the loop's range lies on the ruler and the lines
+// they and the loop button send. The range and the switch are the project's,
+// read from the view data; a press in progress is where the user is looking and
+// never reaches the project until its one line on release.
 namespace daw_gui {
 
-// "loop 5:1 9:1 on": sets the range, from `start` up to, not including, `end`,
-// and switches the loop on, in one step.
+// "loop 5:1 9:1": sets the range, from `start` up to, not including, `end`, and
+// keeps the loop on or off as it was.
 std::string loopRangeLine(double start, double end);
-// "loop on" or "loop off".
+// "loop on" or "loop off": only the loop button sends these.
 std::string loopSwitchLine(bool on);
 
-// The strip of the ruler from beat `start` to beat `end`. It may lie partly or
-// wholly outside the ruler, as a clip may lie outside the lanes.
-Area loopArea(const ArrangementView& view, double start, double end);
+// The shortest range `loop` takes, in beats.
+inline constexpr double kShortestLoop = 1.0 / 16;
+// A handle's grip reaches this many pixels either side of its end of the range.
+inline constexpr float kHandlePixels = 8.0f;
 
-// A press on the ruler with the left button, and what it becomes: a click,
-// pressed and let go within kDragPixels, seeks to the start of the beat under
-// it; a drag sets the loop's range across the beats it covered and switches the
-// loop on. It is given the arrangement as it stands at each event and keeps its
-// own preview until the release.
-class RulerDrag {
+// The loop the ruler shows: the view data's; for a transport that is a bare
+// timer, the range `loop` gives it, bar 1 to bar 5, off; none without a single
+// transport.
+struct LoopRange {
+  double start = 0;
+  double end = 0;
+  bool on = false;
+};
+std::optional<LoopRange> shownLoop(const modular::daw::ViewData& data);
+
+// The part of the loop strip (ArrangementFrame::loopStrip) from beat `start`
+// to beat `end`. It may lie partly or wholly outside the ruler, as a clip may
+// lie outside the lanes.
+Area loopArea(const ArrangementView& view, double start, double end);
+// The grip of the handle at beat `beat`: kHandlePixels either side of it, the
+// loop strip's height.
+Area handleArea(const ArrangementView& view, double beat);
+
+// Whether a press at (x, y) would take a loop handle (RulerPress).
+bool handleAt(const ArrangementView& view, const modular::daw::ViewData& data, float x,
+              float y);
+
+// A press on the ruler with the left button, and what it takes:
+// - in the loop strip within a handle's grip, that handle, the nearer of the
+//   two: dragged, it follows the pointer, snapped to the grid the arrangement
+//   snaps to (gridOf), never before bar 1 and never closer to the other end
+//   than a grid step or kShortestLoop; let go, it sends one `loop <start>
+//   <end>`, or nothing when it moved nothing or less than kDragPixels;
+// - anywhere else on the ruler, the playhead: it is at the start of the beat
+//   under the pointer at once and follows the pointer beat by beat; let go, it
+//   sends one `seek` there.
+// It is given the arrangement as it stands at each event and keeps its own
+// preview until the release.
+class RulerPress {
 public:
-  // The button pressed at (x, y): on the ruler it takes the beat there;
-  // anywhere else it takes nothing.
+  enum class Kind { None, Playhead, LoopStart, LoopEnd };
+
+  // The button pressed at (x, y): on the ruler it takes the playhead or a
+  // handle; anywhere else it takes nothing.
   void press(const ArrangementView& view, const modular::daw::ViewData& data, float x,
              float y);
-  // The pointer moved with the button held. Both ends of the range snap to the
-  // nearest line of the grid the arrangement snaps to (gridOf), one where the
-  // press was and one under the pointer, whichever way the pointer went.
   void move(const ArrangementView& view, float x, float y);
-  // The button let go: a click's `seek`, a drag's `loop <start> <end> on`, or
-  // nothing for a drag whose ends snapped to the same line. The press ends
-  // either way.
+  // The button let go: the playhead's `seek`, a handle's `loop` range or
+  // nothing. The press ends either way.
   std::optional<std::string> release();
-  // Escape: the press ends and sends nothing, not even a click's seek.
-  void cancel();
+  // Escape: the press ends and sends nothing.
+  void cancel() { *this = RulerPress{}; }
 
-  // Whether the ruler is pressed, and whether the pointer has moved far enough
-  // to be dragging.
-  bool pressed() const { return pressed_; }
+  Kind kind() const { return kind_; }
+  bool pressed() const { return kind_ != Kind::None; }
+  bool holdsHandle() const { return kind_ == Kind::LoopStart || kind_ == Kind::LoopEnd; }
+  // Whether a handle has moved far enough to be dragging.
   bool dragging() const { return dragging_; }
-  // The preview while dragging: the range, in beats, start before end, or the
-  // same line when the ends snapped together.
+  // The preview: the beat the playhead is drawn at while it is pressed, and the
+  // range while a handle is.
+  double playhead() const { return playhead_; }
   double start() const { return start_; }
   double end() const { return end_; }
 
 private:
-  bool pressed_ = false;
+  Kind kind_ = Kind::None;
   bool dragging_ = false;
   float pressX_ = 0, pressY_ = 0;
-  double pressBeat_ = 0;
+  // How far the handle lay from the pointer when pressed, in beats.
+  double grab_ = 0;
+  double playhead_ = 0;
+  double fromStart_ = 0, fromEnd_ = 0;
   double start_ = 0, end_ = 0;
 };
 

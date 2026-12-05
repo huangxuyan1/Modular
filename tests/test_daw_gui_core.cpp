@@ -203,6 +203,77 @@ TEST_CASE("a window too small for the frame gives no area a negative size") {
   }
 }
 
+TEST_CASE("the bottom pane's splitter makes it taller or shorter, within limits") {
+  const float line = 20;
+  daw_gui::BottomPane pane;
+  const auto start = daw_gui::layoutFrame(1280, 800, line, pane);
+  // The splitter is the top edge of the bottom pane, a thin strip across it.
+  CHECK(start.splitter.x == 0);
+  CHECK(start.splitter.width == 1280);
+  CHECK(start.splitter.y == start.bottom.y);
+  CHECK(start.splitter.height > 0);
+  CHECK(start.splitter.height < line);
+  // Untouched, the pane takes a third, as before.
+  CHECK(start.bottom.y == daw_gui::layoutFrame(1280, 800, line).bottom.y);
+
+  // Dragged up to y 300 and down to 650: the pane's top follows.
+  daw_gui::dragSplitter(pane, start, 300);
+  auto layout = daw_gui::layoutFrame(1280, 800, line, pane);
+  CHECK(layout.bottom.y == doctest::Approx(300));
+  CHECK(layout.middle.y + layout.middle.height == doctest::Approx(300));
+  CHECK(layout.status.y + layout.status.height == 800);
+  daw_gui::dragSplitter(pane, layout, 650);
+  layout = daw_gui::layoutFrame(1280, 800, line, pane);
+  CHECK(layout.bottom.y == doctest::Approx(650));
+
+  // Past either end, the arrangement and the pane each keep a few lines.
+  daw_gui::dragSplitter(pane, layout, -500);
+  layout = daw_gui::layoutFrame(1280, 800, line, pane);
+  CHECK(layout.middle.height >= 4 * line);
+  daw_gui::dragSplitter(pane, layout, 5000);
+  layout = daw_gui::layoutFrame(1280, 800, line, pane);
+  CHECK(layout.bottom.height >= 4 * line);
+  CHECK(layout.status.y + layout.status.height == 800);
+  // The pane keeps its height when the window is resized.
+  daw_gui::dragSplitter(pane, layout, 500);
+  const float height = daw_gui::layoutFrame(1280, 800, line, pane).bottom.height;
+  CHECK(daw_gui::layoutFrame(1280, 1000, line, pane).bottom.height ==
+        doctest::Approx(height));
+}
+
+TEST_CASE("the bottom pane folds to its tab row and opens again") {
+  const float line = 20;
+  daw_gui::BottomPane pane;
+  daw_gui::dragSplitter(pane, daw_gui::layoutFrame(1280, 800, line, pane), 400);
+  pane.folded = true;
+  const auto folded = daw_gui::layoutFrame(1280, 800, line, pane);
+  // A row of tabs under the splitter, no more; the arrangement takes the rest.
+  CHECK(folded.bottom.height >= line);
+  CHECK(folded.bottom.height <= 2 * line);
+  CHECK(folded.bottom.y == folded.middle.y + folded.middle.height);
+  CHECK(folded.status.y == folded.bottom.y + folded.bottom.height);
+  // Opened, it has the height it had.
+  pane.folded = false;
+  CHECK(daw_gui::layoutFrame(1280, 800, line, pane).bottom.y == doctest::Approx(400));
+  // Dragging the splitter of a folded pane opens it where it is let go.
+  pane.folded = true;
+  daw_gui::dragSplitter(pane, folded, 450);
+  CHECK_FALSE(pane.folded);
+  CHECK(daw_gui::layoutFrame(1280, 800, line, pane).bottom.y == doctest::Approx(450));
+
+  // Small windows: no area below zero, folded or not.
+  for (const bool fold : {false, true})
+    for (const float height : {0.0f, 10.0f, 50.0f, 90.0f, 200.0f}) {
+      pane.folded = fold;
+      const auto layout = daw_gui::layoutFrame(300, height, line, pane);
+      for (const auto& area : {layout.transport, layout.middle, layout.splitter,
+                               layout.bottom, layout.status}) {
+        CHECK(area.height >= 0);
+        CHECK(area.y + area.height <= height + 0.01f);
+      }
+    }
+}
+
 TEST_CASE("the window draws after input and rests otherwise") {
   daw_gui::Pacer pacer;
   // The first frame is drawn without input.
