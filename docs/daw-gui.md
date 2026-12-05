@@ -74,7 +74,10 @@ transport; a project saved before the transport supernode has no loop yet, shows
 off, and gains one at that line, as at the prompt. The position shows
 the bar and beat the playhead is at, read from the view data, and moves while the song
 plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
-to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). The tempo
+to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). While the song
+plays, the position and the playhead are the beat the sound device plays now, not the
+beat made ahead of it. The window opens the sound device as it starts and keeps it on,
+so Play starts at once ([daw.md](daw.md#the-sound-device)). The tempo
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in
 the console.

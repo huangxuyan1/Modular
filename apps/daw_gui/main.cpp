@@ -265,6 +265,8 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
   int result = 0;
   {
     modular::daw::Session session;
+    // The sound device opens now, in the background, so Play finds it running.
+    session.openDevice();
     // Lines run on the console's worker, so a bounce does not freeze the window.
     daw_gui::Console console(session, daw_gui::Console::Running::OnWorker);
     daw_gui::Window gui(console, systemChoosers(window));

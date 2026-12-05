@@ -34,6 +34,9 @@ bool openFirst(modular::daw::Session& session, const std::optional<std::string>&
 
 int prompt(const std::optional<std::string>& file) {
   modular::daw::Session session;
+  // The sound device opens now, in the background, so Play finds it running.
+  // A script opens it only when it plays.
+  session.openDevice();
   openFirst(session, file);
   std::string line;
   bool first = true;

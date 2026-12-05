@@ -1,6 +1,8 @@
 #include "Playback.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <optional>
 #include <stdexcept>
 #include <system_error>
@@ -70,24 +72,24 @@ void feedsOf(Graph& graph, std::vector<Feed>& feeds) {
 } // namespace
 
 struct Playback::Loop {
-  Loop(Workspace& project, Ends ends, std::unique_ptr<SoundDevice> device,
-       std::uint32_t blockFrames, std::function<void()> afterBlock)
+  Loop(Workspace& project, Ends ends, std::uint32_t blockFrames,
+       std::function<void()> afterBlock)
       : timer(ends.timer), loop(ends.loop), output(ends.output),
-        device(std::move(device)),
         engine(std::make_unique<Engine>(project.graph(), kPlayRate, blockFrames)),
         blockFrames(blockFrames), afterBlock(std::move(afterBlock)) {
     compiledFor(project);
   }
 
-  // One block through the project and out to the device. On a failure it
-  // keeps the message and marks the loop done.
+  // One block through the project. On a failure it keeps the message and
+  // marks the loop done.
   bool turn() {
     engine->process(blockFrames);
     // A node reports a failure rather than throwing while it processes.
     auto message = engine->errorMessage();
-    if (message.empty() && afterBlock) afterBlock();
-    if (message.empty()) message = device->write(output->left(), output->right());
-    if (message.empty()) return true;
+    if (message.empty()) {
+      if (afterBlock) afterBlock();
+      return true;
+    }
     fail(std::move(message));
     return false;
   }
@@ -104,14 +106,13 @@ struct Playback::Loop {
     feedsOf(project.graph(), feeds);
   }
 
-  // The beat that is heard: the loop node's where there is one.
-  double heard() const { return loop ? loop->position() : timer->position(); }
+  // The beat that is made: the loop node's where there is one.
+  double made() const { return loop ? loop->position() : timer->position(); }
 
   // Set at start and by follow(), between blocks.
   TimerNode* timer;
   LoopNode* loop; // the transport's, or none for a bare timer
   const MainOutputNode* output;
-  std::unique_ptr<SoundDevice> device;
   std::unique_ptr<Engine> engine;
   std::uint32_t blockFrames;
   // The shape the Engine was compiled for; none after a recompile that
@@ -119,16 +120,19 @@ struct Playback::Loop {
   std::optional<GraphShape> shape;
   std::vector<Feed> feeds;
   std::function<void()> afterBlock;
-  std::atomic<bool> quit{false};
+  bool started = false; // the song's first block has gone to the device
   std::atomic<bool> done{false};
   std::string failure; // written by the loop before `done`
-  std::thread worker;
 };
 
 Playback::Playback(OpenDevice open, std::uint32_t blockFrames, bool stepByHand)
-    : open_(std::move(open)), blockFrames_(blockFrames), stepByHand_(stepByHand) {}
+    : open_(std::move(open)), blockFrames_(blockFrames), stepByHand_(stepByHand),
+      left_(blockFrames), right_(blockFrames) {}
 
-Playback::~Playback() { stop(); }
+Playback::~Playback() {
+  stop();
+  close();
+}
 
 double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (loop_) throw std::logic_error("play: already playing");
@@ -136,65 +140,225 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (!open_) throw std::invalid_argument("play: there is no sound device");
   if (blockFrames_ == 0) throw std::invalid_argument("play: block size must be positive");
 
-  auto device = open_(kPlayRate, blockFrames_);
-  if (!device) throw std::invalid_argument("play: there is no sound device");
-  auto loop = std::make_unique<Loop>(project, ends, std::move(device), blockFrames_,
-                                     std::move(afterBlock));
-  auto& timer = *ends.timer;
-  auto* loopNode = ends.loop;
-  const double from = timer.position();
-  // What is heard until the first block runs.
-  if (loopNode) loopNode->setPosition(from);
-  timer.play();
-  if (!stepByHand_) {
-    auto* running = loop.get();
-    try {
-      loop->worker = std::thread([this, running] { work(*running); });
-    } catch (const std::system_error&) {
-      // A build without threads, such as the web one: nothing has played.
-      timer.stop();
-      throw std::invalid_argument("play: cannot start a thread to play on");
+  const auto held = hold();
+  if (stepByHand_) {
+    if (!device_) {
+      std::string failure;
+      auto device = openNow(failure);
+      if (!device) throw std::invalid_argument(failure);
+      const std::lock_guard<std::mutex> state(state_);
+      device_ = std::move(device);
+      failure_.clear();
+    }
+  } else {
+    startThread();
+    // An open device is not opened again. A closed one, or one playing out
+    // its queue to close, opens on its thread while this waits: the lock
+    // held here is not one that opening takes.
+    std::unique_lock<std::mutex> state(state_);
+    if (!device_ || closing_) {
+      wantOpen_ = true;
+      failure_.clear();
+      changed_.notify_all();
+      changed_.wait(state, [this] { return (device_ && !closing_) || !wantOpen_; });
+      if (!device_ || closing_) throw std::invalid_argument(failure_);
     }
   }
+
+  auto loop = std::make_unique<Loop>(project, ends, blockFrames_, std::move(afterBlock));
+  auto& timer = *ends.timer;
+  const double from = timer.position();
+  // What is heard until the first block runs.
+  if (ends.loop) ends.loop->setPosition(from);
+  timer.play();
+  songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
   loop_ = std::move(loop);
   ++built_;
   return from;
 }
 
-// The worker's loop. It never waits for the lock: it tries, and looks at
-// `quit` again, so stop() can end it while its caller holds the lock.
-void Playback::work(Loop& loop) {
-  // `done` is also set by settle(), from the thread that edits.
-  while (!loop.quit.load(std::memory_order_acquire) &&
-         !loop.done.load(std::memory_order_acquire)) {
-    std::unique_lock<std::mutex> block(block_, std::defer_lock);
+// Opens the device, or says why it cannot.
+std::unique_ptr<SoundDevice> Playback::openNow(std::string& failure) const {
+  try {
+    auto device = open_(kPlayRate, blockFrames_);
+    if (!device) failure = "play: there is no sound device";
+    return device;
+  } catch (const std::exception& error) {
+    failure = error.what();
+    return nullptr;
+  }
+}
+
+void Playback::startThread() {
+  if (thread_.joinable()) return;
+  {
+    const std::lock_guard<std::mutex> state(state_);
+    quit_ = false;
+  }
+  ending_.store(false, std::memory_order_release);
+  try {
+    thread_ = std::thread([this] { serve(); });
+  } catch (const std::system_error&) {
+    // A build without threads, such as the web one: nothing has played.
+    throw std::invalid_argument("play: cannot start a thread to play on");
+  }
+}
+
+void Playback::stopThread() {
+  if (!thread_.joinable()) return;
+  {
+    const std::lock_guard<std::mutex> state(state_);
+    quit_ = true;
+  }
+  ending_.store(true, std::memory_order_release);
+  changed_.notify_all();
+  thread_.join();
+}
+
+// Under block_: the next block for the device, into left_ and right_. The
+// song's, once the device runs; silence while stopped, or while the device
+// is starting; none when the device should close, being off and stopped.
+Playback::Block Playback::make() {
+  const auto number = written_.load(std::memory_order_relaxed);
+  auto* loop = loop_.get();
+  if (loop && loop->done.load(std::memory_order_acquire)) loop = nullptr;
+  if (!loop && !alwaysOn()) {
+    const std::lock_guard<std::mutex> state(state_);
+    wantOpen_ = false;
+    closing_ = true;
+    return Block::None;
+  }
+  auto silence = [&] {
+    std::fill(left_.begin(), left_.end(), 0.0f);
+    std::fill(right_.begin(), right_.end(), 0.0f);
+  };
+  auto block = Block::Silence;
+  if (loop) {
+    beats_[number % kBeats].store(loop->made(), std::memory_order_relaxed);
+    if (!loop->started) loop->started = device_->running();
+    if (loop->started && loop->turn()) {
+      std::copy_n(loop->output->left().data(), blockFrames_, left_.data());
+      std::copy_n(loop->output->right().data(), blockFrames_, right_.data());
+      block = Block::Song;
+    }
+  }
+  if (block == Block::Silence) silence();
+  written_.store(number + 1, std::memory_order_release);
+  return block;
+}
+
+// make(), under the lock, after any caller of hold() that is waiting: the
+// thread never waits for the lock, so a caller holding it is let in first.
+// Nothing when the thread is told to end meanwhile, as by close() called
+// while holding the lock.
+std::optional<Playback::Block> Playback::makeHeld() {
+  for (;;) {
+    if (ending_.load(std::memory_order_acquire)) return std::nullopt;
+    std::unique_lock<std::recursive_mutex> block(block_, std::defer_lock);
     if (waiting_.load(std::memory_order_acquire) > 0 || !block.try_lock()) {
       std::this_thread::yield();
       continue;
     }
     // A failure is noted under the lock, as settle() notes one.
     try {
-      if (!loop.turn()) return;
+      return make();
     } catch (const std::exception& error) {
-      loop.fail(error.what());
-      return;
+      if (loop_) loop_->fail(error.what());
     }
+  }
+}
+
+// Hands the block made to the device, outside the lock: whoever edits does
+// not wait for the device. A device that fails closes, and stops Play. No
+// block means the device closes, once it has played out its queue.
+void Playback::write(Block block) {
+  if (block == Block::None) {
+    device_->finish();
+    const std::lock_guard<std::mutex> state(state_);
+    device_.reset();
+    closing_ = false;
+    changed_.notify_all();
+    return;
+  }
+  auto message = device_->write(left_, right_);
+  const auto written = written_.load(std::memory_order_acquire);
+  played_.store(written - std::min<std::uint64_t>(written, device_->queued()),
+                std::memory_order_release);
+  if (!message.empty()) failDevice(std::move(message));
+}
+
+void Playback::failDevice(std::string message) {
+  {
+    const auto held = hold();
+    if (loop_ && !loop_->done.load(std::memory_order_acquire)) loop_->fail(message);
+  }
+  const std::lock_guard<std::mutex> state(state_);
+  device_.reset(); // a failed device has nothing worth playing out
+  wantOpen_ = false;
+  failure_ = std::move(message);
+  changed_.notify_all();
+}
+
+// The device's thread: opens the device when asked, then writes block after
+// block to it, the device setting the pace, until it closes or the thread
+// is told to end. Silence never runs ahead of the clock, so a device that
+// takes blocks at once is not flooded with it.
+void Playback::serve() {
+  using Clock = std::chrono::steady_clock;
+  const auto period = std::chrono::duration_cast<Clock::duration>(
+      std::chrono::duration<double>(blockFrames_ / kPlayRate));
+  auto silenceDue = Clock::now();
+  std::unique_lock<std::mutex> state(state_);
+  for (;;) {
+    changed_.wait(state, [this] { return quit_ || device_ || wantOpen_; });
+    if (quit_) return;
+    if (!device_) {
+      state.unlock();
+      std::string message;
+      auto device = openNow(message);
+      state.lock();
+      if (device) {
+        device_ = std::move(device);
+        failure_.clear();
+      } else {
+        wantOpen_ = false;
+        failure_ = std::move(message);
+      }
+      changed_.notify_all();
+      continue;
+    }
+    state.unlock();
+    const auto made = makeHeld();
+    if (!made) {
+      state.lock();
+      continue;
+    }
+    const auto block = *made;
+    if (block == Block::Silence) {
+      const auto now = Clock::now();
+      silenceDue = std::max(silenceDue, now) + period;
+      if (silenceDue - now > 4 * period)
+        std::this_thread::sleep_until(silenceDue - 4 * period);
+    } else {
+      silenceDue = Clock::now();
+    }
+    write(block);
+    state.lock();
   }
 }
 
 void Playback::stop() {
   if (!loop_) return;
-  loop_->quit.store(true, std::memory_order_release);
-  if (loop_->worker.joinable()) loop_->worker.join();
-  // After a failure the device has nothing worth playing out.
-  if (!loop_->done.load(std::memory_order_acquire)) loop_->device->finish();
-  // The Engine and the device go first; then the timer keeps the beat heard,
-  // which the loop node knows where there is one.
+  const auto held = hold();
+  // The Engine goes first; then the timer keeps the beat heard, which the
+  // loop node knows where there is one.
   auto& timer = *loop_->timer;
   auto* loop = loop_->loop;
   loop_.reset();
   timer.stop();
   if (loop) timer.setPosition(loop->position());
+  // Stepped by hand there is no thread to close a device that is off.
+  if (stepByHand_ && !alwaysOn() && device_) write(Block::None);
 }
 
 std::string Playback::reap() {
@@ -206,14 +370,80 @@ std::string Playback::reap() {
 
 bool Playback::step() {
   if (!stepByHand_) throw std::logic_error("play: not stepped by hand");
-  if (!loop_ || loop_->done.load(std::memory_order_acquire)) return false;
-  const std::lock_guard<std::mutex> block(block_);
-  return loop_->turn();
+  if (!loop_ || loop_->done.load(std::memory_order_acquire) || !device_) return false;
+  Block block;
+  {
+    const auto held = hold();
+    block = make();
+  }
+  write(block);
+  return loop_ && !loop_->done.load(std::memory_order_acquire);
 }
 
-std::unique_lock<std::mutex> Playback::hold() {
+void Playback::setAlwaysOn(bool on) {
+  alwaysOn_.store(on, std::memory_order_release);
+  if (on) {
+    openDevice();
+  } else if (stepByHand_ && !loop_ && device_) {
+    write(Block::None);
+  }
+}
+
+void Playback::openDevice() {
+  if (!open_ || !alwaysOn() || blockFrames_ == 0) return;
+  if (stepByHand_) {
+    if (device_) return;
+    std::string message;
+    auto device = openNow(message);
+    const std::lock_guard<std::mutex> state(state_);
+    if (device) device_ = std::move(device);
+    failure_ = device_ ? std::string() : message;
+    return;
+  }
+  try {
+    startThread();
+  } catch (const std::invalid_argument&) {
+    return; // no threads: Play says so when asked
+  }
+  // One playing out its queue to close opens again once it has closed.
+  const std::lock_guard<std::mutex> state(state_);
+  if ((!device_ || closing_) && !wantOpen_) {
+    wantOpen_ = true;
+    changed_.notify_all();
+  }
+}
+
+Playback::DeviceState Playback::device() const {
+  const std::lock_guard<std::mutex> state(state_);
+  return {device_ != nullptr && !closing_, failure_};
+}
+
+void Playback::close() {
+  stop();
+  stopThread();
+  // The thread has ended, so nothing else uses the device.
+  if (device_ && !closing_) device_->finish();
+  const std::lock_guard<std::mutex> state(state_);
+  device_.reset();
+  wantOpen_ = false;
+  closing_ = false;
+}
+
+std::optional<double> Playback::heard() const {
+  if (!loop_) return std::nullopt;
+  const auto written = written_.load(std::memory_order_acquire);
+  auto played = played_.load(std::memory_order_acquire);
+  const auto from = songFrom_.load(std::memory_order_acquire);
+  if (played >= written) return std::nullopt;
+  const auto oldest = written - std::min<std::uint64_t>(written, kBeats - 1);
+  played = std::max({played, from, oldest});
+  if (played >= written) return std::nullopt;
+  return beats_[played % kBeats].load(std::memory_order_relaxed);
+}
+
+std::unique_lock<std::recursive_mutex> Playback::hold() {
   waiting_.fetch_add(1, std::memory_order_acq_rel);
-  std::unique_lock<std::mutex> held(block_);
+  std::unique_lock<std::recursive_mutex> held(block_);
   waiting_.fetch_sub(1, std::memory_order_acq_rel);
   return held;
 }
@@ -238,7 +468,7 @@ void Playback::follow(Workspace& project) {
   // new one goes on from the beat that is heard, which a loop node that left
   // with the old timer knew.
   const bool replaced = ends.timer != loop.timer;
-  const double place = loop.heard();
+  const double place = loop.made();
   if (replaced) loop.timer->stop();
 
   // If this throws, the running Engine is whole but may not run the edited

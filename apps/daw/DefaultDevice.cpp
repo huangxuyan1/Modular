@@ -46,7 +46,8 @@ private:
 
 // The Windows default output: a private graph, a source wired into the
 // existing audio output node, never authored and never saved. Its Engine
-// waits when the device queue is full, and so paces Play.
+// waits when the device queue is full, and so paces Play. It runs once the
+// device has played a block it was given.
 class WindowsDevice : public SoundDevice {
 public:
   WindowsDevice(double sampleRate, std::uint32_t maxBlockFrames) {
@@ -61,15 +62,22 @@ public:
   std::string write(std::span<const float> left, std::span<const float> right) override {
     source_->set(left, right);
     engine_->process(static_cast<std::uint32_t>(left.size()));
-    return output_->failed() ? output_->errorMessage() : std::string();
+    if (output_->failed()) return output_->errorMessage();
+    ++written_;
+    if (written_ > output_->queued()) running_ = true;
+    return {};
   }
 
   void finish() override { output_->drain(); }
+  std::size_t queued() const override { return output_->queued(); }
+  bool running() const override { return running_; }
 
 private:
   Graph graph_;
   BlockSourceNode* source_ = nullptr;
   nodes::AudioOutputNode* output_ = nullptr;
+  std::size_t written_ = 0;
+  bool running_ = false;
   std::unique_ptr<Engine> engine_; // last: it goes before the graph
 };
 
