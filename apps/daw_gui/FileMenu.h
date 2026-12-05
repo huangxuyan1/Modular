@@ -20,6 +20,8 @@ struct FileChoosers {
   std::function<std::optional<std::string>()> openProject;
   std::function<std::optional<std::string>()> saveProject;
   std::function<std::optional<std::string>()> bounceTo;
+  // A soundfont to open, for "Add track" and a track's "Sound...".
+  std::function<std::optional<std::string>()> soundFont;
 };
 
 enum class FileAction { New, Open, Save, SaveAs, Bounce, Close };

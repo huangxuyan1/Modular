@@ -19,13 +19,12 @@ bool inside(const Area& area, float x, float y) {
          y < area.y + area.height;
 }
 
-// The row under y in the lanes or the headers, which share their rows.
-std::size_t rowAt(const ArrangementView& view, float y) {
-  return static_cast<std::size_t>(
+} // namespace
+
+long long rowAt(const ArrangementView& view, float y) {
+  return static_cast<long long>(
       std::floor((y - view.frame.lanes.y + view.rowScroll) / view.frame.rowHeight));
 }
-
-} // namespace
 
 float Timeline::x(double beat) const {
   return left + static_cast<float>((beat - scroll) * pixelsPerBeat);
@@ -89,8 +88,9 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
   }
   const bool lane = inside(frame.lanes, x, y);
   if (!lane && !inside(frame.headers, x, y)) return hit;
-  const std::size_t row = rowAt(view, y);
-  if (row >= data.tracks.size()) return hit;
+  const long long at = rowAt(view, y);
+  if (at < 0 || static_cast<std::size_t>(at) >= data.tracks.size()) return hit;
+  const auto row = static_cast<std::size_t>(at);
   hit.track = row;
   if (!lane) {
     hit.kind = Hit::Kind::Header;
