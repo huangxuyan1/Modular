@@ -1302,6 +1302,16 @@ TEST_CASE("meters show the levels while playing and rest once stopped") {
   CHECK(*later != *bass);
   CHECK(contains(drawn, daw_gui::levelText(later)));
 
+  // A fader dragged while playing is heard as it moves: each line is taken.
+  const std::size_t before = mix.sent().size();
+  const auto box = mix.strip(0).controls.volume;
+  mix.drag({up(box, 0.5f), up(box, 0.4f), up(box, 0.3f)});
+  REQUIRE(mix.sent().size() >= before + 2);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(mix.track(0).volume < -10);
+  CHECK(mix.console.view().transport.playing);
+
   mix.run("stop");
   drawn = mix.toolkit.frame(mix.window);
   CHECK_FALSE(mix.console.view().transport.level);

@@ -16,9 +16,8 @@ fader while I drag it, and one drag is one step of undo.
       the four commands.
 - [x] A fader or pan drag sends commands while it moves, with one merge key for the
       gesture, so it is heard and undoes as one step.
-      *Open:* heard while playing only once PR 76 (ticket 09) lifts the session's
-      `stop before editing` for mixer commands; until then a drag during playback
-      shows that error.
+      Once PR 76 (ticket 09) merged into this branch, a window test drags a strip's
+      fader while a stepped session plays and every line is taken.
 - [x] Meters draw the levels from the transport status while playing and fall to rest when
       stopped. A meter for the song sits beside the strips.
 - [x] A soloed or muted track is visibly marked in its header and its strip.
@@ -81,7 +80,7 @@ Declined (judgement calls): `topLeft`/`bottomRight` and a text helper repeat
 `Window.cpp`'s file-local ones (sharing them would grow `Window.cpp`'s edit); the
 volume-or-pan branches in `FaderDrag` and `MixerView::fader` (two faders, small).
 
-*Spec.* Nothing wrong. Open, recorded above: Ctrl+Z (ticket 15) and hearing a drag
-while playing (PR 76). Accepted additions: larger rows, faint unheard tracks, meter
+*Spec.* Nothing wrong. Open, recorded above: Ctrl+Z (ticket 15). Hearing a drag while
+playing waited on PR 76, which merged before delivery; a test now covers it. Accepted additions: larger rows, faint unheard tracks, meter
 readouts, sideways scrolling of strips. The header marks a track by its lit buttons and
 faint faders, not its name.

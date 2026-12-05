@@ -183,9 +183,8 @@ More strips than the pane is wide scroll sideways.
   never from the play loop or the project.
 - **Undo by key** (Ctrl+Z) comes with DAW GUI ticket 15; until then a drag is undone
   by typing `undo` in the console.
-- **While playing,** the session still answers a mixer command with
-  `error: stop before editing` until edits while playing (DAW GUI ticket 09) land, so
-  a fader moved during playback shows that error and changes nothing.
+- **While playing,** each line of a drag is a value change the session makes between
+  two blocks ([editing while playing](daw.md#editing-while-playing)), so the fader is heard as it moves.
 
 ### The File menu
 
@@ -374,7 +373,8 @@ in CTest beside the purity check, on every platform.
   strip's pan and volume faders dragged as a step of undo each, down to silence; the
   mute and solo buttons of headers and strips sending their lines, solo leaving mute
   alone; and, with a session stepped by hand, the meters' readouts following the levels
-  while playing and resting once stopped. It runs in hosted CI.
+  while playing, a strip's fader dragged while playing taking every line, and the
+  meters resting once stopped. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
