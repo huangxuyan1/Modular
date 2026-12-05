@@ -978,7 +978,8 @@ std::string Session::audition(const Words& words) {
   // Rendered here, on the session's thread, which alone reads the project;
   // the device adds it to what it plays, stopped or playing.
   const auto rendering =
-      renderKey(*font, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(velocity));
+      renderKey(*font, static_cast<std::uint8_t>(key),
+                static_cast<std::uint8_t>(velocity));
   std::vector<float> left(rendering.frames), right(rendering.frames);
   for (std::size_t i = 0; i < rendering.frames; ++i) {
     left[i] = rendering.interleaved[2 * i];

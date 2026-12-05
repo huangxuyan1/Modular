@@ -260,7 +260,8 @@ SoundFontNode::Selection SoundFontNode::prepareSelection(std::vector<SoundFont::
   std::vector<std::uint8_t> keys, velocities{1};
   for (const auto& zone : zones) {
     if (zone.keyLow < 128) keys.push_back(zone.keyLow);
-    if (zone.velocityLow > 1 && zone.velocityLow < 128) velocities.push_back(zone.velocityLow);
+    if (zone.velocityLow > 1 && zone.velocityLow < 128)
+      velocities.push_back(zone.velocityLow);
   }
   for (auto* corners : {&keys, &velocities}) {
     std::sort(corners->begin(), corners->end());
