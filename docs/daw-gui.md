@@ -8,11 +8,12 @@ changes the project only by handing command lines to the session's `run()`, the 
 `daw_cli` makes, and it draws from the session's view data, never from printed text.
 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
-the File menu) and 10 (the arrangement's gestures at parity with the walking
-skeleton's commands). The window opens, plays, seeks, sets the tempo, saves, opens and
-bounces, and adds, renames, reorders, resounds and removes tracks and imports, moves,
-renames and removes clips by mouse; trimming, splitting and copying clips, the piano
-roll and the mixer come with later tickets.
+the File menu), 10 (the arrangement's gestures at parity with the walking
+skeleton's commands) and 15 (clip editing and undo). The window opens, plays, seeks,
+sets the tempo, saves, opens and bounces, and adds, renames, reorders, resounds and
+removes tracks and makes, imports, moves, trims, splits, copies, renames and removes
+clips by mouse, and undoes and redoes; the piano roll and the mixer come with later
+tickets.
 
 ## Starting it
 
@@ -29,8 +30,8 @@ Build it with the normal Windows build ([windows.md](windows.md)); it is
 
 One window, top to bottom:
 
-- a transport bar: the **File** menu, **Play**, **Stop**, the playhead's position as
-  `Bar <bar>:<beat>` and the **Tempo**;
+- a transport bar: the **File** and **Edit** menus, **Play**, **Stop**, **Undo**,
+  **Redo**, the playhead's position as `Bar <bar>:<beat>` and the **Tempo**;
 - the arrangement, in the middle;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console, and the other two are empty for now;
@@ -59,6 +60,17 @@ playhead is at, read from the view data, and moves while the song plays. The tem
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in
 the console.
+
+**Undo** sends `undo` and **Redo** sends `redo`; each is greyed while there is nothing
+to undo or redo, or while a line runs. Whether there is is the session's
+(`Session::canUndo()` and `canRedo()`), read with the view data after each line. The
+**Edit** menu holds the same two, as **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), and
+**Split at playhead** (Ctrl+E) and **Duplicate** (Ctrl+D) for the selected clip (see
+the gestures below). The four keys follow the rule Space does: they act wherever the
+keyboard is except while text is being typed, where an empty console prompt does not
+count, so a name or a line being typed keeps Ctrl+Z for its own text; and not during a
+drag or with a form open. With nothing to undo or redo, the keys send nothing, as the
+buttons do.
 
 ### The arrangement
 
@@ -98,6 +110,12 @@ the finished gesture's line reaches the session.
 | **Add track**, a soundfont chosen, then OK | `track add "<name>" "<soundfont>" <preset>` |
 | A MIDI file dropped on a track's lane or clip | `clip import #<track> "<file>" <bar>:<beat>` |
 | A clip dragged along its track and let go | `clip move #<track> #<clip> <bar>:<beat>` |
+| Empty space in a track's lane double-clicked | `clip new #<track> <bar>:<beat>` |
+| A clip's left or right edge dragged and let go | `clip trim #<track> #<clip> start\|end <bar>:<beat>` |
+| A clip dragged with Ctrl held and let go | `clip copy #<track> #<clip> <bar>:<beat> [#<to track>]` |
+| **Duplicate** in a clip's menu or the Edit menu, or Ctrl+D | `clip copy #<track> #<clip> <bar>:<beat>`, where the clip ends |
+| **Split here** in a clip's menu | `clip split #<track> #<clip> <bar>:<beat>` |
+| **Split at playhead** in a clip's menu or the Edit menu, or Ctrl+E | `clip split #<track> #<clip> <bar>:<beat>`, at the playhead |
 | A header dragged up or down and let go | `track move #<track> <place>` |
 | A name double-clicked, edited and ended | `track rename #<track> "<name>"` or `clip rename #<track> #<clip> "<name>"` |
 | Delete, or **Remove** in the right-click menu | `clip remove #<track> #<clip>` or `track remove #<track>` |
@@ -126,6 +144,27 @@ the finished gesture's line reaches the session.
   where it would land; a dragged header shows a line where the track would land.
   Letting go sends the one line, or nothing when the clip or track would end where it
   started. **Escape** during a drag cancels it and sends nothing.
+- **New clips.** Double-clicking empty space in a track's lane makes an empty clip
+  there, with the length and name `clip new` gives, starting at the grid cell under
+  the pointer, as a dropped file does. A double click on a clip renames it instead.
+- **Trimming.** A press within 5 pixels inside a clip's left or right edge, or a third
+  of its width for a clip narrower than 15 pixels, takes that edge, and the pointer
+  shows a sideways arrow there. Dragged, the edge moves by the beats the pointer moved
+  and snaps to the nearest grid line; the clip is drawn as an outline where it is and
+  whole at the window it would play. The start edge stays from the first grid line at
+  or after where the clip's content begins and before the end; the end edge stays
+  after the start and may go past the content. Where no grid line lies between, the
+  edge stays where it is. A trim keeps every note, so trimming back brings them back.
+  A clip is drawn at its window: from where it starts playing, as long as it plays.
+- **Copying.** A clip pressed with Ctrl held, on its edges too, is copied rather than
+  moved: the copy's start follows the pointer as a moved clip's does, and its track is
+  the one under the pointer, so a copy can go to another track. It is drawn whole
+  where it would land while the clip stays in place. A copy is independent of its
+  source. **Duplicate** copies the clip to start where it ends, on its own track.
+- **Splitting.** **Split here** splits at the grid line nearest where the clip was
+  right-clicked, and **Split at playhead** at the playhead; each is greyed unless that
+  lies inside the clip, after its start and before its end, and Ctrl+E then sends
+  nothing.
 - **Renaming.** Double-clicking a header or a clip opens its name in place; Enter, or
   a click elsewhere, sends the rename when the name changed, and Escape leaves the
   old name. A double quote cannot be typed into a name, since a command's word cannot
@@ -134,8 +173,9 @@ the finished gesture's line reaches the session.
   everything on it, unless something is being typed (the console's prompt has the
   keyboard until a click elsewhere), a form is open or a drag is under way; Space
   does nothing during a drag either. The
-  right-click menus of a clip (**Rename**, **Remove**) and of a header (**Rename**,
-  **Sound...**, **Remove**) do the same for what was right-clicked.
+  right-click menus of a clip (**Rename**, **Split at playhead**, **Split here**,
+  **Duplicate**, **Remove**) and of a header (**Rename**, **Sound...**, **Remove**) do
+  the same for what was right-clicked.
 - **Refusals.** A line the session refuses, such as a rename to `#5`, which reads as an
   id, shows its `error:` line in red in the console and in the status line, and the
   window, drawn from the session's view data, shows the project unchanged.
@@ -209,14 +249,16 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
-| The drawing code | `Window` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the clip edits, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `ClipEdits`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The drawing code | `Window`, `WindowEdits` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler
 click's `seek`, the File menu's lines and question, and in `Gestures` the grid, the
-drop, the clip and header drags with their previews and every arrangement line); later
+drop, the clip and header drags with their previews and every arrangement line, and in
+`ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
+the pointer and the split and copy lines); later
 tickets add keys to pixels and the piano roll's drags. Positions are written `bar:beat` there by the window's own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
@@ -282,7 +324,14 @@ in CTest beside the purity check, on every platform.
   grids, and nowhere else; a clip pressed, dragged and released giving exactly one
   `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
   with no drag, a drag back to where it began, and Escape giving none; and a header
-  dragged giving one `track move`, to the first and last places.
+  dragged giving one `track move`, to the first and last places. The clip edits
+  (`tests/test_daw_gui_clip_edits.cpp`, in the same program): each line's words and
+  that the session takes them; a double click on an empty lane and nowhere else; the
+  edges under the pointer, also of a clip too narrow for two full edges; an edge
+  dragged giving exactly one `clip trim` to the snapped edge, at both grids, with its
+  limits; a trim not dragged, dragged back or cancelled giving none; a Ctrl drag giving
+  one `clip copy`, to its own track and another; and the console reading whether undo
+  and redo have a step.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -310,8 +359,17 @@ in CTest beside the purity check, on every platform.
   menus removing clips and tracks; a track's soundfont and preset changed from its
   menu; a project with a missing soundfont, a violation and an unknown node showing the
   marked header, the other row, the count and, clicked, the list; and a refused rename
-  showing its error in the console and the status line with the project unchanged. It
-  runs in hosted CI.
+  showing its error in the console and the status line with the project unchanged.
+  The clip edits and undo, each checked by the console's lines and the view data,
+  and each followed by Ctrl+Z giving back the view data from before it: a double click
+  on an empty lane; both edges trimmed, with the preview and nothing sent until the
+  drop, the clip then drawn at its window, and Escape cancelling; a Ctrl drag copying
+  to another track and to its own; Split here, Split at playhead from the menu and
+  Ctrl+E, and Ctrl+E sending nothing with the playhead outside the clip; Duplicate from
+  the clip's menu, the Edit menu and Ctrl+D; Undo and Redo sending nothing while greyed,
+  then sending `undo` and `redo` from the buttons and the Edit menu; and Ctrl+Z and
+  Ctrl+Y working from an empty prompt without putting text back into it, but not from
+  a line being typed. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
