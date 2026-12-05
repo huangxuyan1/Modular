@@ -178,6 +178,8 @@ private:
   void serve();
   void startThread();
   void ensureOpen();
+  void playOut();
+  void silenceSound();
   void stopThread();
   void failDevice(std::string message);
 

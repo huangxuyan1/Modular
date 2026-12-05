@@ -192,8 +192,14 @@ void Playback::sound(std::vector<float> left, std::vector<float> right) {
     soundRight_.resize(soundLeft_.size());
     soundAt_ = 0;
   }
-  // Stepped by hand and stopped, nobody steps: it plays out at once.
-  while (stepByHand_ && !loop_ && device_) {
+  if (stepByHand_ && !loop_) playOut();
+}
+
+// Stepped by hand and stopped, nobody steps: the sound plays out at once, and
+// a device that is off then closes. A device that does not run yet takes one
+// block of silence, and the sound waits for the next call.
+void Playback::playOut() {
+  while (device_) {
     Block block;
     {
       const auto held = hold();
@@ -201,10 +207,22 @@ void Playback::sound(std::vector<float> left, std::vector<float> right) {
         if (!alwaysOn()) write(Block::None);
         return;
       }
+      const bool runs = device_->running();
       block = make();
+      if (!runs) {
+        write(block);
+        return;
+      }
     }
     write(block);
   }
+}
+
+// Under block_: no sound is left to add.
+void Playback::silenceSound() {
+  soundLeft_ = {};
+  soundRight_ = {};
+  soundAt_ = 0;
 }
 
 // Opens the device, or says why it cannot.
@@ -283,11 +301,7 @@ Playback::Block Playback::make() {
       right_[i] += soundRight_[soundAt_ + i];
     }
     soundAt_ += frames;
-    if (soundAt_ == soundLeft_.size()) {
-      soundLeft_ = {};
-      soundRight_ = {};
-      soundAt_ = 0;
-    }
+    if (soundAt_ == soundLeft_.size()) silenceSound();
   }
   written_.store(number + 1, std::memory_order_release);
   return block;
@@ -320,6 +334,11 @@ std::optional<Playback::Block> Playback::makeHeld() {
 void Playback::write(Block block) {
   if (block == Block::None) {
     device_->finish();
+    {
+      // What a device that closes did not sound is not kept for the next.
+      const auto held = hold();
+      silenceSound();
+    }
     const std::lock_guard<std::mutex> state(state_);
     device_.reset();
     closing_ = false;
@@ -337,6 +356,7 @@ void Playback::failDevice(std::string message) {
   {
     const auto held = hold();
     if (loop_ && !loop_->done.load(std::memory_order_acquire)) loop_->fail(message);
+    silenceSound();
   }
   const std::lock_guard<std::mutex> state(state_);
   device_.reset(); // a failed device has nothing worth playing out
@@ -383,7 +403,11 @@ void Playback::serve() {
       silenceDue = std::max(silenceDue, now) + period;
       if (silenceDue - now > kQuietBlocks * period)
         std::this_thread::sleep_until(silenceDue - kQuietBlocks * period);
-      while (device_->queued() >= kQuietBlocks && !ending_.load(std::memory_order_acquire))
+      // A device that stops taking blocks is written to all the same, after a
+      // few blocks' time, so its write times out and says so.
+      const auto patience = Clock::now() + kQuietBlocks * period;
+      while (device_->queued() >= kQuietBlocks && Clock::now() < patience &&
+             !ending_.load(std::memory_order_acquire))
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const auto made = makeHeld();
@@ -409,8 +433,9 @@ void Playback::stop() {
   loop_.reset();
   timer.stop();
   if (loop) timer.setPosition(loop->position());
-  // Stepped by hand there is no thread to close a device that is off.
-  if (stepByHand_ && !alwaysOn() && device_) write(Block::None);
+  // Stepped by hand there is no thread to close a device that is off: a key
+  // still sounding plays out first, as it would on the thread.
+  if (stepByHand_ && !alwaysOn() && device_) playOut();
 }
 
 std::string Playback::reap() {
@@ -474,6 +499,7 @@ void Playback::close() {
   stop();
   stopThread();
   // The thread has ended, so nothing else uses the device.
+  silenceSound();
   if (device_ && !closing_) device_->finish();
   const std::lock_guard<std::mutex> state(state_);
   device_.reset();

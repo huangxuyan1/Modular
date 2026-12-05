@@ -10,8 +10,8 @@
 #include <vector>
 
 #include "modular/Supernode.h"
-#include "modular/nodes/SoundFont.h"
 #include "modular/Workspace.h"
+#include "modular/nodes/SoundFont.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"

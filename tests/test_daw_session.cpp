@@ -3380,8 +3380,28 @@ TEST_CASE("with the device off, an audition opens it and it closes after the key
   line.run("audition Steady 62");
   line.steps(2);
   CHECK(line.heard->opened == 2);
+  const auto before = line.heard->left.size();
   line.run("stop");
+  // The key still sounding plays out before the device closes.
   CHECK(line.heard->finished == 2);
+  CHECK(line.heard->left.size() > before + 20000);
+  // Nothing of it is left for the device's next opening.
+  line.run("play");
+  line.steps(1);
+  line.run("stop");
+  CHECK(line.heard->finished == 3);
+}
+
+TEST_CASE("an audition on a device that does not run yet waits, and does not hang") {
+  Line line;
+  line.heard->running = false;
+  CHECK(line.run("audition Steady 60") == "sounded key 60 on Steady\n");
+  // One block of silence went out; the key waits for the device.
+  CHECK(line.heard->left.size() == 500);
+  CHECK(silent(line.heard->left, 0, 500));
+  line.heard->running = true;
+  line.run("audition Steady 60");
+  CHECK(sounding(line.heard->left, 600, 12000));
 }
 
 TEST_CASE("note commands run while playing and are heard from the next block, undo and "
