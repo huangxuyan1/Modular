@@ -9,6 +9,7 @@
 #include "Console.h"
 #include "FileMenu.h"
 #include "Gestures.h"
+#include "LoopRegion.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -54,6 +55,8 @@ public:
   const ArrangementView& arrangement() const { return arrangement_; }
   // The drag in progress, if any, and its preview.
   const Drag& drag() const { return drag_; }
+  // A press on the ruler in progress, if any, and the loop range it previews.
+  const RulerDrag& rulerDrag() const { return ruler_; }
 
 private:
   void keys();
@@ -85,6 +88,7 @@ private:
   ArrangementView arrangement_;
   Selection selection_;
   Drag drag_;
+  RulerDrag ruler_;
   // The clip or track whose menu is open.
   Selection menuTarget_;
   // A name being edited in place, until Enter or a click elsewhere sends it

@@ -1060,3 +1060,105 @@ TEST_CASE("a refused gesture shows its error and the project stays as it was") {
   CHECK(song.session.run("view") == before);
   CHECK(song.track(0).name == "Bass");
 }
+
+TEST_CASE("a drag across the ruler sets the loop's range, and the loop button switches it") {
+  Toolkit toolkit;
+  modular::daw::Session session(quietSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  const std::string opened = toolkit.settle(window);
+  // A new project's loop is off.
+  CHECK(contains(opened, "[ ] Loop"));
+  const auto& arrangement = window.arrangement();
+  const auto& timeline = arrangement.timeline;
+  const float ruler = middle(arrangement.frame.ruler);
+
+  // Pressed at beat 4.3 and dragged to 11.6, through 7.2: a preview of its
+  // own, and nothing sent until the release.
+  toolkit.press(window, timeline.x(4.3), ruler);
+  toolkit.move(window, timeline.x(7.2), ruler);
+  toolkit.move(window, timeline.x(11.6), ruler + 2);
+  CHECK(window.rulerDrag().dragging());
+  CHECK(window.rulerDrag().start() == 4);
+  CHECK(window.rulerDrag().end() == 12);
+  CHECK(console.entries().empty());
+  toolkit.release(window);
+  console.finish();
+  CHECK(linesOf(console) == Lines{"loop 2:1 4:1 on"});
+  const auto& loop = console.view().transport.loop;
+  REQUIRE(loop);
+  CHECK(loop->start == 4);
+  CHECK(loop->end == 12);
+  CHECK(loop->on);
+  CHECK(contains(toolkit.frame(window), "[x] Loop"));
+  // The range lies on the ruler where the view data puts it.
+  const auto drawn = daw_gui::loopArea(arrangement, loop->start, loop->end);
+  CHECK(drawn.x == doctest::Approx(timeline.x(4)));
+  CHECK(drawn.x + drawn.width == doctest::Approx(timeline.x(12)));
+
+  // The loop button switches it off and on, and the range stays.
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  CHECK_FALSE(console.view().transport.loop->on);
+  CHECK(contains(toolkit.frame(window), "[ ] Loop"));
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  CHECK(console.view().transport.loop->on);
+  CHECK(linesOf(console) == Lines{"loop 2:1 4:1 on", "loop off", "loop on"});
+  CHECK(console.view().transport.loop->start == 4);
+
+  // Escape during a drag sends nothing; a click still seeks.
+  toolkit.press(window, timeline.x(20), ruler);
+  toolkit.move(window, timeline.x(30), ruler);
+  toolkit.key(window, ImGuiKey_Escape);
+  CHECK_FALSE(window.rulerDrag().pressed());
+  toolkit.release(window);
+  toolkit.click(window, timeline.x(9.5), ruler);
+  console.finish();
+  CHECK(linesOf(console) ==
+        Lines{"loop 2:1 4:1 on", "loop off", "loop on", "seek 3:2"});
+  CHECK(console.view().transport.loop->end == 12);
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wrap") {
+  Toolkit toolkit;
+  modular::daw::Session session(steppedSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  const auto& timeline = window.arrangement().timeline;
+  const float ruler = middle(window.arrangement().frame.ruler);
+
+  // Bar 1 looped: beats 0 to 4, 96000 frames at 120 beats per minute.
+  toolkit.press(window, timeline.x(0.2), ruler);
+  toolkit.move(window, timeline.x(3.8), ruler);
+  toolkit.release(window);
+  console.finish();
+  REQUIRE(linesOf(console) == Lines{"loop 1:1 2:1 on"});
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE(console.view().transport.playing);
+
+  // 150 blocks of 512 frames: 3.2 beats, inside the loop.
+  for (int block = 0; block < 150; ++block) REQUIRE(session.step());
+  const std::string before = toolkit.frame(window);
+  const double inLoop = *console.view().transport.position;
+  CHECK(inLoop > 3);
+  CHECK(inLoop < 4);
+  CHECK(contains(before, barText(console)));
+
+  // 50 more: 4.27 beats counted, 0.27 heard after the wrap.
+  for (int block = 0; block < 50; ++block) REQUIRE(session.step());
+  const std::string after = toolkit.frame(window);
+  const double wrapped = *console.view().transport.position;
+  CHECK(wrapped > 0);
+  CHECK(wrapped < 1);
+  CHECK(contains(after, barText(console)));
+  CHECK(contains(after, "Bar 1:1."));
+
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  CHECK(linesOf(console) == Lines{"loop 1:1 2:1 on", "play", "stop"});
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}

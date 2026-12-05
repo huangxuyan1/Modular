@@ -8,11 +8,11 @@ changes the project only by handing command lines to the session's `run()`, the 
 `daw_cli` makes, and it draws from the session's view data, never from printed text.
 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
-the File menu) and 10 (the arrangement's gestures at parity with the walking
-skeleton's commands). The window opens, plays, seeks, sets the tempo, saves, opens and
-bounces, and adds, renames, reorders, resounds and removes tracks and imports, moves,
-renames and removes clips by mouse; trimming, splitting and copying clips, the piano
-roll and the mixer come with later tickets.
+the File menu), 10 (the arrangement's gestures at parity with the walking skeleton's
+commands) and 18 (the loop). The window opens, plays, seeks, loops, sets the tempo,
+saves, opens and bounces, and adds, renames, reorders, resounds and removes tracks and
+imports, moves, renames and removes clips by mouse; trimming, splitting and copying
+clips, the piano roll and the mixer come with later tickets.
 
 ## Starting it
 
@@ -29,8 +29,8 @@ Build it with the normal Windows build ([windows.md](windows.md)); it is
 
 One window, top to bottom:
 
-- a transport bar: the **File** menu, **Play**, **Stop**, the playhead's position as
-  `Bar <bar>:<beat>` and the **Tempo**;
+- a transport bar: the **File** menu, **Play**, **Stop**, **Loop**, the playhead's
+  position as `Bar <bar>:<beat>` and the **Tempo**;
 - the arrangement, in the middle;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console, and the other two are empty for now;
@@ -54,8 +54,13 @@ into a file, the console's lines replay with `daw_cli --script`.
 nothing. **Space** plays and stops too, wherever the keyboard is, except while a tempo
 or a console line is being typed: an empty console prompt does not take Space, and a
 line typed there never starts with a space. Dear ImGui's keyboard navigation is off,
-since its Space would also press the last button clicked. The position shows the bar and beat the
-playhead is at, read from the view data, and moves while the song plays. The tempo
+since its Space would also press the last button clicked. **Loop** is a check box that
+shows whether the loop is on, read from the view data, and sends `loop on` or
+`loop off` when clicked; a project saved before the transport supernode has no loop
+yet, shows it off, and gains one at that line, as at the prompt. The position shows
+the bar and beat the playhead is at, read from the view data, and moves while the song
+plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
+to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). The tempo
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in
 the console.
@@ -75,11 +80,15 @@ The arrangement draws from the view data alone:
   fourth bar when they would crowd, and faint beat lines once a beat is 16 pixels wide;
 - each **clip** in its track's row from its start, as long as its length, with its
   name; a clip later in the track's list is drawn over an earlier one it overlaps;
+- the **loop's range** on the ruler, from its start to its end: an amber band while
+  the loop is on, a dim grey one while it is off, read from the view data; none for a
+  project whose transport is a bare timer;
 - the **playhead**, a red line at the transport's position.
 
 Clicking the ruler sends `seek <bar>:<beat>` to the start of the beat under the
-pointer, stopped or playing: a click anywhere in a beat seeks to its start, so the
-playhead lands on a beat, not between two. Clicking a clip selects it and sends
+pointer, stopped or playing, when the button is let go: a click anywhere in a beat
+seeks to its start, so the playhead lands on a beat, not between two. Dragging across
+the ruler sets the loop instead (below). Clicking a clip selects it and sends
 nothing; clicking a header selects its track; clicking anywhere else in the
 arrangement selects nothing. The mouse wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
@@ -98,6 +107,8 @@ the finished gesture's line reaches the session.
 | **Add track**, a soundfont chosen, then OK | `track add "<name>" "<soundfont>" <preset>` |
 | A MIDI file dropped on a track's lane or clip | `clip import #<track> "<file>" <bar>:<beat>` |
 | A clip dragged along its track and let go | `clip move #<track> #<clip> <bar>:<beat>` |
+| A drag across the ruler, let go | `loop <bar>:<beat> <bar>:<beat> on` |
+| **Loop** in the transport bar | `loop on` or `loop off` |
 | A header dragged up or down and let go | `track move #<track> <place>` |
 | A name double-clicked, edited and ended | `track rename #<track> "<name>"` or `clip rename #<track> #<clip> "<name>"` |
 | Delete, or **Remove** in the right-click menu | `clip remove #<track> #<clip>` or `track remove #<track>` |
@@ -120,6 +131,16 @@ the finished gesture's line reaches the session.
   at the same place, sent as one batch. A drop on the ruler, a header, an other row or
   empty space below the tracks sends nothing. A file that is not MIDI is the
   session's error.
+- **The loop by drag.** A press on the ruler becomes a drag once the pointer has moved
+  4 pixels, and a press and release closer together is a click, which seeks. While
+  dragging, a blue band previews the range: from the grid line nearest the press to
+  the one nearest the pointer, whichever way it went, never before bar 1. Letting go
+  sends one `loop` line that sets that range and switches the loop on, or nothing
+  when both ends snapped to the same line; **Escape** cancels the drag and sends
+  nothing, not even a seek. While the song plays the line is sent all the same and
+  the session answers as it does at the prompt: until editing while playing lands
+  (DAW GUI ticket 09), a `loop` that sets something is refused with
+  `error: stop before editing`.
 - **Dragging.** A press on a clip or a header becomes a drag once the pointer has
   moved 4 pixels; a press and release closer together is a click, which moves
   nothing. While a clip is dragged it is drawn as an outline where it is and whole
@@ -209,14 +230,16 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the loop on the ruler, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `LoopRegion`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code | `Window` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler
 click's `seek`, the File menu's lines and question, and in `Gestures` the grid, the
-drop, the clip and header drags with their previews and every arrangement line); later
+drop, the clip and header drags with their previews and every arrangement line, and
+in `LoopRegion` the loop's band on the ruler, the ruler's press, click and drag and
+the `loop` lines); later
 tickets add keys to pixels and the piano roll's drags. Positions are written `bar:beat` there by the window's own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
@@ -282,7 +305,12 @@ in CTest beside the purity check, on every platform.
   grids, and nowhere else; a clip pressed, dragged and released giving exactly one
   `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
   with no drag, a drag back to where it began, and Escape giving none; and a header
-  dragged giving one `track move`, to the first and last places.
+  dragged giving one `track move`, to the first and last places. The loop
+  (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session takes them;
+  the band on the ruler at several scrolls and zooms; a ruler drag giving one `loop`
+  line with both ends snapped, forwards, backwards, before bar 1 and at a bar's grid;
+  a click giving a `seek`; and a drag snapped to one line, Escape and a press off the
+  ruler giving none.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -310,8 +338,13 @@ in CTest beside the purity check, on every platform.
   menus removing clips and tracks; a track's soundfont and preset changed from its
   menu; a project with a missing soundfont, a violation and an unknown node showing the
   marked header, the other row, the count and, clicked, the list; and a refused rename
-  showing its error in the console and the status line with the project unchanged. It
-  runs in hosted CI.
+  showing its error in the console and the status line with the project unchanged.
+  The loop: a drag across the ruler previewing its range and sending nothing until
+  the release, then one `loop ... on` whose range and switch the view data holds and
+  the band follows; **Loop** showing the switch and turning it off and on; Escape
+  during a drag and a click that seeks; and, with a stepped device, a song looping
+  bar 1 whose position drawn is inside the loop before the wrap and back near its
+  start after it. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
