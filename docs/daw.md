@@ -145,6 +145,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `stop` | Stops playing; the playhead stays where it stopped |
 | `seek <position>` | Moves the playhead, stopped or playing |
 | `status` | Prints the playhead as bar and beat, the tempo, and playing or stopped |
+| `device [always-on on\|off]` | Prints the sound device's setting and whether it is open, or sets it (see [The sound device](#the-sound-device)) |
 | `undo` | Takes back the last command that changed the project, and prints it |
 | `redo` | Makes the last command undone again, and prints it |
 | `help` | Lists every command, one line each |
@@ -645,13 +646,13 @@ rendered.
 ## Play
 
 `play` runs the project's own graph, unchanged, in step with the sound card, and gives
-the prompt back at once; the sound runs on a worker thread. Each turn of the play loop
-runs the project's Engine for one block and copies the main output's block into a
-private graph of the app's own: a source node that hands on that block, wired into the
-existing Windows audio output node. That graph's Engine waits while the device's queue
-is full, and so sets the pace. The project graph gains no device node, and the private
-graph is never authored, never saved and holds nothing about the project. Play runs at
-48,000 Hz in 512-frame blocks.
+the prompt back at once; the sound runs on the sound device's own thread. Each turn of
+that thread makes one block, the project's Engine run for it while playing or silence
+while stopped, and copies it into a private graph of the app's own: a source node that
+hands on that block, wired into the existing Windows audio output node. That graph's
+Engine waits while the device's queue is full, and so sets the pace. The project graph
+gains no device node, and the private graph is never authored, never saved and holds
+nothing about the project. Play runs at 48,000 Hz in 512-frame blocks.
 
 ```
 daw> play
@@ -666,10 +667,13 @@ daw> status
 bar 10:2.375, tempo 140, stopped
 ```
 
-- Play starts from the timer's position. Stop ends the loop, lets the few blocks
-  the device still queued play out (under a tenth of a second) and closes it, so held
-  notes fall silent and the playhead stays at the beat last heard: the next `play`
-  continues from there. With the loop on, the beat heard is the loop node's, not the
+- Play starts from the timer's position, once the device plays what it is given, so the
+  note at the playhead is heard whole. Stop ends the loop at once; the few blocks the
+  device still queued play out (under a tenth of a second) and silence follows, so held
+  notes fall silent and the playhead stays at the beat where the sound ends: the next
+  `play` continues from there.
+- While playing, the playhead, in `status` and the views, is the beat the device plays
+  now: the beat the play loop has made, less the blocks the device still queues. With the loop on, the beat heard is the loop node's, not the
   timer's, and Stop sets the timer to it (see
   [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
@@ -681,10 +685,47 @@ bar 10:2.375, tempo 140, stopped
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has
   nothing to print it with while it waits for a line, so the next command's reply
-  begins with `playback stopped:` and the node's failure message.
+  begins with `playback stopped:` and the node's failure message. A device that fails
+  closes, and the next `play` opens it again.
 - Real sound exists on Windows only. Elsewhere `play` answers
   `error: play: there is no sound device`, and everything else works.
 - Bounce is refused while playing, and leaves the playhead where it was.
+
+### The sound device
+
+The sound device stays on, as most DAWs keep theirs: once open it plays silence while
+stopped, so Play and Stop never open or close it. Opening a Windows output takes about
+50 milliseconds on a quiet machine and over a second on a busy one, and a device just
+opened can take a while to start; neither now falls on Play. Its one setting is the
+session's, not the project's: it is not saved, starts on in each program, and `undo`
+passes it by.
+
+```
+daw> device
+sound device always on, open
+daw> device always-on off
+sound device opens at play, closed
+```
+
+- **When it opens.** The prompt and the window open it as they start, in the
+  background, so the first `play` finds it running. A script, which runs unattended,
+  opens it only when it plays. A `play` that finds it closed, or still opening, waits
+  for it.
+- **Always on off.** `play` opens the device and Stop closes it once its queue has
+  played out, as before this setting: each Play pays for the open again. Turned off
+  while stopped, the device closes at once; turned on, it opens at once.
+- **The song waits for the device.** A device just opened plays the blocks it is given
+  only after a moment: the play loop hands it silence until it has played one block
+  back, and only then runs the song, so its first block is the note at the playhead.
+- **When it fails.** A device that fails to open or to play closes, and `device` says
+  why. While playing, Play stops and the next reply says so; the next `play`, or turning
+  the setting on, opens it again. A change of the Windows default output is followed
+  when the device next opens: turn the setting off and on, or restart.
+- **`quit`** stops Play and closes the device once its queue has played out.
+- **Commands wait for a block, not for the device.** The device's thread holds the
+  play loop's lock while it makes a block and lets it go before it hands the block to
+  the device, which may wait while its queue is full. A command while playing waits at
+  most one block's processing.
 
 ### Editing while playing
 
@@ -706,7 +747,8 @@ undid track add Pad sounds/pad.sf2
 ```
 
 - **Between two blocks.** The play loop and the session share one lock. The loop holds
-  it for each block; a command takes it for its change, so no change is made beside a
+  it while it makes each block, not while the device takes it; a command takes it for
+  its change, so no change is made beside a
   block that is being processed, and nodes need no setters that are safe beside
   `process()` for it. The loop lets a waiting command in after the block it is in.
 - **What is slow comes first.** `track add`, `track sound` and `clip import` read and
@@ -885,7 +927,13 @@ bounce of the same passages sample for sample; a seek while playing falls silent
 plays the new beat as the bounce does; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
-and stop. One test plays on the worker thread, unpaced, while the session reads
+and stop. The device's setting is tested the same way: always on, Play and Stop open
+it once and never close it; off, each Play opens it and each Stop plays it out and
+closes it; a device that is not yet running holds the song back, which then starts
+with its first sample; the playhead while playing is the beat of the block the device
+plays now; and a failed device closes and opens again at the next Play. On the device's
+thread, a command answers while the device's write is held, and after Stop the device
+hears only silence. One test plays on the worker thread, unpaced, while the session reads
 `status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
 meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 
