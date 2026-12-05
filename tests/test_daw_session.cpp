@@ -788,6 +788,9 @@ struct Heard {
   std::vector<float> left, right;
   std::atomic<std::size_t> blocks{0};
   std::size_t finished = 0; // Stops that let the device play out its queue
+  std::size_t opened = 0;   // times the device was opened
+  std::atomic<std::size_t> queued{0}; // blocks the device says it still holds
+  std::atomic<bool> running{true};    // whether it plays what it is given yet
   std::size_t failAfter = std::numeric_limits<std::size_t>::max();
   double rate = 0;
   std::uint32_t maxBlock = 0;
@@ -804,6 +807,8 @@ public:
     return {};
   }
   void finish() override { ++heard_->finished; }
+  std::size_t queued() const override { return heard_->queued; }
+  bool running() const override { return heard_->running; }
 
 private:
   std::shared_ptr<Heard> heard_;
@@ -814,6 +819,7 @@ daw::OpenDevice testDevice(const std::shared_ptr<Heard>& heard) {
                  std::uint32_t maxBlock) -> std::unique_ptr<daw::SoundDevice> {
     heard->rate = rate;
     heard->maxBlock = maxBlock;
+    ++heard->opened;
     return std::make_unique<TestDevice>(heard);
   };
 }
@@ -1637,7 +1643,8 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   CHECK(player.run("play") == "playing from bar 1:1\n");
   player.steps(130);
   CHECK(player.run("stop") == "stopped at bar 1:3.708\n");
-  CHECK(player.heard->finished == 1);
+  // The device stays on: Stop does not close it, nor Play open it again.
+  CHECK(player.heard->finished == 0);
   // Stopped, nothing more is heard.
   CHECK_FALSE(player.session.step());
   CHECK(player.run("status") == "bar 1:3.708, tempo 120, stopped\n");
@@ -1647,6 +1654,7 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   player.run("stop");
   CHECK(player.heard->rate == 48000);
   CHECK(player.heard->maxBlock == 500);
+  CHECK(player.heard->opened == 1);
 
   const auto left = bounced(player.session, 0), right = bounced(player.session, 1);
   REQUIRE(player.heard->left.size() == 165000);
@@ -1811,9 +1819,108 @@ TEST_CASE("a device failure stops playback and the next reply prints its message
   CHECK(player.heard->finished == 0);
   // Nothing is held: Play can start again, and edits work.
   CHECK(player.run("tempo 100") == "tempo 100\n");
+  // The failed device closed; the next Play opens it again.
+  CHECK(player.run("device") ==
+        "sound device always on, closed: test device: unplugged\n");
   player.heard->failAfter = std::numeric_limits<std::size_t>::max();
   CHECK(player.run("play") == "playing from bar 1:1.083\n");
+  CHECK(player.heard->opened == 2);
   player.steps(2);
+}
+
+TEST_CASE("the sound device stays on: Play and Stop neither open nor close it") {
+  Player player;
+  player.song(notes(8));
+  CHECK(player.run("device") == "sound device always on, closed\n");
+  // A program opens it as it starts.
+  player.session.openDevice();
+  CHECK(player.heard->opened == 1);
+  CHECK(player.run("device") == "sound device always on, open\n");
+  for (int i = 0; i < 3; ++i) {
+    player.run("play");
+    player.steps(4);
+    player.run("stop");
+  }
+  CHECK(player.heard->opened == 1);
+  CHECK(player.heard->finished == 0);
+  CHECK(player.run("device") == "sound device always on, open\n");
+  // quit closes it, once what it queued has played out.
+  player.run("save " + player.folder.quoted("song.modular"));
+  CHECK(player.run("quit").empty());
+  CHECK(player.heard->finished == 1);
+}
+
+TEST_CASE("a sound device set to open at play opens at each Play and closes at Stop") {
+  Player player;
+  player.song(notes(8));
+  CHECK(player.run("device always-on off") == "sound device opens at play, closed\n");
+  // Off, a program's start opens nothing.
+  player.session.openDevice();
+  CHECK(player.heard->opened == 0);
+  player.run("play");
+  CHECK(player.run("device") == "sound device opens at play, open\n");
+  player.steps(4);
+  player.run("stop");
+  CHECK(player.heard->finished == 1);
+  CHECK(player.run("device") == "sound device opens at play, closed\n");
+  player.run("play");
+  player.steps(4);
+  CHECK(player.heard->opened == 2);
+  // Turned on while playing, it stays open at Stop.
+  CHECK(player.run("device always-on on") == "sound device always on, open\n");
+  player.run("stop");
+  CHECK(player.heard->finished == 1);
+  CHECK(player.run("device") == "sound device always on, open\n");
+  // Turned off while stopped, it closes at once; on again, it opens.
+  CHECK(player.run("device always-on off") == "sound device opens at play, closed\n");
+  CHECK(player.heard->finished == 2);
+  CHECK(player.run("device always-on on") == "sound device always on, open\n");
+  CHECK(player.heard->opened == 3);
+  CHECK(player.session.run("device always-on") ==
+        "error: usage: device [always-on on|off]\n");
+  // The setting is the session's, not the project's: undo passes it by.
+  CHECK(player.run("undo").rfind("undid clip import ", 0) == 0);
+}
+
+TEST_CASE("the song waits for a device that does not run yet, and starts at the playhead") {
+  Player player;
+  player.song(notes(8));
+  player.heard->running = false;
+  CHECK(player.run("play") == "playing from bar 1:1\n");
+  player.steps(3);
+  // Silence while the device starts, and the playhead has not moved.
+  CHECK(player.heard->left.size() == 1500);
+  CHECK(silent(player.heard->left, 0, 1500));
+  CHECK(player.run("status") == "bar 1:1, tempo 120, playing\n");
+  player.heard->running = true;
+  player.steps(130);
+  CHECK(player.run("stop") == "stopped at bar 1:3.708\n");
+  // After the silence, the song from its first sample: the first note whole.
+  const auto left = bounced(player.session, 0);
+  const auto& heard = player.heard->left;
+  REQUIRE(heard.size() == 1500 + 65000);
+  CHECK(sounding(heard, 1600, 12000));
+  CHECK(std::equal(heard.begin() + 1500, heard.end(), left.begin()));
+}
+
+TEST_CASE("while playing, the playhead is the beat heard, behind what the device queues") {
+  Player player;
+  player.song(notes(8));
+  player.heard->queued = 4;
+  player.run("play");
+  player.steps(10);
+  // Ten blocks of 500 frames made, four still queued: the device plays the
+  // seventh, which began 3000 frames in, an eighth of a beat.
+  CHECK(player.run("status") == "bar 1:1.125, tempo 120, playing\n");
+  CHECK(player.session.view().transport.position == 0.125);
+  // Stop ends at the beat made: the device plays out its queue to there.
+  CHECK(player.run("stop") == "stopped at bar 1:1.208\n");
+  CHECK(player.run("status") == "bar 1:1.208, tempo 120, stopped\n");
+  // With nothing queued, the beat heard is the beat made.
+  player.heard->queued = 0;
+  player.run("play");
+  player.steps(2);
+  CHECK(player.run("status") == "bar 1:1.25, tempo 120, playing\n");
 }
 
 TEST_CASE("bounce leaves the playhead where Stop left it") {
@@ -1840,6 +1947,8 @@ TEST_CASE("play gives the prompt back at once and runs on a worker until stop") 
   Session session(Session::Options{256, testDevice(heard)});
   session.run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
   session.run("clip import Steady " + folder.write("song.mid", notes(4)));
+  // Off, the device closes after Stop, so what it heard can be read then.
+  CHECK(session.run("device always-on off") == "sound device opens at play, closed\n");
   CHECK(session.run("play") == "playing from bar 1:1\n");
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   while (heard->blocks < 20 && std::chrono::steady_clock::now() < deadline)
@@ -1847,11 +1956,92 @@ TEST_CASE("play gives the prompt back at once and runs on a worker until stop") 
   REQUIRE(heard->blocks >= 20);
   CHECK(session.run("status").ends_with(", tempo 120, playing\n"));
   CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
+  while (session.run("device") != "sound device opens at play, closed\n" &&
+         std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  REQUIRE(session.run("device") == "sound device opens at play, closed\n");
+  CHECK(heard->finished == 1);
   const std::size_t blocks = heard->blocks;
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   CHECK(heard->blocks == blocks);
   CHECK(heard->left.size() == 256 * blocks);
   CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
+}
+
+// A device whose write can be held, as a real one waits while its queue is
+// full: it counts opens, and whether any block after `quiet` was set sounded.
+struct GateDevice : daw::SoundDevice {
+  struct Shared {
+    std::atomic<std::size_t> opened{0}, blocks{0};
+    std::atomic<bool> held{false}, waiting{false}, quiet{false}, soundAfterQuiet{false};
+  };
+  explicit GateDevice(std::shared_ptr<Shared> shared) : shared(std::move(shared)) {}
+  std::string write(std::span<const float> left, std::span<const float>) override {
+    // Held for three seconds at most, so a play loop that keeps its lock
+    // across the write fails the test rather than hanging it.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (shared->held && std::chrono::steady_clock::now() < until) {
+      shared->waiting = true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    shared->waiting = false;
+    if (shared->quiet && std::any_of(left.begin(), left.end(),
+                                     [](float sample) { return sample != 0.0f; }))
+      shared->soundAfterQuiet = true;
+    ++shared->blocks;
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+    return {};
+  }
+  std::shared_ptr<Shared> shared;
+};
+
+TEST_CASE("on a real play thread, commands answer while the device's write waits, "
+          "and the device plays silence after Stop") {
+#ifdef __EMSCRIPTEN__
+  return; // no threads to play on
+#endif
+  Folder folder;
+  const auto shared = std::make_shared<GateDevice::Shared>();
+  Session session(Session::Options{
+      256, [shared](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        ++shared->opened;
+        return std::make_unique<GateDevice>(shared);
+      }});
+  session.run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
+  session.run("clip import Steady " + folder.write("song.mid", notes(4)));
+  session.openDevice();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  auto waitFor = [&](auto done) {
+    while (!done() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return done();
+  };
+  REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+  // Stopped, it plays silence: blocks go on.
+  REQUIRE(waitFor([&] { return shared->blocks >= 5; }));
+  CHECK(session.run("play") == "playing from bar 1:1\n");
+  REQUIRE(waitFor([&] { return shared->blocks >= 40; }));
+
+  shared->held = true;
+  REQUIRE(waitFor([&] { return shared->waiting.load(); }));
+  const auto asked = std::chrono::steady_clock::now();
+  CHECK(session.run("status").ends_with(", tempo 120, playing\n"));
+  CHECK(session.run("tempo 121") == "tempo 121\n");
+  CHECK(std::chrono::steady_clock::now() - asked < std::chrono::seconds(1));
+  CHECK(shared->waiting);
+  shared->held = false;
+
+  CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
+  // What the device still had is the song's; after it, only silence.
+  const std::size_t stopped = shared->blocks;
+  REQUIRE(waitFor([&] { return shared->blocks >= stopped + 2; }));
+  shared->quiet = true;
+  const std::size_t quiet = shared->blocks;
+  REQUIRE(waitFor([&] { return shared->blocks >= quiet + 20; }));
+  CHECK_FALSE(shared->soundAfterQuiet);
+  CHECK(session.run("play").rfind("playing from bar ", 0) == 0);
+  session.run("stop");
+  CHECK(shared->opened == 1);
 }
 
 // Counts the blocks it is given and keeps none, so a play loop that runs as

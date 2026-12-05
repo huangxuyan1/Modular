@@ -105,6 +105,7 @@ constexpr char kTrackPanUsage[] = "track pan <track> <pan>";
 constexpr char kTrackMuteUsage[] = "track mute <track> [on|off]";
 constexpr char kTrackSoloUsage[] = "track solo <track> [on|off]";
 constexpr char kGestureUsage[] = "gesture <key> <command>";
+constexpr char kDeviceUsage[] = "device [always-on on|off]";
 constexpr char kTrackUsage[] =
     "track add|rename|move|remove|sound|volume|pan|mute|solo ...";
 constexpr char kClipUsage[] = "clip import|new|move|rename|copy|split|trim|remove ...";
@@ -124,6 +125,7 @@ constexpr HelpLine kHelp[] = {
     {"stop", "stops playing; the playhead stays where it stopped"},
     {"seek <position>", "moves the playhead, stopped or playing"},
     {"status", "prints the playhead, the tempo, and playing or stopped"},
+    {kDeviceUsage, "prints the sound device's setting, or keeps it on or not"},
     {"tempo [beats per minute]", "prints the tempo, or sets it"},
     {kLoopUsage, "prints the loop, or sets its range and switches it on or off"},
     {kTrackAddUsage, "adds a track playing the soundfont"},
@@ -898,6 +900,9 @@ Session::Session(Options options)
 ViewData Session::view() const {
   auto view = readView(project_, playback_.playing(), pathOf(file_));
   if (view.transport.playing) {
+    // The beat the device plays now, behind the beat made by its queue.
+    if (const auto heard = playback_.heard(); heard && view.transport.position)
+      view.transport.position = *heard;
     const auto levels = meters_.read();
     view.transport.level = levels.song;
     for (const auto& meter : levels.tracks)
@@ -917,8 +922,9 @@ std::string Session::run(const std::string& line) {
       (std::exchange(report_, false) || projectSnapshot(project_) != before))
     reply += problemLines(view());
   said += reply;
-  // quit while playing: the sound stops before the prompt ends.
-  if (quitting_) playback_.stop();
+  // quit while playing: the sound stops, and the device closes, before the
+  // prompt ends.
+  if (quitting_) playback_.close();
   return said;
 }
 
@@ -940,6 +946,23 @@ std::string Session::stop(const Words& words) {
   expect(words, 1, 1, "stop");
   playback_.stop();
   return "stopped at bar " + formatPosition(timer(project_, "stop").position()) + '\n';
+}
+
+// The sound device's one setting, the session's and not the project's: it is
+// not saved, and changes nothing undo takes back (docs/daw.md, "The sound
+// device").
+std::string Session::device(const Words& words) {
+  if (words.size() == 3 && words[1] == "always-on" &&
+      (words[2] == "on" || words[2] == "off"))
+    playback_.setAlwaysOn(words[2] == "on");
+  else if (words.size() != 1)
+    throw std::invalid_argument(std::string("usage: ") + kDeviceUsage);
+  const auto state = playback_.device();
+  std::string said = playback_.alwaysOn() ? "sound device always on, "
+                                          : "sound device opens at play, ";
+  said += state.open ? "open" : "closed";
+  if (!state.open && !state.failure.empty()) said += ": " + state.failure;
+  return said + '\n';
 }
 
 std::string Session::audition(const Words& words) {
@@ -1125,6 +1148,7 @@ std::string Session::batched(const Words& words) {
     expect(words, 1, 1, "status");
     return statusView(view());
   }
+  if (command == "device") return device(words);
   if (command == "bounce")
     return problemLines(view()) + bounce(project_, words, options_.blockFrames);
   if (command == "help") return help(words);

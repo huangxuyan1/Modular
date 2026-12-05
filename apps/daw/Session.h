@@ -68,6 +68,11 @@ public:
   bool canUndo() const { return project_.canUndo(); }
   bool canRedo() const { return project_.canRedo(); }
 
+  // Opens the sound device now, in the background, when it is always on
+  // (`device`): a program calls it as it starts, so the first Play finds the
+  // device running. A device that fails to open is opened again at Play.
+  void openDevice() { playback_.openDevice(); }
+
   // For a session made with stepByHand: runs one turn of the play loop, one
   // block. Returns whether it still plays.
   bool step() { return playback_.step(); }
@@ -104,6 +109,7 @@ private:
   void findMeters() noexcept;
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
+  std::string device(const std::vector<std::string>& words);
   // Sounds a key on a track: no batch, no change (Audition.h).
   std::string audition(const std::vector<std::string>& words);
 
