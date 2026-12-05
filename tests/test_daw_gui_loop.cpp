@@ -110,7 +110,7 @@ TEST_CASE("a drag across the ruler sends one loop range with snapped ends on rel
   CHECK(drag.release() == "loop 2:1 6:1 on");
 }
 
-TEST_CASE("a click on the ruler seeks; a drag snapped to nothing or Escape sends nothing") {
+TEST_CASE("a ruler click seeks; a drag snapped to one line or Escape sends nothing") {
   auto view = wideArrangement();
   const auto& timeline = view.timeline;
   const float y = rulerMiddle(view);

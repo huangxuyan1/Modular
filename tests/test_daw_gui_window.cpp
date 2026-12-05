@@ -1061,7 +1061,7 @@ TEST_CASE("a refused gesture shows its error and the project stays as it was") {
   CHECK(song.track(0).name == "Bass");
 }
 
-TEST_CASE("a drag across the ruler sets the loop's range, and the loop button switches it") {
+TEST_CASE("a ruler drag sets the loop's range, and the loop button switches it") {
   Toolkit toolkit;
   modular::daw::Session session(quietSession());
   Console console(session, Console::Running::OnWorker);
