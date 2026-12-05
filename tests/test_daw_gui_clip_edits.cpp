@@ -311,6 +311,18 @@ TEST_CASE("a trim without a drag, back to the edge, or cancelled sends nothing")
   CHECK(edit.kind() == Kind::None);
   CHECK_FALSE(edit.release());
 
+  // An edge off the grid never snaps against the pointer's way: the narrow
+  // clip's end, at 30.25, dragged left cannot grow it to the line at 31.
+  const float keys = rowMiddle(view, 1);
+  const auto narrow = daw_gui::clipArea(view, 1, data.tracks[1].clips[1]);
+  const float end = narrow.x + narrow.width - 1;
+  REQUIRE(edit.press(view, data, end, keys, false));
+  REQUIRE(edit.edge() == daw_gui::Edge::End);
+  edit.move(view, end - daw_gui::kDragPixels - 1, keys);
+  CHECK(edit.dragging());
+  CHECK(edit.preview().length == 0.25);
+  CHECK_FALSE(edit.release());
+
   // Not on an edge, without the copy modifier, the press is the move drag's.
   CHECK_FALSE(edit.press(view, data, box.x + 50, bass, false));
   CHECK(edit.kind() == Kind::None);

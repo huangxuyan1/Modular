@@ -81,13 +81,15 @@ private:
   void playOrStop();
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
-  bool dragging() const;
+  // Whether a press on the arrangement has taken a clip, an edge or a header,
+  // dragged yet or not.
+  bool pressed() const;
   void editKeys();
   void drawEditMenu();
   void drawUndoRedo();
   void drawClipEditItems();
-  void splitAtPlayhead(Selection clip);
-  void duplicate(Selection clip);
+  void splitAtPlayhead(Selection target);
+  void duplicate(Selection target);
 
   Console& console_;
   // The system's soundfont chooser; the File menu has the rest.

@@ -294,7 +294,7 @@ path, so a `/*` or a word inside a literal is not taken for code. A name inside 
 allowed class, such as `modular::daw::Session::Options` or
 `modular::daw::ProblemView::Kind`, is allowed with it. The
 check allows every member of the session, not only `run()`: `failed()`, `quitting()`,
-`file()`, `unsaved()` and `view()` read its state, and `workspace()` is refused by the
+`file()`, `unsaved()`, `canUndo()`, `canRedo()` and `view()` read its state, and `workspace()` is refused by the
 word rule.
 
 `daw_gui_check` (`tests/test_daw_gui_check.cmake`) runs the

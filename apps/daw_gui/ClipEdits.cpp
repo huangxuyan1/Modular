@@ -65,7 +65,8 @@ std::optional<std::string> newClipLine(const ArrangementView& view, const ViewDa
                                        float x, float y) {
   const Hit hit = hitTest(view, data, x, y);
   if (hit.kind != Hit::Kind::Lane) return std::nullopt;
-  return clipNewLine(data.tracks[hit.track].id, snapDown(hit.beat, gridOf(view.timeline)));
+  const double beat = snapDown(hit.beat, gridOf(view.timeline));
+  return clipNewLine(data.tracks[hit.track].id, beat);
 }
 
 std::optional<std::string> splitLine(NodeId track, const ClipView& clip, double beat) {
@@ -120,8 +121,8 @@ void ClipEdit::move(const ArrangementView& view, float x, float y) {
   preview_ = from_;
   if (kind_ == Kind::Copy) {
     preview_.start = snapNearest(from_.start + moved, grid);
-    const long long row = std::clamp<long long>(rowAt(view, y), 0,
-                                                static_cast<long long>(tracks_.size()) - 1);
+    const auto last = static_cast<long long>(tracks_.size()) - 1;
+    const long long row = std::clamp<long long>(rowAt(view, y), 0, last);
     to_ = tracks_[static_cast<std::size_t>(row)];
   } else if (edge_ == Edge::Start) {
     // From where the content begins, and before the end; where no grid line
@@ -130,12 +131,16 @@ void ClipEdit::move(const ArrangementView& view, float x, float y) {
     const double last = gridBefore(end, grid);
     if (first > last) return;
     const double start = std::clamp(snapNearest(from_.start + moved, grid), first, last);
+    // An edge off the grid never snaps against the pointer's way.
+    if ((start - from_.start) * moved < 0) return;
     preview_.start = start;
     preview_.length = end - start;
     preview_.offset = from_.offset + (start - from_.start);
   } else {
-    const double first = gridAfter(from_.start, grid);
-    preview_.length = std::max(snapNearest(end + moved, grid), first) - from_.start;
+    const double at =
+        std::max(snapNearest(end + moved, grid), gridAfter(from_.start, grid));
+    if ((at - end) * moved < 0) return;
+    preview_.length = at - from_.start;
   }
 }
 

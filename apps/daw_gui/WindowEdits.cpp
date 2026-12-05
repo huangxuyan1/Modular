@@ -32,7 +32,7 @@ bool Window::typing() const {
   return ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
 }
 
-bool Window::dragging() const {
+bool Window::pressed() const {
   return drag_.kind() != Drag::Kind::None || edit_.kind() != ClipEdit::Kind::None;
 }
 
@@ -40,7 +40,7 @@ void Window::editKeys() {
   // Like Space: not while typing, so a field keeps its own Ctrl+Z, nor during
   // a drag or with a form open. As the buttons, they send nothing when there
   // is nothing to undo or redo.
-  if (typing() || dragging() || form_) return;
+  if (typing() || pressed() || form_) return;
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z) && console_.canUndo())
     send("undo");
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) && console_.canRedo())
@@ -49,13 +49,14 @@ void Window::editKeys() {
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate(selection_);
 }
 
-void Window::splitAtPlayhead(Selection clip) {
-  if (const auto line = playheadSplit(console_.view(), clip.track, clip.clip)) send(*line);
+void Window::splitAtPlayhead(Selection target) {
+  const auto line = playheadSplit(console_.view(), target.track, target.clip);
+  if (line) send(*line);
 }
 
-void Window::duplicate(Selection clip) {
-  if (const ClipView* found = findClip(console_.view(), clip.track, clip.clip))
-    send(duplicateLine(clip.track, *found));
+void Window::duplicate(Selection target) {
+  if (const ClipView* found = findClip(console_.view(), target.track, target.clip))
+    send(duplicateLine(target.track, *found));
 }
 
 void Window::drawEditMenu() {

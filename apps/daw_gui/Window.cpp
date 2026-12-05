@@ -298,11 +298,11 @@ void Window::keys() {
     files_.request(FileAction::Save);
   // Space plays and stops unless it is being typed (typing()). Neither key
   // acts during a drag, whose line waits for the release.
-  if (!typing() && !dragging() && ImGui::IsKeyPressed(ImGuiKey_Space, false))
+  if (!typing() && !pressed() && ImGui::IsKeyPressed(ImGuiKey_Space, false))
     playOrStop();
   // Delete removes the selected clip, or the selected track, unless a form
   // is open or anything is being typed, even in an empty prompt.
-  if (!ImGui::GetIO().WantTextInput && !form_ && !dragging() &&
+  if (!ImGui::GetIO().WantTextInput && !form_ && !pressed() &&
       ImGui::IsKeyPressed(ImGuiKey_Delete, false))
     removeSelected();
   editKeys();
@@ -470,7 +470,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       }
     }
   }
-  if (ImGui::IsItemActive() && dragging()) {
+  if (ImGui::IsItemActive() && pressed()) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       drag_.cancel();
       edit_.cancel();
@@ -487,7 +487,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   if (!ImGui::IsItemHovered()) return;
   // Over a clip's edge, and while trimming, the pointer shows the edge moves.
   if (edit_.kind() == ClipEdit::Kind::Trim ||
-      (!dragging() && edgeAt(arrangement_, view, x, y)))
+      (!pressed() && edgeAt(arrangement_, view, x, y)))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {
