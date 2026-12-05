@@ -75,11 +75,14 @@ anything that looks wrong, feels slow or sounds wrong, with the console's lines 
 6. *Mixer.* Drag `Bass`'s volume fader in its header; open **Mixer** and drag
    `Keys`'s pan; click **M** and **S** on each. Faint faders and names mark a track
    that is not heard. A fader drag is several `gesture volume-...` lines.
-7. *Loop.* Drag across the ruler over bars 1 to 3: an amber band and
-   `loop 1:1 3:1 on`. **Loop** in the transport bar switches it off and on.
+7. *Loop.* Drag the playhead along the ruler: it follows, and one `seek` goes on
+   release; the loop does not change. In the strip along the ruler's top, drag the
+   loop's end handle from bar 5 to bar 3: `loop 1:1 3:1`, the range still dim grey.
+   **Loop** in the transport bar switches it on (amber, `loop on`) and off and on
+   again. (Changed by ticket 22: a drag across the ruler no longer sets the loop.)
 8. *Play and edit while playing.* Space (or **Play**). The playhead moves and wraps at
    the loop's end with the sound; the meters move. While it plays: draw and delete a
-   note, drag a fader, mute a track, move a clip, drag a new loop range. Each is heard
+   note, drag a fader, mute a track, move a clip, drag a loop handle. Each is heard
    from the next moment, the song never stops, and no `stop` line appears. Space stops.
 9. *Undo and redo.* Ctrl+Z several times, then Ctrl+Y, also with the **Undo** and
    **Redo** buttons: one fader drag is one step, and each undo shows `undid ...`.

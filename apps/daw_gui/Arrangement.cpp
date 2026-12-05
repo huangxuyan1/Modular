@@ -9,10 +9,12 @@ namespace daw_gui {
 namespace {
 
 // The parts' sizes, in lines of text: the headers' width, the ruler's height
-// and a row's height. The headers take at most a third of the arrangement. A
-// header holds the track's name, its instrument and its mixer controls (Faders.h).
+// and a row's height, and the share of the ruler the loop strip takes. The
+// headers take at most a third of the arrangement. A header holds the track's
+// name, its instrument and its mixer controls (Faders.h).
 constexpr float kHeaderLines = 12.0f;
-constexpr float kRulerLines = 1.3f;
+constexpr float kRulerLines = 2.0f;
+constexpr float kLoopStripShare = 0.4f;
 constexpr float kRowLines = 3.4f;
 
 bool inside(const Area& area, float x, float y) {
@@ -51,6 +53,8 @@ void place(ArrangementView& view, const Area& area, float line) {
   const float ruler = std::min(line * kRulerLines, height);
   ArrangementFrame& frame = view.frame;
   frame.ruler = {area.x + headers, area.y, width - headers, ruler};
+  frame.loopStrip = {frame.ruler.x, frame.ruler.y, frame.ruler.width,
+                     ruler * kLoopStripShare};
   frame.headers = {area.x, area.y + ruler, headers, height - ruler};
   frame.lanes = {area.x + headers, area.y + ruler, width - headers, height - ruler};
   frame.rowHeight = line * kRowLines;

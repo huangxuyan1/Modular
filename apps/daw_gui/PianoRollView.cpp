@@ -42,6 +42,8 @@ constexpr float kWheelZoom = 1.25f;
 constexpr float kSnapLinePixels = 8.0f;
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
+// A key's name stands this many pixels in from the keyboard's right edge.
+constexpr float kKeyNameInset = 3.0f;
 
 ImVec2 topLeft(const Area& area) { return {area.x, area.y}; }
 ImVec2 bottomRight(const Area& area) {
@@ -155,6 +157,30 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   }
   snapField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
                 ImGui::GetItemRectSize().x, ImGui::GetItemRectSize().y};
+
+  // Zoom by button as by the wheel, around the grid's middle; Fit shows the
+  // clip whole again.
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Time");
+  const auto zoomButton = [](const char* label, const char* tip) {
+    ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+    const bool pressed = ImGui::Button(label);
+    ImGui::SetItemTooltip("%s", tip);
+    return pressed;
+  };
+  if (zoomButton("-##time", "Zoom time out (Ctrl+wheel)"))
+    zoomRollTime(roll_, 1 / kZoomButtonFactor);
+  if (zoomButton("+##time", "Zoom time in (Ctrl+wheel)"))
+    zoomRollTime(roll_, kZoomButtonFactor);
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Keys");
+  if (zoomButton("-##keys", "Zoom the keys out (Alt+wheel)"))
+    zoomRollKeys(roll_, 1 / kZoomButtonFactor);
+  if (zoomButton("+##keys", "Zoom the keys in (Alt+wheel)"))
+    zoomRollKeys(roll_, kZoomButtonFactor);
+  ImGui::SameLine();
+  if (ImGui::Button("Fit")) show_ = true;
+  ImGui::SetItemTooltip("Show the whole clip");
 
   // The selected notes' velocity, the first's when they differ; a velocity
   // typed is sent for all of them when Enter or a click elsewhere ends it.
@@ -365,6 +391,9 @@ void PianoRollView::drawKeyboard() {
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const Area& keyboard = roll_.frame.keyboard;
   draw->PushClipRect(topLeft(keyboard), bottomRight(keyboard), true);
+  // The white keys run on behind the black ones, so a C's name, which may
+  // stand over the black key above it, is on white.
+  draw->AddRectFilled(topLeft(keyboard), bottomRight(keyboard), kWhiteKeyColour);
   const int top = std::clamp(roll_.keys.key(keyboard.y), 0, kHighestKey);
   const int foot =
       std::clamp(roll_.keys.key(keyboard.y + keyboard.height - 1), 0, kHighestKey);
@@ -380,10 +409,18 @@ void PianoRollView::drawKeyboard() {
     draw->AddRectFilled({row.x, row.y}, {row.x + width, row.y + row.height}, colour);
     draw->AddLine({row.x, row.y + row.height}, {row.x + row.width, row.y + row.height},
                   kBlackKeyColour);
-    // Each C is named, where its row is tall enough for a name.
-    if (key % 12 == 0 && row.height >= ImGui::GetFontSize() * 0.8f)
-      text(row, keyName(key), kKeyNameColour);
   }
+  // Each octave's C is named, right-aligned where the white keys show, at
+  // every zoom (octaveLabels).
+  ImGui::PushStyleColor(ImGuiCol_Text, kKeyNameColour);
+  for (const KeyLabel& label : octaveLabels(roll_, ImGui::GetFontSize())) {
+    const Area& box = label.box;
+    ImGui::RenderTextClipped(topLeft(box), {box.x + box.width - kKeyNameInset,
+                                            box.y + box.height},
+                             label.text.data(), label.text.data() + label.text.size(),
+                             nullptr, ImVec2(1.0f, 0.5f));
+  }
+  ImGui::PopStyleColor();
   draw->PopClipRect();
 }
 

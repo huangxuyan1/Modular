@@ -1068,7 +1068,7 @@ TEST_CASE("a refused gesture shows its error and the project stays as it was") {
   CHECK(song.track(0).name == "Bass");
 }
 
-TEST_CASE("a ruler drag sets the loop's range, and the loop button switches it") {
+TEST_CASE("a ruler drag moves the playhead and never the loop; only Loop switches it") {
   Toolkit toolkit;
   modular::daw::Session session(quietSession());
   Console console(session, Console::Running::OnWorker);
@@ -1080,51 +1080,115 @@ TEST_CASE("a ruler drag sets the loop's range, and the loop button switches it")
   const auto& timeline = arrangement.timeline;
   const float ruler = middle(arrangement.frame.ruler);
 
-  // Pressed at beat 4.3 and dragged to 11.6, through 7.2: a preview of its
-  // own, and nothing sent until the release.
+  // Pressed at beat 4.3: the playhead is there at once. Dragged through 7.2 to
+  // 11.6, it follows, and one seek goes on release.
   toolkit.press(window, timeline.x(4.3), ruler);
+  CHECK(window.rulerPress().kind() == daw_gui::RulerPress::Kind::Playhead);
+  CHECK(window.rulerPress().playhead() == 4);
   toolkit.move(window, timeline.x(7.2), ruler);
+  CHECK(window.rulerPress().playhead() == 7);
   toolkit.move(window, timeline.x(11.6), ruler + 2);
-  CHECK(window.rulerDrag().dragging());
-  CHECK(window.rulerDrag().start() == 4);
-  CHECK(window.rulerDrag().end() == 12);
+  CHECK(window.rulerPress().playhead() == 11);
   CHECK(console.entries().empty());
   toolkit.release(window);
   console.finish();
-  CHECK(linesOf(console) == Lines{"loop 2:1 4:1 on"});
+  CHECK(linesOf(console) == Lines{"seek 3:4"});
+  CHECK(*console.view().transport.position == 11);
+  // The loop is as a new project has it, bar 1 to bar 5 and off.
   const auto& loop = console.view().transport.loop;
   REQUIRE(loop);
-  CHECK(loop->start == 4);
-  CHECK(loop->end == 12);
-  CHECK(loop->on);
-  CHECK(contains(toolkit.frame(window), "[x] Loop"));
-  // The range lies on the ruler where the view data puts it.
-  const auto drawn = daw_gui::loopArea(arrangement, loop->start, loop->end);
-  CHECK(drawn.x == doctest::Approx(timeline.x(4)));
-  CHECK(drawn.x + drawn.width == doctest::Approx(timeline.x(12)));
-
-  // The loop button switches it off and on, and the range stays.
-  toolkit.clickItem(window, "##transport", "Loop");
-  console.finish();
-  CHECK_FALSE(console.view().transport.loop->on);
+  CHECK(loop->start == 0);
+  CHECK(loop->end == 16);
+  CHECK_FALSE(loop->on);
   CHECK(contains(toolkit.frame(window), "[ ] Loop"));
-  toolkit.clickItem(window, "##transport", "Loop");
-  console.finish();
-  CHECK(console.view().transport.loop->on);
-  CHECK(linesOf(console) == Lines{"loop 2:1 4:1 on", "loop off", "loop on"});
-  CHECK(console.view().transport.loop->start == 4);
 
-  // Escape during a drag sends nothing; a click still seeks.
+  // The same drag in the loop strip, away from its handles, moves the playhead
+  // too; a click seeks; Escape sends nothing.
+  const float strip = middle(arrangement.frame.loopStrip);
+  toolkit.press(window, timeline.x(6.5), strip);
+  toolkit.move(window, timeline.x(9.2), strip);
+  toolkit.release(window);
+  console.finish();
+  toolkit.click(window, timeline.x(9.5), ruler);
+  console.finish();
   toolkit.press(window, timeline.x(20), ruler);
   toolkit.move(window, timeline.x(30), ruler);
   toolkit.key(window, ImGuiKey_Escape);
-  CHECK_FALSE(window.rulerDrag().pressed());
+  CHECK_FALSE(window.rulerPress().pressed());
   toolkit.release(window);
-  toolkit.click(window, timeline.x(9.5), ruler);
   console.finish();
+  CHECK(linesOf(console) == Lines{"seek 3:4", "seek 3:2", "seek 3:2"});
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("the loop's handles set its range, on or off, and Loop switches it") {
+  Toolkit toolkit;
+  modular::daw::Session session(quietSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  const auto& arrangement = window.arrangement();
+  const auto& timeline = arrangement.timeline;
+  const float strip = middle(arrangement.frame.loopStrip);
+
+  // A new project's handles stand at bar 1 and bar 5. The end, dragged from
+  // beat 16 to 11.6, previews its range and sends it on release, the loop
+  // still off.
+  toolkit.press(window, timeline.x(16), strip);
+  CHECK(window.rulerPress().kind() == daw_gui::RulerPress::Kind::LoopEnd);
+  toolkit.move(window, timeline.x(13.2), strip);
+  toolkit.move(window, timeline.x(11.6), strip + 2);
+  CHECK(window.rulerPress().dragging());
+  CHECK(window.rulerPress().start() == 0);
+  CHECK(window.rulerPress().end() == 12);
+  CHECK(console.entries().empty());
+  toolkit.release(window);
+  console.finish();
+  CHECK(linesOf(console) == Lines{"loop 1:1 4:1"});
+  const auto& loop = console.view().transport.loop;
+  REQUIRE(loop);
+  CHECK(loop->start == 0);
+  CHECK(loop->end == 12);
+  CHECK_FALSE(loop->on);
+  CHECK(contains(toolkit.frame(window), "[ ] Loop"));
+
+  // The start, dragged from bar 1 to beat 4, with the loop off.
+  toolkit.press(window, timeline.x(0) + 2, strip);
+  CHECK(window.rulerPress().kind() == daw_gui::RulerPress::Kind::LoopStart);
+  toolkit.move(window, timeline.x(2.2), strip);
+  toolkit.move(window, timeline.x(4.3), strip);
+  toolkit.release(window);
+  console.finish();
+  CHECK(console.view().transport.loop->start == 4);
+  CHECK_FALSE(console.view().transport.loop->on);
+
+  // Loop switches it on and off; a handle dragged while on keeps it on.
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  CHECK(console.view().transport.loop->on);
+  CHECK(contains(toolkit.frame(window), "[x] Loop"));
+  toolkit.press(window, timeline.x(12), strip);
+  toolkit.move(window, timeline.x(15), strip);
+  toolkit.move(window, timeline.x(16.2), strip);
+  toolkit.release(window);
+  console.finish();
+  CHECK(console.view().transport.loop->on);
+  CHECK(console.view().transport.loop->end == 16);
+  // The range lies in the loop strip where the view data puts it.
+  const auto drawn = daw_gui::loopArea(arrangement, 4, 16);
+  CHECK(drawn.x == doctest::Approx(timeline.x(4)));
+  CHECK(drawn.y == arrangement.frame.loopStrip.y);
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  CHECK_FALSE(console.view().transport.loop->on);
   CHECK(linesOf(console) ==
-        Lines{"loop 2:1 4:1 on", "loop off", "loop on", "seek 3:2"});
-  CHECK(console.view().transport.loop->end == 12);
+        Lines{"loop 1:1 4:1", "loop 2:1 4:1", "loop on", "loop 2:1 5:1", "loop off"});
+
+  // Below the strip, the very handle is the playhead's: a seek, no range.
+  toolkit.click(window, timeline.x(16) + 1, middle(arrangement.frame.ruler));
+  console.finish();
+  CHECK(linesOf(console).back() == "seek 5:1");
+  CHECK(console.view().transport.loop->end == 16);
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
 }
 
@@ -1137,12 +1201,17 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   const auto& timeline = window.arrangement().timeline;
   const float ruler = middle(window.arrangement().frame.ruler);
 
-  // Bar 1 looped: beats 0 to 4, 96000 frames at 120 beats per minute.
-  toolkit.press(window, timeline.x(0.2), ruler);
-  toolkit.move(window, timeline.x(3.8), ruler);
+  // Bar 1 looped: beats 0 to 4, 96000 frames at 120 beats per minute. The
+  // end handle dragged from bar 5 to bar 2, then Loop.
+  const float strip = middle(window.arrangement().frame.loopStrip);
+  toolkit.press(window, timeline.x(16), strip);
+  toolkit.move(window, timeline.x(8), strip);
+  toolkit.move(window, timeline.x(3.8), strip);
   toolkit.release(window);
   console.finish();
-  REQUIRE(linesOf(console) == Lines{"loop 1:1 2:1 on"});
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  REQUIRE(linesOf(console) == Lines{"loop 1:1 2:1", "loop on"});
   toolkit.key(window, ImGuiKey_Space);
   console.finish();
   REQUIRE(console.view().transport.playing);
@@ -1164,10 +1233,11 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   CHECK(contains(after, barText(console)));
   CHECK(contains(after, "Bar 1:1."));
 
-  // While it plays, a drag sets a shorter range, beats 0 to 2: 100 blocks, 2.13
-  // beats, go round it.
-  toolkit.press(window, timeline.x(0.2), ruler);
-  toolkit.move(window, timeline.x(2.1), ruler);
+  // While it plays, the end handle drags in to a shorter range, beats 0 to 2:
+  // 100 blocks, 2.13 beats, go round it.
+  toolkit.press(window, timeline.x(4), strip);
+  toolkit.move(window, timeline.x(3), strip);
+  toolkit.move(window, timeline.x(2.1), strip);
   toolkit.release(window);
   console.finish();
   REQUIRE(console.view().transport.playing);
@@ -1191,7 +1261,7 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   toolkit.key(window, ImGuiKey_Space);
   console.finish();
   CHECK(linesOf(console) ==
-        Lines{"loop 1:1 2:1 on", "play", "loop 1:1 1:3 on", "loop off", "stop"});
+        Lines{"loop 1:1 2:1", "loop on", "play", "loop 1:1 1:3", "loop off", "stop"});
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
 }
 
@@ -2103,6 +2173,97 @@ TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending noth
   CHECK(phrase.sent().size() == sentBefore);
 }
 
+TEST_CASE("the zoom buttons zoom the piano roll, Fit shows the clip, nothing is sent") {
+  Phrase phrase;
+  const auto sentBefore = phrase.sent().size();
+  const auto& roll = phrase.window.pianoRoll().roll();
+  const float beatWidth = roll.timeline.pixelsPerBeat;
+  const float keyHeight = roll.keys.pixelsPerKey;
+  auto& toolkit = phrase.toolkit;
+  // The bar's buttons are items of the Piano roll tab.
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+  const ImGuiID tab = ImHashStr("Piano roll", 0, bottom->GetID("##panes"));
+  const auto click = [&](const char* label) {
+    const ImVec2 at =
+        toolkit.find(phrase.window, "##bottom", ImHashStr(label, 0, tab), label);
+    toolkit.click(phrase.window, at.x, at.y);
+  };
+  click("+##time");
+  CHECK(roll.timeline.pixelsPerBeat ==
+        doctest::Approx(beatWidth * daw_gui::kZoomButtonFactor));
+  click("+##keys");
+  CHECK(roll.keys.pixelsPerKey ==
+        doctest::Approx(keyHeight * daw_gui::kZoomButtonFactor));
+  click("-##keys");
+  click("-##keys");
+  CHECK(roll.keys.pixelsPerKey < keyHeight);
+  // Fit: the clip's window across the grid again.
+  click("Fit");
+  CHECK(roll.timeline.pixelsPerBeat == doctest::Approx(beatWidth));
+  // Each octave's C is named on the keyboard, at the smallest keys too.
+  for (int i = 0; i < 10; ++i) click("-##keys");
+  CHECK(roll.keys.pixelsPerKey == daw_gui::kFewestPixelsPerKey);
+  const std::string drawn = toolkit.frame(phrase.window);
+  const auto labels = daw_gui::octaveLabels(roll, ImGui::GetFontSize());
+  CHECK(labels.size() >= 2);
+  for (const auto& label : labels) CHECK(contains(drawn, label.text));
+  phrase.finish();
+  CHECK(phrase.sent().size() == sentBefore);
+}
+
+TEST_CASE("the bottom pane is dragged taller and shorter, folded and opened, sending "
+          "nothing") {
+  Toolkit toolkit;
+  modular::daw::Session session(quietSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  const auto& layout = window.layout();
+  const float start = layout.bottom.y;
+  const float arrangement = window.arrangement().frame.lanes.height;
+
+  // Dragged up 120 pixels: the pane is taller, the arrangement shorter.
+  const float grip = middle(layout.splitter);
+  toolkit.press(window, 300, grip);
+  toolkit.move(window, 300, grip - 60);
+  toolkit.move(window, 300, grip - 120);
+  toolkit.release(window);
+  CHECK(layout.bottom.y == doctest::Approx(start - 120));
+  CHECK(window.arrangement().frame.lanes.height == doctest::Approx(arrangement - 120));
+  // And down again, past where it began.
+  const float raised = middle(layout.splitter);
+  toolkit.press(window, 300, raised);
+  toolkit.move(window, 300, raised + 100);
+  toolkit.move(window, 300, raised + 200);
+  toolkit.release(window);
+  CHECK(layout.bottom.y == doctest::Approx(start + 80));
+
+  // Folded, it is its row of tabs and the console's prompt is gone; opened, it
+  // has its height back.
+  CHECK(contains(toolkit.frame(window), "daw>"));
+  toolkit.clickItem(window, "##bottom", "##fold");
+  CHECK(window.bottomPane().folded);
+  CHECK(layout.bottom.height < 3 * ImGui::GetFrameHeight());
+  CHECK_FALSE(contains(toolkit.frame(window), "daw>"));
+  CHECK(window.arrangement().frame.lanes.height > arrangement);
+  toolkit.clickItem(window, "##bottom", "##fold");
+  CHECK_FALSE(window.bottomPane().folded);
+  CHECK(layout.bottom.y == doctest::Approx(start + 80));
+  CHECK(contains(toolkit.frame(window), "daw>"));
+
+  // A tab clicked opens a folded pane.
+  toolkit.clickItem(window, "##bottom", "##fold");
+  REQUIRE(window.bottomPane().folded);
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+  const ImGuiID tab = ImHashStr("Mixer", 0, bottom->GetID("##panes"));
+  const ImVec2 at = toolkit.find(window, "##bottom", tab, "Mixer");
+  toolkit.click(window, at.x, at.y);
+  CHECK_FALSE(window.bottomPane().folded);
+  CHECK(console.entries().empty());
+}
+
 TEST_CASE("the piano roll asks for a clip while none is selected") {
   Roll roll;
   roll.openPianoRoll();
@@ -2225,6 +2386,9 @@ struct Studio {
     return {beatX(beat), rowMiddle(row)};
   }
   ImVec2 onRuler(double beat) const { return {beatX(beat), ruler()}; }
+  ImVec2 onLoopStrip(double beat) const {
+    return {beatX(beat), middle(window.arrangement().frame.loopStrip)};
+  }
   ImVec2 grid(double beat, int key) const { return {rollX(beat), rollY(key)}; }
 
   // Clicks the bottom pane's tab.
@@ -2353,10 +2517,17 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.click(centre(solo), middle(solo));
   CHECK(studio.last() == "track solo " + bass + " off");
 
-  // The loop dragged on the ruler and switched off; the switch undone, redone
+  // The loop's handles dragged, its end from bar 5 to bar 4 and its start from
+  // bar 1 to bar 2, then switched on and off by Loop; the switch undone, redone
   // with Ctrl+Y and undone again with the Undo button.
-  studio.drag({studio.onRuler(4.3), studio.onRuler(7.2), studio.onRuler(11.6)});
-  CHECK(studio.last() == "loop 2:1 4:1 on");
+  studio.drag(
+      {studio.onLoopStrip(16), studio.onLoopStrip(13.2), studio.onLoopStrip(11.6)});
+  CHECK(studio.last() == "loop 1:1 4:1");
+  studio.drag({studio.onLoopStrip(0), studio.onLoopStrip(2.2), studio.onLoopStrip(4.3)});
+  CHECK(studio.last() == "loop 2:1 4:1");
+  toolkit.clickItem(window, "##transport", "Loop");
+  studio.finish();
+  CHECK(studio.last() == "loop on");
   toolkit.clickItem(window, "##transport", "Loop");
   studio.finish();
   CHECK(studio.last() == "loop off");

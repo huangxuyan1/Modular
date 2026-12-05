@@ -64,6 +64,11 @@ void scrollKeys(RollView& view, float pixels);
 // Zooms the keys by `factor`, keeping the key under y where it is, within the
 // zoom's limits.
 void zoomKeysAt(RollView& view, float y, float factor);
+// The zoom buttons: each press zooms by this factor, or by its inverse, around
+// the grid's middle, within the zoom's limits, time and keys apart.
+inline constexpr float kZoomButtonFactor = 1.5f;
+void zoomRollTime(RollView& view, float factor);
+void zoomRollKeys(RollView& view, float factor);
 // Shows the clip: its window across the grid's width, within the time zoom's
 // limits, and its notes' keys, or middle C when it has none, in the middle.
 void showClip(RollView& view, const modular::daw::ClipView& clip);
@@ -114,6 +119,17 @@ double shortestNote(double snap);
 std::string keyName(int key);
 // Whether a key is a black key of the piano.
 bool blackKey(int key);
+
+// The name of each C whose row the keyboard shows, "C4", highest first, and
+// the box it is drawn in: across the keyboard, its foot on the foot of the C's
+// row and at least a line of text, `textHeight`, tall, so a C is named however
+// short the keys are; an octave is always taller than a line, so no two meet.
+struct KeyLabel {
+  int key = 0;
+  std::string text;
+  Area box;
+};
+std::vector<KeyLabel> octaveLabels(const RollView& view, float textHeight);
 
 // Note numbers as the note commands take them, ascending, with runs as ranges:
 // "3", "1,4", "2-5", "1,3-5".
