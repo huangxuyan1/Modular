@@ -4,7 +4,8 @@ This document holds project decisions and implementation conventions that do not
 load at agent startup. Read the relevant sections before proposing changes to the kernel,
 workspace, nodes or apps. The domain glossary is `CONTEXT.md`; decisions with their own
 trade-off records are under `docs/adr/`. The agreed Windows GUI scope is in
-`.scratch/graph-editor/spec.md`, not here.
+`.scratch/graph-editor/spec.md` for the graph editor and `.scratch/daw-gui/spec.md` for
+the DAW's window, not here.
 
 ## Purpose and layers
 
@@ -29,12 +30,16 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   are app policy over an authored graph, and the words "track" and "clip" are spelled
   there and nowhere below it. `apps/daw_gui/` (`daw_gui`, Windows) is the DAW's
   window, which reaches the project only through the session's command text
-  (ADR-0009). `apps/web/` (`modular_web_core`)
+  (ADR-0009) and draws only the session's view data: its console log, replayed by
+  `daw_cli --script`, gives the same project file and bounce
+  ([daw-gui.md](daw-gui.md#the-claim)). `apps/web/` (`modular_web_core`)
   holds the web render surface's C++ core, which builds and is tested on every platform,
   and, under Emscripten only, the web module (`modular_web`), its loader and declarations.
 - `tests/`: doctest suites for kernel, nodes, authoring, MIDI files, soundfonts, the web
-  render core, the DAW session and the real editor app, and the web module's Node smoke test.
-  `scripts/check_kernel_purity.cmake` enforces media-free kernel and workspace code.
+  render core, the DAW session and the real editor app, the DAW window's drawing code on
+  Dear ImGui's null backend, and the web module's Node smoke test.
+  `scripts/check_kernel_purity.cmake` enforces media-free kernel and workspace code, and
+  `scripts/check_daw_gui_sources.cmake` keeps the DAW window to the session.
 
 Everything commonly called a DAW feature—tracks, mixers, buses, clips, transport,
 playhead and arrangements—is user-space node wiring or a view of the authored graph,

@@ -345,6 +345,9 @@ the usage, `daw_cli [--script <file>] [project file]`, and exit with 2.
   to the end bounces instead.
 - **A UTF-8 byte order mark**, which some editors write at the start of a file, is
   dropped from the first line of a script and of input piped to the prompt.
+- **A window's console log** is a script: the lines [`daw_gui`](daw-gui.md) sent, one
+  to a line, rebuild on a new project the same project file and the same bounce, on
+  the machine where the files they name are.
 `Session::failed()` says whether the last command failed, and `runScript` in
 `Script.h` is the loop the program runs, so tests run scripts without the program.
 
@@ -857,6 +860,11 @@ status, the WAV and that the program prints and bounces what the session does. I
 runs a script that builds and saves a song and prints `view`, then a second program
 that opens the file and prints `view` again, and compares the two byte for byte; the
 script writes and edits notes first, so the comparison covers them.
+`daw_gui_window_tests` runs the same program on a log the window made: the console's
+lines from a session of gestures on a new project, replayed by `daw_cli --script`, save
+and bounce the bytes the window saved and bounced, and a fresh program that opens the
+file prints the window's view data again but for the playhead
+([daw-gui.md](daw-gui.md#the-claim)).
 `main_output_tests` covers the main output node and its codec.
 `daw_mixer_tests` (`tests/test_daw_mixer.cpp`) covers the mixer: the strip's and the
 solo node's shape, kept in step as tracks come and go; each command's text, the `mixer`

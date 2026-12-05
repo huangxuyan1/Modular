@@ -414,6 +414,10 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_include_directories(daw_gui_window_tests PRIVATE third_party/doctest)
   target_link_libraries(daw_gui_window_tests PRIVATE modular_daw_gui_window
     modular_imgui_null)
+  # The claim's replay test runs the real daw_cli on the window's console log.
+  target_compile_definitions(daw_gui_window_tests PRIVATE
+    "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+  add_dependencies(daw_gui_window_tests daw_cli)
   add_test(NAME daw_gui_window_tests COMMAND daw_gui_window_tests)
 endif()
 
