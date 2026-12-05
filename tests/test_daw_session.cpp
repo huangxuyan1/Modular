@@ -1882,7 +1882,7 @@ TEST_CASE("a sound device set to open at play opens at each Play and closes at S
   CHECK(player.run("undo").rfind("undid clip import ", 0) == 0);
 }
 
-TEST_CASE("the song waits for a device that does not run yet, and starts at the playhead") {
+TEST_CASE("the song waits for a device not yet running, and starts at the playhead") {
   Player player;
   player.song(notes(8));
   player.heard->running = false;
@@ -1903,7 +1903,7 @@ TEST_CASE("the song waits for a device that does not run yet, and starts at the 
   CHECK(std::equal(heard.begin() + 1500, heard.end(), left.begin()));
 }
 
-TEST_CASE("while playing, the playhead is the beat heard, behind what the device queues") {
+TEST_CASE("while playing, the playhead is the beat heard, behind the device's queue") {
   Player player;
   player.song(notes(8));
   player.heard->queued = 4;
@@ -2016,7 +2016,10 @@ TEST_CASE("on a real play thread, commands answer while the device's write waits
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return done();
   };
-  REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+  const auto isOpen = [&] {
+    return session.run("device") == "sound device always on, open\n";
+  };
+  REQUIRE(waitFor(isOpen));
   // Stopped, it plays silence: blocks go on.
   REQUIRE(waitFor([&] { return shared->blocks >= 5; }));
   CHECK(session.run("play") == "playing from bar 1:1\n");
@@ -2060,14 +2063,17 @@ TEST_CASE("on a real play thread, a device turned on again as it closes stays op
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return done();
   };
+  const auto isOpen = [&] {
+    return session.run("device") == "sound device always on, open\n";
+  };
   for (int i = 0; i < 20; ++i) {
     CAPTURE(i);
     session.openDevice();
-    REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+    REQUIRE(waitFor(isOpen));
     // Off, it starts to close; on at once, it must end open, not closed.
     session.run("device always-on off");
     session.run("device always-on on");
-    REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+    REQUIRE(waitFor(isOpen));
     const std::size_t blocks = shared->blocks;
     REQUIRE(waitFor([&] { return shared->blocks > blocks + 2; }));
     CHECK(session.run("device") == "sound device always on, open\n");

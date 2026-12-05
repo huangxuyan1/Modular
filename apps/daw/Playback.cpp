@@ -435,7 +435,8 @@ std::optional<double> Playback::heard() const {
   auto played = played_.load(std::memory_order_acquire);
   const auto from = songFrom_.load(std::memory_order_acquire);
   if (played >= written) return std::nullopt;
-  played = std::max({played, from, written - std::min<std::uint64_t>(written, kBeats - 1)});
+  const auto oldest = written - std::min<std::uint64_t>(written, kBeats - 1);
+  played = std::max({played, from, oldest});
   if (played >= written) return std::nullopt;
   return beats_[played % kBeats].load(std::memory_order_relaxed);
 }
