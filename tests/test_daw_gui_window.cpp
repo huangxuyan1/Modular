@@ -1,12 +1,15 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -16,6 +19,7 @@
 #include <vector>
 
 #include "Arrangement.h"
+#include "Bounce.h"
 #include "Console.h"
 #include "Faders.h"
 #include "FileMenu.h"
@@ -2104,4 +2108,436 @@ TEST_CASE("the piano roll asks for a clip while none is selected") {
   roll.openPianoRoll();
   CHECK(contains(roll.toolkit.frame(roll.window), "Select a clip"));
   CHECK(roll.sent().empty());
+}
+
+// --- the claim: the window's console log replays ------------------------------------
+
+namespace {
+
+// Runs the real daw_cli with these arguments, its output going to `out`.
+// Returns the exit status: zero or not. DAW_CLI is the program's path, set by
+// the build.
+int runCli(const std::string& arguments, const std::string& out) {
+  auto command =
+      std::string("\"") + DAW_CLI + "\" " + arguments + " > " + quoted(out) + " 2>&1";
+  // cmd.exe drops the first and last quote of a line that starts with one.
+  command = '"' + command + '"';
+  return std::system(command.c_str());
+}
+
+std::string textOf(const std::string& file) {
+  std::ifstream in(file, std::ios::binary);
+  std::string text{std::istreambuf_iterator<char>(in), {}};
+  std::erase(text, '\r');
+  return text;
+}
+
+std::vector<std::uint8_t> bytesOf(const std::string& file) {
+  std::ifstream in(file, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::vector<std::uint8_t> bytesOfText(const std::string& text) {
+  return {text.begin(), text.end()};
+}
+
+// The serialized view data with the stopped playhead, which must be at `at`,
+// taken out.
+std::string withoutPlayhead(std::string view, const std::string& at) {
+  const std::string playhead = "transport stopped position " + at + ' ';
+  const auto found = view.find(playhead);
+  REQUIRE_MESSAGE(found != std::string::npos, playhead);
+  return view.replace(found, playhead.size(), "transport stopped ");
+}
+
+// A window on a new project, as daw_gui starts, whose file choosers answer
+// from the test: the soundfont, the project to save and the WAV to bounce.
+struct Studio {
+  Folder folder;
+  // Const, so that quoted() is this file's and not std::quoted's reading form.
+  const std::string font = folder.write("tone.sf2", toneFont());
+  const std::string riff = folder.write("riff.mid", notes(8, 48));
+  const std::string project = folder.file("song.modular");
+  const std::string wav = folder.file("song.wav");
+  Toolkit toolkit;
+  modular::daw::Session session;
+  Console console{session, Console::Running::OnWorker};
+  daw_gui::Window window;
+
+  explicit Studio(modular::daw::Session::Options options = quietSession())
+      : session(std::move(options)), window(console, choosers()) {
+    toolkit.settle(window);
+  }
+
+  daw_gui::FileChoosers choosers() {
+    daw_gui::FileChoosers made;
+    made.soundFont = [this] { return std::optional<std::string>(font); };
+    made.saveProject = [this] { return std::optional<std::string>(project); };
+    made.bounceTo = [this] { return std::optional<std::string>(wav); };
+    return made;
+  }
+
+  const modular::daw::TrackView& track(std::size_t row) const {
+    return console.view().tracks.at(row);
+  }
+  std::string trackId(std::size_t row) const {
+    return modular::daw::idText(track(row).id);
+  }
+  const modular::daw::ClipView& clip(std::size_t row, std::size_t index) const {
+    return track(row).clips.at(index);
+  }
+  std::string clipId(std::size_t row, std::size_t index) const {
+    return modular::daw::idText(clip(row, index).id);
+  }
+  // The last line sent, which must have run.
+  std::string last() const {
+    REQUIRE_FALSE(console.entries().empty());
+    const auto& entry = console.entries().back();
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    return entry.line;
+  }
+  void finish() {
+    console.finish();
+    toolkit.settle(window);
+  }
+
+  float rowMiddle(std::size_t row) const {
+    return middle(daw_gui::rowArea(window.arrangement(), row));
+  }
+  float beatX(double beat) const { return window.arrangement().timeline.x(beat); }
+  float ruler() const { return middle(window.arrangement().frame.ruler); }
+  daw_gui::MixerControls header(std::size_t row) const {
+    return daw_gui::headerControls(window.arrangement(), row, ImGui::GetFrameHeight());
+  }
+  daw_gui::StripAreas strip(std::size_t index) const {
+    const daw_gui::Area& pane = window.mixer().pane();
+    return daw_gui::stripAt(pane.x, pane.y, pane.height, index, ImGui::GetFrameHeight());
+  }
+  // The piano roll's grid: where a beat and the middle of a key's row lie.
+  float rollX(double beat) const { return window.pianoRoll().roll().timeline.x(beat); }
+  float rollY(int key) const {
+    const auto& keys = window.pianoRoll().roll().keys;
+    return keys.y(key) + keys.pixelsPerKey / 2;
+  }
+  // Points to drag through: a beat in a track's lane, on the ruler, and a beat
+  // and key on the piano roll's grid.
+  ImVec2 lane(double beat, std::size_t row) const {
+    return {beatX(beat), rowMiddle(row)};
+  }
+  ImVec2 onRuler(double beat) const { return {beatX(beat), ruler()}; }
+  ImVec2 grid(double beat, int key) const { return {rollX(beat), rollY(key)}; }
+
+  // Clicks the bottom pane's tab.
+  void openTab(const char* name) {
+    ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+    REQUIRE(bottom);
+    const ImGuiID tab = ImHashStr(name, 0, bottom->GetID("##panes"));
+    const ImVec2 at = toolkit.find(window, "##bottom", tab, name);
+    toolkit.click(window, at.x, at.y);
+  }
+  // Presses at the first point, moves through the others and lets go at the
+  // last, letting each line the drag sends run before the next move, with Ctrl
+  // held when asked.
+  void drag(const std::vector<ImVec2>& points, bool ctrl = false) {
+    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    toolkit.press(window, points.front().x, points.front().y);
+    finish();
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      toolkit.move(window, points[i].x, points[i].y);
+      finish();
+    }
+    toolkit.release(window);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    finish();
+  }
+  void click(float x, float y) { drag({{x, y}}); }
+};
+
+} // namespace
+
+TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
+          "the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+  const std::string font = quoted(studio.font);
+
+  // Two tracks: one with the defaults, one named and given a preset.
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  CHECK(studio.last() == "track add \"tone\" " + font + " 0:0");
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "Preset");
+  toolkit.retype(window, "0:33");
+  toolkit.clickItem(window, "Add track", "Name");
+  toolkit.retype(window, "Bass");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  CHECK(studio.last() == "track add \"Bass\" " + font + " 0:33");
+  REQUIRE(studio.console.view().tracks.size() == 2);
+  const auto tone = studio.trackId(0);
+  const auto bass = studio.trackId(1);
+
+  // A MIDI file dropped on Bass's lane: eight beats from bar 1.
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(1));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + bass + ' ' + quoted(studio.riff) + " 1:1");
+  REQUIRE(studio.track(1).clips.size() == 1);
+  const auto riff = studio.clipId(1, 0);
+
+  // An empty clip made on tone's lane, and a phrase drawn in it.
+  toolkit.doubleClick(window, studio.beatX(4.4), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip new " + tone + " 2:1");
+  REQUIRE(studio.track(0).clips.size() == 1);
+  const auto empty = studio.clipId(0, 0);
+  REQUIRE(studio.clip(0, 0).start == 4);
+  studio.click(studio.beatX(5), studio.rowMiddle(0));
+  REQUIRE(window.selection().clip == studio.clip(0, 0).id);
+  studio.openTab("Piano roll");
+  REQUIRE(window.pianoRoll().roll().frame.grid.height > 100);
+  studio.click(studio.rollX(4.1), studio.rollY(60));
+  studio.drag({studio.grid(5.1, 64), studio.grid(5.5, 64), studio.grid(5.9, 64)});
+  studio.drag({studio.grid(6.1, 67), studio.grid(6.45, 67)});
+  CHECK(studio.last() == "note add " + tone + ' ' + empty + " 2:3 0.5 67");
+  REQUIRE(studio.clip(0, 0).notes.size() == 3);
+
+  // The riff moved from bar 1 to bar 3, its end trimmed back to beat 14, and
+  // split at beat 11.
+  studio.drag({studio.lane(2, 1), studio.lane(6, 1), studio.lane(10.2, 1)});
+  CHECK(studio.last() == "clip move " + bass + ' ' + riff + " 3:1");
+  studio.drag({{studio.beatX(16) - 2, studio.rowMiddle(1)},
+               {studio.beatX(15) - 2, studio.rowMiddle(1)},
+               {studio.beatX(14.3) - 2, studio.rowMiddle(1)}});
+  CHECK(studio.last() == "clip trim " + bass + ' ' + riff + " end 4:3");
+  toolkit.rightClick(window, studio.beatX(11.2), studio.rowMiddle(1));
+  toolkit.clickMenuItem(window, "##arrangement", "##clip menu", "Split here");
+  studio.finish();
+  CHECK(studio.last() == "clip split " + bass + ' ' + riff + " 3:4");
+  REQUIRE(studio.track(1).clips.size() == 2);
+
+  // The phrase copied with Ctrl to bar 9 of Bass, and the riff's second part
+  // duplicated with Ctrl+D.
+  studio.drag({studio.lane(6, 0), studio.lane(20, 1), studio.lane(34.2, 1)}, true);
+  CHECK(studio.last() == "clip copy " + tone + ' ' + empty + " 9:1 " + bass);
+  studio.click(studio.beatX(12), studio.rowMiddle(1));
+  toolkit.key(window, ImGuiKey_D, true);
+  studio.finish();
+  CHECK(startsWith(studio.last(), "clip copy " + bass + " #"));
+  REQUIRE(studio.track(1).clips.size() == 4);
+
+  // The mixer: Bass's volume from its header, tone's pan from its strip, a
+  // mute taken back by Ctrl+Z and a solo on and off.
+  const auto volume = studio.header(1).volume;
+  studio.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
+  CHECK(startsWith(studio.last(),
+                   "gesture volume-" + bass.substr(1) + "-1 track volume "));
+  CHECK(studio.track(1).volume < 0);
+  studio.openTab("Mixer");
+  REQUIRE(window.mixer().pane().height > 0);
+  const auto pan = studio.strip(0).controls.pan;
+  studio.drag({across(pan, 0.5f), across(pan, 0.7f), across(pan, 0.8f)});
+  CHECK(startsWith(studio.last(), "gesture pan-" + tone.substr(1) + "-2 track pan "));
+  CHECK(studio.track(0).pan > 0.3);
+  const auto mute = studio.header(0).mute;
+  studio.click(centre(mute), middle(mute));
+  CHECK(studio.last() == "track mute " + tone + " on");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  CHECK_FALSE(studio.track(0).mute);
+  const auto solo = studio.strip(1).controls.solo;
+  studio.click(centre(solo), middle(solo));
+  CHECK(studio.last() == "track solo " + bass + " on");
+  studio.click(centre(solo), middle(solo));
+  CHECK(studio.last() == "track solo " + bass + " off");
+
+  // The loop dragged on the ruler and switched off; the switch undone, redone
+  // with Ctrl+Y and undone again with the Undo button.
+  studio.drag({studio.onRuler(4.3), studio.onRuler(7.2), studio.onRuler(11.6)});
+  CHECK(studio.last() == "loop 2:1 4:1 on");
+  toolkit.clickItem(window, "##transport", "Loop");
+  studio.finish();
+  CHECK(studio.last() == "loop off");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  toolkit.key(window, ImGuiKey_Y, true);
+  studio.finish();
+  CHECK(studio.last() == "redo");
+  toolkit.clickItem(window, "##transport", "Undo");
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  REQUIRE(studio.console.view().transport.loop);
+  CHECK(studio.console.view().transport.loop->on);
+
+  // A seek; then Ctrl+S saves through the chooser, and the File menu bounces.
+  studio.click(studio.beatX(9.5), studio.ruler());
+  CHECK(studio.last() == "seek 3:2");
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  const Lines lines = linesOf(studio.console);
+  for (const auto& entry : studio.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  // No line stopped anything, and none was typed: every one came from a gesture.
+  for (const std::string& line : lines) CHECK(line != "stop");
+  const std::string view = studio.session.run("view");
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  // The console's lines, as a script, on a new project in a fresh daw_cli: it
+  // saves and bounces to the same files, which hold the same bytes.
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  std::string script;
+  for (const std::string& line : lines) script += line + '\n';
+  const auto scriptFile = studio.folder.write("session.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  const std::string replayed = textOf(out);
+  CAPTURE(replayed);
+  CHECK(replayed.find("error:") == std::string::npos);
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
+
+  // The serialized view data the window drew from is printed again, byte for
+  // byte, by a fresh daw_cli that opens the saved project, but the playhead,
+  // which is where the user is and is not saved (docs/daw.md, View data).
+  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
+  const std::string reopened = textOf(out);
+  CHECK(withoutPlayhead(reopened, "0") ==
+        "opened " + studio.project + '\n' + withoutPlayhead(view, "9"));
+}
+
+namespace {
+
+// What a sound device was given, block after block: what a person would hear.
+struct Heard {
+  std::vector<float> left;
+};
+
+class HeardDevice : public modular::daw::SoundDevice {
+public:
+  explicit HeardDevice(std::shared_ptr<Heard> heard) : heard_(std::move(heard)) {}
+  std::string write(std::span<const float> left, std::span<const float>) override {
+    heard_->left.insert(heard_->left.end(), left.begin(), left.end());
+    return {};
+  }
+
+private:
+  std::shared_ptr<Heard> heard_;
+};
+
+// A session whose play loop the test steps by hand into a device it reads.
+modular::daw::Session::Options heardSession(const std::shared_ptr<Heard>& heard) {
+  modular::daw::Session::Options options;
+  options.device = [heard](double,
+                           std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+    return std::make_unique<HeardDevice>(heard);
+  };
+  options.stepByHand = true;
+  return options;
+}
+
+// The left channel of the bounce of the session's song as it stands.
+std::vector<float> bouncedLeft(modular::daw::Session& session) {
+  const auto rendering = modular::daw::renderSong(session.workspace());
+  std::vector<float> samples;
+  for (std::uint64_t i = 0; i < rendering.frames; ++i)
+    samples.push_back(rendering.interleaved[2 * i]);
+  return samples;
+}
+
+bool sameFrames(const std::vector<float>& heard, const std::vector<float>& bounced,
+                std::size_t from, std::size_t to) {
+  REQUIRE(to <= heard.size());
+  REQUIRE(to <= bounced.size());
+  return std::equal(heard.begin() + from, heard.begin() + to, bounced.begin() + from);
+}
+
+bool silentFrames(const std::vector<float>& samples, std::size_t from, std::size_t to) {
+  return std::all_of(samples.begin() + from, samples.begin() + to,
+                     [](float sample) { return sample == 0.0f; });
+}
+
+} // namespace
+
+TEST_CASE("a note drawn and a fader pulled while playing are heard from the next block "
+          "as the edited song's bounce, and the window sends no stop") {
+  const auto heard = std::make_shared<Heard>();
+  Studio studio(heardSession(heard));
+  auto& window = studio.window;
+  auto run = [&](const std::string& line) {
+    studio.console.send(line);
+    studio.finish();
+    return studio.last();
+  };
+  // A tune of two notes in a clip of two bars: key 60 on beat 0 and key 64 on
+  // beat 4, a beat each.
+  run("track add Lead " + quoted(studio.font));
+  const auto lead = studio.trackId(0);
+  run("clip new " + lead + " 1 2 tune");
+  const auto tune = studio.clipId(0, 0);
+  run("note add " + lead + ' ' + tune + " 1:1 1 60");
+  run("note add " + lead + ' ' + tune + " 2:1 1 64");
+  studio.click(studio.beatX(6), studio.rowMiddle(0));
+  REQUIRE(window.selection().clip == studio.clip(0, 0).id);
+  studio.openTab("Piano roll");
+  REQUIRE(window.pianoRoll().roll().frame.grid.height > 100);
+  const auto before = bouncedLeft(studio.session);
+  const std::size_t sentBefore = studio.console.entries().size();
+
+  // Played from bar 1 with Space; at 120 beats per minute a beat is 24000
+  // frames, and 94 blocks of 512 reach beat 2, where no note sounds.
+  studio.toolkit.key(window, ImGuiKey_Space);
+  studio.finish();
+  REQUIRE(studio.last() == "play");
+  for (int block = 0; block < 94; ++block) REQUIRE(studio.session.step());
+
+  // Between two blocks: a note drawn at beat 3, then the track's fader pulled
+  // down from its header.
+  studio.drag({studio.grid(3.05, 67), studio.grid(3.45, 67)});
+  CHECK(studio.last() == "note add " + lead + ' ' + tune + " 1:4 0.5 67");
+  const auto volume = studio.header(0).volume;
+  studio.drag({across(volume, 0.5f), across(volume, 0.4f), across(volume, 0.3f)});
+  CHECK(startsWith(studio.last(), "gesture volume-"));
+  CHECK(studio.track(0).volume < -6);
+  CHECK(studio.console.view().transport.playing);
+  const std::size_t edited = heard->left.size();
+  REQUIRE(edited == 94 * 512);
+
+  // To beat 6.3: from the block after the edit, once the fader's few
+  // milliseconds of smoothing are past, what is heard is the edited song's
+  // bounce from the same place, sample for sample.
+  for (int block = 0; block < 200; ++block) REQUIRE(studio.session.step());
+  const auto after = bouncedLeft(studio.session);
+  const auto& played = heard->left;
+  CHECK(sameFrames(played, before, 0, edited));
+  CHECK(sameFrames(played, after, edited + 1024, played.size()));
+  CHECK_FALSE(sameFrames(played, before, edited, played.size()));
+  // The drawn note sounds at beat 3, where the song had silence before.
+  CHECK(silentFrames(before, 72000, 84000));
+  CHECK_FALSE(silentFrames(played, 72000, 84000));
+
+  // Nothing the window sent stopped the song: Space stops it at the end.
+  for (std::size_t i = sentBefore; i < studio.console.entries().size(); ++i) {
+    const auto& entry = studio.console.entries()[i];
+    CHECK(entry.line != "stop");
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  }
+  studio.toolkit.key(window, ImGuiKey_Space);
+  studio.finish();
+  CHECK(studio.last() == "stop");
 }
