@@ -1934,10 +1934,10 @@ TEST_CASE("a track added while playing sounds from the current place and no note
   const auto& heard = player.heard->left;
   REQUIRE(heard.size() == 100000);
   CHECK(silent(heard, 0, 48000));
+  CHECK(player.run("status") == "bar 2:1.167, tempo 120, playing\n");
   const auto left = bounced(player.session, 0);
   CHECK(sounding(heard, 48000 + 100, 48000 + 11000));
   CHECK(std::equal(heard.begin() + 48000, heard.end(), left.begin() + 48000));
-  CHECK(player.run("status") == "bar 2:1.167, tempo 120, playing\n");
 }
 
 TEST_CASE("a clip added between the same two blocks as a tempo change still plays") {
@@ -2063,17 +2063,164 @@ TEST_CASE("a value change while playing builds no Engine, and a structural edit 
   CHECK(player.session.enginesBuilt() == built);
 }
 
+namespace {
+
+// A song of eight notes, one per beat and half a beat long, played alone for
+// `blocks` blocks: what a test's edited run is compared with.
+std::vector<float> playedAlone(std::size_t blocks) {
+  Player plain;
+  plain.song(notes(8, 60, 127));
+  plain.run("play");
+  plain.steps(blocks);
+  return plain.heard->left;
+}
+
+// Whether heard[from, to) is whole[from - shift, to - shift).
+bool sameAs(const std::vector<float>& heard, const std::vector<float>& whole,
+            std::size_t from, std::size_t to, std::size_t shift = 0) {
+  REQUIRE(to <= heard.size());
+  REQUIRE(to - shift <= whole.size());
+  return std::equal(heard.begin() + from, heard.begin() + to,
+                    whole.begin() + (from - shift));
+}
+
+} // namespace
+
+TEST_CASE("a clip trimmed while playing plays its window from the next block, undo and "
+          "redo included, and no Engine is built") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50); // frame 25000, inside the second note
+  player.run("clip trim Steady 1 end 2"); // the window ends at beat 4, frame 96000
+  player.steps(170);
+  CHECK(sameAs(heard, whole, 0, 25000));
+  // The clip found its place again: the held note is released, the third and
+  // fourth play on their frames, and nothing sounds past the window's end.
+  CHECK(silent(heard, 25100, 48000));
+  CHECK(sameAs(heard, whole, 48000, 96000));
+  CHECK(silent(heard, 96000, 110000));
+  CHECK(player.run("undo") == "undid clip trim Steady 1 end 2\n");
+  player.steps(40);
+  // Frame 110000 is inside the fifth beat's rest; the sixth note is whole.
+  CHECK(silent(heard, 110000, 120000));
+  CHECK(sameAs(heard, whole, 120000, 130000));
+  CHECK(player.run("redo") == "redid clip trim Steady 1 end 2\n");
+  player.steps(40);
+  // The window's end is behind: the sixth note is released and no more play.
+  CHECK(silent(heard, 130100, 150000));
+  CHECK(player.session.enginesBuilt() == built);
+  player.run("stop");
+}
+
+TEST_CASE("a clip split while playing plays both parts on their frames, and undo joins "
+          "them again") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("clip split Steady 1 2"); // at beat 4, frame 96000
+  CHECK(player.session.enginesBuilt() == built + 1);
+  CHECK(player.session.view().tracks.at(0).clips.size() == 2);
+  player.steps(170);
+  // The first part is a trimmed clip and releases what it held; from the
+  // third note on, both parts play as the one clip did.
+  CHECK(sameAs(heard, whole, 0, 25000));
+  CHECK(silent(heard, 25100, 48000));
+  CHECK(sameAs(heard, whole, 48000, 110000));
+  CHECK(player.run("undo") == "undid clip split Steady 1 2\n");
+  CHECK(player.session.enginesBuilt() == built + 2);
+  CHECK(player.session.view().tracks.at(0).clips.size() == 1);
+  player.steps(40);
+  CHECK(sameAs(heard, whole, 120000, 130000));
+  CHECK(player.run("redo") == "redid clip split Steady 1 2\n");
+  CHECK(player.session.enginesBuilt() == built + 3);
+  player.steps(40);
+  // The second part came back while the sixth note sounded: it is cut, and
+  // the seventh is whole.
+  CHECK(sameAs(heard, whole, 144000, 150000));
+  player.run("stop");
+}
+
+TEST_CASE("a clip copied, a clip made and a clip renamed while playing leave the playing "
+          "clip untouched") {
+  const auto whole = playedAlone(500);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("clip copy Steady 1 3"); // a copy at beat 8, frame 192000
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(10);
+  player.run("clip new Steady 5 1 fill");
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(10);
+  player.run("clip rename Steady fill gap");
+  CHECK(player.session.enginesBuilt() == built);
+  CHECK(player.run("undo") == "undid clip rename Steady fill gap\n");
+  CHECK(player.run("redo") == "redid clip rename Steady fill gap\n");
+  CHECK(player.session.enginesBuilt() == built);
+  CHECK(player.run("undo") == "undid clip rename Steady fill gap\n");
+  CHECK(player.run("undo") == "undid clip new Steady 5 1 fill\n");
+  CHECK(player.session.enginesBuilt() == ++built);
+  CHECK(player.run("redo") == "redid clip new Steady 5 1 fill\n");
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.steps(430);
+  REQUIRE(heard.size() == 250000);
+  // The clip that was playing never noticed, and the copy plays the same
+  // notes two bars later.
+  CHECK(sameAs(heard, whole, 0, 192000));
+  CHECK(sameAs(heard, whole, 192000, 250000, 192000));
+  player.run("stop");
+}
+
+TEST_CASE("a gesture's commands run while playing and are one step of undo") {
+  const auto whole = playedAlone(300);
+  Player player;
+  player.song(notes(8, 60, 127));
+  player.run("play");
+  const auto built = player.session.enginesBuilt();
+  const auto& heard = player.heard->left;
+  player.steps(50);
+  player.run("gesture drag clip move Steady 1 2");
+  player.steps(2);
+  player.run("gesture drag clip move Steady 1 3");
+  player.steps(48);
+  // The clip now starts at beat 8: nothing sounds once the held note is cut.
+  CHECK(silent(heard, 25100, 50000));
+  CHECK(player.run("undo") == "undid clip move Steady 1 3\n");
+  CHECK(player.run("undo") == "undid clip import Steady " +
+                                  player.folder.quoted("song.mid") + "\n");
+  CHECK(player.run("redo").rfind("redid clip import Steady ", 0) == 0);
+  player.steps(100);
+  // Back at bar 1 from frame 50000: the fourth note, at frame 72000, is whole.
+  CHECK(sameAs(heard, whole, 72000, 100000));
+  CHECK(player.session.enginesBuilt() == built + 2);
+  CHECK(player.session.run("gesture drag undo") ==
+        "error: gesture: undo is not one step\n");
+  player.run("stop");
+}
+
 TEST_CASE("a transport replaced while playing plays on from the same place") {
   Player player;
   player.song(notes(8, 60, 127));
   player.run("play");
   player.steps(50);
-  // What a later command may do, made here through the workspace's edit
-  // calls: a new timer in the old one's place, in one batch.
+  // What a command may do, as the loop's upgrade and its undo do, made here
+  // through the workspace's edit calls: a bare timer in the transport
+  // supernode's place, in one batch.
   auto& project = player.session.workspace();
   auto& graph = project.graph();
-  const auto old = nodesOf<TimerNode>(graph).at(0);
-  const auto track = nodesOf<Supernode>(graph).at(0);
+  const auto old = transportNode(graph);
+  const auto track = trackNodes(graph).at(0);
   const auto wire = graph.connectionsOf(old).at(0);
   project.beginBatch("replace the timer");
   project.disconnect({}, wire.dstNode, wire.dstPort);

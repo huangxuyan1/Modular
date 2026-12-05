@@ -8,6 +8,8 @@
 
 #include "modular/Graph.h"
 #include "modular/Workspace.h"
+#include "modular/nodes/MainOutputNode.h"
+#include "modular/nodes/MixerNodes.h"
 
 // A track's mixer strip and the solo node: volume, pan, mute and solo made of
 // small nodes on value wires (docs/daw.md, "The mixer"). Inside a track:
@@ -93,8 +95,14 @@ void setMute(Workspace& project, NodeId track, bool mute);
 void setSolo(Workspace& project, NodeId track, bool solo);
 
 // The meter levels while playing: each track's strip meter and the song's
-// main output, as the largest sample magnitude of the last block. take() runs
-// on the thread that runs the Engine, between blocks; read() on any thread.
+// main output, as the largest sample magnitude of the last block.
+//
+// find() notes where the meters are, on the thread that edits the project,
+// before Play starts and after each edit while the play loop is held. take()
+// runs on the thread that runs the Engine, between blocks, and reads those
+// nodes only: it never walks the project, which the editing thread may be
+// reading then (a supernode re-derives its ports on every read). read() runs
+// on any thread.
 struct TrackLevel {
   NodeId track = kNoNode;
   double level = 0.0;
@@ -105,12 +113,21 @@ struct Levels {
 };
 class LevelMeters {
 public:
-  // Takes each strip meter's peak and the main output's block peak.
-  void take(Workspace& project);
+  // Notes each track's strip meter and the main output. Never beside take().
+  void find(Workspace& project);
+  // Takes each noted strip meter's peak and the main output's block peak.
+  void take();
   Levels read() const;
+  // Forgets the levels and the meters.
   void clear();
 
 private:
+  struct Meter {
+    NodeId track;
+    nodes::LevelMeterNode* node;
+  };
+  std::vector<Meter> meters_;
+  const nodes::MainOutputNode* output_ = nullptr;
   mutable std::mutex mutex_;
   Levels levels_;
 };

@@ -325,20 +325,25 @@ void setSolo(Workspace& project, NodeId track, bool solo) {
   setSource(project, track, &StripPlace::solo, flag(solo));
 }
 
-void LevelMeters::take(Workspace& project) {
-  Levels levels;
+void LevelMeters::find(Workspace& project) {
+  std::vector<Meter> meters;
   auto& graph = project.graph();
   for (const auto track : tracks(project)) {
     const auto place = stripOf(project, track);
     if (!place) continue;
     auto& inner = static_cast<Supernode&>(graph.node(track)).inner();
-    auto& meter = static_cast<LevelMeterNode&>(inner.node(place->meter));
-    levels.tracks.push_back({track, meter.takePeak()});
+    meters.push_back({track, &static_cast<LevelMeterNode&>(inner.node(place->meter))});
   }
-  if (const auto output = mainOutputOf(project)) {
-    const auto& node = nodeAs<MainOutputNode>(graph, *output);
-    levels.song = std::max(peakOf(node.left()), peakOf(node.right()));
-  }
+  const auto output = mainOutputOf(project);
+  output_ = output ? &nodeAs<MainOutputNode>(graph, *output) : nullptr;
+  meters_ = std::move(meters);
+}
+
+void LevelMeters::take() {
+  Levels levels;
+  for (const Meter& meter : meters_)
+    levels.tracks.push_back({meter.track, meter.node->takePeak()});
+  if (output_) levels.song = std::max(peakOf(output_->left()), peakOf(output_->right()));
   const std::lock_guard lock(mutex_);
   levels_ = std::move(levels);
 }
@@ -349,6 +354,8 @@ Levels LevelMeters::read() const {
 }
 
 void LevelMeters::clear() {
+  meters_.clear();
+  output_ = nullptr;
   const std::lock_guard lock(mutex_);
   levels_ = {};
 }

@@ -721,8 +721,9 @@ std::string Session::play(const Words& words) {
   // What is wrong comes first, so a silent track cannot be missed.
   auto said = problemLines(view());
   meters_.clear();
+  meters_.find(project_);
   // The meters are read on the play loop's own thread, between its blocks.
-  const auto from = playback_.start(project_, [this] { meters_.take(project_); });
+  const auto from = playback_.start(project_, [this] { meters_.take(); });
   return said + "playing from bar " + formatPosition(from) + '\n';
 }
 
@@ -768,6 +769,12 @@ std::string Session::command(const std::string& line) {
     // From here the play loop stands between two blocks. Stopped, the lock
     // is free and following does nothing.
     const auto held = playback_.hold();
+    // Whatever the command does, the play loop gets the meters of the project
+    // it leaves before it runs again.
+    const struct MetersFound {
+      Session& session;
+      ~MetersFound() { session.findMeters(); }
+    } found{*this};
     if (walks) return walk(words);
     // Every other command is one batch of the journal: it commits whole, or
     // its rollback leaves the project as it was. One that changes nothing
@@ -788,6 +795,15 @@ std::string Session::command(const std::string& line) {
   } catch (const std::exception& error) {
     failed_ = true;
     return std::string("error: ") + error.what() + '\n';
+  }
+}
+
+void Session::findMeters() noexcept {
+  if (!playback_.playing()) return;
+  try {
+    meters_.find(project_);
+  } catch (...) {
+    meters_.clear(); // no levels, rather than a meter that may be gone
   }
 }
 

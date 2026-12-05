@@ -324,9 +324,8 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
   mute is a 5 ms fade; a bounce starts at its values with no ramp.
 - **A value change** is one batch and sets its value source's setting: no node, wire or
   port changes, so it needs no compile. A value it already has is no step of undo.
-  While playing, a mixer command still answers `error: stop before editing`: setting a
-  node the play loop is running needs the lock between blocks that edits while playing
-  (DAW GUI ticket 09) brings.
+  While playing it is set between two blocks and heard from the next one, through the
+  5 ms ramp (see [Editing while playing](#editing-while-playing)).
 - **`mixer`** prints every strip, and the [view data](#view-data) carries the four
   values per track:
 
@@ -541,7 +540,9 @@ missing loop is `loop none`, with no range; an `other` node of no known kind has
 playing, the transport record ends with the song's `level` and a `meter` record follows
 for each track with a strip, `meter track #7 level 0.25`: the largest sample magnitude of
 the last block, the song's read from the main output and a track's from its strip's
-level meter, between blocks on the play loop's thread. Stopped, there are none. A later
+level meter, between blocks on the play loop's thread. The session tells the loop
+where the meters are when Play starts and after each command, while it holds the
+loop; the loop's thread never walks the project. Stopped, there are none. A later
 field is a new pair, so the form only grows. Printed by a script, saved, and printed
 again by a fresh `daw_cli` that opens the file, it is the same bytes: nothing the views
 show lives outside the project file, except the playhead, which is where the user is
@@ -678,6 +679,10 @@ undid track add Pad sounds/pad.sf2
 - **An edit the play loop cannot run** fails like any command, with the reason, and is
   taken back with its batch while the song plays on: for instance one that would leave
   the project without its timer or main output. No command of today can cause it.
+- **Only the session's thread reads the project.** The play loop's thread runs the
+  Engine and reads the meter nodes the session found for it, nothing else: a view may
+  be reading the graph at the same moment, and reading a supernode's ports is not safe
+  from two threads.
 - **Not yet.** The milestone's bar of an edit heard within a few blocks at a 256-frame
   buffer needs a sound device that asks for blocks itself; that is a later claim. A
   new soundfont node is prepared, its voices made ready, between two blocks.
@@ -779,8 +784,9 @@ view, the saved bytes and the bounce; a value change leaving the graph's shape a
 `gesture` run undone as one step; a project saved before strips, held in the test as the
 bytes `daw_cli` wrote, bouncing as a song made today does, gaining its strips at its first
 mixer command and saving its own bytes again after `undo`; a track that cannot take a
-strip left without one; and, while playing, a mixer command refused and the meter
-levels.
+strip left without one; and, while playing, each mixer command heard from the block
+after its ramp with `undo` and `redo`, the meter levels, and the meters following a
+track added and removed.
 
 Play is tested without a sound card: the tests give the session a device of their own
 and step the play loop by hand, one block at a time. Play, Stop and Play again match a
@@ -797,10 +803,13 @@ note that began earlier, also when a tempo change falls between the same two blo
 track that is not touched plays through fourteen edits
 elsewhere, undo and redo among them, sample for sample as an uninterrupted run; a clip
 moved while it holds a note releases it and plays on as the bounce of the moved song
-does; a value change builds no Engine and a structural edit builds one; a timer replaced
-while playing plays on from the same place; an edit the loop cannot follow is refused
+does; a clip trimmed, split, copied, made and renamed, and a gesture's run, each with
+`undo` and `redo`; a value change builds no Engine and a structural edit builds one; a
+transport replaced while playing plays on from the same place; an edit the loop cannot follow is refused
 and, taken back, leaves the song playing; and forty rounds of thirteen commands run
-beside a real play thread with no deadlock and no failure.
+beside a real play thread with no deadlock and no failure. `daw_transport_tests` plays
+the loop switched on, off and moved mid-song, and the first `loop` on a project saved
+before it, with its `undo` and `redo`, all while playing.
 
 `daw_project_tests` (`tests/test_daw_project_file.cpp`) covers Save and Open: a song
 saved and reopened prints the same `tracks` and `arrangement` and bounces the same

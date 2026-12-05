@@ -94,6 +94,9 @@ private:
   std::string batched(const std::vector<std::string>& words);
   // Takes back the open batch of a command that failed.
   void rollBack();
+  // While playing, notes the meters of the project as it is now. Called with
+  // the play loop held.
+  void findMeters() noexcept;
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
 
