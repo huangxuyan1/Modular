@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <typeinfo>
+#include <utility>
 
+#include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
@@ -119,8 +121,16 @@ ViewData readView(const Workspace& project, bool playing,
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
       const auto& clip = static_cast<const ClipNode&>(inner.node(clips[c]));
-      shown.clips.push_back({clips[c], c + 1, nameOf(project, {track}, clips[c]),
-                             clip.start(), clip.length(), clip.offset()});
+      ClipView shownClip{clips[c], c + 1, nameOf(project, {track}, clips[c]),
+                         clip.start(), clip.length(), clip.offset()};
+      const auto read = readNotes(clip);
+      for (std::size_t n = 0; n < read.notes.size(); ++n) {
+        const auto& note = read.notes[n];
+        shownClip.notes.push_back(
+            {n + 1, note.start, note.length, note.key, note.velocity, note.channel});
+      }
+      shownClip.others = read.others;
+      shown.clips.push_back(std::move(shownClip));
     }
     view.tracks.push_back(std::move(shown));
   }
@@ -160,11 +170,17 @@ std::string serializeView(const ViewData& view) {
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
             " volume " + number(track.volume) + " pan " + number(track.pan) + " mute " +
             onOff(track.mute) + " solo " + onOff(track.solo) + '\n';
-    for (const auto& clip : track.clips)
+    for (const auto& clip : track.clips) {
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +
               " length " + number(clip.length) + " offset " + number(clip.offset) +
-              '\n';
+              " others " + std::to_string(clip.others) + '\n';
+      for (const auto& note : clip.notes)
+        text += "    note number " + std::to_string(note.number) + " start " +
+                number(note.start) + " length " + number(note.length) + " key " +
+                std::to_string(note.key) + " velocity " + std::to_string(note.velocity) +
+                " channel " + std::to_string(note.channel) + '\n';
+    }
   }
   for (const auto& other : view.others) {
     text += "other " + idText(other.id);

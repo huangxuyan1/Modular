@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "Audition.h"
 #include "Bounce.h"
 #include "Mixer.h"
 #include "Playback.h"
@@ -99,6 +100,8 @@ private:
   void findMeters() noexcept;
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
+  // Sounds a key on a track: no batch, no change (Audition.h).
+  std::string audition(const std::vector<std::string>& words);
 
   Options options_;
   Workspace project_;
@@ -108,6 +111,7 @@ private:
   std::string pending_;  // the command a notice asked to have repeated
   bool quitting_ = false;
   bool report_ = false;  // print the problems after this command, changed or not
+  Audition audition_;
   LevelMeters meters_;   // while playing; the play loop writes them
   Playback playback_; // last: it stops before the project goes
 };
