@@ -186,7 +186,7 @@ target_link_libraries(render_cli PRIVATE modular_nodes)
 add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.cpp
   apps/daw/Session.cpp apps/daw/Script.cpp apps/daw/Edits.cpp apps/daw/ProjectFile.cpp
   apps/daw/ProjectCommands.cpp apps/daw/Playback.cpp apps/daw/DefaultDevice.cpp
-  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/Mixer.cpp)
+  apps/daw/Rules.cpp apps/daw/ViewData.cpp apps/daw/GraphShape.cpp apps/daw/Mixer.cpp)
 # The transport supernode and the loop commands.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)

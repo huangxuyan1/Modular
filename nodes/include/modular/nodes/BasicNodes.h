@@ -257,9 +257,19 @@ public:
   // one block to the next, so sizing them again loses nothing.
   void prepare(const PrepareInfo&) override {
     cursors_.assign(ins_.size(), Cursor{});
+    queued_.clear();
   }
   void portsChanged(const PrepareInfo&) override {
     cursors_.assign(ins_.size(), Cursor{});
+  }
+
+  // Between blocks only. Sends the payload, of this merge's subtype, on the
+  // first frame of the next block, before anything the inputs carry there.
+  // For whoever takes a source away while the merge runs and has to finish
+  // what that source began (ADR-0011).
+  template <class T>
+  void sendNext(const T& payload) {
+    queued_.push_back(Event::make(0, payload));
   }
 
   void process(ProcessContext& ctx) override {
@@ -274,6 +284,8 @@ public:
     // input on a tie, and each input's own events leave in their order, so the
     // output fills in final order and push() always appends.
     EventBuffer& out = ctx.eventsOut(out_);
+    for (const Event& event : queued_) out.push(event);
+    queued_.clear(); // keeps its storage
     for (;;) {
       Cursor* next = nullptr;
       for (std::size_t i = 0; i < live; ++i) {
@@ -310,6 +322,7 @@ private:
   PortId out_ = kNoPort;
   std::uint32_t subtype_;
   std::vector<Cursor> cursors_; // one per input, sized between blocks
+  std::vector<Event> queued_;   // sendNext(): what the next block sends first
 };
 
 // --- sinks ---------------------------------------------------------------
