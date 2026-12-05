@@ -203,3 +203,10 @@ the merge itself:
 - A mixer change is compared from the block after its 5 ms ramp. A bounce made in a test
   while its session plays moves the loop node's position, so one test reads `status`
   first; the product refuses bounce while playing.
+- **After PR 79** (the race fix on `main`): one mechanism. `LevelMeters::find()` is
+  `main`'s, with its preallocated levels, and runs at Play and again after each command
+  while the loop is held, so a removed track's meter is gone before the next `take()`.
+  It builds its list apart and keeps the levels when the meters found are the same, so
+  a command does not blank the meters for a block. The worker-thread test adds and
+  removes a track forty times with the meters read; a stepped test checks the levels
+  follow.
