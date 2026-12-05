@@ -168,3 +168,38 @@ changed, and nothing goes beyond ADR-0011.
   is felt at this spec's sizes; the probe's two findings stay open.
 - The play loop holds the lock while the device takes a block, so a command waits up to
   one block. A device that blocks for long would make commands wait as long.
+
+## After merging tickets 08, 11, 13 and 14 (2026-12-05)
+
+`main` moved four times before this ticket's turn to merge. What changed here beyond
+the merge itself:
+
+- **The loop command** no longer refuses while playing. Its range and switch are values
+  the loop node reads at its next block. The first `loop` on a project saved before the
+  transport supernode replaces the timer while it plays: the new timer and its loop node
+  take the beat heard, and `undo` hands it back the same way (the beat heard is the loop
+  node's where there is one).
+- **The mixer commands** had no refusal of their own; they were refused by the session's
+  old list of allowed commands, which this ticket replaced. They are value changes and
+  build no Engine.
+- **A fault the merge brought out, fixed.** Ticket 13's meters were read by walking the
+  project on the play loop's thread. With commands now reading the project while the
+  song plays, two threads read a supernode's ports at once, which re-derives them into
+  one buffer: the worker-thread test crashed or lost a track. `LevelMeters::find()` now
+  notes the meter nodes on the session's thread, at Play and after each command while
+  the loop is held, and `take()` reads those nodes only. Decision: the play loop's
+  thread never walks the project.
+- **`ClipNode::setWindow()`** marks the clip edited as `setStart()` does, and a clip
+  finding its place again keeps to its window: a window whose end is behind has ended.
+  So `clip trim` is a value change heard at the next block. `clip split` trims the clip
+  and adds one: a note sounding across the cut is released (the decision above for a
+  moved clip; ticket 12 may refine it).
+- **`BuiltTrack`** carries the transport and its output in place of the timer.
+- **Tests** for each new family while playing, undo and redo included: clip trim, split,
+  copy, new, rename and a gesture's run (`test_daw_session.cpp`); volume, pan, mute, solo,
+  a gesture, and the meters following a track added and removed (`test_daw_mixer.cpp`);
+  the loop switched, moved, and the upgrade (`test_daw_transport.cpp`). The two tests
+  that expected the old refusals are replaced by these.
+- A mixer change is compared from the block after its 5 ms ramp. A bounce made in a test
+  while its session plays moves the loop node's position, so one test reads `status`
+  first; the product refuses bounce while playing.
