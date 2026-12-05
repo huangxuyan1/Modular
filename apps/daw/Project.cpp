@@ -117,29 +117,51 @@ Workspace newProject() {
   return project;
 }
 
+namespace {
+
+// The supernode around one soundfont node, which `load` fills.
+template <class Load>
+InstrumentPorts soundFontWrapper(Graph& track, const Load& load) {
+  // The wrapper's contents are built first, so a file that fails leaves the
+  // track's graph as it was.
+  Graph inner;
+  const auto midi = inner.addNode<BoundaryNode>(BoundaryDirection::Input,
+                                                PortType::event(subtype::Midi), "midi");
+  const auto font = inner.addNode<SoundFontNode>();
+  const auto audio = inner.addNode<BoundaryNode>(BoundaryDirection::Output,
+                                                 PortType::audio(2), "audio");
+  auto& sound = static_cast<SoundFontNode&>(inner.node(font));
+  load(sound);
+  const auto midiPort = static_cast<BoundaryNode&>(inner.node(midi)).port();
+  const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
+  inner.connect(midi, midiPort, font, sound.midiIn());
+  inner.connect(font, sound.out(), audio, audioPort);
+
+  const auto wrapper = track.addNode<Supernode>();
+  static_cast<Supernode&>(track.node(wrapper)).inner() = std::move(inner);
+  return InstrumentPorts{wrapper, midiPort, audioPort};
+}
+
+} // namespace
+
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program) {
   return [file = std::move(file), bytes, bank, program](Graph& track) {
-    // The wrapper's contents are built first, so a file that fails leaves the
-    // track's graph as it was.
-    Graph inner;
-    const auto midi = inner.addNode<BoundaryNode>(BoundaryDirection::Input,
-                                                  PortType::event(subtype::Midi), "midi");
-    const auto font = inner.addNode<SoundFontNode>();
-    const auto audio = inner.addNode<BoundaryNode>(BoundaryDirection::Output,
-                                                   PortType::audio(2), "audio");
-    auto& sound = static_cast<SoundFontNode&>(inner.node(font));
-    sound.loadLinked(file, bytes);
-    sound.setPreset(bank, program);
-    const auto midiPort = static_cast<BoundaryNode&>(inner.node(midi)).port();
-    const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
-    inner.connect(midi, midiPort, font, sound.midiIn());
-    inner.connect(font, sound.out(), audio, audioPort);
+    return soundFontWrapper(track, [&](SoundFontNode& sound) {
+      sound.loadLinked(file, bytes);
+      sound.setPreset(bank, program);
+    });
+  };
+}
 
-    const auto wrapper = track.addNode<Supernode>();
-    static_cast<Supernode&>(track.node(wrapper)).inner() = std::move(inner);
-    return InstrumentPorts{wrapper, midiPort, audioPort};
+InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
+                                       std::uint16_t bank, std::uint16_t program) {
+  return [file = std::move(file), font = std::move(font), bank, program](Graph& track) {
+    return soundFontWrapper(track, [&](SoundFontNode& sound) {
+      sound.loadLinked(file, font);
+      sound.setPreset(bank, program);
+    });
   };
 }
 

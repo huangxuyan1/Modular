@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "modular/Supernode.h"
+#include "modular/nodes/SoundFont.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -61,6 +62,10 @@ using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 // lacks the preset throws.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
+                                       std::uint16_t bank, std::uint16_t program);
+// The same from a file already parsed, which the instrument shares rather
+// than parses again: what an audition, rendered at every key, needs.
+InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
                                        std::uint16_t bank, std::uint16_t program);
 
 // Adds a track named `name` holding the instrument the template builds and a

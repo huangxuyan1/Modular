@@ -141,29 +141,7 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (blockFrames_ == 0) throw std::invalid_argument("play: block size must be positive");
 
   const auto held = hold();
-  if (stepByHand_) {
-    if (!device_) {
-      std::string failure;
-      auto device = openNow(failure);
-      if (!device) throw std::invalid_argument(failure);
-      const std::lock_guard<std::mutex> state(state_);
-      device_ = std::move(device);
-      failure_.clear();
-    }
-  } else {
-    startThread();
-    // An open device is not opened again. A closed one, or one playing out
-    // its queue to close, opens on its thread while this waits: the lock
-    // held here is not one that opening takes.
-    std::unique_lock<std::mutex> state(state_);
-    if (!device_ || closing_) {
-      wantOpen_ = true;
-      failure_.clear();
-      changed_.notify_all();
-      changed_.wait(state, [this] { return (device_ && !closing_) || !wantOpen_; });
-      if (!device_ || closing_) throw std::invalid_argument(failure_);
-    }
-  }
+  ensureOpen();
 
   auto loop = std::make_unique<Loop>(project, ends, blockFrames_, std::move(afterBlock));
   auto& timer = *ends.timer;
@@ -175,6 +153,58 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   loop_ = std::move(loop);
   ++built_;
   return from;
+}
+
+// Under hold(): an open device is not opened again. A closed one, or one
+// playing out its queue to close, opens: at once when stepped by hand, or on
+// its thread while this waits, since opening does not take the lock held
+// here. Throws why it cannot.
+void Playback::ensureOpen() {
+  if (stepByHand_) {
+    if (device_) return;
+    std::string failure;
+    auto device = openNow(failure);
+    if (!device) throw std::invalid_argument(failure);
+    const std::lock_guard<std::mutex> state(state_);
+    device_ = std::move(device);
+    failure_.clear();
+    return;
+  }
+  startThread();
+  std::unique_lock<std::mutex> state(state_);
+  if (device_ && !closing_) return;
+  wantOpen_ = true;
+  failure_.clear();
+  changed_.notify_all();
+  changed_.wait(state, [this] { return (device_ && !closing_) || !wantOpen_; });
+  if (!device_ || closing_) throw std::invalid_argument(failure_);
+}
+
+void Playback::sound(std::vector<float> left, std::vector<float> right) {
+  if (!open_) throw std::invalid_argument("audition: there is no sound device");
+  if (blockFrames_ == 0)
+    throw std::invalid_argument("audition: block size must be positive");
+  {
+    const auto held = hold();
+    ensureOpen();
+    soundLeft_ = std::move(left);
+    soundRight_ = std::move(right);
+    soundRight_.resize(soundLeft_.size());
+    soundAt_ = 0;
+  }
+  // Stepped by hand and stopped, nobody steps: it plays out at once.
+  while (stepByHand_ && !loop_ && device_) {
+    Block block;
+    {
+      const auto held = hold();
+      if (soundAt_ >= soundLeft_.size()) {
+        if (!alwaysOn()) write(Block::None);
+        return;
+      }
+      block = make();
+    }
+    write(block);
+  }
 }
 
 // Opens the device, or says why it cannot.
@@ -222,7 +252,8 @@ Playback::Block Playback::make() {
   const auto number = written_.load(std::memory_order_relaxed);
   auto* loop = loop_.get();
   if (loop && loop->done.load(std::memory_order_acquire)) loop = nullptr;
-  if (!loop && !alwaysOn()) {
+  const bool sounding = soundAt_ < soundLeft_.size();
+  if (!loop && !alwaysOn() && !sounding) {
     const std::lock_guard<std::mutex> state(state_);
     wantOpen_ = false;
     closing_ = true;
@@ -243,6 +274,21 @@ Playback::Block Playback::make() {
     }
   }
   if (block == Block::Silence) silence();
+  // A sound, such as an auditioned key, is added at the device, once it runs:
+  // what the song makes is the same with it or without.
+  if (sounding && device_->running()) {
+    const auto frames = std::min<std::size_t>(blockFrames_, soundLeft_.size() - soundAt_);
+    for (std::size_t i = 0; i < frames; ++i) {
+      left_[i] += soundLeft_[soundAt_ + i];
+      right_[i] += soundRight_[soundAt_ + i];
+    }
+    soundAt_ += frames;
+    if (soundAt_ == soundLeft_.size()) {
+      soundLeft_ = {};
+      soundRight_ = {};
+      soundAt_ = 0;
+    }
+  }
   written_.store(number + 1, std::memory_order_release);
   return block;
 }
@@ -302,12 +348,13 @@ void Playback::failDevice(std::string message) {
 // The device's thread: opens the device when asked, then writes block after
 // block to it, the device setting the pace, until it closes or the thread
 // is told to end. Silence never runs ahead of the clock, so a device that
-// takes blocks at once is not flooded with it.
+// takes blocks at once is not flooded with it, nor fills the device's queue.
 void Playback::serve() {
   using Clock = std::chrono::steady_clock;
   const auto period = std::chrono::duration_cast<Clock::duration>(
       std::chrono::duration<double>(blockFrames_ / kPlayRate));
   auto silenceDue = Clock::now();
+  bool quiet = false; // the last block written was silence
   std::unique_lock<std::mutex> state(state_);
   for (;;) {
     changed_.wait(state, [this] { return quit_ || device_ || wantOpen_; });
@@ -328,20 +375,25 @@ void Playback::serve() {
       continue;
     }
     state.unlock();
+    if (quiet) {
+      // While only silence goes out, the next block is made as late as the
+      // device allows, so a sound added to it, an auditioned key, is heard
+      // soon: never more than kQuietBlocks ahead of the clock, nor queued.
+      const auto now = Clock::now();
+      silenceDue = std::max(silenceDue, now) + period;
+      if (silenceDue - now > kQuietBlocks * period)
+        std::this_thread::sleep_until(silenceDue - kQuietBlocks * period);
+      while (device_->queued() >= kQuietBlocks && !ending_.load(std::memory_order_acquire))
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     const auto made = makeHeld();
     if (!made) {
       state.lock();
       continue;
     }
     const auto block = *made;
-    if (block == Block::Silence) {
-      const auto now = Clock::now();
-      silenceDue = std::max(silenceDue, now) + period;
-      if (silenceDue - now > 4 * period)
-        std::this_thread::sleep_until(silenceDue - 4 * period);
-    } else {
-      silenceDue = Clock::now();
-    }
+    quiet = block == Block::Silence;
+    if (!quiet) silenceDue = Clock::now();
     write(block);
     state.lock();
   }

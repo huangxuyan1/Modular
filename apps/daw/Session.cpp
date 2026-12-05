@@ -894,7 +894,6 @@ Session::Session() : Session(Options{}) {}
 
 Session::Session(Options options)
     : options_(options), project_(newProject()), saved_(projectSnapshot(project_)),
-      audition_(options_.device, options_.blockFrames, options_.stepByHand),
       playback_(options_.device, options_.blockFrames, options_.stepByHand) {}
 
 ViewData Session::view() const {
@@ -976,8 +975,16 @@ std::string Session::audition(const Words& words) {
   const auto name = nameOf(project_, {}, track);
   if (!font->ready())
     throw std::invalid_argument("audition: " + name + ": its soundfont is not loaded");
-  audition_.play(renderKey(*font, static_cast<std::uint8_t>(key),
-                           static_cast<std::uint8_t>(velocity)));
+  // Rendered here, on the session's thread, which alone reads the project;
+  // the device adds it to what it plays, stopped or playing.
+  const auto rendering =
+      renderKey(*font, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(velocity));
+  std::vector<float> left(rendering.frames), right(rendering.frames);
+  for (std::size_t i = 0; i < rendering.frames; ++i) {
+    left[i] = rendering.interleaved[2 * i];
+    right[i] = rendering.interleaved[2 * i + 1];
+  }
+  playback_.sound(std::move(left), std::move(right));
   return "sounded key " + std::to_string(key) + " on " + name + '\n';
 }
 
