@@ -9,12 +9,12 @@ changes the project only by handing command lines to the session's `run()`, the 
 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
 the File menu), 10 (the arrangement's gestures at parity with the walking
-skeleton's commands), 16 (the piano roll) and 17 (the mixer). The window opens, plays,
-seeks, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
-removes tracks, imports, moves, renames and removes clips by mouse, writes and edits
-notes in the piano roll, and sets each track's volume, pan, mute and solo with meters
-to watch; trimming, splitting and copying clips and undo by key come with later
-tickets.
+skeleton's commands), 16 (the piano roll), 17 (the mixer) and 18 (the loop). The
+window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
+renames, reorders, resounds and removes tracks, imports, moves, renames and removes
+clips by mouse, writes and edits notes in the piano roll, and sets each track's volume,
+pan, mute and solo with meters to watch; trimming, splitting and copying clips and undo
+by key come with later tickets.
 
 ## Starting it
 
@@ -31,8 +31,8 @@ Build it with the normal Windows build ([windows.md](windows.md)); it is
 
 One window, top to bottom:
 
-- a transport bar: the **File** menu, **Play**, **Stop**, the playhead's position as
-  `Bar <bar>:<beat>` and the **Tempo**;
+- a transport bar: the **File** menu, **Play**, **Stop**, **Loop**, the playhead's
+  position as `Bar <bar>:<beat>` and the **Tempo**;
 - the arrangement, in the middle;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console;
@@ -56,8 +56,14 @@ into a file, the console's lines replay with `daw_cli --script`.
 nothing. **Space** plays and stops too, wherever the keyboard is, except while a tempo
 or a console line is being typed: an empty console prompt does not take Space, and a
 line typed there never starts with a space. Dear ImGui's keyboard navigation is off,
-since its Space would also press the last button clicked. The position shows the bar and beat the
-playhead is at, read from the view data, and moves while the song plays. The tempo
+since its Space would also press the last button clicked. **Loop** is a check box that
+shows whether the loop is on, read from the view data, and sends `loop on` or
+`loop off` when clicked, greyed while a line runs or the project has no single
+transport; a project saved before the transport supernode has no loop yet, shows it
+off, and gains one at that line, as at the prompt. The position shows
+the bar and beat the playhead is at, read from the view data, and moves while the song
+plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
+to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). The tempo
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in
 the console.
@@ -79,11 +85,15 @@ The arrangement draws from the view data alone:
   name over its notes in miniature: each note its window plays, across the time it
   sounds there, its keys spread over the clip's height from its lowest to its
   highest; a clip later in the track's list is drawn over an earlier one it overlaps;
+- the **loop's range** on the ruler, from its start to its end: an amber band while
+  the loop is on, a dim grey one while it is off, read from the view data; none for a
+  project whose transport is a bare timer;
 - the **playhead**, a red line at the transport's position.
 
 Clicking the ruler sends `seek <bar>:<beat>` to the start of the beat under the
-pointer, stopped or playing: a click anywhere in a beat seeks to its start, so the
-playhead lands on a beat, not between two. Clicking a clip selects it and sends
+pointer, stopped or playing, when the button is let go: a click anywhere in a beat
+seeks to its start, so the playhead lands on a beat, not between two. Dragging across
+the ruler sets the loop instead (below). Clicking a clip selects it and sends
 nothing; clicking a header selects its track; clicking anywhere else in the
 arrangement selects nothing. The mouse wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
@@ -102,6 +112,8 @@ the finished gesture's line reaches the session.
 | **Add track**, a soundfont chosen, then OK | `track add "<name>" "<soundfont>" <preset>` |
 | A MIDI file dropped on a track's lane or clip | `clip import #<track> "<file>" <bar>:<beat>` |
 | A clip dragged along its track and let go | `clip move #<track> #<clip> <bar>:<beat>` |
+| A drag across the ruler, let go | `loop <bar>:<beat> <bar>:<beat> on` |
+| **Loop** in the transport bar | `loop on` or `loop off` |
 | A header dragged up or down and let go | `track move #<track> <place>` |
 | A name double-clicked, edited and ended | `track rename #<track> "<name>"` or `clip rename #<track> #<clip> "<name>"` |
 | Delete, or **Remove** in the right-click menu | `clip remove #<track> #<clip>` or `track remove #<track>` |
@@ -124,6 +136,16 @@ the finished gesture's line reaches the session.
   at the same place, sent as one batch. A drop on the ruler, a header, an other row or
   empty space below the tracks sends nothing. A file that is not MIDI is the
   session's error.
+- **The loop by drag.** A press on the ruler becomes a drag once the pointer has moved
+  4 pixels, and a press and release closer together is a click, which seeks. While
+  dragging, a blue band previews the range: from the grid line nearest the press to
+  the one nearest the pointer, whichever way it went, never before bar 1. Letting go
+  sends one `loop` line that sets that range and switches the loop on, or nothing
+  when both ends snapped to the same line; **Escape** cancels the drag and sends
+  nothing, not even a seek. The drag and **Loop** work stopped or playing, as `loop`
+  does at the prompt ([daw.md](daw.md#editing-while-playing)): while the song plays a
+  new range or switch is heard from the next block, and the playhead goes round the
+  new range.
 - **Dragging.** A press on a clip or a header becomes a drag once the pointer has
   moved 4 pixels; a press and release closer together is a click, which moves
   nothing. While a clip is dragged it is drawn as an outline where it is and whole
@@ -339,18 +361,20 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the mixer's controls, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Faders`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The console onto the session, the frame's layout, the arrangement's geometry and gestures, the mixer's controls, the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code | `Window`, `MixerView`, `PianoRollView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler
 click's `seek`, the File menu's lines and question, and in `Gestures` the grid, the
-drop, the clip and header drags with their previews and every arrangement line, and in
+drop, the clip and header drags with their previews and every arrangement line, in
 `Faders` the mixer's lines, a fader's drag as one gesture, the meters' scale and where
-the controls lie in a header and a strip, and in `PianoRoll` keys and beats to pixels
-and back, the snap, the selected notes, the note drags with their previews, every note
-line and the notes a clip shows in miniature). Positions are written `bar:beat` there by the window's own code, at four
+the controls lie in a header and a strip, in `LoopRegion` the loop's band on the
+ruler, the ruler's press, click and drag and the `loop` lines, and in `PianoRoll` keys
+and beats to pixels and back, the snap, the selected notes, the note drags with their
+previews, every note line and the notes a clip shows in miniature). Positions are
+written `bar:beat` there by the window's own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
 
@@ -423,7 +447,12 @@ in CTest beside the purity check, on every platform.
   the next drag, nothing for a press let go where it stood, and a press refused while
   the last drag still has a line to send; a meter's level, fill and readout while
   playing and at rest; which tracks are heard under mute and solo; and where the
-  controls lie in a header and a strip. The piano roll
+  controls lie in a header and a strip.
+  The loop (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
+  takes them; the band on the ruler at several scrolls and zooms; a ruler drag giving
+  one `loop` line with both ends snapped, forwards, backwards, before bar 1 and at a
+  bar's grid; a click giving a `seek`; and a drag snapped to one line, Escape and a
+  press off the ruler giving none. The piano roll
   (`tests/test_daw_gui_piano_roll.cpp`): keys and beats to pixels and back; the
   layout, the keys' scroll and zoom and a clip shown whole; where a note lies; what is
   under the pointer, a note, its end, the grid or the keyboard; the snap and the key
@@ -469,18 +498,25 @@ in CTest beside the purity check, on every platform.
   mute and solo buttons of headers and strips sending their lines, solo leaving mute
   alone; and, with a session stepped by hand, the meters' readouts following the levels
   while playing, a strip's fader dragged while playing taking every line, and the
-  meters resting once stopped. The piano roll, opened on a clip by a click in the
-  arrangement and its tab: a four-note phrase drawn in an empty clip by clicks and
-  drags, read back by `notes` as the expected phrase, each note a step of undo; a note
-  dragged, previewed with nothing sent until the drop, Space and Delete doing nothing
-  meanwhile, and Escape cancelling another; a note's end dragged; a velocity typed
-  for two notes selected with Ctrl; a box drawn with Ctrl and Delete removing its
-  notes; two notes moved together by one line; each of these undone by `undo` to the
-  phrase as it was; a click in the arrangement leaving Delete to the clip; the
-  keyboard sending one `audition` for a press held over several keys, changing
-  nothing; the snap chosen as Off, a note then placed at the beat under the pointer;
-  an imported clip's pedal counted as two other messages, and its note moved while
-  playing; and the hint with no clip selected. It runs in hosted CI.
+  meters resting once stopped.
+  The loop: a drag across the ruler previewing its range and sending nothing until
+  the release, then one `loop ... on` whose range and switch the view data holds and
+  the band follows; **Loop** showing the switch and turning it off and on; Escape
+  during a drag and a click that seeks; and, with a stepped device, a song looping
+  bar 1 whose position drawn is inside the loop before the wrap and back near its
+  start after it, then a range dragged and **Loop** switched while it plays.
+  The piano roll, opened on a clip by a click in the arrangement and its tab: a
+  four-note phrase drawn in an empty clip by clicks and drags, read back by `notes`
+  as the expected phrase, each note a step of undo; a note dragged, previewed with
+  nothing sent until the drop, Space and Delete doing nothing meanwhile, and Escape
+  cancelling another; a note's end dragged; a velocity typed for two notes selected
+  with Ctrl; a box drawn with Ctrl and Delete removing its notes; two notes moved
+  together by one line; each of these undone by `undo` to the phrase as it was; a
+  click in the arrangement leaving Delete to the clip; the keyboard sending one
+  `audition` for a press held over several keys, changing nothing; the snap chosen as
+  Off, a note then placed at the beat under the pointer; the wheel scrolling and
+  zooming both axes; an imported clip's pedal counted as two other messages, and its
+  note moved while playing; and the hint with no clip selected. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that

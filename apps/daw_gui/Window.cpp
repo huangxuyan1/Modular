@@ -46,6 +46,10 @@ constexpr ImU32 kSelectedHeaderColour = IM_COL32(52, 70, 98, 255);
 constexpr ImU32 kProblemColour = IM_COL32(245, 175, 70, 255);
 constexpr ImU32 kLandingColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
+// The loop's range on the ruler, on and off, and a range being dragged.
+constexpr ImU32 kLoopColour = IM_COL32(230, 160, 60, 120);
+constexpr ImU32 kLoopOffColour = IM_COL32(150, 150, 150, 45);
+constexpr ImU32 kLoopDragColour = IM_COL32(110, 160, 225, 150);
 
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
@@ -166,6 +170,22 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
     label({x, frame.ruler.y, static_cast<float>(barWidth * every), frame.ruler.height},
           std::to_string(bar + 1), text);
   }
+}
+
+// The loop's range across the ruler, a band between two edges, and how a drag
+// across the ruler would set it.
+void drawLoop(ImDrawList* draw, const ArrangementView& view,
+              const modular::daw::TransportView& transport, const RulerDrag& drag) {
+  const auto band = [&](double start, double end, ImU32 colour) {
+    const Area box = loopArea(view, start, end);
+    draw->AddRectFilled(topLeft(box), bottomRight(box), colour);
+    draw->AddLine({box.x, box.y}, {box.x, box.y + box.height}, colour, 2.0f);
+    draw->AddLine({box.x + box.width, box.y}, bottomRight(box), colour, 2.0f);
+  };
+  if (const auto& loop = transport.loop)
+    band(loop->start, loop->end, loop->on ? kLoopColour : kLoopOffColour);
+  if (drag.dragging() && drag.start() < drag.end())
+    band(drag.start(), drag.end(), kLoopDragColour);
 }
 
 // A clip with its notes in miniature (miniatureNotes) and its name over them.
@@ -300,7 +320,8 @@ void Window::keys() {
   // console line already begun. An empty prompt does not take it.
   const bool typing = ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
   // Neither key acts during a drag, whose line waits for the release.
-  const bool dragging = drag_.kind() != Drag::Kind::None || piano_.dragging();
+  const bool dragging =
+      drag_.kind() != Drag::Kind::None || ruler_.pressed() || piano_.dragging();
   if (!typing && !dragging && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
   // Delete removes the notes selected in the piano roll while it shows, else
   // the selected clip, or the selected track, unless a form is open or
@@ -331,6 +352,14 @@ void Window::drawTransport() {
   ImGui::SameLine();
   ImGui::BeginDisabled(!idle || !playing);
   if (ImGui::Button("Stop")) send("stop");
+  ImGui::EndDisabled();
+
+  // The loop's switch, from the view data. A project whose transport is a bare
+  // timer has no loop yet; switching it on gives it one.
+  ImGui::SameLine();
+  bool looping = view.transport.loop && view.transport.loop->on;
+  ImGui::BeginDisabled(!idle || !view.transport.position);
+  if (ImGui::Checkbox("Loop", &looping)) send(loopSwitchLine(looping));
   ImGui::EndDisabled();
 
   ImGui::SameLine();
@@ -402,6 +431,9 @@ void Window::drawArrangement() {
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.lanes), true);
   drawRuler(draw, arrangement_);
   draw->PopClipRect();
+  draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.ruler), true);
+  drawLoop(draw, arrangement_, view.transport, ruler_);
+  draw->PopClipRect();
 
   const Area rowsArea{frame.headers.x, frame.headers.y,
                       frame.headers.width + frame.lanes.width, frame.lanes.height};
@@ -452,7 +484,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     // A click in the arrangement leaves no note selected, so Delete acts here.
     piano_.clearSelection();
     if (hit.kind == Hit::Kind::Ruler) {
-      send(seekLine(hit.beat));
+      // A click seeks and a drag sets the loop, on release.
+      if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
       selection_ = {track.id, track.clips[hit.clip].id};
@@ -474,8 +507,14 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) drag_.cancel();
     else drag_.move(arrangement_, x, y);
   }
-  if (ImGui::IsItemDeactivated())
+  if (ImGui::IsItemActive() && ruler_.pressed()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ruler_.cancel();
+    else ruler_.move(arrangement_, x, y);
+  }
+  if (ImGui::IsItemDeactivated()) {
     if (const auto line = drag_.release()) send(*line);
+    if (const auto line = ruler_.release()) send(*line);
+  }
 
   if (!ImGui::IsItemHovered()) return;
   // The right button opens a clip's or a track's menu.
