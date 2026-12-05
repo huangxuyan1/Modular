@@ -73,6 +73,10 @@ harness was never seen; a disabled menu item cannot be clicked (that check now u
 Ctrl+E); and Ctrl+Z sent `undo` with nothing to undo, which was fixed in the code.
 The review's end-edge finding got a failing core test first.
 
+**After merging tickets 17, 12 and 18.** A press on the ruler, which now drags a
+loop, counts as a press for the keys. A window test shows Ctrl+Z taking back a whole
+fader drag in one step and Ctrl+Y bringing it back.
+
 **Checks.** `scripts/build_windows.ps1` in Debug and Release, `check_docs.py`,
 `check_line_length.py origin/main HEAD`, `check_public_content.py origin/main HEAD` and
 `git diff --check`. **Nobody has looked at the window**: how the trim and copy
