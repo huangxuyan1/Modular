@@ -50,8 +50,7 @@ bool handleAt(const ArrangementView& view, const modular::daw::ViewData& data, f
               float y) {
   RulerPress press;
   press.press(view, data, x, y);
-  return press.kind() == RulerPress::Kind::LoopStart ||
-         press.kind() == RulerPress::Kind::LoopEnd;
+  return press.holdsHandle();
 }
 
 void RulerPress::press(const ArrangementView& view, const modular::daw::ViewData& data,

@@ -571,11 +571,10 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   if (!ImGui::IsItemHovered()) return;
   // Over a clip's edge or a loop handle, and while trimming or dragging a
   // handle, the pointer shows the edge moves.
-  const bool handle = ruler_.kind() == RulerPress::Kind::LoopStart ||
-                      ruler_.kind() == RulerPress::Kind::LoopEnd;
   const bool edge =
       edgeAt(arrangement_, view, x, y) || handleAt(arrangement_, view, x, y);
-  if (edit_.kind() == ClipEdit::Kind::Trim || handle || (!pressed() && edge))
+  if (edit_.kind() == ClipEdit::Kind::Trim || ruler_.holdsHandle() ||
+      (!pressed() && edge))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {

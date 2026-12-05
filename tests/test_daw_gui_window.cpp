@@ -2267,6 +2267,18 @@ TEST_CASE("the bottom pane is dragged taller and shorter, folded and opened, sen
   CHECK(layout.bottom.y == doctest::Approx(start + 80));
   CHECK(contains(toolkit.frame(window), "daw>"));
 
+  // The splitter of a folded pane, dragged, opens it where it is let go.
+  toolkit.clickItem(window, "##bottom", "##fold");
+  REQUIRE(window.bottomPane().folded);
+  const float top = layout.splitter.y;
+  const float folded = middle(layout.splitter);
+  toolkit.press(window, 300, folded);
+  toolkit.move(window, 300, folded - 100);
+  toolkit.move(window, 300, folded - 200);
+  toolkit.release(window);
+  CHECK_FALSE(window.bottomPane().folded);
+  CHECK(layout.bottom.y == doctest::Approx(top - 200));
+
   // A tab clicked opens a folded pane.
   toolkit.clickItem(window, "##bottom", "##fold");
   REQUIRE(window.bottomPane().folded);

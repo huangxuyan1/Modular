@@ -75,6 +75,7 @@ public:
 
   Kind kind() const { return kind_; }
   bool pressed() const { return kind_ != Kind::None; }
+  bool holdsHandle() const { return kind_ == Kind::LoopStart || kind_ == Kind::LoopEnd; }
   // Whether a handle has moved far enough to be dragging.
   bool dragging() const { return dragging_; }
   // The preview: the beat the playhead is drawn at while it is pressed, and the

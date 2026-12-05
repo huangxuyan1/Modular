@@ -9,7 +9,6 @@
 #include "ClipEdits.h"
 #include "Console.h"
 #include "FileMenu.h"
-#include "Layout.h"
 #include "Gestures.h"
 #include "LoopRegion.h"
 #include "MixerView.h"
