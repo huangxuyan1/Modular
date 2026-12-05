@@ -136,6 +136,7 @@ struct TrackLook {
   modular::NodeId selectedClip = modular::kNoNode;
   std::vector<const ProblemView*> problems;  // those concerning it
   const Drag* drag = nullptr;                // a clip of it may be dragged
+  const ClipEdit* edit = nullptr;            // or trimmed, or copied to it
 };
 
 void drawRuler(ImDrawList* draw, const ArrangementView& view) {
@@ -224,14 +225,19 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
     label(header, text, kProblemColour, second);
   }
 
-  // Clips inside the lanes only, later ones on top; a clip being dragged is
-  // drawn as an outline where it is and whole where it would land.
+  // Clips inside the lanes only, later ones on top; a clip being dragged or
+  // trimmed is drawn as an outline where it is and whole as it would be, and
+  // a copy being dragged whole where it would land.
   draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
   const ClipView* dragged = nullptr;
+  const bool trimming = look.edit && look.edit->dragging() &&
+                        look.edit->kind() == ClipEdit::Kind::Trim &&
+                        look.edit->track() == track.id;
   for (const ClipView& clip : track.clips) {
     const Area box = clipArea(view, row, clip);
-    if (look.drag && look.drag->dragging() && look.drag->kind() == Drag::Kind::Clip &&
-        look.drag->track() == track.id && look.drag->clip() == clip.id) {
+    if ((look.drag && look.drag->dragging() && look.drag->kind() == Drag::Kind::Clip &&
+         look.drag->track() == track.id && look.drag->clip() == clip.id) ||
+        (trimming && look.edit->clip() == clip.id)) {
       dragged = &clip;
       draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
       continue;
@@ -240,9 +246,14 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
              clip.id == look.selectedClip ? kSelectedClipColour : kClipColour);
   }
   if (dragged) {
-    ClipView moved = *dragged;
-    moved.start = look.drag->start();
+    ClipView moved = trimming ? look.edit->preview() : *dragged;
+    if (!trimming) moved.start = look.drag->start();
     drawClip(draw, view, clipArea(view, row, moved), moved.name, kSelectedClipColour);
+  }
+  if (look.edit && look.edit->dragging() && look.edit->kind() == ClipEdit::Kind::Copy &&
+      look.edit->to() == track.id) {
+    const ClipView& copy = look.edit->preview();
+    drawClip(draw, view, clipArea(view, row, copy), copy.name, kSelectedClipColour);
   }
   draw->PopClipRect();
 }
@@ -306,17 +317,16 @@ void Window::keys() {
     files_.request(FileAction::Open);
   if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
     files_.request(FileAction::Save);
-  // Space plays and stops unless it is being typed: in the tempo, or in a
-  // console line already begun. An empty prompt does not take it.
-  const bool typing = ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
-  // Neither key acts during a drag, whose line waits for the release.
-  const bool dragging = drag_.kind() != Drag::Kind::None || ruler_.pressed();
-  if (!typing && !dragging && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
+  // Space plays and stops unless it is being typed (typing()). Neither key
+  // acts during a drag, whose line waits for the release.
+  if (!typing() && !pressed() && ImGui::IsKeyPressed(ImGuiKey_Space, false))
+    playOrStop();
   // Delete removes the selected clip, or the selected track, unless a form
   // is open or anything is being typed, even in an empty prompt.
-  if (!ImGui::GetIO().WantTextInput && !form_ && !dragging &&
+  if (!ImGui::GetIO().WantTextInput && !form_ && !pressed() &&
       ImGui::IsKeyPressed(ImGuiKey_Delete, false))
     removeSelected();
+  editKeys();
 }
 
 void Window::removeSelected() {
@@ -330,6 +340,8 @@ void Window::drawTransport() {
   const bool playing = view.transport.playing;
   if (ImGui::Button("File")) ImGui::OpenPopup("##file");
   drawFileMenu();
+  ImGui::SameLine();
+  drawEditMenu();
 
   ImGui::SameLine();
   ImGui::BeginDisabled(!idle || playing);
@@ -339,6 +351,8 @@ void Window::drawTransport() {
   ImGui::BeginDisabled(!idle || !playing);
   if (ImGui::Button("Stop")) send("stop");
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  drawUndoRedo();
 
   // The loop's switch, from the view data. A project whose transport is a bare
   // timer has no loop yet; switching it on gives it one.
@@ -432,6 +446,7 @@ void Window::drawArrangement() {
     for (const ProblemView& problem : view.problems)
       if (problem.track == track.id) look.problems.push_back(&problem);
     look.drag = &drag_;
+    look.edit = &edit_;
     drawTrack(draw, arrangement_, row, track, look);
   }
   // Where a dragged header would land: a line on the far edge of the row it
@@ -478,18 +493,30 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     } else {
       selection_ = {};
     }
-    // A drag starts only when its line could be sent.
-    if (!console_.busy()) drag_.press(arrangement_, view, x, y);
-    // A double click on a clip or a header edits its name in place.
-    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-        (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header)) {
-      drag_.cancel();
-      startRename(view, selection_);
+    // A drag starts only when its line could be sent: with Ctrl a copy, on a
+    // clip's edge a trim, otherwise a move.
+    if (!console_.busy() && !edit_.press(arrangement_, view, x, y, io.KeyCtrl))
+      drag_.press(arrangement_, view, x, y);
+    // A double click on a clip or a header edits its name in place; on an
+    // empty lane it makes a clip there.
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
+        drag_.cancel();
+        edit_.cancel();
+        startRename(view, selection_);
+      } else if (const auto line = newClipLine(arrangement_, view, x, y)) {
+        send(*line);
+      }
     }
   }
-  if (ImGui::IsItemActive() && drag_.kind() != Drag::Kind::None) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) drag_.cancel();
-    else drag_.move(arrangement_, x, y);
+  if (ImGui::IsItemActive() && pressed()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      drag_.cancel();
+      edit_.cancel();
+    } else {
+      drag_.move(arrangement_, x, y);
+      edit_.move(arrangement_, x, y);
+    }
   }
   if (ImGui::IsItemActive() && ruler_.pressed()) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ruler_.cancel();
@@ -497,16 +524,22 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   }
   if (ImGui::IsItemDeactivated()) {
     if (const auto line = drag_.release()) send(*line);
+    if (const auto line = edit_.release()) send(*line);
     if (const auto line = ruler_.release()) send(*line);
   }
 
   if (!ImGui::IsItemHovered()) return;
+  // Over a clip's edge, and while trimming, the pointer shows the edge moves.
+  if (edit_.kind() == ClipEdit::Kind::Trim ||
+      (!pressed() && edgeAt(arrangement_, view, x, y)))
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {
     const Hit hit = hitTest(arrangement_, view, x, y);
     if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
       selection_ = menuTarget_ = {track.id, track.clips[hit.clip].id};
+      menuBeat_ = hit.beat;
       ImGui::OpenPopup("##clip menu");
     } else if (hit.kind == Hit::Kind::Header) {
       selection_ = menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
@@ -530,6 +563,7 @@ void Window::drawMenus() {
   const ViewData& view = console_.view();
   if (ImGui::BeginPopup("##clip menu")) {
     if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
+    drawClipEditItems();
     if (ImGui::MenuItem("Remove", "Delete", false, idle))
       send(clipRemoveLine(menuTarget_.track, menuTarget_.clip));
     ImGui::EndPopup();
