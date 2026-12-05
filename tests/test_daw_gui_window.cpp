@@ -1168,7 +1168,8 @@ TEST_CASE("each header and each mixer strip shows its track's volume, pan and bu
   CHECK(mix.window.mixer().pane().width ==
         doctest::Approx(3 * daw_gui::stripStride(ImGui::GetFrameHeight())));
   CHECK(mix.strip(0).controls.volume.height > 50);
-  CHECK(mix.sent() == Lines{"track volume " + bass + " -6", "track pan " + bass + " -0.5"});
+  CHECK(mix.sent() ==
+        Lines{"track volume " + bass + " -6", "track pan " + bass + " -0.5"});
 }
 
 TEST_CASE("a header's volume fader dragged sends lines under one key, undone as one") {
@@ -1187,7 +1188,8 @@ TEST_CASE("a header's volume fader dragged sends lines under one key, undone as 
   CHECK(volume > -27);
   CHECK(volume < 6);
   CHECK(lines.back() == daw_gui::gestureLine(key, daw_gui::volumeLine(id, volume)));
-  for (const auto& entry : mix.console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
   CHECK(contains(mix.toolkit.frame(mix.window), daw_gui::volumeText(volume)));
   CHECK_FALSE(mix.window.live());
 
@@ -1224,7 +1226,8 @@ TEST_CASE("a strip's pan and volume faders dragged are a step of undo each") {
   CHECK(all.back() == daw_gui::gestureLine(volumeKey, daw_gui::volumeLine(id, -100)));
   CHECK(mix.track(1).volume < -1000);
   CHECK(contains(mix.toolkit.frame(mix.window), "-inf"));
-  for (const auto& entry : mix.console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
 
   mix.run("undo");
   CHECK(mix.track(1).volume == 0);
@@ -1264,7 +1267,8 @@ TEST_CASE("mute and solo buttons in a header and a strip send their lines") {
   CHECK_FALSE(mix.track(1).solo);
   CHECK(daw_gui::heard(mix.console.view(), mix.track(0)));
   CHECK(mix.sent() == Lines{"track mute " + bass + " on", "track solo " + keys + " on",
-                            "track mute " + bass + " off", "track solo " + keys + " off"});
+                            "track mute " + bass + " off",
+                            "track solo " + keys + " off"});
 }
 
 TEST_CASE("meters show the levels while playing and rest once stopped") {

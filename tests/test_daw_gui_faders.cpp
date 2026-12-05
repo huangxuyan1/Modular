@@ -224,7 +224,8 @@ TEST_CASE("a header's controls lie along the foot of its row, inside the header"
     const daw_gui::Area header{view.frame.headers.x, strip.y, view.frame.headers.width,
                                strip.height};
     const auto controls = daw_gui::headerControls(view, row, 20);
-    for (const auto& box : {controls.mute, controls.solo, controls.volume, controls.pan}) {
+    for (const auto& box :
+         {controls.mute, controls.solo, controls.volume, controls.pan}) {
       CHECK(inside(box, header));
       CHECK(box.height == 20);
       // Below the header's two lines of text, its name and its instrument.

@@ -46,7 +46,8 @@ void text(const Area& box, const std::string& words, ImU32 colour) {
 void meter(const Area& box, std::optional<double> level) {
   if (box.width <= 0 || box.height <= 0) return;
   ImDrawList* draw = ImGui::GetWindowDrawList();
-  draw->AddRectFilled(topLeft(box), bottomRight(box), ImGui::GetColorU32(ImGuiCol_FrameBg));
+  draw->AddRectFilled(topLeft(box), bottomRight(box),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg));
   const float fill = meterFill(level);
   if (fill > 0) {
     const float top = box.y + box.height * (1.0f - fill);
@@ -141,7 +142,8 @@ void MixerView::drawPane() {
   const ViewData& view = console_.view();
   const float line = ImGui::GetFrameHeight();
   // Strips past the pane's right edge scroll into view.
-  if (ImGui::BeginChild("##mixer", ImVec2(0, 0), 0, ImGuiWindowFlags_HorizontalScrollbar)) {
+  if (ImGui::BeginChild("##mixer", ImVec2(0, 0), 0,
+                        ImGuiWindowFlags_HorizontalScrollbar)) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float height = ImGui::GetContentRegionAvail().y;
     const std::size_t strips = view.tracks.size() + 1;

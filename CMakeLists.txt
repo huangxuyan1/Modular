@@ -395,7 +395,8 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 # The DAW window's plain C++ layer, on every platform.
-add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp tests/test_daw_gui_faders.cpp)
+add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp
+  tests/test_daw_gui_faders.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
 add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)

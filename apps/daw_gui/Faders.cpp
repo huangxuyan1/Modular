@@ -140,7 +140,8 @@ std::optional<std::string> FaderDrag::take() {
   if (!busy() || value_ == sent_) return std::nullopt;
   sent_ = value_;
   std::string line = gestureLine(
-      key_, fader_ == Fader::Volume ? volumeLine(track_, value_) : panLine(track_, value_));
+      key_,
+      fader_ == Fader::Volume ? volumeLine(track_, value_) : panLine(track_, value_));
   if (released_) track_ = modular::kNoNode;
   return line;
 }
