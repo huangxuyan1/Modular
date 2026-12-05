@@ -232,7 +232,8 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
 Window::Window(Console& console, FileChoosers choosers)
     : console_(console),
       chooseSoundFont_(choosers.soundFont),
-      files_(console, std::move(choosers)) {}
+      files_(console, std::move(choosers)),
+      mixer_(console) {}
 
 void Window::draw() {
   console_.update();
@@ -262,7 +263,7 @@ void Window::drop(const std::vector<std::string>& files, float x, float y) {
 }
 
 bool Window::live() const {
-  return console_.busy() || console_.view().transport.playing;
+  return console_.busy() || console_.view().transport.playing || mixer_.waiting();
 }
 
 std::string Window::title() const {
@@ -367,9 +368,15 @@ void Window::drawArrangement() {
   // A selected clip or track that is gone is no longer selected.
   if (!locate(view, selection_.track, selection_.clip)) selection_ = {};
 
-  // The name being edited and the button come before the item over the whole
-  // arrangement, so the pointer finds them first.
+  // The name being edited, the headers' mixer controls and the button come
+  // before the item over the whole arrangement, so the pointer finds them
+  // first; the first two are drawn in front of the rows drawn after them.
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  draw->ChannelsSplit(2);
+  draw->ChannelsSetCurrent(1);
   drawRename(view);
+  mixer_.drawHeaders(arrangement_);
+  draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
   ImGui::SetCursorScreenPos(origin);
@@ -378,7 +385,6 @@ void Window::drawArrangement() {
   pointer(view, rows);
   drawMenus();
 
-  ImDrawList* draw = ImGui::GetWindowDrawList();
   const ArrangementFrame& frame = arrangement_.frame;
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.lanes), true);
   drawRuler(draw, arrangement_);
@@ -421,6 +427,7 @@ void Window::drawArrangement() {
       draw->AddLine({x, frame.ruler.y}, {x, frame.lanes.y + frame.lanes.height},
                     kPlayheadColour, 2.0f);
   }
+  draw->ChannelsMerge();
 }
 
 void Window::pointer(const ViewData& view, std::size_t rows) {
@@ -617,7 +624,7 @@ void Window::drawBottomPane() {
     ImGui::EndTabItem();
   }
   if (ImGui::BeginTabItem("Mixer")) {
-    ImGui::TextDisabled("Mixer");
+    mixer_.drawPane();
     ImGui::EndTabItem();
   }
   // The console is the pane the window opens on.
