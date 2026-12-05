@@ -121,7 +121,6 @@ private:
   std::string pending_;  // the command a notice asked to have repeated
   bool quitting_ = false;
   bool report_ = false;  // print the problems after this command, changed or not
-  Audition audition_;
   LevelMeters meters_;   // while playing; the play loop writes them
   Playback playback_; // last: it stops before the project goes
 };

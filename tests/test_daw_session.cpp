@@ -2030,14 +2030,16 @@ TEST_CASE("on a real play thread, commands answer while the device's write waits
   const auto asked = std::chrono::steady_clock::now();
   CHECK(session.run("status").ends_with(", tempo 120, playing\n"));
   CHECK(session.run("tempo 121") == "tempo 121\n");
+  CHECK(session.run("audition Steady 60") == "sounded key 60 on Steady\n");
   CHECK(std::chrono::steady_clock::now() - asked < std::chrono::seconds(1));
   CHECK(shared->waiting);
   shared->held = false;
 
   CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
-  // What the device still had is the song's; after it, only silence.
+  // What the device still had is the song's, and the key auditioned rings
+  // out; after them, only silence.
   const std::size_t stopped = shared->blocks;
-  REQUIRE(waitFor([&] { return shared->blocks >= stopped + 2; }));
+  REQUIRE(waitFor([&] { return shared->blocks >= stopped + 300; }));
   shared->quiet = true;
   const std::size_t quiet = shared->blocks;
   REQUIRE(waitFor([&] { return shared->blocks >= quiet + 20; }));
@@ -3251,7 +3253,9 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   const auto view = line.run("view");
   CHECK(line.run("audition Steady 64 127") == "sounded key 64 on Steady\n");
   CHECK(line.heard->rate == 48000);
-  CHECK(line.heard->finished == 1);
+  // Through the device Play uses, which stays on.
+  CHECK(line.heard->opened == 1);
+  CHECK(line.heard->finished == 0);
   CHECK(fingerprint(line.session) == before);
   CHECK(line.run("view") == view);
   // It sounds as a song of that one key, a beat long at tempo 120.
@@ -3261,7 +3265,12 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   key.run("note add Steady key 1 1 64 127");
   const auto expected = bounced(key.session, 0);
   REQUIRE(expected.size() > 24000);
-  CHECK(line.heard->left == expected);
+  // Stopped, the key plays out at once, the device's last block filled out
+  // with silence.
+  const auto& heard = line.heard->left;
+  REQUIRE(heard.size() == (expected.size() + 499) / 500 * 500);
+  CHECK(std::equal(expected.begin(), expected.end(), heard.begin()));
+  CHECK(silent(heard, expected.size(), heard.size()));
   // It is no step of undo and drops nothing that could be redone.
   CHECK(line.run("undo") == "undid note add Steady line 2 1 60 127\n");
   line.run("audition Steady 60");
@@ -3277,6 +3286,7 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   CHECK(line.run("notes Steady line").rfind("1. bar 2:1", 0) == 0);
   line.steps(2);
   line.run("stop");
+  CHECK(line.heard->opened == 1);
 
   const auto unchanged = fingerprint(line.session);
   for (const auto* refused : {"audition", "audition Steady", "audition Steady 128",
@@ -3293,6 +3303,105 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   silentSession.run("track add Steady " + line.folder.quoted("steady.sf2"));
   CHECK(silentSession.run("audition Steady 60") ==
         "error: audition: there is no sound device\n");
+}
+
+TEST_CASE("an audition while playing is added to the song at the device, which plays "
+          "the song as before") {
+  Line line;
+  line.run("note add Steady line 2 2 60 127");
+  const auto song = bounced(line.session, 0);
+  Line key;
+  key.run("clip remove Steady line");
+  key.run("clip new Steady 1 0.25 key");
+  key.run("note add Steady key 1 1 64 90");
+  const auto alone = bounced(key.session, 0);
+
+  line.run("play");
+  line.steps(10);
+  CHECK(line.run("audition Steady 64 90") == "sounded key 64 on Steady\n");
+  // Nothing more was heard until the next block.
+  CHECK(line.heard->left.size() == 5000);
+  line.steps(210);
+  line.run("stop");
+  const auto& heard = line.heard->left;
+  REQUIRE(heard.size() == 110000);
+  REQUIRE(song.size() >= 110000);
+  // The song's note, at bar 2, is in what was heard.
+  CHECK(sounding(heard, 96100, 108000));
+  // Each sample is the song's, with the key's added from block eleven.
+  for (std::size_t i = 0; i < heard.size(); ++i) {
+    const float added = i >= 5000 && i - 5000 < alone.size() ? alone[i - 5000] : 0.0f;
+    REQUIRE_MESSAGE(heard[i] == song[i] + added, "sample " << i);
+  }
+  CHECK(sounding(heard, 5100, 20000));
+  CHECK(line.heard->opened == 1);
+}
+
+TEST_CASE("a new audition cuts the one still sounding") {
+  Line line;
+  line.run("note add Steady line 2 2 60 127");
+  line.run("play");
+  line.steps(2);
+  line.run("audition Steady 64");
+  line.steps(4);
+  line.run("audition Steady 67");
+  line.steps(220);
+  line.run("stop");
+  Line first, second;
+  for (auto* key : {&first, &second}) key->run("clip remove Steady line");
+  first.run("clip new Steady 1 0.25 key");
+  first.run("note add Steady key 1 1 64 100");
+  second.run("clip new Steady 1 0.25 key");
+  second.run("note add Steady key 1 1 67 100");
+  Line plain;
+  plain.run("note add Steady line 2 2 60 127");
+  const auto song = bounced(plain.session, 0);
+  const auto one = bounced(first.session, 0), two = bounced(second.session, 0);
+  const auto& heard = line.heard->left;
+  for (std::size_t i = 0; i < heard.size(); ++i) {
+    float added = 0.0f;
+    if (i >= 1000 && i < 3000) added = one[i - 1000];
+    if (i >= 3000 && i - 3000 < two.size()) added = two[i - 3000];
+    REQUIRE_MESSAGE(heard[i] == song[i] + added, "sample " << i);
+  }
+}
+
+TEST_CASE("with the device off, an audition opens it and it closes after the key") {
+  Line line;
+  CHECK(line.run("device always-on off") == "sound device opens at play, closed\n");
+  line.run("audition Steady 60");
+  CHECK(line.heard->opened == 1);
+  CHECK(line.heard->finished == 1);
+  CHECK(line.run("device") == "sound device opens at play, closed\n");
+  CHECK(line.heard->left.size() > 24000);
+  // While playing, it is the open device's, and Stop closes it as before.
+  line.run("play");
+  line.steps(2);
+  line.run("audition Steady 62");
+  line.steps(2);
+  CHECK(line.heard->opened == 2);
+  const auto before = line.heard->left.size();
+  line.run("stop");
+  // The key still sounding plays out before the device closes.
+  CHECK(line.heard->finished == 2);
+  CHECK(line.heard->left.size() > before + 20000);
+  // Nothing of it is left for the device's next opening.
+  line.run("play");
+  line.steps(1);
+  line.run("stop");
+  CHECK(line.heard->finished == 3);
+}
+
+TEST_CASE("an audition on a device that does not run yet waits, and does not hang") {
+  Line line;
+  line.heard->running = false;
+  CHECK(line.run("audition Steady 60") == "sounded key 60 on Steady\n");
+  // One block of silence went out; the key waits for the device.
+  CHECK(line.heard->left.size() == 500);
+  CHECK(silent(line.heard->left, 0, 500));
+  line.heard->running = true;
+  line.run("audition Steady 60");
+  CHECK(sounding(line.heard->left, 600, 12000));
 }
 
 TEST_CASE("note commands run while playing and are heard from the next block, undo and "

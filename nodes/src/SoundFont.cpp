@@ -240,8 +240,11 @@ SoundFont SoundFont::read(const std::filesystem::path& path) {
 
 SoundFont SoundFont::parse(std::span<const std::uint8_t> bytes) {
   SoundFont result;
-  result.bytes_.assign(bytes.begin(), bytes.end());
-  Reader file(result.bytes_, 0);
+  const auto whole = std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(),
+                                                                       bytes.end());
+  result.bytes_ = whole;
+  result.data_ = whole->data();
+  Reader file(*whole, 0);
   auto riff = chunk(file);
   // Bytes after the RIFF chunk are not part of the file, and are ignored.
   if (riff.tag != "RIFF") invalid("missing RIFF header");

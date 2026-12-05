@@ -253,13 +253,25 @@ void SoundFontNode::setVoiceLimit(std::uint32_t limit) {
 
 SoundFontNode::Selection SoundFontNode::prepareSelection(std::vector<SoundFont::Zone> zones) {
   // The most zones any one key and velocity match: the voices one note starts.
+  // Zones match boxes of keys and velocities, and where most boxes meet they
+  // all hold the highest low key and the highest low velocity among them. So
+  // only those corners are counted, not all 128 keys by 127 velocities: a big
+  // preset would take milliseconds every time it is chosen.
+  std::vector<std::uint8_t> keys, velocities{1};
+  for (const auto& zone : zones) {
+    if (zone.keyLow < 128) keys.push_back(zone.keyLow);
+    if (zone.velocityLow > 1 && zone.velocityLow < 128)
+      velocities.push_back(zone.velocityLow);
+  }
+  for (auto* corners : {&keys, &velocities}) {
+    std::sort(corners->begin(), corners->end());
+    corners->erase(std::unique(corners->begin(), corners->end()), corners->end());
+  }
   std::uint32_t most = 0;
-  for (int key = 0; key < 128; ++key)
-    for (int velocity = 1; velocity < 128; ++velocity) {
+  for (const auto key : keys)
+    for (const auto velocity : velocities) {
       std::uint32_t count = 0;
-      for (const auto& zone : zones)
-        count += matches(zone, static_cast<std::uint8_t>(key),
-                         static_cast<std::uint8_t>(velocity)) ? 1 : 0;
+      for (const auto& zone : zones) count += matches(zone, key, velocity) ? 1 : 0;
       most = std::max(most, count);
     }
   std::vector<PlayedZone> played;

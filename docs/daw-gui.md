@@ -301,8 +301,9 @@ project.
   while no note is selected; a velocity typed, from 1 to 127, is set on every
   selected note.
 - **The keyboard** sends `audition` once for each press, for the clip's track, and
-  shows the key held. The session sounds it on a device of its own beside Play's;
-  only a soundfont track can be auditioned. `audition` changes nothing, so it is no
+  shows the key held. The session adds it to what the sound device already plays,
+  stopped or playing, so it is heard at once; only a soundfont track can be
+  auditioned. `audition` changes nothing, so it is no
   step of undo.
 - **Dragging.** As in the arrangement, a press becomes a drag once the pointer has
   moved 4 pixels. While dragging, moved or resized notes are drawn as an outline

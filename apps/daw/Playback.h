@@ -122,6 +122,15 @@ public:
   // next Play, or openDevice(), opens it again. It may wait for the device.
   void close();
 
+  // Sounds the samples once on the device, added to whatever it plays, the
+  // song's blocks or silence, from its next block: an auditioned key. A new
+  // sound cuts the one still sounding. The song and what Play makes of it are
+  // unchanged. Opens a closed device first, as start() does, and, when it is
+  // off and nothing plays, the device closes once the sound has played out.
+  // Stepped by hand and stopped, it plays out at once. Throws, sounding
+  // nothing, as start() does for the device.
+  void sound(std::vector<float> left, std::vector<float> right);
+
   // While playing, the beat the device plays now: the beat made, less what
   // the device still has queued. Nothing when stopped, or when the device
   // has nothing queued, when the beat made is the beat heard.
@@ -168,6 +177,9 @@ private:
   void write(Block block);
   void serve();
   void startThread();
+  void ensureOpen();
+  void playOut();
+  void silenceSound();
   void stopThread();
   void failDevice(std::string message);
 
@@ -192,11 +204,17 @@ private:
   std::string failure_;
   std::thread thread_;
   std::vector<float> left_, right_; // the block being written
+  // The sound being added at the device, and how far it has gone; changed
+  // only under block_.
+  std::vector<float> soundLeft_, soundRight_;
+  std::size_t soundAt_ = 0;
 
   // The beat each block written began at, by its number, so the beat heard
   // is found from how many the device still queues. Read on the editing
   // thread while the device's thread writes them: each is atomic.
   static constexpr std::size_t kBeats = 256;
+  // How many blocks of silence may be ahead of what is heard, stopped.
+  static constexpr int kQuietBlocks = 3;
   std::array<std::atomic<double>, kBeats> beats_{};
   std::atomic<std::uint64_t> written_{0}; // blocks handed to the device
   std::atomic<std::uint64_t> played_{0};  // blocks it no longer queues
