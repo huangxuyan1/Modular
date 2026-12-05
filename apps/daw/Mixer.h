@@ -9,6 +9,11 @@
 #include "modular/Graph.h"
 #include "modular/Workspace.h"
 
+namespace modular::nodes {
+class LevelMeterNode;
+class MainOutputNode;
+} // namespace modular::nodes
+
 // A track's mixer strip and the solo node: volume, pan, mute and solo made of
 // small nodes on value wires (docs/daw.md, "The mixer"). Inside a track:
 //
@@ -93,8 +98,14 @@ void setMute(Workspace& project, NodeId track, bool mute);
 void setSolo(Workspace& project, NodeId track, bool solo);
 
 // The meter levels while playing: each track's strip meter and the song's
-// main output, as the largest sample magnitude of the last block. take() runs
-// on the thread that runs the Engine, between blocks; read() on any thread.
+// main output, as the largest sample magnitude of the last block.
+//
+// find() runs on the session's thread: before Play starts, and after each
+// command while the play loop is held, since an edit may add or take away a
+// meter. take() runs on the thread that runs the Engine, between blocks, and
+// reads those nodes only: it never looks anything up in the project, which the
+// session's thread may be reading then (a supernode re-derives its ports on
+// every read). read() runs on any thread.
 struct TrackLevel {
   NodeId track = kNoNode;
   double level = 0.0;
@@ -105,12 +116,28 @@ struct Levels {
 };
 class LevelMeters {
 public:
-  // Takes each strip meter's peak and the main output's block peak.
-  void take(Workspace& project);
+  // Finds each track's strip meter and the main output. Never beside take().
+  // The nodes found must outlive every take() until the next find() or
+  // clear(). The levels are kept when the meters found are the ones found
+  // before, and cleared otherwise.
+  void find(Workspace& project);
+  // Takes each found strip meter's peak and the main output's block peak.
+  // It reads only the nodes find() found, never the project: a lookup there
+  // (a supernode's face, for one) is not safe beside the session thread's
+  // reads of the same project.
+  void take();
   Levels read() const;
+  // Forgets the levels and the meters. Never beside take().
   void clear();
 
 private:
+  struct Meter {
+    NodeId track = kNoNode;
+    nodes::LevelMeterNode* node = nullptr;
+  };
+  std::vector<Meter> meters_;
+  const nodes::MainOutputNode* output_ = nullptr;
+  Levels taken_; // the play loop's own, reused block after block
   mutable std::mutex mutex_;
   Levels levels_;
 };

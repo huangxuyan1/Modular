@@ -19,6 +19,8 @@ inline constexpr double kBeatsPerBar = 4.0;
 inline constexpr float kFewestPixelsPerBeat = 2.0f;
 inline constexpr float kMostPixelsPerBeat = 400.0f;
 inline constexpr float kStartPixelsPerBeat = 24.0f;
+// From this many pixels per beat the ruler draws a faint line for each beat.
+inline constexpr float kBeatLinePixels = 16.0f;
 
 // Time across the arrangement: the beat `scroll`, zero or later, lies at x
 // `left`, and each beat is `pixelsPerBeat` wide.
@@ -62,6 +64,10 @@ void place(ArrangementView& view, const Area& area, float line);
 // Scrolls the rows by `pixels`, down when positive, within what `rows` rows
 // need beyond the lanes' height.
 void scrollRows(ArrangementView& view, float pixels, std::size_t rows);
+
+// The row under y in the lanes or the headers, which share their rows; below
+// zero above the first row.
+long long rowAt(const ArrangementView& view, float y);
 
 // The row's strip across the lanes, counting the tracks' rows first, then
 // those of the nodes the DAW does not recognize. It may lie outside the lanes.

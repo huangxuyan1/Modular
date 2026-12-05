@@ -24,9 +24,10 @@ inline constexpr char kLoopUsage[] = "loop [<start> <end>] [on|off]";
 // something first upgrades a bare timer to a transport supernode
 // (upgradeTransport), so on a project saved before the loop it is one step of
 // undo with the upgrade; setting what the loop already holds changes nothing
-// else. While playing only the printing form runs, and the others answer
-// "stop before editing" until editing while playing arrives.
-void runLoop(Workspace& project, const std::vector<std::string>& words, bool playing);
+// else. Every form runs while playing: the range and the switch are values the
+// loop node reads at its next block, and the upgrade is an edit the play loop
+// follows (docs/daw.md, "Editing while playing").
+void runLoop(Workspace& project, const std::vector<std::string>& words);
 
 // "loop bar 5:1 to bar 9:1, on", "no loop" for a bare timer: the loop
 // command's view of the view data.

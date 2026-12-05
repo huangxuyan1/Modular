@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #include "Console.h"
 #include "FileMenu.h"
@@ -95,8 +96,27 @@ struct Graphics {
 // A size the window was given, applied before the next frame.
 UINT pendingWidth = 0;
 UINT pendingHeight = 0;
-// The drawing code, told when the user closes the window.
+// The drawing code, told when the user closes the window or drops files on it.
 daw_gui::Window* drawing = nullptr;
+
+std::string utf8(const std::filesystem::path& path);
+
+// Files dropped from the system's drag and drop, with the point, in the
+// window's client pixels as the toolkit counts them, where they were let go.
+void dropFiles(HDROP drop) {
+  std::vector<std::string> files;
+  const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+  for (UINT i = 0; i < count; ++i) {
+    std::wstring file(DragQueryFileW(drop, i, nullptr, 0) + 1, wchar_t{});
+    file.resize(DragQueryFileW(drop, i, file.data(), static_cast<UINT>(file.size())));
+    files.push_back(utf8(std::filesystem::path(file)));
+  }
+  POINT point{};
+  DragQueryPoint(drop, &point);
+  DragFinish(drop);
+  if (drawing)
+    drawing->drop(files, static_cast<float>(point.x), static_cast<float>(point.y));
+}
 
 LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam,
                                  LPARAM lParam) {
@@ -115,6 +135,9 @@ LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM wParam,
       return 0;
     }
     break;
+  case WM_DROPFILES:
+    dropFiles(reinterpret_cast<HDROP>(wParam));
+    return 0;
   case WM_SYSCOMMAND:
     // Alt alone does not open the system menu; the window's own keys have it.
     if ((wParam & 0xfff0) == SC_KEYMENU) return 0;
@@ -176,6 +199,9 @@ daw_gui::FileChoosers systemChoosers(HWND owner) {
       [owner] { return chooseFile(owner, true, kProject, L"*.modular", L"modular"); },
       [owner] {
         return chooseFile(owner, true, L"WAV file (*.wav)", L"*.wav", L"wav");
+      },
+      [owner] {
+        return chooseFile(owner, false, L"SoundFont (*.sf2)", L"*.sf2", L"sf2");
       }};
 }
 
@@ -246,6 +272,8 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
     if (project) console.open(utf8(*project));
     std::string title;
 
+    // MIDI files dropped on a track become clips.
+    DragAcceptFiles(window, TRUE);
     ShowWindow(window, SW_SHOWDEFAULT);
     UpdateWindow(window);
 

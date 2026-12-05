@@ -38,11 +38,11 @@ inline double framesPerBeat(double sampleRate, double tempo) {
 // The transport: holds the timeline position in beats and the tempo, and sends
 // an anchor when either is changed or playback starts or stops.
 //
-// play(), stop(), setPosition() and setTempo() are safe beside process(), as
-// ManualTriggerNode::press() is. They set what is wanted; the next block
-// compares that with what is running and sends at most one anchor, at its
-// first frame. So calls made together coalesce: play then stop sends nothing,
-// and a seek made with a tempo change is one play-from anchor.
+// play(), stop(), setPosition(), setTempo() and announce() are safe beside
+// process(), as ManualTriggerNode::press() is. They set what is wanted; the
+// next block compares that with what is running and sends at most one anchor,
+// at its first frame. So calls made together coalesce: play then stop sends
+// nothing, and a seek made with a tempo change is one play-from anchor.
 //
 // The position is where the user is. It survives Stop and a rebuilt Engine,
 // and so does a wanted Play. The tempo is authored data.
@@ -76,6 +76,14 @@ public:
   void setTempo(double tempo) { tempo_.store(checkedTempo(tempo)); }
   double tempo() const noexcept { return tempo_.load(); }
 
+  // Says where the timeline is again, for a follower that joined late: a node
+  // added while this one plays (ADR-0011). While playing, the next block sends
+  // a place anchor at the beat reached, after a tempo anchor if it sends one;
+  // a play-from or a stop says as much and no place is sent. The timer's own
+  // anchor does not move, so every follower already running keeps its frames
+  // to the last bit.
+  void announce() noexcept { announce_.store(true); }
+
   void prepare(const PrepareInfo& info) override {
     if (!std::isfinite(info.sampleRate) || info.sampleRate <= 0)
       throw std::invalid_argument("timer: invalid sample rate");
@@ -98,6 +106,8 @@ public:
       seek_.compare_exchange_strong(seek, kNoSeek);
     }
 
+    const bool announce = announce_.exchange(false);
+
     double beat = running_ ? beatAt(now) : position_.load();
     EventBuffer& out = ctx.eventsOut(transport_);
     const auto send = [&](TransportAnchor::Kind kind) {
@@ -115,8 +125,13 @@ public:
     if (wanted && (!running_ || sought)) {
       send(TransportAnchor::Kind::PlayFrom);
       running_ = true;
-    } else if (wanted && tempo != anchor_tempo_) {
-      send(TransportAnchor::Kind::Tempo);
+    } else {
+      if (wanted && tempo != anchor_tempo_) send(TransportAnchor::Kind::Tempo);
+      // A tempo anchor starts nobody, so the place follows it. The timer's
+      // own anchor stays where it is.
+      if (announce && running_)
+        out.push(
+            Event::make(0, TransportAnchor{TransportAnchor::Kind::Place, beat, tempo}));
     }
     position_.store(running_ ? beatAt(now + ctx.numFrames()) : beat);
   }
@@ -141,6 +156,7 @@ private:
   std::atomic<double> tempo_;
   std::atomic<double> seek_{kNoSeek}; // a position waiting for the next block
   std::atomic<bool> playing_{false};
+  std::atomic<bool> announce_{false}; // a place anchor is wanted
   // Written by process() and kept across Engines.
   std::atomic<double> position_{0.0};
   // The last anchor sent, while running.
@@ -171,6 +187,14 @@ private:
 //   the rest under the new one. The choice is by beat, not by frame, so none
 //   is sent twice or lost, and held notes stay held.
 // - stop: release what is held.
+// - place: a clip that follows nothing starts as at a play-from, with nothing
+//   held to release. One that follows keeps its anchor, and so its frames.
+//
+// A clip is edited between blocks, as every node is. One whose start, window
+// or content changed while it follows finds its place from its anchor at its
+// next block: it
+// releases what it holds and goes on with the entries not yet due, so no note
+// that began earlier is sounded and none is sent twice (ADR-0011).
 //
 // Held notes are counted per channel and key, so two of one key are both
 // released, and a note-off with nothing to release is not sent.
@@ -206,12 +230,26 @@ public:
   double offset() const { return offset_; }
   const std::vector<Entry>& entries() const { return entries_; }
 
-  // Where on the timeline the clip sits. Edit-only, as every graph edit is:
-  // no Engine may borrow the graph, and the next prepare() starts it afresh.
-  void setStart(double beat) { start_ = checkedStart(beat); }
+  // Where on the timeline the clip sits. Set between blocks; a clip that
+  // follows finds its place again at its next block (see above).
+  void setStart(double beat) {
+    start_ = checkedStart(beat);
+    edited_ = true;
+  }
 
-  // The window as a whole, edit-only as setStart is. Throws, changing
-  // nothing, unless each is finite beats, zero or more.
+  // The note-offs that would release what the clip holds now, in the order a
+  // stop sends them. Read between blocks, by whoever takes the clip away
+  // while it runs and has to end its notes for it.
+  std::vector<MidiMsg> releases() const {
+    std::vector<MidiMsg> messages;
+    for (std::size_t channel = 0; channel < held_.size(); ++channel)
+      for (std::size_t key = 0; key < held_[channel].size(); ++key)
+        messages.insert(messages.end(), held_[channel][key], noteOff(channel, key));
+    return messages;
+  }
+
+  // The window as a whole, set between blocks as setStart is. Throws,
+  // changing nothing, unless each is finite beats, zero or more.
   void setWindow(double start, double length, double offset) {
     checkedStart(start);
     if (!std::isfinite(length) || length < 0)
@@ -221,12 +259,15 @@ public:
     start_ = start;
     length_ = length;
     offset_ = offset;
+    edited_ = true;
   }
 
-  // Replaces the content whole, edit-only as setStart is: what a note edit
-  // writes. Throws, changing nothing, for entries a new clip refuses.
+  // Replaces the content whole, set between blocks as setStart is: what a note
+  // edit writes. A clip that follows finds its place in the new content at its
+  // next block. Throws, changing nothing, for entries a new clip refuses.
   void setEntries(std::vector<Entry> entries) {
     entries_ = checkedEntries(std::move(entries));
+    edited_ = true;
   }
 
   void prepare(const PrepareInfo& info) override {
@@ -234,6 +275,7 @@ public:
       throw std::invalid_argument("clip: invalid sample rate");
     sample_rate_ = info.sampleRate;
     following_ = false;
+    edited_ = false;
     cursor_ = 0;
     ended_ = false;
     held_ = {};
@@ -242,6 +284,22 @@ public:
   void process(ProcessContext& ctx) override {
     block_start_ = ctx.blockStartFrame();
     EventBuffer& out = ctx.eventsOut(midi_);
+
+    // Edited since the last block: find the place again from the anchor. A
+    // window whose end has passed has ended.
+    if (std::exchange(edited_, false) && following_) {
+      releaseHeld(out, 0);
+      const double due = static_cast<double>(block_start_ - anchor_frame_);
+      cursor_ = std::max(
+          firstInWindow(),
+          static_cast<std::size_t>(
+              std::partition_point(entries_.begin(), entries_.end(),
+                                   [&](const Entry& entry) {
+                                     return framesAfterAnchor(entry.beat) < due;
+                                   }) -
+              entries_.begin()));
+      ended_ = framesAfterAnchor(offset_ + length_) < due;
+    }
 
     for (const Event& event : ctx.eventsIn(transport_)) {
       const auto anchor = event.as<TransportAnchor>();
@@ -254,15 +312,12 @@ public:
         if (!usable) break;
         emitDueBefore(out, at);
         releaseHeld(out, event.offset);
-        cursor_ = std::max(
-            firstInWindow(),
-            static_cast<std::size_t>(
-                std::partition_point(entries_.begin(), entries_.end(),
-                                     [&](const Entry& entry) {
-                                       return timelineBeat(entry.beat) < anchor.beat;
-                                     }) -
-                entries_.begin()));
-        ended_ = timelineBeat(offset_ + length_) < anchor.beat;
+        startFrom(anchor.beat);
+        follow(at, anchor);
+        break;
+      case TransportAnchor::Kind::Place:
+        if (!usable || following_) break;
+        startFrom(anchor.beat);
         follow(at, anchor);
         break;
       case TransportAnchor::Kind::Tempo:
@@ -318,6 +373,25 @@ private:
     anchor_beat_ = anchor.beat;
     frames_per_beat_ = framesPerBeat(sample_rate_, anchor.tempo);
     following_ = true;
+  }
+
+  // Where a clip that starts following at the timeline beat goes on from: the
+  // first entry in the window at or after it, and whether the window's end is
+  // already behind.
+  void startFrom(double beat) {
+    cursor_ = std::max(
+        firstInWindow(),
+        static_cast<std::size_t>(
+            std::partition_point(entries_.begin(), entries_.end(),
+                                 [&](const Entry& entry) {
+                                   return timelineBeat(entry.beat) < beat;
+                                 }) -
+            entries_.begin()));
+    ended_ = timelineBeat(offset_ + length_) < beat;
+  }
+
+  static MidiMsg noteOff(std::size_t channel, std::size_t key) {
+    return {static_cast<std::uint8_t>(0x80 | channel), static_cast<std::uint8_t>(key), 0};
   }
 
   // The timeline beat of a content beat. The one place the formula is
@@ -417,8 +491,7 @@ private:
     for (std::size_t channel = 0; channel < held_.size(); ++channel)
       for (std::size_t key = 0; key < held_[channel].size(); ++key)
         for (; held_[channel][key] > 0; --held_[channel][key])
-          out.push(Event::make(offset, MidiMsg{static_cast<std::uint8_t>(0x80 | channel),
-                                               static_cast<std::uint8_t>(key), 0}));
+          out.push(Event::make(offset, noteOff(channel, key)));
   }
 
   PortId transport_ = kNoPort, midi_ = kNoPort;
@@ -429,6 +502,7 @@ private:
 
   double sample_rate_ = 48000.0;
   bool following_ = false;
+  bool edited_ = false; // the start or window changed since the last block
   std::uint64_t anchor_frame_ = 0;
   double anchor_beat_ = 0.0;
   double frames_per_beat_ = 0.0;
@@ -459,6 +533,8 @@ private:
 //   until the next play-from, the node sends the timer's tempo and stop
 //   anchors at the beat heard instead of the timer's beat, so switching the
 //   loop off goes on from what is heard. position() publishes that beat.
+// - A place anchor passes on at the beat heard and the node keeps its own
+//   anchor, so no wrap moves. A node that follows nothing starts from it.
 // - Several wraps may fall in one block; each is computed from the last. A
 //   wrap due on the frame of the timer's play-from is not sent: the timer's
 //   jump replaces it.
@@ -576,6 +652,17 @@ private:
       running_ = false;
       return;
     }
+    case TransportAnchor::Kind::Place:
+      if (!usable) break;
+      if (running_) {
+        send(jumped_ ? beatAt(at) : anchor.beat);
+        return;
+      }
+      out.push(event);
+      jumped_ = false;
+      follow(at, anchor.beat, anchor.tempo, false);
+      running_ = true;
+      return;
     }
     out.push(event);
   }

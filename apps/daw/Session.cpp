@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -24,6 +26,7 @@
 #include "Transport.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
+#include "modular/nodes/SoundFont.h"
 #include "modular/nodes/TimelineNodes.h"
 #include "modular/nodes/WavFile.h"
 
@@ -273,22 +276,38 @@ void expect(const Words& words, std::size_t least, std::size_t most, const char*
     throw std::invalid_argument(std::string("usage: ") + usage);
 }
 
-std::string trackAdd(Workspace& project, const Words& words) {
+// A command that reads a file comes in two parts, so that a song that is
+// playing never waits for a disk or a parser (ADR-0011). The function itself
+// checks its words, reads and parses its file and builds what it can apart
+// from the project, changing nothing. The Edit it returns makes the change
+// and returns the reply; the session runs it inside the command's batch, and
+// between two blocks while playing. The project does not change in between.
+// An Edit is run once: it gives away what it built.
+using Edit = std::function<std::string()>;
+
+Edit trackAdd(Workspace& project, const Words& words) {
   expect(words, 4, 5, kTrackAddUsage);
   const auto& name = checkedName(words[2], "track");
   const auto preset = words.size() == 5 ? parsePreset(words[4])
                                         : std::pair<std::uint16_t, std::uint16_t>{0, 0};
   const auto bytes = readFile(words[3]);
   const auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
-  makeTrack(project, name, soundFontInstrument(file, bytes, preset.first, preset.second));
-  return "added track " + name + '\n';
+  // Shared, because an Edit is copied and a built track is not.
+  const auto built = std::make_shared<BuiltTrack>(buildTrack(
+      project, name, soundFontInstrument(file, bytes, preset.first, preset.second)));
+  return [&project, built] {
+    const auto name = built->name;
+    insertTrack(project, std::move(*built));
+    return "added track " + name + '\n';
+  };
 }
 
-std::string clipImport(Workspace& project, const Words& words) {
+Edit clipImport(Workspace& project, const Words& words) {
   expect(words, 4, 6, kClipImportUsage);
   const auto track = findTrack(project, words[2]);
   const double start = words.size() >= 5 ? parsePosition(words[4]) : 0.0;
-  const auto file = nodes::MidiFile::parse(readFile(words[3]));
+  const auto file =
+      std::make_shared<const nodes::MidiFile>(nodes::MidiFile::parse(readFile(words[3])));
   std::string name;
   if (words.size() == 6) {
     name = words[5];
@@ -297,9 +316,11 @@ std::string clipImport(Workspace& project, const Words& words) {
     name.assign(stem.begin(), stem.end());
   }
   checkedName(name, "clip");
-  importClip(project, track, start, file, name);
-  return "imported " + name + " onto " + nameOf(project, {}, track) + " at " +
-         formatPosition(start) + '\n';
+  return [&project, track, start, file, name] {
+    importClip(project, track, start, *file, name);
+    return "imported " + name + " onto " + nameOf(project, {}, track) + " at " +
+           formatPosition(start) + '\n';
+  };
 }
 
 std::string trackRename(Workspace& project, const Words& words) {
@@ -331,7 +352,7 @@ std::string trackRemove(Workspace& project, const Words& words) {
   return "removed track " + name + '\n';
 }
 
-std::string trackSound(Workspace& project, const Words& words) {
+Edit trackSound(Workspace& project, const Words& words) {
   expect(words, 4, 5, kTrackSoundUsage);
   const auto track = findTrack(project, words[2]);
   const auto* font = soundFontOf(project, track);
@@ -341,13 +362,27 @@ std::string trackSound(Workspace& project, const Words& words) {
                           ? parsePreset(words[4])
                           : std::pair<std::uint16_t, std::uint16_t>{font->bank(),
                                                                     font->program()};
-  const auto bytes = readFile(words[3]);
   const auto file = std::filesystem::absolute(pathOf(words[3])).lexically_normal();
-  setTrackSound(project, track, file, bytes, preset.first, preset.second);
-  const auto fileName = file.filename().u8string();
-  return nameOf(project, {}, track) + " plays soundfont " +
-         std::string(fileName.begin(), fileName.end()) + ", preset " +
-         std::to_string(preset.first) + ':' + std::to_string(preset.second) + '\n';
+  const auto parsed =
+      std::make_shared<nodes::SoundFont>(nodes::SoundFont::parse(readFile(words[3])));
+  return [&project, track, file, parsed, preset] {
+    setTrackSound(project, track, file, std::move(*parsed), preset.first, preset.second);
+    const auto fileName = file.filename().u8string();
+    return nameOf(project, {}, track) + " plays soundfont " +
+           std::string(fileName.begin(), fileName.end()) + ", preset " +
+           std::to_string(preset.first) + ':' + std::to_string(preset.second) + '\n';
+  };
+}
+
+// The Edit of a command that reads a file, or nothing for any other command,
+// which runs whole inside its batch (Session::batched).
+Edit planned(Workspace& project, const Words& words) {
+  const auto& command = words[0];
+  const auto sub = words.size() > 1 ? words[1] : std::string();
+  if (command == "track" && sub == "add") return trackAdd(project, words);
+  if (command == "track" && sub == "sound") return trackSound(project, words);
+  if (command == "clip" && sub == "import") return clipImport(project, words);
+  return {};
 }
 
 std::string clipMove(Workspace& project, const Words& words) {
@@ -790,20 +825,12 @@ std::string labelOf(const std::string& line) {
 
 // --- the timeline: play, stop, seek, status (docs/daw.md, "Play") ---------
 
-// What may run while Play runs: the timeline and the views, nothing that
-// edits. Every other command, a mistyped one included, answers "stop before
-// editing". Live editing, roadmap map ticket 10 (prepare on recompile), is
-// what would lift this. problems and help are listed for the tickets that
-// add them; new and open replace the project, so they are refused.
-// A mixer command is a value change, but setting a node while the play loop
-// runs it needs the lock that ticket 09 (edits while playing) brings, so
-// until then it is refused like any edit.
-bool runsWhilePlaying(const Words& words) {
-  for (const char* allowed : {"play", "stop", "seek", "tempo", "loop", "status", "tracks",
-                              "arrangement", "mixer", "problems", "view", "save", "help",
-                              "quit", "notes", "audition"})
-    if (words[0] == allowed) return true;
-  return false;
+// What Play must stop for. new and open replace the project the play loop is
+// running, and bounce runs the same nodes at another rate. Every other
+// command runs while playing, between two blocks (docs/daw.md, "Editing while
+// playing").
+bool stopsFirst(const std::string& command) {
+  return command == "new" || command == "open" || command == "bounce";
 }
 
 // Whether the word may be a gesture's key: letters, digits, '.', '-', '_'.
@@ -900,9 +927,12 @@ std::string Session::play(const Words& words) {
   if (playback_.playing()) return "already playing\n";
   // What is wrong comes first, so a silent track cannot be missed.
   auto said = problemLines(view());
+  // Found here, on the session's thread, and again after each command while
+  // playing (findMeters); read on the play loop's own thread, between its
+  // blocks.
   meters_.clear();
-  // The meters are read on the play loop's own thread, between its blocks.
-  const auto from = playback_.start(project_, [this] { meters_.take(project_); });
+  meters_.find(project_);
+  const auto from = playback_.start(project_, [this] { meters_.take(); });
   return said + "playing from bar " + formatPosition(from) + '\n';
 }
 
@@ -953,27 +983,55 @@ std::string Session::command(const std::string& line) {
           throw std::invalid_argument("gesture: " + words[0] + " is not one step");
     }
     const auto& command = words[0];
-    if (playback_.playing() && !runsWhilePlaying(words))
+    if (playback_.playing() && stopsFirst(command))
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
-    if (command == "undo" || command == "redo") return walk(words);
+    // audition changes nothing: no batch, and the play loop is not held
+    // while the key renders.
     if (command == "audition") return audition(words);
+    const bool walks = command == "undo" || command == "redo";
+    // What the command reads and builds apart from the project comes first,
+    // so the play loop is held for the change alone.
+    const auto edit = walks ? Edit() : planned(project_, words);
+    // From here the play loop stands between two blocks. Stopped, the lock
+    // is free and following does nothing.
+    const auto held = playback_.hold();
+    // Whatever the command does, the play loop gets the meters of the project
+    // it leaves before it runs again.
+    const struct MetersFound {
+      Session& session;
+      ~MetersFound() { session.findMeters(); }
+    } found{*this};
+    if (walks) return walk(words);
     // Every other command is one batch of the journal: it commits whole, or
     // its rollback leaves the project as it was. One that changes nothing
     // makes no step of undo.
     project_.beginBatch(label, mergeKey);
     try {
-      auto reply = batched(words);
+      auto reply = edit ? edit() : batched(words);
+      // A structural edit the play loop cannot follow fails like any other
+      // and is taken back with the batch.
+      playback_.follow(project_);
       project_.commitBatch();
       return reply;
     } catch (...) {
       rollBack();
+      playback_.settle(project_);
       throw;
     }
   } catch (const std::exception& error) {
     failed_ = true;
     return std::string("error: ") + error.what() + '\n';
+  }
+}
+
+void Session::findMeters() noexcept {
+  if (!playback_.playing()) return;
+  try {
+    meters_.find(project_);
+  } catch (...) {
+    meters_.clear(); // no levels, rather than a meter that may be gone
   }
 }
 
@@ -992,6 +1050,16 @@ std::string Session::walk(const Words& words) {
   expect(words, 1, 1, back ? "undo" : "redo");
   const auto label = back ? project_.undo() : project_.redo();
   if (!label) return back ? "nothing to undo\n" : "nothing to redo\n";
+  try {
+    playback_.follow(project_);
+  } catch (...) {
+    // The play loop cannot run the project as this step left it: the step
+    // is walked back, as a failed command's batch is rolled back.
+    if (back) project_.redo();
+    else project_.undo();
+    playback_.settle(project_);
+    throw;
+  }
   report_ = true;
   return (back ? "undid " : "redid ") + *label + '\n';
 }
@@ -1001,16 +1069,13 @@ std::string Session::batched(const Words& words) {
   const auto sub = words.size() > 1 ? words[1] : std::string();
   if (command == "tempo") return tempo(project_, words);
   if (command == "track") {
-    if (sub == "add") return trackAdd(project_, words);
     if (sub == "rename") return trackRename(project_, words);
     if (sub == "move") return trackMove(project_, words);
     if (sub == "remove") return trackRemove(project_, words);
-    if (sub == "sound") return trackSound(project_, words);
     if (isMixerCommand(words)) return trackMixer(project_, words);
     throw std::invalid_argument(std::string("usage: ") + kTrackUsage);
   }
   if (command == "clip") {
-    if (sub == "import") return clipImport(project_, words);
     if (sub == "new") return clipNew(project_, words);
     if (sub == "move") return clipMove(project_, words);
     if (sub == "rename") return clipRename(project_, words);
@@ -1053,7 +1118,7 @@ std::string Session::batched(const Words& words) {
   if (command == "stop") return stop(words);
   if (command == "seek") return seek(project_, words, playback_.playing());
   if (command == "loop") {
-    runLoop(project_, words, playback_.playing());
+    runLoop(project_, words);
     return loopView(view());
   }
   if (command == "status") {

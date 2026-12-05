@@ -33,10 +33,14 @@ public:
   explicit Session(Options options);
 
   // Runs one command line and returns what to print: lines, each ending in a
-  // newline, or nothing for a blank line. Each command but new, open, save,
-  // quit, undo and redo runs as one batch of the workspace's journal (ADR-0010),
-  // labelled with the line as typed: `undo` takes back the newest batch that
-  // changed the project and `redo` makes it again, each printing that label.
+  // newline, or nothing for a blank line. While playing every command runs
+  // but new, open and bounce: a command's change is made between two blocks
+  // of the play loop, which follows it (Playback.h, ADR-0011), and whatever
+  // the command reads from disk is read before that. Each command but new,
+  // open, save, quit, undo and redo runs as one batch of the workspace's
+  // journal (ADR-0010), labelled with the line as typed: `undo` takes back the
+  // newest batch that changed the project and `redo` makes it again, each
+  // printing that label.
   // A command that fails returns one line starting "error: ", and its batch's
   // rollback leaves the project as it was. Words are separated by
   // spaces; double quotes keep spaces in one word, such as a path. A line
@@ -64,6 +68,11 @@ public:
   // block. Returns whether it still plays.
   bool step() { return playback_.step(); }
 
+  // How many Engines Play has built since the session began: one at each
+  // Play, and one at each structural edit made while playing. A value change
+  // builds none. For tests: nothing heard tells the two apart.
+  std::uint64_t enginesBuilt() const { return playback_.enginesBuilt(); }
+
   // The structured view data of the project as it is now (ViewData.h): what
   // every view prints, read again on each call. A window draws from it.
   ViewData view() const;
@@ -81,10 +90,14 @@ private:
                              const std::string& armed);
   // undo and redo: they walk the journal and are no batch of it.
   std::string walk(const std::vector<std::string>& words);
-  // Every other command, run inside the batch command() opened for it.
+  // Every other command but the ones that read a file, run inside the batch
+  // command() opened for it.
   std::string batched(const std::vector<std::string>& words);
   // Takes back the open batch of a command that failed.
   void rollBack();
+  // While playing, notes the meters of the project as it is now. Called with
+  // the play loop held.
+  void findMeters() noexcept;
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
   // Sounds a key on a track: no batch, no change (Audition.h).

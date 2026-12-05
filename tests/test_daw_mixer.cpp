@@ -834,27 +834,121 @@ float peak(const std::vector<float>& samples, std::size_t from, std::size_t to) 
 
 } // namespace
 
-TEST_CASE("while playing, the mixer view runs and a mixer command answers stop before "
-          "editing") {
-  // Setting a node while the play loop runs it waits for the lock of ticket 09
-  // (edits while playing).
+namespace {
+
+// What the play loop sent, by block of 500 frames.
+bool sameBlocks(const std::vector<float>& a, const std::vector<float>& b,
+                std::size_t fromBlock, std::size_t toBlock, float factor = 1.0f) {
+  REQUIRE(toBlock * 500 <= a.size());
+  REQUIRE(toBlock * 500 <= b.size());
+  for (std::size_t i = fromBlock * 500; i < toBlock * 500; ++i)
+    if (a[i] != doctest::Approx(b[i] * factor).epsilon(1e-5)) return false;
+  return true;
+}
+
+bool silentBlocks(const std::vector<float>& samples, std::size_t fromBlock,
+                  std::size_t toBlock) {
+  REQUIRE(toBlock * 500 <= samples.size());
+  return peak(samples, fromBlock * 500, toBlock * 500) == 0.0f;
+}
+
+} // namespace
+
+TEST_CASE("the mixer commands run while playing: each is heard from the next block, "
+          "undo and redo included, and no Engine is built") {
+  // The same song played twice: once left alone, once mixed while it plays.
+  Player plain;
+  plain.run("play");
+  plain.steps(200);
+  const auto& whole = *plain.heard;
+  REQUIRE(peak(whole.left, 0, 100000) > 0.0f);
+
   Player player;
-  player.run("track volume Bass -6");
-  const auto mixer = player.run("mixer");
   player.run("play");
-  player.steps(2);
+  const auto built = player.session.enginesBuilt();
   const auto shape = shapeOf(player.session);
-  for (const auto& command :
-       std::vector<std::string>{"track volume Bass -inf", "track pan Bass 0.5",
-                                "track mute Keys", "track solo Keys",
-                                "gesture g track volume Bass -1"}) {
-    CAPTURE(command);
-    CHECK(player.session.run(command) == "error: stop before editing\n");
-    CHECK(shapeOf(player.session) == shape);
-  }
-  CHECK(player.run("mixer") == mixer);
+  const auto& heard = *player.heard;
+  const float half = std::pow(10.0f, -6.0f / 20.0f);
+  // Each change is smoothed over 5 ms, inside its first block, so the blocks
+  // after that one are compared.
+  player.steps(20);
+  CHECK(player.run("track volume Bass -6") == "Bass volume -6 dB\n");
+  player.steps(20);
+  CHECK(sameBlocks(heard.left, whole.left, 0, 20));
+  CHECK(sameBlocks(heard.left, whole.left, 21, 40, half));
+  CHECK(sameBlocks(heard.right, whole.right, 21, 40, half));
+  CHECK(player.run("undo") == "undid track volume Bass -6\n");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 41, 50));
+  CHECK(player.run("redo") == "redid track volume Bass -6\n");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 51, 60, half));
+  player.run("undo");
+
+  player.run("track pan Bass -1");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 61, 70));
+  CHECK(silentBlocks(heard.right, 61, 70));
+  player.run("undo");
+
+  player.run("track mute Bass");
+  player.steps(10);
+  CHECK(silentBlocks(heard.left, 71, 80));
+  player.run("undo");
+  player.steps(10);
+  // The instrument played on behind the gate.
+  CHECK(sameBlocks(heard.left, whole.left, 81, 90));
+  player.run("redo");
+  player.steps(10);
+  CHECK(silentBlocks(heard.left, 91, 100));
+  player.run("track mute Bass off");
+
+  // Keys has no clip, so alone it is silence.
+  player.run("track solo Keys");
+  player.steps(10);
+  CHECK(silentBlocks(heard.left, 101, 110));
+  player.run("track solo Keys off");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 111, 120));
+
+  // A run of one gesture is one step of undo, playing as stopped.
+  player.run("gesture g track volume Bass -3");
+  player.run("gesture g track volume Bass -6");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 121, 130, half));
+  CHECK(player.run("undo") == "undid track volume Bass -6\n");
+  player.steps(10);
+  CHECK(sameBlocks(heard.left, whole.left, 131, 140));
+
+  CHECK(player.session.enginesBuilt() == built);
+  CHECK(shapeOf(player.session) == shape);
+  CHECK(player.run("mixer").find("Bass: volume 0 dB, pan 0, mute off, solo off") !=
+        std::string::npos);
   player.run("stop");
-  CHECK(player.run("track volume Bass -inf") == "Bass volume -inf dB\n");
+}
+
+TEST_CASE("the meters follow a track added and removed while playing") {
+  Player player;
+  player.run("play");
+  player.steps(4);
+  REQUIRE(player.session.view().transport.levels.size() == 2);
+  player.run("track add Lead " + player.font);
+  player.steps(2);
+  auto view = player.session.view();
+  REQUIRE(view.transport.levels.size() == 3);
+  CHECK(view.transport.levels[2].track == view.tracks[2].id);
+  CHECK(view.transport.levels[0].level > 0.0);
+  player.run("track remove Bass");
+  player.steps(2);
+  view = player.session.view();
+  REQUIRE(view.transport.levels.size() == 2);
+  CHECK(view.transport.levels[0].track == view.tracks[0].id);
+  REQUIRE(view.transport.level);
+  CHECK(*view.transport.level == 0.0);
+  player.run("undo");
+  player.steps(2);
+  CHECK(player.session.view().transport.levels.size() == 3);
+  player.run("stop");
 }
 
 TEST_CASE("a track that cannot take a strip is left without one and does not stop the "

@@ -181,7 +181,11 @@ void SoundFontNode::load(const std::filesystem::path& path) {
 
 void SoundFontNode::loadLinked(std::filesystem::path file,
                                std::span<const std::uint8_t> bytes) {
-  adopt(SoundFont::parse(bytes));
+  loadLinked(std::move(file), SoundFont::parse(bytes));
+}
+
+void SoundFontNode::loadLinked(std::filesystem::path file, SoundFont soundFont) {
+  adopt(std::move(soundFont));
   link_ = Link{std::move(file), {}};
 }
 
