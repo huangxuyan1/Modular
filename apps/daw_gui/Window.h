@@ -10,6 +10,7 @@
 #include "FileMenu.h"
 #include "Gestures.h"
 #include "MixerView.h"
+#include "PianoRollView.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -57,6 +58,8 @@ public:
   const Drag& drag() const { return drag_; }
   // The mixer's controls, in the headers and the mixer pane.
   const MixerView& mixer() const { return mixer_; }
+  // The piano roll, in the bottom pane.
+  const PianoRollView& pianoRoll() const { return piano_; }
 
 private:
   void keys();
@@ -89,6 +92,10 @@ private:
   Selection selection_;
   Drag drag_;
   MixerView mixer_;
+  PianoRollView piano_;
+  // Whether the bottom pane showed the piano roll in the last frame, so Delete
+  // removes its selected notes.
+  bool pianoOpen_ = false;
   // The clip or track whose menu is open.
   Selection menuTarget_;
   // A name being edited in place, until Enter or a click elsewhere sends it

@@ -20,7 +20,8 @@ endif()
 set(allowed_headers "Session.h" "ViewData.h")
 set(allowed_names
   modular::daw::Session modular::daw::ViewData modular::daw::TrackView
-  modular::daw::ClipView modular::daw::OtherView modular::daw::ProblemView
+  modular::daw::ClipView modular::daw::NoteView modular::daw::OtherView
+  modular::daw::ProblemView
   modular::daw::TransportView modular::daw::idText modular::daw::kindWord
   modular::NodeId modular::kNoNode)
 

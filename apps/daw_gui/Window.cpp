@@ -35,12 +35,13 @@ constexpr char kAddTrack[] = "Add track";
 constexpr char kTrackSound[] = "Track sound";
 
 // Colours: a failed command's reply, a clip, a selected clip or header, a
-// header marked with a problem, where a dragged header would land, and the
-// playhead.
+// clip's notes in miniature, a header marked with a problem, where a dragged
+// header would land, and the playhead.
 constexpr ImVec4 kErrorColour{1.0f, 0.45f, 0.4f, 1.0f};
 constexpr ImU32 kClipColour = IM_COL32(64, 104, 160, 255);
 constexpr ImU32 kSelectedClipColour = IM_COL32(110, 160, 225, 255);
 constexpr ImU32 kClipEdgeColour = IM_COL32(20, 30, 45, 255);
+constexpr ImU32 kMiniatureColour = IM_COL32(205, 220, 240, 150);
 constexpr ImU32 kSelectedHeaderColour = IM_COL32(52, 70, 98, 255);
 constexpr ImU32 kProblemColour = IM_COL32(245, 175, 70, 255);
 constexpr ImU32 kLandingColour = IM_COL32(110, 160, 225, 255);
@@ -167,15 +168,23 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
   }
 }
 
+// A clip with its notes in miniature (miniatureNotes) and its name over them.
 void drawClip(ImDrawList* draw, const ArrangementView& view, Area box,
-              const std::string& name, ImU32 colour) {
+              const ClipView& clip, ImU32 colour) {
   const float inset = ImGui::GetStyle().FramePadding.y / 2;
   box.y += inset;
   box.height -= 2 * inset;
   draw->AddRectFilled(topLeft(box), bottomRight(box), colour);
+  Area notes = box;
+  notes.y += inset * 2;
+  notes.height -= inset * 4;
+  for (const Area& note : miniatureNotes(view.timeline, notes, clip))
+    draw->AddRectFilled(topLeft(note), {note.x + std::max(note.width, 1.0f),
+                                        note.y + std::max(note.height, 1.0f)},
+                        kMiniatureColour);
   draw->AddRect(topLeft(box), bottomRight(box), kClipEdgeColour);
   const float left = std::max(box.x, view.frame.lanes.x);
-  label({left, box.y, box.x + box.width - left, box.height}, name,
+  label({left, box.y, box.x + box.width - left, box.height}, clip.name,
         ImGui::GetColorU32(ImGuiCol_Text));
 }
 
@@ -216,13 +225,13 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
       draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
       continue;
     }
-    drawClip(draw, view, box, clip.name,
+    drawClip(draw, view, box, clip,
              clip.id == look.selectedClip ? kSelectedClipColour : kClipColour);
   }
   if (dragged) {
     ClipView moved = *dragged;
     moved.start = look.drag->start();
-    drawClip(draw, view, clipArea(view, row, moved), moved.name, kSelectedClipColour);
+    drawClip(draw, view, clipArea(view, row, moved), moved, kSelectedClipColour);
   }
   draw->PopClipRect();
 }
@@ -233,7 +242,8 @@ Window::Window(Console& console, FileChoosers choosers)
     : console_(console),
       chooseSoundFont_(choosers.soundFont),
       files_(console, std::move(choosers)),
-      mixer_(console) {}
+      mixer_(console),
+      piano_(console) {}
 
 void Window::draw() {
   console_.update();
@@ -290,12 +300,14 @@ void Window::keys() {
   // console line already begun. An empty prompt does not take it.
   const bool typing = ImGui::GetIO().WantTextInput && !(promptActive_ && prompt_.empty());
   // Neither key acts during a drag, whose line waits for the release.
-  const bool dragging = drag_.kind() != Drag::Kind::None;
+  const bool dragging = drag_.kind() != Drag::Kind::None || piano_.dragging();
   if (!typing && !dragging && ImGui::IsKeyPressed(ImGuiKey_Space, false)) playOrStop();
-  // Delete removes the selected clip, or the selected track, unless a form
-  // is open or anything is being typed, even in an empty prompt.
+  // Delete removes the notes selected in the piano roll while it shows, else
+  // the selected clip, or the selected track, unless a form is open or
+  // anything is being typed, even in an empty prompt.
   if (!ImGui::GetIO().WantTextInput && !form_ && !dragging &&
-      ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+      ImGui::IsKeyPressed(ImGuiKey_Delete, false) &&
+      !(pianoOpen_ && piano_.removeSelected()))
     removeSelected();
 }
 
@@ -436,6 +448,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   const float y = io.MousePos.y;
   if (ImGui::IsItemActivated()) {
     const Hit hit = hitTest(arrangement_, view, x, y);
+    // A click in the arrangement leaves no note selected, so Delete acts here.
+    piano_.clearSelection();
     if (hit.kind == Hit::Kind::Ruler) {
       send(seekLine(hit.beat));
     } else if (hit.kind == Hit::Kind::Clip) {
@@ -618,9 +632,11 @@ void Window::drawTrackForm() {
 }
 
 void Window::drawBottomPane() {
+  pianoOpen_ = false;
   if (!ImGui::BeginTabBar("##panes")) return;
   if (ImGui::BeginTabItem("Piano roll")) {
-    ImGui::TextDisabled("Piano roll");
+    pianoOpen_ = true;
+    piano_.draw(selection_.track, selection_.clip);
     ImGui::EndTabItem();
   }
   if (ImGui::BeginTabItem("Mixer")) {

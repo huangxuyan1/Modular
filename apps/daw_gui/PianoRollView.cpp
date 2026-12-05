@@ -1,0 +1,385 @@
+#include "PianoRollView.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+namespace daw_gui {
+
+namespace {
+
+using modular::daw::ClipView;
+using modular::daw::NoteView;
+using modular::daw::TrackView;
+using modular::daw::ViewData;
+
+// Colours: a note, a selected one, a note's edge, one the clip's window does
+// not play, a black key's row and key, a white key, a key held, the shade over
+// time the window does not play and over time before the content begins, a
+// selection box and the playhead.
+constexpr ImU32 kNoteColour = IM_COL32(64, 104, 160, 255);
+constexpr ImU32 kSelectedNoteColour = IM_COL32(235, 160, 70, 255);
+constexpr ImU32 kNoteEdgeColour = IM_COL32(20, 30, 45, 255);
+constexpr ImU32 kUnheardNoteColour = IM_COL32(64, 104, 160, 110);
+constexpr ImU32 kBlackRowColour = IM_COL32(0, 0, 0, 45);
+constexpr ImU32 kBlackKeyColour = IM_COL32(30, 30, 34, 255);
+constexpr ImU32 kWhiteKeyColour = IM_COL32(220, 220, 222, 255);
+constexpr ImU32 kHeldKeyColour = IM_COL32(110, 160, 225, 255);
+constexpr ImU32 kKeyNameColour = IM_COL32(40, 40, 46, 255);
+constexpr ImU32 kOutsideColour = IM_COL32(0, 0, 0, 70);
+constexpr ImU32 kBeforeContentColour = IM_COL32(0, 0, 0, 130);
+constexpr ImU32 kBoxColour = IM_COL32(235, 160, 70, 255);
+constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
+
+// The wheel scrolls this many lines of text a notch, and zooms by this factor.
+constexpr float kWheelLines = 3.0f;
+constexpr float kWheelZoom = 1.25f;
+// Lines of a grid finer than a beat are drawn while they stand this far apart.
+constexpr float kSnapLinePixels = 8.0f;
+// Bar numbers on the ruler stand at least this many lines of text apart.
+constexpr float kBarLabelLines = 2.5f;
+
+ImVec2 topLeft(const Area& area) { return {area.x, area.y}; }
+ImVec2 bottomRight(const Area& area) {
+  return {area.x + area.width, area.y + area.height};
+}
+
+// Text cut at the box's edges; it goes to the toolkit's text log like any other.
+void text(const Area& box, const std::string& words, ImU32 colour) {
+  if (box.width <= 0 || box.height <= 0) return;
+  ImGui::PushStyleColor(ImGuiCol_Text, colour);
+  ImGui::RenderTextClipped(topLeft(box), bottomRight(box), words.data(),
+                           words.data() + words.size(), nullptr, ImVec2(0.05f, 0.5f));
+  ImGui::PopStyleColor();
+}
+
+std::string counted(std::size_t count, const char* one, const char* many) {
+  return std::to_string(count) + ' ' + (count == 1 ? one : many);
+}
+
+const ClipView* findClip(const ViewData& view, modular::NodeId track,
+                         modular::NodeId clip, const TrackView** owner) {
+  for (const TrackView& each : view.tracks) {
+    if (each.id != track) continue;
+    for (const ClipView& candidate : each.clips)
+      if (candidate.id == clip) {
+        *owner = &each;
+        return &candidate;
+      }
+  }
+  return nullptr;
+}
+
+} // namespace
+
+void PianoRollView::send(const std::string& line) {
+  if (!console_.busy()) console_.send(line);
+}
+
+bool PianoRollView::removeSelected() {
+  const TrackView* track = nullptr;
+  const ClipView* clip = findClip(console_.view(), track_, clip_, &track);
+  if (!clip) return false;
+  const auto numbers = selection_.numbers(*clip);
+  if (numbers.empty()) return false;
+  send(noteRemoveLine(track->id, clip->id, numbers));
+  selection_.clear();
+  return true;
+}
+
+void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
+  const ViewData& view = console_.view();
+  const TrackView* track = nullptr;
+  const ClipView* clip = findClip(view, trackId, clipId, &track);
+  if (!clip) {
+    // Nothing to show: no clip selected, or it is gone.
+    track_ = clip_ = modular::kNoNode;
+    selection_.clear();
+    drag_.cancel();
+    ImGui::TextDisabled("Select a clip in the arrangement to see its notes.");
+    return;
+  }
+  if (clip->id != clip_ || track->id != track_) {
+    track_ = track->id;
+    clip_ = clip->id;
+    selection_.clear();
+    drag_.cancel();
+    show_ = true;
+  }
+  // Between lines, the selection holds only notes the clip has.
+  if (!console_.busy()) selection_.keepOnly(*clip);
+
+  bar(*track, *clip);
+  if (ImGui::BeginChild("##roll", ImVec2(0, 0), 0,
+                        ImGuiWindowFlags_NoScrollbar |
+                            ImGuiWindowFlags_NoScrollWithMouse)) {
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 size = ImGui::GetContentRegionAvail();
+    placeRoll(roll_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
+    if (show_) {
+      showClip(roll_, *clip);
+      show_ = false;
+    }
+    pointer(*track, *clip);
+    drawGrid(*clip);
+    drawNotes(*clip);
+    drawKeyboard();
+  }
+  ImGui::EndChild();
+}
+
+void PianoRollView::bar(const TrackView& track, const ClipView& clip) {
+  const bool idle = !console_.busy();
+  ImGui::AlignTextToFramePadding();
+  ImGui::Text("%s on %s", clip.name.c_str(), track.name.c_str());
+
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Snap");
+  ImGui::SameLine();
+  const auto& choices = snapChoices();
+  const char* current = "Off";
+  for (const SnapChoice& choice : choices)
+    if (choice.beats == snap_) current = choice.name;
+  ImGui::SetNextItemWidth(ImGui::CalcTextSize("Beat").x * 2.5f);
+  if (ImGui::BeginCombo("##snap", current)) {
+    for (const SnapChoice& choice : choices)
+      if (ImGui::Selectable(choice.name, choice.beats == snap_)) snap_ = choice.beats;
+    ImGui::EndCombo();
+  }
+  snapField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
+                ImGui::GetItemRectSize().x, ImGui::GetItemRectSize().y};
+
+  // The selected notes' velocity, the first's when they differ; a velocity
+  // typed is sent for all of them when Enter or a click elsewhere ends it.
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Velocity");
+  ImGui::SameLine();
+  const auto numbers = selection_.numbers(clip);
+  if (!typingVelocity_)
+    velocity_ = numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity;
+  ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000").x +
+                          ImGui::GetStyle().FramePadding.x * 2);
+  ImGui::BeginDisabled(!idle || numbers.empty());
+  ImGui::InputInt("##velocity", &velocity_, 0, 0);
+  typingVelocity_ = ImGui::IsItemActive();
+  velocityField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
+                    ImGui::GetItemRectSize().x, ImGui::GetItemRectSize().y};
+  if (ImGui::IsItemDeactivatedAfterEdit() && !numbers.empty())
+    send(noteVelocityLine(track.id, clip.id, numbers, std::clamp(velocity_, 1, 127)));
+  ImGui::EndDisabled();
+
+  // The clip's other messages are kept as they are and not shown.
+  ImGui::SameLine();
+  ImGui::TextDisabled(
+      "%s, not editable here",
+      counted(clip.others, "other message", "other messages").c_str());
+}
+
+void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
+  const ImGuiIO& io = ImGui::GetIO();
+  const float x = io.MousePos.x;
+  const float y = io.MousePos.y;
+  const RollFrame& frame = roll_.frame;
+
+  // The keyboard: a press sounds the key under the pointer, once.
+  ImGui::SetCursorScreenPos(topLeft(frame.keyboard));
+  ImGui::InvisibleButton("##keyboard", ImVec2(std::max(frame.keyboard.width, 1.0f),
+                                               std::max(frame.keyboard.height, 1.0f)));
+  if (ImGui::IsItemActivated()) {
+    const RollHit hit = hitRoll(roll_, clip, x, y);
+    if (hit.kind == RollHit::Kind::Keyboard) {
+      heldKey_ = hit.key;
+      send(auditionLine(track.id, hit.key));
+    }
+  }
+  if (!ImGui::IsItemActive()) heldKey_ = -1;
+  bool hovered = ImGui::IsItemHovered();
+
+  // The grid: drawing, moving and resizing notes, and the box.
+  ImGui::SetCursorScreenPos(topLeft(frame.grid));
+  ImGui::InvisibleButton("##grid", ImVec2(std::max(frame.grid.width, 1.0f),
+                                          std::max(frame.grid.height, 1.0f)));
+  // A drag starts only when its line could be sent.
+  if (ImGui::IsItemActivated() && !console_.busy())
+    drag_.press(roll_, track.id, clip, selection_, x, y, io.KeyCtrl, snap_);
+  if (ImGui::IsItemActive() && dragging()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) drag_.cancel();
+    else drag_.move(roll_, x, y);
+  }
+  if (ImGui::IsItemDeactivated())
+    if (const auto line = drag_.release(selection_)) send(*line);
+  hovered = hovered || ImGui::IsItemHovered();
+
+  // The wheel scrolls the keys; with Shift, or sideways, it scrolls time; with
+  // Ctrl it zooms time and with Alt the keys, around the pointer.
+  if (!hovered) return;
+  const float step = ImGui::GetTextLineHeight() * kWheelLines;
+  if (io.MouseWheel != 0 && io.KeyCtrl)
+    zoomAt(roll_.timeline, x, std::pow(kWheelZoom, io.MouseWheel));
+  else if (io.MouseWheel != 0 && io.KeyAlt)
+    zoomKeysAt(roll_, y, std::pow(kWheelZoom, io.MouseWheel));
+  else if (io.MouseWheel != 0 && io.KeyShift)
+    scrollBy(roll_.timeline, -io.MouseWheel * step);
+  else if (io.MouseWheel != 0)
+    scrollKeys(roll_, -io.MouseWheel * step);
+  if (io.MouseWheelH != 0) scrollBy(roll_.timeline, -io.MouseWheelH * step);
+}
+
+void PianoRollView::drawGrid(const ClipView& clip) {
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const RollFrame& frame = roll_.frame;
+  const Timeline& timeline = roll_.timeline;
+  const float right = frame.grid.x + frame.grid.width;
+  const float bottom = frame.grid.y + frame.grid.height;
+
+  draw->PushClipRect(topLeft(frame.grid), bottomRight(frame.grid), true);
+  draw->AddRectFilled(topLeft(frame.grid), bottomRight(frame.grid),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg));
+  // A row per key, the black keys' darker, a line under each B.
+  const int top = std::clamp(roll_.keys.key(frame.grid.y), 0, kHighestKey);
+  const int foot = std::clamp(roll_.keys.key(bottom - 1), 0, kHighestKey);
+  const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator);
+  const ImU32 faint = ImGui::GetColorU32(ImGuiCol_Separator, 0.35f);
+  const ImU32 fainter = ImGui::GetColorU32(ImGuiCol_Separator, 0.15f);
+  for (int key = foot; key <= top; ++key) {
+    const float y = roll_.keys.y(key);
+    if (blackKey(key))
+      draw->AddRectFilled({frame.grid.x, y}, {right, y + roll_.keys.pixelsPerKey},
+                          kBlackRowColour);
+    if (key % 12 == 0)
+      draw->AddLine({frame.grid.x, y + roll_.keys.pixelsPerKey},
+                    {right, y + roll_.keys.pixelsPerKey}, faint);
+  }
+  // A line per bar, fainter ones per beat and per grid step while they fit.
+  const double step = snap_ > 0 && snap_ < 1 ? snap_ : 1.0;
+  const bool steps = step * timeline.pixelsPerBeat >= kSnapLinePixels;
+  const bool beats = timeline.pixelsPerBeat >= kSnapLinePixels;
+  const auto first = static_cast<long long>(std::floor(timeline.scroll / step));
+  for (long long i = first;; ++i) {
+    const double beat = static_cast<double>(i) * step;
+    const float x = timeline.x(beat);
+    if (x >= right) break;
+    const bool barLine = std::fmod(beat, kBeatsPerBar) == 0;
+    const bool beatLine = std::fmod(beat, 1.0) == 0;
+    if (barLine) draw->AddLine({x, frame.grid.y}, {x, bottom}, line);
+    else if (beatLine && beats) draw->AddLine({x, frame.grid.y}, {x, bottom}, faint);
+    else if (!beatLine && steps) draw->AddLine({x, frame.grid.y}, {x, bottom}, fainter);
+  }
+  // Shade the time the clip's window does not play, darker before its content.
+  const float windowLeft = timeline.x(clip.start);
+  const float windowRight = timeline.x(clip.start + clip.length);
+  const float contentLeft = timeline.x(contentOrigin(clip));
+  draw->AddRectFilled({frame.grid.x, frame.grid.y}, {std::max(frame.grid.x, windowLeft),
+                                                     bottom}, kOutsideColour);
+  draw->AddRectFilled({frame.grid.x, frame.grid.y}, {std::max(frame.grid.x, contentLeft),
+                                                     bottom}, kBeforeContentColour);
+  draw->AddRectFilled({std::min(right, windowRight), frame.grid.y}, {right, bottom},
+                      kOutsideColour);
+  draw->PopClipRect();
+
+  // The ruler: the song's bars, numbered from 1.
+  draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.ruler), true);
+  draw->AddRectFilled(topLeft(frame.ruler), bottomRight(frame.ruler),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg));
+  const double barWidth = kBeatsPerBar * timeline.pixelsPerBeat;
+  int every = 1;
+  while (barWidth * every < ImGui::GetFontSize() * kBarLabelLines) every *= 2;
+  const auto firstBar = static_cast<long long>(std::floor(timeline.scroll / kBeatsPerBar));
+  for (long long bar = firstBar;; ++bar) {
+    const float x = timeline.x(static_cast<double>(bar) * kBeatsPerBar);
+    if (x >= right) break;
+    if (bar % every != 0) continue;
+    draw->AddLine({x, frame.ruler.y}, {x, frame.ruler.y + frame.ruler.height}, line);
+    text({x, frame.ruler.y, static_cast<float>(barWidth * every), frame.ruler.height},
+         std::to_string(bar + 1), ImGui::GetColorU32(ImGuiCol_Text));
+  }
+  draw->PopClipRect();
+}
+
+void PianoRollView::drawNotes(const ClipView& clip) {
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const RollFrame& frame = roll_.frame;
+  draw->PushClipRect(topLeft(frame.grid), bottomRight(frame.grid), true);
+  const double origin = contentOrigin(clip);
+  const double windowEnd = clip.start + clip.length;
+  const NoteDrag::Kind kind = drag_.dragging() ? drag_.kind() : NoteDrag::Kind::None;
+  const auto box = [&](Area area, ImU32 fill, bool filled) {
+    if (filled) draw->AddRectFilled(topLeft(area), bottomRight(area), fill);
+    draw->AddRect(topLeft(area), bottomRight(area), filled ? kNoteEdgeColour : fill);
+  };
+  for (const NoteView& note : clip.notes) {
+    const Area area = noteArea(roll_, clip, note);
+    const double start = origin + note.start;
+    const bool heard = start >= clip.start && start < windowEnd;
+    const bool selected = selection_.holds(note);
+    if (!selected || (kind != NoteDrag::Kind::Move && kind != NoteDrag::Kind::Resize)) {
+      box(area, selected ? kSelectedNoteColour : heard ? kNoteColour : kUnheardNoteColour,
+          true);
+      continue;
+    }
+    // A note being moved or resized: an outline where it is, whole where it
+    // would end up.
+    box(area, kSelectedNoteColour, false);
+    NoteView moved = note;
+    if (kind == NoteDrag::Kind::Move) {
+      moved.start += drag_.beats();
+      moved.key += drag_.keys();
+    } else {
+      moved.length = std::max(moved.length + drag_.change(), 0.0);
+    }
+    box(noteArea(roll_, clip, moved), kSelectedNoteColour, true);
+  }
+  if (kind == NoteDrag::Kind::Draw) {
+    NoteView drawn;
+    drawn.start = drag_.start() - origin;
+    drawn.length = drag_.length();
+    drawn.key = drag_.key();
+    box(noteArea(roll_, clip, drawn), kSelectedNoteColour, true);
+  } else if (kind == NoteDrag::Kind::Box) {
+    const float left = roll_.timeline.x(drag_.boxFrom());
+    const float top = roll_.keys.y(drag_.boxHigh());
+    draw->AddRect({left, top},
+                  {roll_.timeline.x(drag_.boxTo()),
+                   roll_.keys.y(drag_.boxLow()) + roll_.keys.pixelsPerKey},
+                  kBoxColour);
+  }
+  // The playhead, where the song is.
+  if (const auto position = console_.view().transport.position) {
+    const float x = roll_.timeline.x(*position);
+    draw->AddLine({x, frame.ruler.y}, {x, frame.grid.y + frame.grid.height},
+                  kPlayheadColour, 2.0f);
+  }
+  draw->PopClipRect();
+}
+
+void PianoRollView::drawKeyboard() {
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const Area& keyboard = roll_.frame.keyboard;
+  draw->PushClipRect(topLeft(keyboard), bottomRight(keyboard), true);
+  const int top = std::clamp(roll_.keys.key(keyboard.y), 0, kHighestKey);
+  const int foot =
+      std::clamp(roll_.keys.key(keyboard.y + keyboard.height - 1), 0, kHighestKey);
+  for (int key = foot; key <= top; ++key) {
+    const Area row{keyboard.x, roll_.keys.y(key), keyboard.width,
+                   roll_.keys.pixelsPerKey};
+    const bool black = blackKey(key);
+    const ImU32 colour = key == heldKey_ ? kHeldKeyColour
+                         : black         ? kBlackKeyColour
+                                         : kWhiteKeyColour;
+    // A black key reaches two thirds across, as on a piano.
+    const float width = black ? row.width * 2 / 3 : row.width;
+    draw->AddRectFilled({row.x, row.y}, {row.x + width, row.y + row.height}, colour);
+    draw->AddLine({row.x, row.y + row.height}, {row.x + row.width, row.y + row.height},
+                  kBlackKeyColour);
+    // Each C is named, where its row is tall enough for a name.
+    if (key % 12 == 0 && row.height >= ImGui::GetFontSize() * 0.8f)
+      text(row, keyName(key), kKeyNameColour);
+  }
+  draw->PopClipRect();
+}
+
+} // namespace daw_gui

@@ -1,0 +1,67 @@
+#pragma once
+
+#include "Console.h"
+#include "Layout.h"
+#include "PianoRoll.h"
+#include "ViewData.h"
+
+// The piano roll's drawing code: the selected clip's notes on a grid of keys and
+// beats, the keyboard down its side and a bar of its own above them with the
+// snap, the selected notes' velocity and the count of the clip's other
+// messages. It draws from the console's view data and changes the project only
+// by lines handed to the console: a drag's one line on release, a velocity
+// typed, Delete's removal and the keyboard's audition.
+namespace daw_gui {
+
+class PianoRollView {
+public:
+  explicit PianoRollView(Console& console) : console_(console) {}
+
+  // The pane, from the toolkit's cursor to the end of the space left, for the
+  // clip `clip` of the track `track`; a hint when they name no clip.
+  void draw(modular::NodeId track, modular::NodeId clip);
+
+  // Delete: sends the removal of the selected notes of the clip shown. False,
+  // sending nothing, when no note is selected.
+  bool removeSelected();
+  // A click elsewhere: no note is selected.
+  void clearSelection() { selection_.clear(); }
+  bool dragging() const { return drag_.kind() != NoteDrag::Kind::None; }
+
+  // Where the user is looking, as last drawn: the geometry, the drag, the
+  // selection and the snap, and where the bar's velocity field and snap
+  // chooser are.
+  const RollView& roll() const { return roll_; }
+  const NoteDrag& drag() const { return drag_; }
+  const NoteSelection& selection() const { return selection_; }
+  double snap() const { return snap_; }
+  const Area& velocityField() const { return velocityField_; }
+  const Area& snapField() const { return snapField_; }
+
+private:
+  void bar(const modular::daw::TrackView& track, const modular::daw::ClipView& clip);
+  void pointer(const modular::daw::TrackView& track, const modular::daw::ClipView& clip);
+  void drawGrid(const modular::daw::ClipView& clip);
+  void drawNotes(const modular::daw::ClipView& clip);
+  void drawKeyboard();
+  void send(const std::string& line);
+
+  Console& console_;
+  RollView roll_;
+  NoteSelection selection_;
+  NoteDrag drag_;
+  double snap_ = kStartSnap;
+  // The clip shown, by its track's id and its own; a new one is shown whole.
+  modular::NodeId track_ = modular::kNoNode;
+  modular::NodeId clip_ = modular::kNoNode;
+  bool show_ = false;
+  // The velocity as it is being typed, until Enter sends it.
+  int velocity_ = 0;
+  bool typingVelocity_ = false;
+  // The key held down on the keyboard, or -1.
+  int heldKey_ = -1;
+  Area velocityField_;
+  Area snapField_;
+};
+
+} // namespace daw_gui

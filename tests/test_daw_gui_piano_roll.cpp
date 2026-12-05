@@ -1,0 +1,626 @@
+#include "doctest.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "Arrangement.h"
+#include "PianoRoll.h"
+#include "Session.h"
+#include "SoundFontTestFiles.h"
+
+// The piano roll as plain C++: keys and beats to pixels and back, what is under
+// the pointer, the snap, the note commands' lines and what a press, a drag and a
+// release become. Part of daw_gui_core_tests.
+namespace {
+
+using Lines = std::vector<std::string>;
+using Numbers = std::vector<std::size_t>;
+using daw_gui::NoteDrag;
+using daw_gui::RollHit;
+using modular::daw::ClipView;
+using modular::daw::NoteView;
+
+NoteView note(std::size_t number, double start, double length, int key,
+              int velocity = 100) {
+  NoteView view;
+  view.number = number;
+  view.start = start;
+  view.length = length;
+  view.key = key;
+  view.velocity = velocity;
+  return view;
+}
+
+// Clip #9 at beat 8, its window from beat 4 of its content, 8 beats long: its
+// content begins at beat 4 of the timeline. Notes (in content beats):
+// 1. beat 4, half a beat, key 60
+// 2. beat 5, a beat, key 64
+// 3. beat 6, a beat, key 67
+// 4. beat 7, half a beat, key 72
+ClipView riff() {
+  ClipView clip;
+  clip.id = 9;
+  clip.number = 1;
+  clip.name = "riff";
+  clip.start = 8;
+  clip.length = 8;
+  clip.offset = 4;
+  clip.notes = {note(1, 4, 0.5, 60), note(2, 5, 1, 64), note(3, 6, 1, 67),
+                note(4, 7, 0.5, 72)};
+  return clip;
+}
+
+// A piano roll 20 pixels a beat from beat 0 and 10 pixels a key, with key 79
+// at the top.
+daw_gui::RollView roll() {
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {40, 30, 800, 400}, 20);
+  view.timeline.pixelsPerBeat = 20;
+  view.timeline.scroll = 0;
+  view.keys.pixelsPerKey = 10;
+  view.keys.scroll = 127 - 79;
+  return view;
+}
+
+// The middle of a key's row, and the x of a timeline beat.
+float keyY(const daw_gui::RollView& view, int key) {
+  return view.keys.y(key) + view.keys.pixelsPerKey / 2;
+}
+float beatX(const daw_gui::RollView& view, double beat) { return view.timeline.x(beat); }
+
+constexpr modular::NodeId kTrack = 7;
+
+} // namespace
+
+TEST_CASE("keys and pixels map both ways, the highest key at the top") {
+  daw_gui::KeyAxis keys;
+  keys.top = 100;
+  keys.pixelsPerKey = 10;
+  CHECK(keys.y(127) == 100);
+  CHECK(keys.y(126) == 110);
+  CHECK(keys.y(0) == 1370);
+  CHECK(keys.key(100) == 127);
+  CHECK(keys.key(109.9f) == 127);
+  CHECK(keys.key(110) == 126);
+  CHECK(keys.key(99) == 128);
+  keys.scroll = 67;
+  keys.pixelsPerKey = 16;
+  CHECK(keys.y(60) == 100);
+  CHECK(keys.key(100) == 60);
+  CHECK(keys.key(116) == 59);
+  for (int key : {0, 33, 60, 127}) CHECK(keys.key(keys.y(key) + 1) == key);
+}
+
+TEST_CASE("the piano roll lays out a ruler, the keyboard and the grid") {
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {40, 30, 800, 400}, 20);
+  const auto& frame = view.frame;
+  CHECK(frame.keyboard.x == 40);
+  CHECK(frame.grid.x == frame.keyboard.x + frame.keyboard.width);
+  CHECK(frame.grid.x + frame.grid.width == 840);
+  CHECK(frame.ruler.x == frame.grid.x);
+  CHECK(frame.ruler.y == 30);
+  CHECK(frame.grid.y == frame.ruler.y + frame.ruler.height);
+  CHECK(frame.keyboard.y == frame.grid.y);
+  CHECK(frame.grid.y + frame.grid.height == 430);
+  CHECK(view.timeline.left == frame.grid.x);
+  CHECK(view.keys.top == frame.grid.y);
+  // Beats along the grid as in the arrangement.
+  view.timeline.pixelsPerBeat = 20;
+  view.timeline.scroll = 2;
+  CHECK(view.timeline.x(2) == frame.grid.x);
+  CHECK(view.timeline.beat(frame.grid.x + 50) == doctest::Approx(4.5));
+
+  // A small area gives no part a negative size.
+  daw_gui::placeRoll(view, {0, 0, 10, 5}, 20);
+  for (const auto* area : {&frame.ruler, &frame.keyboard, &frame.grid}) {
+    CHECK(area->width >= 0);
+    CHECK(area->height >= 0);
+  }
+}
+
+TEST_CASE("the keys scroll from key 127 to key 0 and zoom around the pointer") {
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {0, 0, 600, 220}, 20);
+  const float height = view.frame.grid.height;
+  view.keys.pixelsPerKey = 10;
+  view.keys.scroll = 0;
+  daw_gui::scrollKeys(view, -50);
+  CHECK(view.keys.scroll == 0);
+  daw_gui::scrollKeys(view, 55);
+  CHECK(view.keys.scroll == doctest::Approx(5.5));
+  daw_gui::scrollKeys(view, 100000);
+  // Key 0's row ends at the grid's foot.
+  CHECK(view.keys.y(0) + 10 == doctest::Approx(view.frame.grid.y + height));
+
+  view.keys.scroll = 40;
+  const float y = view.frame.grid.y + 63;
+  const int under = view.keys.key(y);
+  daw_gui::zoomKeysAt(view, y, 2);
+  CHECK(view.keys.pixelsPerKey == 20);
+  CHECK(view.keys.key(y) == under);
+  daw_gui::zoomKeysAt(view, y, 100);
+  CHECK(view.keys.pixelsPerKey == daw_gui::kMostPixelsPerKey);
+  daw_gui::zoomKeysAt(view, y, 0.001f);
+  CHECK(view.keys.pixelsPerKey == daw_gui::kFewestPixelsPerKey);
+  CHECK(view.keys.scroll >= 0);
+}
+
+TEST_CASE("a clip shown fills the grid with its window and centres its keys") {
+  daw_gui::RollView view;
+  daw_gui::placeRoll(view, {0, 0, 840, 300}, 20);
+  const ClipView clip = riff();
+  daw_gui::showClip(view, clip);
+  CHECK(view.timeline.x(clip.start) == doctest::Approx(view.frame.grid.x));
+  CHECK(view.timeline.x(clip.start + clip.length) <=
+        view.frame.grid.x + view.frame.grid.width + 0.01f);
+  // Keys 60 to 72: their middle, 66, at the grid's middle.
+  const float middle = view.frame.grid.y + view.frame.grid.height / 2;
+  CHECK(view.keys.key(middle) == 66);
+
+  ClipView empty = clip;
+  empty.notes.clear();
+  daw_gui::showClip(view, empty);
+  CHECK(view.keys.key(middle) == 60);
+}
+
+TEST_CASE("notes lie on their key's row at the clip's start - offset + their start") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  CHECK(daw_gui::contentOrigin(clip) == 4);
+  const daw_gui::Area area = daw_gui::noteArea(view, clip, clip.notes[1]);
+  CHECK(area.x == beatX(view, 9));
+  CHECK(area.width == doctest::Approx(20));
+  CHECK(area.y == view.keys.y(64));
+  CHECK(area.height == 10);
+}
+
+TEST_CASE("what is under the pointer: a note, its end, the grid or the keyboard") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  // Note 2 runs from beat 9 to 10 on key 64.
+  RollHit hit = daw_gui::hitRoll(view, clip, beatX(view, 9.2), keyY(view, 64));
+  CHECK(hit.kind == RollHit::Kind::Note);
+  CHECK(hit.note == 1);
+  CHECK(hit.key == 64);
+  CHECK(hit.beat == doctest::Approx(9.2));
+  // Its left edge is on it; within 6 pixels of its right edge is its end, the
+  // right edge itself not.
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 9), keyY(view, 64)).kind ==
+        RollHit::Kind::Note);
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 10) - 5, keyY(view, 64)).kind ==
+        RollHit::Kind::NoteEnd);
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 10), keyY(view, 64)).kind ==
+        RollHit::Kind::Grid);
+  // Another key's row at the same time: the grid.
+  hit = daw_gui::hitRoll(view, clip, beatX(view, 9.5), keyY(view, 65));
+  CHECK(hit.kind == RollHit::Kind::Grid);
+  CHECK(hit.key == 65);
+  // A note 10 pixels wide: only its right half takes the end.
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 8) + 3, keyY(view, 60)).kind ==
+        RollHit::Kind::Note);
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 8) + 7, keyY(view, 60)).kind ==
+        RollHit::Kind::NoteEnd);
+  // The keyboard, by key; the ruler and outside, nothing.
+  hit = daw_gui::hitRoll(view, clip, view.frame.keyboard.x + 3, keyY(view, 70));
+  CHECK(hit.kind == RollHit::Kind::Keyboard);
+  CHECK(hit.key == 70);
+  CHECK(daw_gui::hitRoll(view, clip, beatX(view, 9.2), view.frame.ruler.y + 2).kind ==
+        RollHit::Kind::Nothing);
+  CHECK(daw_gui::hitRoll(view, clip, 900, keyY(view, 64)).kind == RollHit::Kind::Nothing);
+  // Below key 0 or above key 127, on the grid: nothing.
+  daw_gui::RollView high = view;
+  high.keys.scroll = -2;
+  CHECK(daw_gui::hitRoll(high, clip, beatX(view, 3), high.keys.top + 1).kind ==
+        RollHit::Kind::Nothing);
+}
+
+TEST_CASE("the snap: the nearest grid line, the cell below, or a thousandth when off") {
+  CHECK(daw_gui::snapTo(9.3, 0.25) == 9.25);
+  CHECK(daw_gui::snapTo(9.4, 0.25) == 9.5);
+  CHECK(daw_gui::snapTo(9.4, 1) == 9);
+  CHECK(daw_gui::snapTo(10.1, 4) == 12);
+  CHECK(daw_gui::snapTo(-0.4, 1) == 0);
+  CHECK(daw_gui::snapTo(9.12345, 0) == doctest::Approx(9.123));
+  CHECK(daw_gui::snapBelow(9.4, 0.25) == 9.25);
+  CHECK(daw_gui::snapBelow(9.99, 1) == 9);
+  CHECK(daw_gui::snapBelow(9.12345, 0) == doctest::Approx(9.123));
+  CHECK(daw_gui::shortestNote(0.5) == 0.5);
+  CHECK(daw_gui::shortestNote(0) == 0.125);
+  // The choices, from none to a bar; a sixteenth to start with.
+  const auto& choices = daw_gui::snapChoices();
+  REQUIRE(choices.size() >= 3);
+  CHECK(std::string(choices.front().name) == "Off");
+  CHECK(choices.front().beats == 0);
+  CHECK(choices.back().beats == 4);
+  bool start = false;
+  for (const auto& choice : choices) start = start || choice.beats == daw_gui::kStartSnap;
+  CHECK(start);
+}
+
+TEST_CASE("keys are named from middle C, C4, and the piano's black keys are known") {
+  CHECK(daw_gui::keyName(60) == "C4");
+  CHECK(daw_gui::keyName(61) == "C#4");
+  CHECK(daw_gui::keyName(59) == "B3");
+  CHECK(daw_gui::keyName(0) == "C-1");
+  CHECK(daw_gui::keyName(127) == "G9");
+  CHECK_FALSE(daw_gui::blackKey(60));
+  CHECK(daw_gui::blackKey(61));
+  CHECK(daw_gui::blackKey(70));
+  CHECK_FALSE(daw_gui::blackKey(71));
+}
+
+TEST_CASE("the note commands' lines name the track and clip by id") {
+  CHECK(daw_gui::noteNumbersText({3}) == "3");
+  CHECK(daw_gui::noteNumbersText({4, 1}) == "1,4");
+  CHECK(daw_gui::noteNumbersText({2, 3, 4, 5}) == "2-5");
+  CHECK(daw_gui::noteNumbersText({5, 1, 3, 4}) == "1,3-5");
+  CHECK(daw_gui::noteNumbersText({1, 2, 4, 5, 7}) == "1-2,4-5,7");
+  CHECK(daw_gui::noteAddLine(7, 9, 9.25, 0.5, 64) == "note add #7 #9 3:2.25 0.5 64");
+  CHECK(daw_gui::noteMoveLine(7, 9, {2, 3}, 10, 62) == "note move #7 #9 2-3 3:3 62");
+  CHECK(daw_gui::noteResizeLine(7, 9, {2}, 1.5) == "note resize #7 #9 2 1.5");
+  CHECK(daw_gui::noteResizeByLine(7, 9, {1, 3}, 0.25) == "note resize #7 #9 1,3 +0.25");
+  CHECK(daw_gui::noteResizeByLine(7, 9, {1, 3}, -0.5) == "note resize #7 #9 1,3 -0.5");
+  CHECK(daw_gui::noteVelocityLine(7, 9, {1, 2, 3}, 80) == "note velocity #7 #9 1-3 80");
+  CHECK(daw_gui::noteRemoveLine(7, 9, {4}) == "note remove #7 #9 4");
+  CHECK(daw_gui::auditionLine(7, 60) == "audition #7 60");
+}
+
+TEST_CASE("the note commands' lines are commands the session takes") {
+  modular::daw::Session::Options quiet;
+  quiet.device = {};
+  modular::daw::Session session(quiet);
+  for (const std::string& line :
+       Lines{daw_gui::noteAddLine(99, 9, 9.25, 0.5, 64),
+             daw_gui::noteMoveLine(99, 9, {2, 3}, 10, 62),
+             daw_gui::noteResizeLine(99, 9, {2}, 1.5),
+             daw_gui::noteResizeByLine(99, 9, {1, 3}, -0.5),
+             daw_gui::noteVelocityLine(99, 9, {1}, 80),
+             daw_gui::noteRemoveLine(99, 9, {4}), daw_gui::auditionLine(99, 60)}) {
+    const std::string reply = session.run(line);
+    CHECK_MESSAGE(session.failed(), line);
+    CHECK_MESSAGE(reply == "error: track: no track #99\n", line << " -> " << reply);
+  }
+}
+
+TEST_CASE("a click on the grid draws a note a grid step long in the cell under it") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  selection.add(clip.notes[0]);
+  NoteDrag drag;
+  drag.press(view, kTrack, clip, selection, beatX(view, 11.6), keyY(view, 62), false,
+             0.25);
+  CHECK(drag.kind() == NoteDrag::Kind::Draw);
+  CHECK(drag.start() == 11.5);
+  CHECK(drag.length() == 0.25);
+  CHECK(drag.key() == 62);
+  CHECK(selection.empty());
+  CHECK(drag.release(selection) == "note add #7 #9 3:4.5 0.25 62");
+  CHECK(drag.kind() == NoteDrag::Kind::None);
+  // The drawn note is selected alone, once the view reads it.
+  ClipView drawn = clip;
+  drawn.notes.push_back(note(5, 7.5, 0.25, 62));
+  CHECK(selection.numbers(drawn) == Numbers{5});
+}
+
+TEST_CASE("a drag on the grid stretches the drawn note along the grid") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+  drag.press(view, kTrack, clip, selection, beatX(view, 12.1), keyY(view, 48), false, 1);
+  CHECK(drag.start() == 12);
+  drag.move(view, beatX(view, 14.4), keyY(view, 50));
+  CHECK(drag.dragging());
+  CHECK(drag.length() == 2);
+  // The key stays the one pressed; a drag back before the start keeps a step.
+  CHECK(drag.key() == 48);
+  drag.move(view, beatX(view, 10), keyY(view, 48));
+  CHECK(drag.length() == 1);
+  drag.move(view, beatX(view, 15.2), keyY(view, 48));
+  CHECK(drag.release(selection) == "note add #7 #9 4:1 3 48");
+
+  SUBCASE("with no snap, to a thousandth") {
+    drag.press(view, kTrack, clip, selection, beatX(view, 12.1), keyY(view, 48), false,
+               0);
+    CHECK(drag.start() == doctest::Approx(12.1));
+    CHECK(drag.length() == 0.125);
+    drag.move(view, beatX(view, 13.35), keyY(view, 48));
+    CHECK(drag.release(selection) == "note add #7 #9 4:1.1 1.25 48");
+  }
+  SUBCASE("not before the clip's content begins") {
+    drag.press(view, kTrack, clip, selection, beatX(view, 3.5), keyY(view, 48), false,
+               1);
+    CHECK(drag.kind() == NoteDrag::Kind::None);
+    CHECK_FALSE(drag.release(selection));
+  }
+}
+
+TEST_CASE("a note dragged gives one move to the snapped time and the key under it") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+  // Note 3 at beat 10, key 67, grabbed a quarter beat in.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
+             0.5);
+  CHECK(drag.kind() == NoteDrag::Kind::Move);
+  CHECK(selection.numbers(clip) == Numbers{3});
+  drag.move(view, beatX(view, 10.27), keyY(view, 67));
+  CHECK_FALSE(drag.dragging());
+  for (const double beat : {11.0, 12.1, 12.95})
+    drag.move(view, beatX(view, beat), keyY(view, 69));
+  CHECK(drag.dragging());
+  // 10 + 12.95 - 10.25 = 12.7, snapped to 12.5; key 69.
+  CHECK(drag.beats() == 2.5);
+  CHECK(drag.keys() == 2);
+  CHECK(drag.release(selection) == "note move #7 #9 3 4:1.5 69");
+  // The selection follows the note to where it went.
+  ClipView moved = clip;
+  moved.notes[2] = note(3, 8.5, 1, 69);
+  CHECK(selection.numbers(moved) == Numbers{3});
+
+  SUBCASE("a press and release without a drag selects the note alone") {
+    selection.clear();
+    for (const auto& each : clip.notes) selection.add(each);
+    drag.press(view, kTrack, clip, selection, beatX(view, 9.5), keyY(view, 64), false,
+               0.5);
+    CHECK(selection.numbers(clip) == Numbers{1, 2, 3, 4});
+    CHECK_FALSE(drag.release(selection));
+    CHECK(selection.numbers(clip) == Numbers{2});
+  }
+  SUBCASE("a drag back to where it began sends nothing") {
+    drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
+               0.5);
+    drag.move(view, beatX(view, 13), keyY(view, 60));
+    drag.move(view, beatX(view, 10.3), keyY(view, 67));
+    CHECK(drag.dragging());
+    CHECK_FALSE(drag.release(selection));
+  }
+  SUBCASE("Escape sends nothing") {
+    drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
+               0.5);
+    drag.move(view, beatX(view, 13), keyY(view, 60));
+    drag.cancel();
+    CHECK(drag.kind() == NoteDrag::Kind::None);
+    CHECK_FALSE(drag.release(selection));
+  }
+}
+
+TEST_CASE("a box selection then a drag gives one command naming every selected note") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+  // With the modifier, from empty space: a box over notes 2 and 3 (beats 9 to
+  // 11, keys 64 and 67), not over 1 or 4.
+  drag.press(view, kTrack, clip, selection, beatX(view, 9.2), keyY(view, 68), true, 0.25);
+  CHECK(drag.kind() == NoteDrag::Kind::Box);
+  drag.move(view, beatX(view, 10.5), keyY(view, 63));
+  CHECK(drag.boxFrom() == doctest::Approx(9.2));
+  CHECK(drag.boxTo() == doctest::Approx(10.5));
+  CHECK(drag.boxLow() == 63);
+  CHECK(drag.boxHigh() == 68);
+  CHECK_FALSE(drag.release(selection));
+  CHECK(selection.numbers(clip) == Numbers{2, 3});
+  // The modifier on note 4 adds it, and on note 3 takes it out again.
+  drag.press(view, kTrack, clip, selection, beatX(view, 11.1), keyY(view, 72), true, 0.25);
+  CHECK(drag.kind() == NoteDrag::Kind::None);
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.1), keyY(view, 67), true, 0.25);
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.2), keyY(view, 67), true, 0.25);
+  CHECK(selection.numbers(clip) == Numbers{2, 3, 4});
+
+  // A drag of note 3 moves all three: the first, note 2, from beat 9 by the
+  // same 1.5 beats and down three keys.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.1), keyY(view, 67), false,
+             0.25);
+  drag.move(view, beatX(view, 11.6), keyY(view, 64));
+  CHECK(drag.beats() == 1.5);
+  CHECK(drag.keys() == -3);
+  CHECK(drag.release(selection) == "note move #7 #9 2-4 3:3.5 61");
+}
+
+TEST_CASE("a move stops at the content's start and at the keys' ends") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  for (const auto& each : clip.notes) selection.add(each);
+  NoteDrag drag;
+  // Note 1 starts the content at its beat 4 (timeline 8): no earlier.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.2), keyY(view, 67), false, 1);
+  drag.move(view, beatX(view, 2), keyY(view, 67));
+  CHECK(drag.beats() == -4);
+  drag.move(view, beatX(view, 2), view.keys.y(127) - 500);
+  // Note 4 is key 72: at most 55 keys up.
+  CHECK(drag.keys() == 55);
+  CHECK(drag.release(selection) == "note move #7 #9 1-4 2:1 115");
+}
+
+TEST_CASE("a note's end dragged resizes it, and several by the same change") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+  // Note 2 ends at beat 10.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
+             0.5);
+  CHECK(drag.kind() == NoteDrag::Kind::Resize);
+  drag.move(view, beatX(view, 11.3), keyY(view, 70));
+  CHECK(drag.change() == 1.5);
+  CHECK(drag.release(selection) == "note resize #7 #9 2 2.5");
+  CHECK(selection.numbers(clip) == Numbers{2});
+
+  // Never shorter than a grid step.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
+             0.5);
+  drag.move(view, beatX(view, 5), keyY(view, 64));
+  CHECK(drag.change() == -0.5);
+  CHECK(drag.release(selection) == "note resize #7 #9 2 0.5");
+
+  // Several: notes 1 (half a beat) and 2 (a beat) by the same change, which
+  // leaves the shortest at least a grid step.
+  selection.add(clip.notes[0]);
+  drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
+             0.25);
+  drag.move(view, beatX(view, 10.6), keyY(view, 64));
+  CHECK(drag.release(selection) == "note resize #7 #9 1-2 +0.5");
+  drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
+             0.25);
+  drag.move(view, beatX(view, 9.1), keyY(view, 64));
+  CHECK(drag.change() == -0.25);
+  CHECK(drag.release(selection) == "note resize #7 #9 1-2 -0.25");
+}
+
+TEST_CASE("the selection keeps notes by what they are and forgets those gone") {
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  selection.add(clip.notes[1]);
+  selection.add(clip.notes[3]);
+  selection.add(clip.notes[3]);
+  CHECK(selection.numbers(clip) == Numbers{2, 4});
+  CHECK(selection.holds(clip.notes[3]));
+  selection.toggle(clip.notes[3]);
+  CHECK(selection.numbers(clip) == Numbers{2});
+  // Renumbered: a note added before it does not change what is selected.
+  ClipView more = clip;
+  more.notes.insert(more.notes.begin(), note(1, 4, 0.25, 50));
+  for (std::size_t i = 0; i < more.notes.size(); ++i) more.notes[i].number = i + 1;
+  CHECK(selection.numbers(more) == Numbers{3});
+  selection.shift(1, 2);
+  CHECK(selection.numbers(clip).empty());
+  selection.keepOnly(clip);
+  CHECK(selection.empty());
+}
+
+TEST_CASE("a clip in the arrangement shows the notes of its window in miniature") {
+  daw_gui::Timeline timeline;
+  timeline.left = 100;
+  timeline.pixelsPerBeat = 10;
+  const ClipView clip = riff();
+  // The clip from beat 8 to 16: x 180 to 260.
+  const daw_gui::Area box{180, 40, 80, 26};
+  const auto notes = daw_gui::miniatureNotes(timeline, box, clip);
+  REQUIRE(notes.size() == 4);
+  // Note 2, from beat 9 to 10, key 64 of keys 60 to 72.
+  CHECK(notes[1].x == 190);
+  CHECK(notes[1].width == 10);
+  for (const auto& each : notes) {
+    CHECK(each.y >= box.y);
+    CHECK(each.y + each.height <= box.y + box.height + 0.01f);
+  }
+  // The highest key at the top, the lowest at the foot.
+  CHECK(notes[3].y == doctest::Approx(box.y));
+  CHECK(notes[0].y + notes[0].height == doctest::Approx(box.y + box.height));
+  CHECK(notes[1].y > notes[2].y);
+
+  // A note before the window is not shown; one crossing its end is cut there.
+  ClipView trimmed = clip;
+  trimmed.notes.push_back(note(5, 1, 1, 50));
+  trimmed.notes.push_back(note(6, 11, 4, 55));
+  const auto cut = daw_gui::miniatureNotes(timeline, box, trimmed);
+  REQUIRE(cut.size() == 5);
+  CHECK(cut[4].x == 250);
+  CHECK(cut[4].width == 10);
+
+  ClipView empty = clip;
+  empty.notes.clear();
+  CHECK(daw_gui::miniatureNotes(timeline, box, empty).empty());
+}
+
+namespace {
+
+// A folder of the test's own, removed afterwards.
+struct Folder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() /
+      ("modular-daw-gui-roll-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  Folder() {
+    if (!std::filesystem::create_directory(path))
+      throw std::runtime_error("could not reserve test directory");
+  }
+  ~Folder() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+std::string toneFont(const Folder& folder) {
+  sf2test::File file;
+  file.samples = {sf2test::Sample{"tone", std::vector<std::int16_t>(64, 1000)}};
+  file.instruments.push_back(
+      {"tone", {sf2test::Zone{{sf2test::set(sf2test::gen::kSampleId, 0)}}}});
+  file.presets.push_back(
+      {"piano", 0, 0, {{{sf2test::set(sf2test::gen::kInstrument, 0)}}}});
+  const auto bytes = sf2test::build(file);
+  const auto path = (folder.path / "tone.sf2").string();
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+  return path;
+}
+
+} // namespace
+
+TEST_CASE("the lines a drag sends move, resize and remove the notes in the session") {
+  Folder folder;
+  modular::daw::Session::Options quiet;
+  quiet.device = {};
+  modular::daw::Session session(quiet);
+  const auto run = [&](const std::string& line) {
+    const std::string reply = session.run(line);
+    REQUIRE_MESSAGE(!session.failed(), line << " -> " << reply);
+  };
+  run("track add Bass \"" + toneFont(folder) + '"');
+  run("clip new Bass 3 2 riff");
+  const auto clipOf = [&] { return session.view().tracks.at(0).clips.at(0); };
+  const auto track = session.view().tracks.at(0).id;
+  auto view = roll();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+
+  // Four notes drawn by clicks, from bar 3 (beat 8), a beat apart.
+  const std::vector<std::pair<double, int>> phrase{{8, 60}, {9, 64}, {10, 67}, {11, 72}};
+  for (const auto& [beat, key] : phrase) {
+    drag.press(view, track, clipOf(), selection, beatX(view, beat + 0.1), keyY(view, key),
+               false, 0.5);
+    run(*drag.release(selection));
+  }
+  REQUIRE(clipOf().notes.size() == 4);
+  CHECK(selection.numbers(clipOf()) == Numbers{4});
+
+  // Box notes 2 and 3, then drag them a beat later and a key up.
+  drag.press(view, track, clipOf(), selection, beatX(view, 8.9), keyY(view, 68), true,
+             0.5);
+  drag.move(view, beatX(view, 10.2), keyY(view, 63));
+  CHECK_FALSE(drag.release(selection));
+  selection.toggle(clipOf().notes[3]);
+  REQUIRE(selection.numbers(clipOf()) == Numbers{2, 3});
+  drag.press(view, track, clipOf(), selection, beatX(view, 9.2), keyY(view, 64), false,
+             0.5);
+  drag.move(view, beatX(view, 10.2), keyY(view, 65));
+  run(*drag.release(selection));
+  ClipView clip = clipOf();
+  CHECK(clip.notes[1].start == 2);
+  CHECK(clip.notes[1].key == 65);
+  CHECK(clip.notes[2].start == 3);
+  CHECK(clip.notes[2].key == 68);
+  CHECK(selection.numbers(clip) == Numbers{2, 3});
+
+  // Their ends a half beat longer, then both removed.
+  drag.press(view, track, clip, selection, beatX(view, 10.5) - 2, keyY(view, 65), false,
+             0.5);
+  drag.move(view, beatX(view, 11), keyY(view, 65));
+  run(*drag.release(selection));
+  CHECK(clipOf().notes[1].length == 1);
+  CHECK(clipOf().notes[2].length == 1);
+  run(daw_gui::noteRemoveLine(track, clip.id, selection.numbers(clipOf())));
+  CHECK(clipOf().notes.size() == 2);
+}
