@@ -82,3 +82,9 @@ the implementing session itself in turn rather than by parallel review agents.
   The ticket's "loop commands" are sent as one line, `loop <start> <end> on`, the
   form `docs/daw.md` added for this drag, so one gesture is one line and one undo
   step.
+
+**2026-12-05 — main merged.** `origin/main` with PR 76 (ticket 09, edits while playing)
+merged in, no rebase; it merged cleanly. A ruler drag and **Loop** now work while
+playing: the wrap test goes on to drag a shorter range and switch the loop off while
+the song plays, and checks the playhead goes round the new range, then past it. The
+"The loop by drag" bullet in `docs/daw-gui.md` says so instead of the refusal.

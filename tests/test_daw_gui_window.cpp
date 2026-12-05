@@ -1157,8 +1157,33 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   CHECK(contains(after, barText(console)));
   CHECK(contains(after, "Bar 1:1."));
 
+  // While it plays, a drag sets a shorter range, beats 0 to 2: 100 blocks, 2.13
+  // beats, go round it.
+  toolkit.press(window, timeline.x(0.2), ruler);
+  toolkit.move(window, timeline.x(2.1), ruler);
+  toolkit.release(window);
+  console.finish();
+  REQUIRE(console.view().transport.playing);
+  CHECK(console.view().transport.loop->end == 2);
+  for (int block = 0; block < 100; ++block) REQUIRE(session.step());
+  toolkit.frame(window);
+  const double shorter = *console.view().transport.position;
+  CHECK(shorter > 0);
+  CHECK(shorter < 2);
+  CHECK(contains(toolkit.frame(window), barText(console)));
+
+  // Loop switched off while playing: the playhead goes on past the range.
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  CHECK_FALSE(console.view().transport.loop->on);
+  CHECK(console.view().transport.playing);
+  for (int block = 0; block < 100; ++block) REQUIRE(session.step());
+  toolkit.frame(window);
+  CHECK(*console.view().transport.position > 2);
+
   toolkit.key(window, ImGuiKey_Space);
   console.finish();
-  CHECK(linesOf(console) == Lines{"loop 1:1 2:1 on", "play", "stop"});
+  CHECK(linesOf(console) ==
+        Lines{"loop 1:1 2:1 on", "play", "loop 1:1 1:3 on", "loop off", "stop"});
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
 }

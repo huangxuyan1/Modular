@@ -138,10 +138,10 @@ the finished gesture's line reaches the session.
   the one nearest the pointer, whichever way it went, never before bar 1. Letting go
   sends one `loop` line that sets that range and switches the loop on, or nothing
   when both ends snapped to the same line; **Escape** cancels the drag and sends
-  nothing, not even a seek. While the song plays the line is sent all the same and
-  the session answers as it does at the prompt: until editing while playing lands
-  (DAW GUI ticket 09), a `loop` that sets something is refused with
-  `error: stop before editing`.
+  nothing, not even a seek. The drag and **Loop** work stopped or playing, as `loop`
+  does at the prompt ([daw.md](daw.md#editing-while-playing)): while the song plays a
+  new range or switch is heard from the next block, and the playhead goes round the
+  new range.
 - **Dragging.** A press on a clip or a header becomes a drag once the pointer has
   moved 4 pixels; a press and release closer together is a click, which moves
   nothing. While a clip is dragged it is drawn as an outline where it is and whole
@@ -345,7 +345,7 @@ in CTest beside the purity check, on every platform.
   the band follows; **Loop** showing the switch and turning it off and on; Escape
   during a drag and a click that seeks; and, with a stepped device, a song looping
   bar 1 whose position drawn is inside the loop before the wrap and back near its
-  start after it. It runs in hosted CI.
+  start after it, then a range dragged and **Loop** switched while it plays. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
