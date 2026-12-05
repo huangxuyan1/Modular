@@ -56,8 +56,9 @@ or a console line is being typed: an empty console prompt does not take Space, a
 line typed there never starts with a space. Dear ImGui's keyboard navigation is off,
 since its Space would also press the last button clicked. **Loop** is a check box that
 shows whether the loop is on, read from the view data, and sends `loop on` or
-`loop off` when clicked; a project saved before the transport supernode has no loop
-yet, shows it off, and gains one at that line, as at the prompt. The position shows
+`loop off` when clicked, greyed while a line runs or the project has no single
+transport; a project saved before the transport supernode has no loop yet, shows it
+off, and gains one at that line, as at the prompt. The position shows
 the bar and beat the playhead is at, read from the view data, and moves while the song
 plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
 to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). The tempo
