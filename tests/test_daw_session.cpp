@@ -34,6 +34,11 @@
 #include "SoundFontTestFiles.h"
 #include "WavTestFiles.h"
 
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#include <stdlib.h>
+#endif
+
 // The DAW session, driven by command text as the prompt drives it, with no
 // sound card. Every soundfont and MIDI file is built here and written to a
 // folder of the test's own; the repository ships none.
@@ -45,6 +50,20 @@ using sf2test::set;
 namespace gen = sf2test::gen;
 
 namespace {
+
+#if defined(_MSC_VER) && defined(_DEBUG)
+// A Debug build's runtime reports, such as a heap corruption found at a free,
+// go to stderr and end the run, instead of a dialog that waits for a click:
+// the play tests run threads, and a crash there must fail at once.
+const bool kReportsToStderr = [] {
+  for (const int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+    _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+  }
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  return true;
+}();
+#endif
 
 // --- files ---------------------------------------------------------------
 
@@ -1813,7 +1832,7 @@ struct CountingDevice : daw::SoundDevice {
   std::shared_ptr<std::atomic<std::size_t>> blocks;
 };
 
-TEST_CASE("the views read while the worker plays and meters every block") {
+TEST_CASE("the views read the project while the worker plays and meters it") {
 #ifdef __EMSCRIPTEN__
   return; // no threads to play on
 #endif
