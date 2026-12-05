@@ -1801,6 +1801,47 @@ TEST_CASE("play gives the prompt back at once and runs on a worker until stop") 
   CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
 }
 
+// Counts the blocks it is given and keeps none, so a play loop that runs as
+// fast as it can for a while holds no growing memory.
+struct CountingDevice : daw::SoundDevice {
+  explicit CountingDevice(std::shared_ptr<std::atomic<std::size_t>> blocks)
+      : blocks(std::move(blocks)) {}
+  std::string write(std::span<const float>, std::span<const float>) override {
+    ++*blocks;
+    return {};
+  }
+  std::shared_ptr<std::atomic<std::size_t>> blocks;
+};
+
+TEST_CASE("the views read while the worker plays and meters every block") {
+#ifdef __EMSCRIPTEN__
+  return; // no threads to play on
+#endif
+  Folder folder;
+  const auto blocks = std::make_shared<std::atomic<std::size_t>>(0);
+  Session session(Session::Options{
+      64, [blocks](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<CountingDevice>(blocks);
+      }});
+  const auto font = folder.write("steady.sf2", steadyFont(8000, -12000));
+  const auto song = folder.write("song.mid", notes(4));
+  for (const char* name : {"One", "Two", "Three", "Four"}) {
+    session.run(std::string("track add ") + name + " " + font);
+    session.run(std::string("clip import ") + name + " " + song);
+  }
+  REQUIRE(session.run("play") == "playing from bar 1:1\n");
+  // The device does not pace the loop: it meters block after block, reading
+  // every track, while this thread reads the same tracks for its views.
+  for (int i = 0; i < 400; ++i) {
+    REQUIRE(session.run("status").ends_with(", playing\n"));
+    REQUIRE(session.run("tracks").find("Four") != std::string::npos);
+    REQUIRE(session.run("mixer").find("Four") != std::string::npos);
+    REQUIRE(session.run("arrangement").find("Four") != std::string::npos);
+  }
+  session.run("stop");
+  CHECK(*blocks > 0);
+}
+
 TEST_CASE("while playing, save runs and new and open, even repeated, are refused") {
   Player player;
   player.song(notes(4));
