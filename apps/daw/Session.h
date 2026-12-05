@@ -63,6 +63,10 @@ public:
   // Whether the project differs from its snapshot at its last new, open or
   // save: what makes new, open and quit ask first.
   bool unsaved() const;
+  // Whether `undo` and `redo` have a step to take: what greys a window's
+  // Undo and Redo.
+  bool canUndo() const { return project_.canUndo(); }
+  bool canRedo() const { return project_.canRedo(); }
 
   // For a session made with stepByHand: runs one turn of the play loop, one
   // block. Returns whether it still plays.

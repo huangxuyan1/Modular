@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Arrangement.h"
+#include "ClipEdits.h"
 #include "Console.h"
 #include "FileMenu.h"
 #include "Gestures.h"
@@ -57,6 +58,8 @@ public:
   const ArrangementView& arrangement() const { return arrangement_; }
   // The drag in progress, if any, and its preview.
   const Drag& drag() const { return drag_; }
+  // The trim or copy being dragged, if any, and its preview.
+  const ClipEdit& clipEdit() const { return edit_; }
   // A press on the ruler in progress, if any, and the loop range it previews.
   const RulerDrag& rulerDrag() const { return ruler_; }
   // The mixer's controls, in the headers and the mixer pane.
@@ -85,6 +88,18 @@ private:
   // it would send was read before that line changed the project.
   void send(const std::string& line);
   void playOrStop();
+  // Clip edits and undo (WindowEdits.cpp).
+  bool typing() const;
+  // Whether a press on the arrangement has taken a clip, an edge, a header or
+  // the ruler, or one on the piano roll's grid a note or its end, dragged yet
+  // or not.
+  bool pressed() const;
+  void editKeys();
+  void drawEditMenu();
+  void drawUndoRedo();
+  void drawClipEditItems();
+  void splitAtPlayhead(Selection target);
+  void duplicate(Selection target);
 
   Console& console_;
   // The system's soundfont chooser; the File menu has the rest.
@@ -94,14 +109,16 @@ private:
   ArrangementView arrangement_;
   Selection selection_;
   Drag drag_;
+  ClipEdit edit_;
   RulerDrag ruler_;
   MixerView mixer_;
   PianoRollView piano_;
   // Whether the bottom pane showed the piano roll in the last frame, so Delete
   // removes its selected notes.
   bool pianoOpen_ = false;
-  // The clip or track whose menu is open.
+  // The clip or track whose menu is open, and the beat it was opened at.
   Selection menuTarget_;
+  double menuBeat_ = 0;
   // A name being edited in place, until Enter or a click elsewhere sends it
   // and Escape drops it.
   struct Rename {

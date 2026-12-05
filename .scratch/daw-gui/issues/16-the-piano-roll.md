@@ -33,10 +33,10 @@ side plays that key. Clips in the arrangement show their notes in miniature.
       compare the `notes` view with the expected phrase; move, resize, delete, velocity;
       undo after each.
       **Done without the test engine,** which is not approved: `daw_gui_window_tests`
-      on Dear ImGui's null backend, as tickets 04, 08, 10 and 17. The undo is a typed
-      `undo` line, since Ctrl+Z comes with ticket 15. The phrase's four notes are
-      undone together at the end; move, resize, velocity and delete are each undone
-      right after.
+      on Dear ImGui's null backend, as tickets 04, 08, 10 and 17. Once ticket 15
+      (PR 82) merged into this branch, move, resize, velocity and delete are each
+      undone right after by Ctrl+Z; the phrase's four notes are undone together at
+      the end by typed `undo` lines.
 - [x] The `daw_gui` doc follows.
 
 ## Delivery record
@@ -64,6 +64,8 @@ arrangement click) and draws the miniatures in its clips. The build check allows
 - Delete removes selected notes while the piano roll shows; a click in the arrangement
   clears the note selection so Delete goes to the clip.
 - Velocity is a typed field for the selected notes, clamped to 1 to 127.
+- A note drag counts as a press (`Window::pressed`, from ticket 15), so Space, Delete,
+  Ctrl+Z, Ctrl+Y, Ctrl+E and Ctrl+D wait for its release.
 - The keyboard sends `audition` once per press, never per drag frame. Wheel: keys;
   Shift: time; Ctrl: zoom time; Alt: zoom keys.
 

@@ -207,6 +207,7 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
   apps/daw_gui/Faders.cpp apps/daw_gui/FileMenu.cpp apps/daw_gui/Gestures.cpp
   apps/daw_gui/Layout.cpp apps/daw_gui/LoopRegion.cpp apps/daw_gui/PianoRoll.cpp)
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -215,6 +216,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   # The drawing code, apart from the program, so a test runs it with no window.
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
     apps/daw_gui/PianoRollView.cpp apps/daw_gui/Window.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
@@ -400,6 +402,7 @@ endif()
 add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp
   tests/test_daw_gui_faders.cpp tests/test_daw_gui_loop.cpp
   tests/test_daw_gui_piano_roll.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_clip_edits.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
 add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)

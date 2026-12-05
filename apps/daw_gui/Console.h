@@ -14,8 +14,8 @@
 // The console onto the DAW session: the window's one way into the project
 // (ADR-0009). Every line goes through the session's run(), the call daw_cli
 // makes, and is kept with its reply for the console pane to list. Between
-// lines it reads the session: the view data, the project's file and whether
-// it has unsaved changes.
+// lines it reads the session: the view data, the project's file, whether it
+// has unsaved changes and whether undo and redo have a step to take.
 namespace daw_gui {
 
 struct ConsoleEntry {
@@ -62,6 +62,9 @@ public:
   // The file `save` alone writes to; empty while the project has none.
   const std::string& file() const { return file_; }
   bool unsaved() const { return unsaved_; }
+  // Whether `undo` and `redo` have a step to take.
+  bool canUndo() const { return canUndo_; }
+  bool canRedo() const { return canRedo_; }
   // Whether `quit` has ended the session, so the window closes.
   bool quitting() const { return quitting_; }
 
@@ -75,6 +78,8 @@ private:
   modular::daw::ViewData view_;
   std::string file_;
   bool unsaved_ = false;
+  bool canUndo_ = false;
+  bool canRedo_ = false;
   bool quitting_ = false;
 
   // Shared with the worker, under mutex_.
