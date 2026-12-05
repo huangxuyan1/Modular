@@ -10,11 +10,13 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "Arrangement.h"
 #include "Console.h"
 #include "FileMenu.h"
+#include "Gestures.h"
 #include "Layout.h"
 #include "Pacer.h"
 #include "Session.h"
@@ -438,6 +440,217 @@ TEST_CASE("positions are written as bar and beat, and a ruler click seeks to a b
   session.run(daw_gui::seekLine(9.7));
   REQUIRE(session.view().transport.position);
   CHECK(*session.view().transport.position == 9);
+}
+
+// --- the arrangement's gestures ---------------------------------------------------
+
+TEST_CASE("the grid is a beat while beat lines are drawn, a bar otherwise") {
+  daw_gui::Timeline timeline;
+  timeline.pixelsPerBeat = daw_gui::kBeatLinePixels;
+  CHECK(daw_gui::gridOf(timeline) == 1);
+  timeline.pixelsPerBeat = 61;
+  CHECK(daw_gui::gridOf(timeline) == 1);
+  timeline.pixelsPerBeat = daw_gui::kBeatLinePixels - 1;
+  CHECK(daw_gui::gridOf(timeline) == 4);
+  timeline.pixelsPerBeat = daw_gui::kFewestPixelsPerBeat;
+  CHECK(daw_gui::gridOf(timeline) == 4);
+
+  CHECK(daw_gui::snapNearest(9.4, 1) == 9);
+  CHECK(daw_gui::snapNearest(9.6, 1) == 10);
+  CHECK(daw_gui::snapNearest(9.6, 4) == 8);
+  CHECK(daw_gui::snapNearest(10.1, 4) == 12);
+  CHECK(daw_gui::snapNearest(-3, 4) == 0);
+  CHECK(daw_gui::snapDown(9.9, 1) == 9);
+  CHECK(daw_gui::snapDown(15.9, 4) == 12);
+  CHECK(daw_gui::snapDown(16, 4) == 16);
+  CHECK(daw_gui::snapDown(-0.5, 1) == 0);
+}
+
+TEST_CASE("the gestures' lines name tracks and clips by id and quote their words") {
+  CHECK(daw_gui::quotedWord("Lead synth") == "\"Lead synth\"");
+  CHECK(daw_gui::quotedWord("say \"hi\"") == "\"say hi\"");
+  CHECK(daw_gui::trackAddLine("Bass", "C:\\fonts\\my font.sf2", "0:33") ==
+        "track add \"Bass\" \"C:\\fonts\\my font.sf2\" 0:33");
+  for (const char* none : {"", "  "})
+    CHECK(daw_gui::trackAddLine("Bass", "bass.sf2", none) ==
+          "track add \"Bass\" \"bass.sf2\"");
+  CHECK(daw_gui::trackSoundLine(8, "a b.sf2", "5") == "track sound #8 \"a b.sf2\" 5");
+  CHECK(daw_gui::trackSoundLine(8, "a.sf2", "") == "track sound #8 \"a.sf2\"");
+  CHECK(daw_gui::trackRenameLine(8, "Low end") == "track rename #8 \"Low end\"");
+  CHECK(daw_gui::trackMoveLine(12, 1) == "track move #12 1");
+  CHECK(daw_gui::trackRemoveLine(12) == "track remove #12");
+  CHECK(daw_gui::clipImportLine(8, "riff.mid", 9) == "clip import #8 \"riff.mid\" 3:2");
+  CHECK(daw_gui::clipMoveLine(8, 10, 33) == "clip move #8 #10 9:2");
+  CHECK(daw_gui::clipRenameLine(8, 10, "verse 1") == "clip rename #8 #10 \"verse 1\"");
+  CHECK(daw_gui::clipRemoveLine(8, 10) == "clip remove #8 #10");
+  CHECK(daw_gui::renameLine(8, modular::kNoNode, "A") == "track rename #8 \"A\"");
+  CHECK(daw_gui::renameLine(8, 10, "A") == "clip rename #8 #10 \"A\"");
+  CHECK(daw_gui::removeLine(8, modular::kNoNode) == "track remove #8");
+  CHECK(daw_gui::removeLine(8, 10) == "clip remove #8 #10");
+  CHECK(daw_gui::nameFromFile("C:\\fonts\\Grand Piano.sf2") == "Grand Piano");
+  CHECK(daw_gui::nameFromFile("bass.sf2") == "bass");
+}
+
+TEST_CASE("the gestures' lines are commands the session takes") {
+  Folder folder;
+  modular::daw::Session session(quietSession());
+  // A file that is no soundfont: the session reads the line, then refuses the file.
+  const auto line =
+      daw_gui::trackAddLine("Lead synth", folder.file("no font.sf2"), "0:33");
+  const auto reply = session.run(line);
+  CHECK(session.failed());
+  CHECK(reply.find("usage") == std::string::npos);
+  CHECK(reply.find("no font.sf2") != std::string::npos);
+  session.run(daw_gui::trackRemoveLine(99));
+  CHECK(session.failed());
+  CHECK(session.run(daw_gui::trackRemoveLine(99)) == "error: track: no track #99\n");
+}
+
+TEST_CASE("a file dropped on a track imports a clip at the grid cell under the pointer") {
+  const auto data = twoTracks();
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  const auto& timeline = view.timeline;
+  const float bass = middleOf(daw_gui::rowArea(view, 0));
+  const float keys = middleOf(daw_gui::rowArea(view, 1));
+
+  // On a lane and on a clip; a beat to the grid at the start zoom.
+  CHECK(daw_gui::dropLine(view, data, timeline.x(20.7), bass, "a.mid") ==
+        "clip import #8 \"a.mid\" 6:1");
+  CHECK(daw_gui::dropLine(view, data, timeline.x(21.7), keys, "a.mid") ==
+        "clip import #12 \"a.mid\" 6:2");
+  // Zoomed out the grid is a bar.
+  view.timeline.pixelsPerBeat = 6;
+  CHECK(daw_gui::dropLine(view, data, timeline.x(23.9), bass, "a.mid") ==
+        "clip import #8 \"a.mid\" 6:1");
+  // Anywhere else nothing.
+  CHECK_FALSE(
+      daw_gui::dropLine(view, data, timeline.x(3), view.frame.ruler.y + 1, "a.mid"));
+  CHECK_FALSE(daw_gui::dropLine(view, data, view.frame.headers.x + 1, bass, "a.mid"));
+  CHECK_FALSE(daw_gui::dropLine(view, data, timeline.x(3),
+                                middleOf(daw_gui::rowArea(view, 2)), "a.mid"));
+}
+
+TEST_CASE("a clip dragged and let go sends one clip move to the snapped start") {
+  const auto data = twoTracks();
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  const auto& timeline = view.timeline;
+  const float keys = middleOf(daw_gui::rowArea(view, 1));
+
+  // Keys' clip starts at beat 18; grabbed at beat 20.3 and dropped at 25.1,
+  // 4.8 beats later: 22.8 snaps to 23.
+  daw_gui::Drag drag;
+  drag.press(view, data, timeline.x(20.3), keys);
+  CHECK(drag.kind() == daw_gui::Drag::Kind::Clip);
+  CHECK(drag.track() == 12);
+  CHECK(drag.clip() == 9);
+  CHECK_FALSE(drag.dragging());
+  CHECK(drag.start() == 18);
+  drag.move(view, timeline.x(22.0), keys + 3);
+  CHECK(drag.dragging());
+  CHECK(drag.start() == 20);
+  drag.move(view, timeline.x(25.1), keys + 30);
+  CHECK(drag.start() == 23);
+  CHECK(drag.release() == "clip move #12 #9 6:4");
+  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+  CHECK_FALSE(drag.release());
+
+  // Never before the song's start.
+  drag.press(view, data, timeline.x(20), keys);
+  drag.move(view, timeline.x(-30), keys);
+  CHECK(drag.start() == 0);
+  CHECK(drag.release() == "clip move #12 #9 1:1");
+
+  // Zoomed out, a bar's grid: the start snaps to the nearest bar.
+  view.timeline.pixelsPerBeat = 6;
+  drag.press(view, data, timeline.x(19), keys);
+  drag.move(view, timeline.x(19 + 7.5), keys);
+  CHECK(drag.start() == 24);
+  CHECK(drag.release() == "clip move #12 #9 7:1");
+}
+
+TEST_CASE("a press without a drag, a drag back to the start or Escape sends nothing") {
+  const auto data = twoTracks();
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  const auto& timeline = view.timeline;
+  const float bass = middleOf(daw_gui::rowArea(view, 0));
+
+  // Clip 11 starts at 34, off the bar grid: a click does not snap it.
+  view.timeline.pixelsPerBeat = 6;
+  daw_gui::Drag drag;
+  drag.press(view, data, timeline.x(35), bass);
+  REQUIRE(drag.clip() == 11);
+  drag.move(view, timeline.x(35) + daw_gui::kDragPixels - 1, bass);
+  CHECK_FALSE(drag.dragging());
+  CHECK(drag.start() == 34);
+  CHECK_FALSE(drag.release());
+
+  view.timeline.pixelsPerBeat = 24;
+  drag.press(view, data, timeline.x(35), bass);
+  drag.move(view, timeline.x(39), bass);
+  CHECK(drag.start() == 38);
+  drag.move(view, timeline.x(35.2), bass);
+  CHECK(drag.start() == 34);
+  CHECK_FALSE(drag.release());
+
+  drag.press(view, data, timeline.x(35), bass);
+  drag.move(view, timeline.x(45), bass);
+  CHECK(drag.start() == 44);
+  drag.cancel();
+  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+  CHECK_FALSE(drag.release());
+
+  // A press on a lane, the ruler or nowhere takes nothing.
+  for (const auto& [x, y] : {std::pair{timeline.x(20), bass},
+                             std::pair{timeline.x(20), view.frame.ruler.y + 1},
+                             std::pair{-5.0f, bass}}) {
+    drag.press(view, data, x, y);
+    CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+    drag.move(view, x + 100, y + 40);
+    CHECK_FALSE(drag.release());
+  }
+}
+
+TEST_CASE("a header dragged to another row sends one track move to that place") {
+  auto data = twoTracks();
+  modular::daw::TrackView drums;
+  drums.id = 14;
+  drums.name = "Drums";
+  data.tracks.push_back(drums);
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  const float x = view.frame.headers.x + 5;
+  const auto row = [&](std::size_t at) { return middleOf(daw_gui::rowArea(view, at)); };
+
+  daw_gui::Drag drag;
+  drag.press(view, data, x, row(0));
+  CHECK(drag.kind() == daw_gui::Drag::Kind::Header);
+  CHECK(drag.track() == 8);
+  CHECK(drag.place() == 1);
+  drag.move(view, x, row(1));
+  CHECK(drag.dragging());
+  CHECK(drag.place() == 2);
+  // Past the last row, and into the lanes, it is still the last place.
+  drag.move(view, x + 300, row(5));
+  CHECK(drag.place() == 3);
+  CHECK(drag.release() == "track move #8 3");
+
+  drag.press(view, data, x, row(2));
+  drag.move(view, x, view.frame.ruler.y);
+  CHECK(drag.place() == 1);
+  CHECK(drag.release() == "track move #14 1");
+
+  // Back to its own row, or cancelled: nothing.
+  drag.press(view, data, x, row(1));
+  drag.move(view, x, row(0));
+  drag.move(view, x, row(1));
+  CHECK_FALSE(drag.release());
+  drag.press(view, data, x, row(1));
+  drag.move(view, x, row(2));
+  drag.cancel();
+  CHECK_FALSE(drag.release());
 }
 
 // --- the console's reading of the session ----------------------------------------

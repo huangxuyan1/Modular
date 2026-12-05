@@ -204,7 +204,7 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 # Its plain C++ layer, with no toolkit type: the console onto the session, the frame's
 # layout and when the window draws. It builds on every platform, as its tests run.
 add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
-  apps/daw_gui/FileMenu.cpp apps/daw_gui/Layout.cpp)
+  apps/daw_gui/FileMenu.cpp apps/daw_gui/Gestures.cpp apps/daw_gui/Layout.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
