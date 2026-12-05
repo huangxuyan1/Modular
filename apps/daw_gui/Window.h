@@ -10,6 +10,7 @@
 #include "FileMenu.h"
 #include "Gestures.h"
 #include "LoopRegion.h"
+#include "MixerView.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -38,7 +39,7 @@ public:
   void drop(const std::vector<std::string>& files, float x, float y);
 
   // Whether frames are wanted without input: the song plays, so the playhead
-  // moves, or a line runs.
+  // moves, a line runs, or a fader let go has its last line to send.
   bool live() const;
   // The project's file and whether it has unsaved changes (windowTitle).
   std::string title() const;
@@ -57,6 +58,8 @@ public:
   const Drag& drag() const { return drag_; }
   // A press on the ruler in progress, if any, and the loop range it previews.
   const RulerDrag& rulerDrag() const { return ruler_; }
+  // The mixer's controls, in the headers and the mixer pane.
+  const MixerView& mixer() const { return mixer_; }
 
 private:
   void keys();
@@ -89,6 +92,7 @@ private:
   Selection selection_;
   Drag drag_;
   RulerDrag ruler_;
+  MixerView mixer_;
   // The clip or track whose menu is open.
   Selection menuTarget_;
   // A name being edited in place, until Enter or a click elsewhere sends it

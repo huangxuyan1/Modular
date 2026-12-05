@@ -16,6 +16,7 @@
 
 #include "Arrangement.h"
 #include "Console.h"
+#include "Faders.h"
 #include "FileMenu.h"
 #include "Pacer.h"
 #include "Session.h"
@@ -1186,4 +1187,261 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   CHECK(linesOf(console) ==
         Lines{"loop 1:1 2:1 on", "play", "loop 1:1 1:3 on", "loop off", "stop"});
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+namespace {
+
+// A window on the song songFile() saves, its session's play loop stepped by hand.
+struct Mix {
+  Folder folder;
+  std::string file = songFile(folder);
+  Toolkit toolkit;
+  modular::daw::Session session{steppedSession()};
+  Console console{session, Console::Running::OnWorker};
+  daw_gui::Window window{console};
+
+  Mix() {
+    console.open(file);
+    console.finish();
+    toolkit.settle(window);
+  }
+
+  const modular::daw::TrackView& track(std::size_t row) const {
+    return console.view().tracks.at(row);
+  }
+  // A track's id without its `#`, as a gesture's key names it.
+  std::string number(std::size_t row) const {
+    return modular::daw::idText(track(row).id).substr(1);
+  }
+  // The lines sent since the song was opened.
+  Lines sent() const {
+    const Lines all = linesOf(console);
+    return Lines(all.begin() + 1, all.end());
+  }
+  void finish() {
+    console.finish();
+    toolkit.settle(window);
+  }
+  // Sends a line as if typed, waits for it and returns its reply.
+  std::string run(const std::string& line) {
+    console.send(line);
+    finish();
+    return console.entries().back().reply;
+  }
+
+  daw_gui::MixerControls header(std::size_t row) const {
+    return daw_gui::headerControls(window.arrangement(), row, ImGui::GetFrameHeight());
+  }
+  // The mixer pane's strip, as last drawn; the song's after the tracks'.
+  daw_gui::StripAreas strip(std::size_t index) const {
+    const daw_gui::Area& pane = window.mixer().pane();
+    return daw_gui::stripAt(pane.x, pane.y, pane.height, index, ImGui::GetFrameHeight());
+  }
+  // Clicks the bottom pane's Mixer tab.
+  void openMixer() {
+    ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+    REQUIRE(bottom);
+    const ImGuiID tab = ImHashStr("Mixer", 0, bottom->GetID("##panes"));
+    const ImVec2 at = toolkit.find(window, "##bottom", tab, "Mixer");
+    toolkit.click(window, at.x, at.y);
+    REQUIRE(window.mixer().pane().height > 0);
+  }
+  // Presses at the first point, moves through the others and lets go at the
+  // last, letting each line the drag sends run before the next move.
+  void drag(const std::vector<ImVec2>& points) {
+    toolkit.press(window, points.front().x, points.front().y);
+    finish();
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      toolkit.move(window, points[i].x, points[i].y);
+      finish();
+    }
+    toolkit.release(window);
+    finish();
+  }
+};
+
+// A point across a control, `share` of its width from its left edge.
+ImVec2 across(const daw_gui::Area& area, float share) {
+  return {area.x + area.width * share, middle(area)};
+}
+// A point up a standing control, `share` of its height from its foot.
+ImVec2 up(const daw_gui::Area& area, float share) {
+  return {centre(area), area.y + area.height * (1 - share)};
+}
+
+bool startsWith(const std::string& text, const std::string& start) {
+  return text.rfind(start, 0) == 0;
+}
+
+} // namespace
+
+TEST_CASE("each header and each mixer strip shows its track's volume, pan and buttons") {
+  Mix mix;
+  const std::string drawn = mix.toolkit.frame(mix.window);
+  for (const char* part : {"0.0 dB", "C", "M", "S"})
+    CHECK_MESSAGE(contains(drawn, part), part);
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("track volume " + bass + " -6");
+  mix.run("track pan " + bass + " -0.5");
+  const std::string changed = mix.toolkit.frame(mix.window);
+  CHECK(contains(changed, "-6.0 dB"));
+  CHECK(contains(changed, "L50"));
+
+  mix.openMixer();
+  const std::string pane = mix.toolkit.frame(mix.window);
+  for (const char* part : {"Bass", "Keys", "Song", "-6.0", "L50", "-inf"})
+    CHECK_MESSAGE(contains(pane, part), part);
+  // A strip for each track and the song's beside them, with room for a fader.
+  CHECK(mix.window.mixer().pane().width ==
+        doctest::Approx(3 * daw_gui::stripStride(ImGui::GetFrameHeight())));
+  CHECK(mix.strip(0).controls.volume.height > 50);
+  CHECK(mix.sent() ==
+        Lines{"track volume " + bass + " -6", "track pan " + bass + " -0.5"});
+}
+
+TEST_CASE("a header's volume fader dragged sends lines under one key, undone as one") {
+  Mix mix;
+  const auto id = mix.track(0).id;
+  const auto box = mix.header(0).volume;
+  mix.drag({across(box, 0.5f), across(box, 0.6f), across(box, 0.75f), across(box, 0.9f)});
+
+  const Lines lines = mix.sent();
+  REQUIRE(lines.size() >= 2);
+  const std::string key = "volume-" + mix.number(0) + "-1";
+  for (const std::string& line : lines)
+    CHECK_MESSAGE(startsWith(line, "gesture " + key + " track volume #"), line);
+  // It ends at the value let go, which the view data and the header show.
+  const double volume = mix.track(0).volume;
+  CHECK(volume > -27);
+  CHECK(volume < 6);
+  CHECK(lines.back() == daw_gui::gestureLine(key, daw_gui::volumeLine(id, volume)));
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(contains(mix.toolkit.frame(mix.window), daw_gui::volumeText(volume)));
+  CHECK_FALSE(mix.window.live());
+
+  // One undo takes the whole drag back. (Ctrl+Z comes with DAW GUI ticket 15.)
+  CHECK(startsWith(mix.run("undo"), "undid track volume"));
+  CHECK(mix.track(0).volume == 0);
+  CHECK(contains(mix.toolkit.frame(mix.window), "0.0 dB"));
+}
+
+TEST_CASE("a strip's pan and volume faders dragged are a step of undo each") {
+  Mix mix;
+  mix.openMixer();
+  const auto id = mix.track(1).id;
+  const auto strip = mix.strip(1);
+  mix.drag({across(strip.controls.pan, 0.5f), across(strip.controls.pan, 0.35f),
+            across(strip.controls.pan, 0.2f)});
+  const Lines pans = mix.sent();
+  REQUIRE(pans.size() >= 2);
+  const std::string panKey = "pan-" + mix.number(1) + "-1";
+  for (const std::string& line : pans)
+    CHECK_MESSAGE(startsWith(line, "gesture " + panKey + " track pan #"), line);
+  const double pan = mix.track(1).pan;
+  CHECK(pan < -0.3);
+  CHECK(pans.back() == daw_gui::gestureLine(panKey, daw_gui::panLine(id, pan)));
+
+  const auto volume = strip.controls.volume;
+  mix.drag({up(volume, 0.5f), up(volume, 0.3f), up(volume, 0.1f), up(volume, 0.0f)});
+  const Lines all = mix.sent();
+  REQUIRE(all.size() >= pans.size() + 2);
+  const std::string volumeKey = "volume-" + mix.number(1) + "-2";
+  for (std::size_t i = pans.size(); i < all.size(); ++i)
+    CHECK_MESSAGE(startsWith(all[i], "gesture " + volumeKey + " track volume #"), all[i]);
+  // Down to the fader's foot: silence.
+  CHECK(all.back() == daw_gui::gestureLine(volumeKey, daw_gui::volumeLine(id, -100)));
+  CHECK(mix.track(1).volume < -1000);
+  CHECK(contains(mix.toolkit.frame(mix.window), "-inf"));
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+
+  mix.run("undo");
+  CHECK(mix.track(1).volume == 0);
+  CHECK(mix.track(1).pan == pan);
+  mix.run("undo");
+  CHECK(mix.track(1).pan == 0);
+}
+
+TEST_CASE("mute and solo buttons in a header and a strip send their lines") {
+  Mix mix;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const auto keys = modular::daw::idText(mix.track(1).id);
+  const auto mute = mix.header(0).mute;
+  mix.toolkit.click(mix.window, centre(mute), middle(mute));
+  mix.finish();
+  CHECK(mix.track(0).mute);
+  CHECK_FALSE(daw_gui::heard(mix.console.view(), mix.track(0)));
+
+  mix.openMixer();
+  const auto solo = mix.strip(1).controls.solo;
+  mix.toolkit.click(mix.window, centre(solo), middle(solo));
+  mix.finish();
+  CHECK(mix.track(1).solo);
+  CHECK(daw_gui::heard(mix.console.view(), mix.track(1)));
+  // Solo leaves Bass's mute as it was.
+  CHECK(mix.track(0).mute);
+
+  const auto unmute = mix.strip(0).controls.mute;
+  mix.toolkit.click(mix.window, centre(unmute), middle(unmute));
+  mix.finish();
+  CHECK_FALSE(mix.track(0).mute);
+  // Not muted, but another track is soloed.
+  CHECK_FALSE(daw_gui::heard(mix.console.view(), mix.track(0)));
+  const auto unsolo = mix.header(1).solo;
+  mix.toolkit.click(mix.window, centre(unsolo), middle(unsolo));
+  mix.finish();
+  CHECK_FALSE(mix.track(1).solo);
+  CHECK(daw_gui::heard(mix.console.view(), mix.track(0)));
+  CHECK(mix.sent() == Lines{"track mute " + bass + " on", "track solo " + keys + " on",
+                            "track mute " + bass + " off",
+                            "track solo " + keys + " off"});
+}
+
+TEST_CASE("meters show the levels while playing and rest once stopped") {
+  Mix mix;
+  mix.openMixer();
+  CHECK_FALSE(mix.console.view().transport.level);
+  mix.run("play");
+  REQUIRE(mix.console.view().transport.playing);
+  // Bass plays from beat 0; Keys only from bar 5.
+  for (int block = 0; block < 20; ++block) REQUIRE(mix.session.step());
+  std::string drawn = mix.toolkit.frame(mix.window);
+  const auto& view = mix.console.view();
+  const auto bass = daw_gui::trackLevel(view, mix.track(0).id);
+  REQUIRE(bass);
+  CHECK(*bass > 0);
+  CHECK(contains(drawn, daw_gui::levelText(bass)));
+  REQUIRE(view.transport.level);
+  CHECK(*view.transport.level > 0);
+  CHECK(contains(drawn, daw_gui::levelText(view.transport.level)));
+  const auto keys = daw_gui::trackLevel(view, mix.track(1).id);
+  REQUIRE(keys);
+  CHECK(*keys == 0);
+  const std::string heard = daw_gui::levelText(bass);
+
+  // The meters move with the music: Bass's first note ends at half a beat
+  // (11250 frames at 128 beats per minute), before its second at a beat.
+  for (int block = 0; block < 10; ++block) REQUIRE(mix.session.step());
+  drawn = mix.toolkit.frame(mix.window);
+  const auto later = daw_gui::trackLevel(mix.console.view(), mix.track(0).id);
+  REQUIRE(later);
+  CHECK(*later != *bass);
+  CHECK(contains(drawn, daw_gui::levelText(later)));
+
+  // A fader dragged while playing is heard as it moves: each line is taken.
+  const std::size_t before = mix.sent().size();
+  const auto box = mix.strip(0).controls.volume;
+  mix.drag({up(box, 0.5f), up(box, 0.4f), up(box, 0.3f)});
+  REQUIRE(mix.sent().size() >= before + 2);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(mix.track(0).volume < -10);
+  CHECK(mix.console.view().transport.playing);
+
+  mix.run("stop");
+  drawn = mix.toolkit.frame(mix.window);
+  CHECK_FALSE(mix.console.view().transport.level);
+  CHECK_FALSE(daw_gui::trackLevel(mix.console.view(), mix.track(0).id));
+  CHECK_FALSE(contains(drawn, heard));
 }

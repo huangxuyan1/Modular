@@ -1,0 +1,275 @@
+#include "doctest.h"
+
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Arrangement.h"
+#include "Faders.h"
+#include "Session.h"
+
+// The mixer's controls as plain C++: their lines, a fader's drag as one gesture,
+// the meters and where the controls lie. Part of daw_gui_core_tests.
+namespace {
+
+using Lines = std::vector<std::string>;
+
+constexpr double kSilence = -std::numeric_limits<double>::infinity();
+
+// Every line a drag has to send now, as a caller that can always send takes them.
+Lines takeAll(daw_gui::FaderDrag& drag) {
+  Lines lines;
+  while (const auto line = drag.take()) lines.push_back(*line);
+  return lines;
+}
+
+modular::daw::TrackView track(modular::NodeId id, bool mute, bool solo) {
+  modular::daw::TrackView view;
+  view.id = id;
+  view.mute = mute;
+  view.solo = solo;
+  return view;
+}
+
+bool inside(const daw_gui::Area& inner, const daw_gui::Area& outer) {
+  return inner.x >= outer.x && inner.y >= outer.y &&
+         inner.x + inner.width <= outer.x + outer.width + 0.01f &&
+         inner.y + inner.height <= outer.y + outer.height + 0.01f;
+}
+
+bool apart(const daw_gui::Area& a, const daw_gui::Area& b) {
+  return a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y ||
+         b.y + b.height <= a.y;
+}
+
+} // namespace
+
+TEST_CASE("the mixer's lines name the track by id and write values as typed") {
+  CHECK(daw_gui::volumeLine(7, -6) == "track volume #7 -6");
+  CHECK(daw_gui::volumeLine(7, -3.54) == "track volume #7 -3.5");
+  CHECK(daw_gui::volumeLine(7, 0.01) == "track volume #7 0");
+  CHECK(daw_gui::volumeLine(7, -0.01) == "track volume #7 0");
+  CHECK(daw_gui::volumeLine(7, 9) == "track volume #7 6");
+  // At the fader's floor and below, and minus infinity itself: silence.
+  CHECK(daw_gui::volumeLine(7, -60) == "track volume #7 -inf");
+  CHECK(daw_gui::volumeLine(7, -75) == "track volume #7 -inf");
+  CHECK(daw_gui::volumeLine(7, kSilence) == "track volume #7 -inf");
+  CHECK(daw_gui::volumeLine(7, -59.9) == "track volume #7 -59.9");
+  CHECK(daw_gui::panLine(12, -0.5) == "track pan #12 -0.5");
+  CHECK(daw_gui::panLine(12, 0.333) == "track pan #12 0.33");
+  CHECK(daw_gui::panLine(12, -0.001) == "track pan #12 0");
+  CHECK(daw_gui::panLine(12, 1.4) == "track pan #12 1");
+  CHECK(daw_gui::muteLine(7, true) == "track mute #7 on");
+  CHECK(daw_gui::muteLine(7, false) == "track mute #7 off");
+  CHECK(daw_gui::soloLine(12, true) == "track solo #12 on");
+  CHECK(daw_gui::soloLine(12, false) == "track solo #12 off");
+  CHECK(daw_gui::gestureLine("volume-7-1", "track volume #7 -1") ==
+        "gesture volume-7-1 track volume #7 -1");
+}
+
+TEST_CASE("the mixer's lines are commands the session takes") {
+  modular::daw::Session::Options quiet;
+  quiet.device = {};
+  modular::daw::Session session(quiet);
+  // No track #99: the session reads each line, then finds no such track.
+  for (const std::string& line :
+       Lines{daw_gui::volumeLine(99, -6), daw_gui::volumeLine(99, kSilence),
+             daw_gui::panLine(99, -0.25), daw_gui::muteLine(99, true),
+             daw_gui::soloLine(99, false),
+             daw_gui::gestureLine("volume-99-1", daw_gui::volumeLine(99, -1))}) {
+    const std::string reply = session.run(line);
+    CHECK_MESSAGE(session.failed(), line);
+    CHECK_MESSAGE(reply == "error: track: no track #99\n", line << " -> " << reply);
+  }
+}
+
+TEST_CASE("the controls show volume in decibels and pan by side") {
+  CHECK(daw_gui::volumeText(0) == "0.0 dB");
+  CHECK(daw_gui::volumeText(-0.01) == "0.0 dB");
+  CHECK(daw_gui::volumeText(-6) == "-6.0 dB");
+  CHECK(daw_gui::volumeText(5.96) == "6.0 dB");
+  CHECK(daw_gui::volumeText(kSilence) == "-inf dB");
+  CHECK(daw_gui::volumeText(-60) == "-inf dB");
+  CHECK(daw_gui::decibelsText(-12.46) == "-12.5");
+  CHECK(daw_gui::decibelsText(kSilence) == "-inf");
+  CHECK(daw_gui::panText(0) == "C");
+  CHECK(daw_gui::panText(0.004) == "C");
+  CHECK(daw_gui::panText(-0.5) == "L50");
+  CHECK(daw_gui::panText(0.25) == "R25");
+  CHECK(daw_gui::panText(-1) == "L100");
+}
+
+TEST_CASE("a fader drag sends lines under one key and ends at the value let go") {
+  daw_gui::FaderDrag drag;
+  CHECK_FALSE(drag.busy());
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, 0));
+  CHECK(drag.holds(7, daw_gui::Fader::Volume));
+  CHECK_FALSE(drag.holds(7, daw_gui::Fader::Pan));
+  CHECK_FALSE(drag.holds(12, daw_gui::Fader::Volume));
+  // The press alone sends nothing.
+  CHECK(takeAll(drag).empty());
+
+  drag.move(-1.04);
+  CHECK(drag.value() == doctest::Approx(-1));
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -1"});
+  // A move that rounds to the value already sent sends nothing.
+  drag.move(-0.98);
+  CHECK(takeAll(drag).empty());
+  // Moves made while the caller cannot send are one line when it can.
+  drag.move(-2);
+  drag.move(-3.5);
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -3.5"});
+  // Let go before the last value was sent: it is still sent, and last.
+  CHECK_FALSE(drag.waiting());
+  drag.move(-4.25);
+  CHECK(drag.waiting());
+  drag.release();
+  CHECK(drag.busy());
+  CHECK(drag.waiting());
+  drag.move(-20);
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -4.3"});
+  CHECK_FALSE(drag.busy());
+  CHECK_FALSE(drag.holds(7, daw_gui::Fader::Volume));
+
+  // The next drag has a key of its own, so it is a step of undo of its own.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, -4.3));
+  drag.move(-70);
+  drag.release();
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-2 track volume #7 -inf"});
+}
+
+TEST_CASE("a pan drag, a drag that moves nothing, and a press while one finishes") {
+  daw_gui::FaderDrag drag;
+  REQUIRE(drag.press(12, daw_gui::Fader::Pan, 0));
+  drag.move(-0.5);
+  CHECK(takeAll(drag) == Lines{"gesture pan-12-1 track pan #12 -0.5"});
+  drag.move(0.25);
+  drag.release();
+  // Another press waits until the last line of this drag is sent.
+  CHECK_FALSE(drag.press(7, daw_gui::Fader::Volume, 0));
+  CHECK(takeAll(drag) == Lines{"gesture pan-12-1 track pan #12 0.25"});
+
+  // Pressed and let go where it was: nothing, and the drag is over.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, -6));
+  drag.move(-6.01);
+  drag.release();
+  CHECK_FALSE(drag.busy());
+  CHECK(takeAll(drag).empty());
+  // A fader at silence pressed and let go there sends nothing either.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, kSilence));
+  drag.move(-60);
+  drag.release();
+  CHECK(takeAll(drag).empty());
+}
+
+TEST_CASE("a run of a drag's lines is one step of undo in the session") {
+  daw_gui::FaderDrag drag;
+  REQUIRE(drag.press(99, daw_gui::Fader::Volume, 0));
+  Lines lines;
+  for (const double value : {-1.0, -2.0, -3.0}) {
+    drag.move(value);
+    lines.push_back(*drag.take());
+  }
+  drag.release();
+  CHECK_FALSE(drag.busy());
+  const std::string key = "gesture volume-99-1 ";
+  for (const std::string& line : lines) CHECK(line.rfind(key, 0) == 0);
+  CHECK(lines.back() == key + "track volume #99 -3");
+}
+
+TEST_CASE("a meter shows a track's level while playing and rests otherwise") {
+  modular::daw::ViewData view;
+  view.tracks = {track(7, false, false), track(12, false, false)};
+  CHECK_FALSE(daw_gui::trackLevel(view, 7));
+  CHECK(daw_gui::meterFill(daw_gui::trackLevel(view, 7)) == 0.0f);
+  CHECK(daw_gui::levelText(daw_gui::trackLevel(view, 7)) == "-inf");
+
+  view.transport.playing = true;
+  view.transport.level = 1.0;
+  view.transport.levels = {{7, 0.5}, {12, 0.0}};
+  REQUIRE(daw_gui::trackLevel(view, 7));
+  CHECK(*daw_gui::trackLevel(view, 7) == 0.5);
+  CHECK(daw_gui::levelText(0.5) == "-6.0");
+  CHECK(daw_gui::meterFill(0.5) == doctest::Approx(1.0 - 6.0206 / 60.0).epsilon(0.001));
+  CHECK(daw_gui::levelText(daw_gui::trackLevel(view, 12)) == "-inf");
+  CHECK(daw_gui::meterFill(0.0) == 0.0f);
+  CHECK(daw_gui::levelText(view.transport.level) == "0.0");
+  CHECK(daw_gui::meterFill(1.0) == 1.0f);
+  CHECK(daw_gui::meterFill(2.0) == 1.0f);
+  CHECK(daw_gui::meterFill(0.0005) == 0.0f);
+  CHECK_FALSE(daw_gui::trackLevel(view, 99));
+}
+
+TEST_CASE("a track is heard unless muted, or another is soloed and it is not") {
+  modular::daw::ViewData view;
+  view.tracks = {track(7, false, false), track(12, true, false), track(15, false, false)};
+  CHECK(daw_gui::heard(view, view.tracks[0]));
+  CHECK_FALSE(daw_gui::heard(view, view.tracks[1]));
+  view.tracks[2].solo = true;
+  CHECK_FALSE(daw_gui::heard(view, view.tracks[0]));
+  CHECK_FALSE(daw_gui::heard(view, view.tracks[1]));
+  CHECK(daw_gui::heard(view, view.tracks[2]));
+  // Muted and soloed: muted wins, as the gate has it.
+  view.tracks[1].solo = true;
+  CHECK_FALSE(daw_gui::heard(view, view.tracks[1]));
+}
+
+TEST_CASE("a header's controls lie along the foot of its row, inside the header") {
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 1200, 600}, 20);
+  for (const std::size_t row : {0u, 2u}) {
+    const auto strip = daw_gui::rowArea(view, row);
+    const daw_gui::Area header{view.frame.headers.x, strip.y, view.frame.headers.width,
+                               strip.height};
+    const auto controls = daw_gui::headerControls(view, row, 20);
+    for (const auto& box :
+         {controls.mute, controls.solo, controls.volume, controls.pan}) {
+      CHECK(inside(box, header));
+      CHECK(box.height == 20);
+      // Below the header's two lines of text, its name and its instrument.
+      CHECK(box.y >= strip.y + 2 * 20);
+    }
+    CHECK(apart(controls.mute, controls.solo));
+    CHECK(apart(controls.solo, controls.volume));
+    CHECK(apart(controls.volume, controls.pan));
+    CHECK(controls.volume.width > controls.pan.width);
+    CHECK(controls.pan.width > 20);
+  }
+  // Scrolled, they move with their row.
+  const auto before = daw_gui::headerControls(view, 1, 20);
+  view.rowScroll = 10;
+  CHECK(daw_gui::headerControls(view, 1, 20).volume.y == before.volume.y - 10);
+}
+
+TEST_CASE("channel strips stand side by side, the volume fader beside the meter") {
+  const auto first = daw_gui::stripAt(10, 50, 300, 0, 20);
+  const auto second = daw_gui::stripAt(10, 50, 300, 1, 20);
+  CHECK(first.name.x == 10);
+  CHECK(first.name.y == 50);
+  CHECK(second.name.x == doctest::Approx(10 + daw_gui::stripStride(20)));
+  CHECK(apart(first.name, second.name));
+  CHECK(first.name.x + first.name.width < second.name.x);
+  const daw_gui::Area column{10, 50, first.name.width, 300};
+  const auto& controls = first.controls;
+  for (const auto& box : {first.name, controls.mute, controls.solo, controls.pan,
+                          controls.volume, first.meter, first.readout})
+    CHECK(inside(box, column));
+  // Top to bottom: the name, the buttons, the pan, the fader and meter, the readout.
+  CHECK(controls.mute.y > first.name.y);
+  CHECK(controls.solo.y == controls.mute.y);
+  CHECK(apart(controls.mute, controls.solo));
+  CHECK(controls.pan.y > controls.mute.y);
+  CHECK(controls.volume.y > controls.pan.y);
+  CHECK(first.meter.y == controls.volume.y);
+  CHECK(first.meter.x > controls.volume.x);
+  CHECK(apart(controls.volume, first.meter));
+  CHECK(first.readout.y >= controls.volume.y + controls.volume.height);
+  CHECK(first.readout.y + first.readout.height == doctest::Approx(350));
+  CHECK(controls.volume.height > 100);
+  // A pane too short for a fader gives it no negative height.
+  const auto squeezed = daw_gui::stripAt(0, 0, 30, 0, 20);
+  CHECK(squeezed.controls.volume.height == 0);
+  CHECK(squeezed.meter.height == 0);
+}
