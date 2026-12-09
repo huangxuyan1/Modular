@@ -290,6 +290,14 @@ track, and a level meter. Known by that chain of wires alone. A track made befor
 existed has none and plays as it did.
 _Avoid_: channel (a MIDI word), fader (one control of it), bus
 
+**Level stage**:
+The gain node inside a soundfont instrument, after its soundfont node, fed down a value
+wire from a value source there. It is set from the preset whenever the sound is chosen,
+so that the preset plays at a normal DAW level and the track's fader at 0 dB means that
+level. Known by its wires alone. An instrument made before level stages has none and
+plays as it did.
+_Avoid_: normalization (nothing is rendered or measured), trim, makeup gain
+
 **Solo node**:
 The one top-level node every mixer strip sends its solo flag to, which says whether any
 track is soloed and sends that back into every strip's gate.

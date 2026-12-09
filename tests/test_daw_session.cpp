@@ -327,7 +327,8 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     CHECK(merge.inputCount() == nodesOf<ClipNode>(inner).size());
 
     // The instrument: a supernode declaring its role, one MIDI input and one
-    // audio output, around one linked soundfont node.
+    // audio output, around one linked soundfont node and its level stage, a
+    // gain node and its value source (test_daw_mixer.cpp).
     const auto instrument = instruments[0];
     CHECK(workspace.annotation({track}, instrument, kNoPort, "daw.role") == "instrument");
     const auto& wrapper = static_cast<const Supernode&>(inner.node(instrument));
@@ -343,7 +344,7 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
                 static_cast<const GainNode&>(inner.node(gains[0])).in()));
     const auto fonts = nodesOf<SoundFontNode>(wrapper.inner());
     REQUIRE(fonts.size() == 1);
-    CHECK(wrapper.inner().nodeCount() == 3);
+    CHECK(wrapper.inner().nodeCount() == 5);
     const auto& font = static_cast<const SoundFontNode&>(wrapper.inner().node(fonts[0]));
     CHECK(font.linked());
     CHECK(font.linkedFile() == song.folder.path / "tone.sf2");

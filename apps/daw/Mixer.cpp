@@ -89,11 +89,7 @@ SettingStep setConstant(float value) {
 void setSource(Workspace& project, NodeId track, NodeId StripPlace::*which, float value) {
   const auto place = stripOf(project, track);
   if (!place) throw std::invalid_argument("track: it has no mixer strip");
-  const auto source = (*place).*which;
-  const auto& node = nodeAs<ConstFloatNode>(innerOf(project, track), source);
-  const float was = node.constant();
-  if (value == was) return; // no change, so no step of undo
-  project.changeSetting({track}, source, setConstant(value), setConstant(was));
+  setValueSource(project, {track}, (*place).*which, value);
 }
 
 float flag(bool set) { return set ? 1.0f : 0.0f; }
@@ -306,11 +302,20 @@ bool ensureStrips(Workspace& project) {
   return changed;
 }
 
+void setValueSource(Workspace& project, const GraphPath& path, NodeId source,
+                    float value) {
+  const float was = nodeAs<ConstFloatNode>(project.graphAt(path), source).constant();
+  if (value == was) return; // no change, so no step of undo
+  project.changeSetting(path, source, setConstant(value), setConstant(was));
+}
+
+float gainOf(double decibels) {
+  if (std::isinf(decibels) && decibels < 0) return 0.0f;
+  return static_cast<float>(std::pow(10.0, decibels / 20.0));
+}
+
 void setVolume(Workspace& project, NodeId track, double decibels) {
-  const float gain = std::isinf(decibels) && decibels < 0
-                         ? 0.0f
-                         : static_cast<float>(std::pow(10.0, decibels / 20.0));
-  setSource(project, track, &StripPlace::volume, gain);
+  setSource(project, track, &StripPlace::volume, gainOf(decibels));
 }
 
 void setPan(Workspace& project, NodeId track, double pan) {

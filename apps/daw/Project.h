@@ -26,7 +26,9 @@
 //   inside the transport: timer --> loop node --> transport out (Transport.h)
 //   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
 //                                                                  --> audio out
-//   inside an instrument: MIDI in --> soundfont node --> audio out
+//   inside an instrument: MIDI in --> soundfont node --> level gain --> audio out
+//                                                            ^
+//                                                      level source
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
 namespace modular::daw {
@@ -57,16 +59,19 @@ struct InstrumentPorts {
 using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 
 // A soundfont instrument: a supernode around one soundfont node linked to
-// `file` (ADR-0007), playing the preset at `bank` and `program`. `bytes` are
-// the file's, and must outlive the template. A file that does not parse or
-// lacks the preset throws.
+// `file` (ADR-0007), playing the preset at `bank` and `program`, and its
+// level stage after it at the preset's level (soundFontLevel,
+// InstrumentLevel.h). `bytes` are the file's, and must outlive the template.
+// A file that does not parse or lacks the preset throws.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 // The same from a file already parsed, which the instrument shares rather
-// than parses again: what an audition, rendered at every key, needs.
+// than parses again, with its level stage's gain given: what an audition,
+// rendered at every key at its track's level, needs.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
-                                       std::uint16_t bank, std::uint16_t program);
+                                       std::uint16_t bank, std::uint16_t program,
+                                       float level);
 
 // Adds a track named `name` holding the instrument the template builds and a
 // mixer strip after it (Mixer.h), after every numbered track in the order.
@@ -152,6 +157,22 @@ std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId 
 // soundFontPlaceOf finds.
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
+
+// Where the level stage inside the track's instrument is: the gain node the
+// soundfont node alone feeds, which feeds the instrument's audio output, and
+// the value source on its gain input, which holds the gain. Known by that
+// chain of wires alone, as a mixer strip is. An instrument made before level
+// stages has none: its soundfont node feeds its audio output directly.
+struct LevelPlace {
+  GraphPath path; // the instrument's graph
+  NodeId gain = kNoNode;
+  NodeId source = kNoNode;
+};
+std::optional<LevelPlace> levelPlaceOf(const Workspace& project, NodeId track);
+
+// The gain the track's instrument plays its soundfont node at: its level
+// stage's, or 1 without one.
+float instrumentLevelOf(const Workspace& project, NodeId track);
 
 // The top level's one main output, or nothing when there is none or more than
 // one. The transport is found by transportOf (Transport.h).

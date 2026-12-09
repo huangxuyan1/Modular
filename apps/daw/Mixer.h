@@ -44,6 +44,10 @@ struct StripValues {
 // The loudest volume a user may set, in decibels.
 inline constexpr double kLoudestVolume = 6.0;
 
+// The gain of a level in decibels, 0 for minus infinity: what a value source
+// feeding a gain node holds, 1 for 0 dB.
+float gainOf(double decibels);
+
 // Where a track's strip is: the four value sources and the meter, all in the
 // track's own graph.
 struct StripPlace {
@@ -89,9 +93,13 @@ void leaveSolo(Workspace& project, const std::vector<PortId>& inputs);
 // without. Returns whether it changed anything.
 bool ensureStrips(Workspace& project);
 
-// Set one value of the track's strip as a setting change of its value source:
+// Sets the value source at `path` and `source` to `value` as a setting change:
 // no node, wire or port changes. A value it already has records nothing.
-// Throws for a track without a strip.
+void setValueSource(Workspace& project, const GraphPath& path, NodeId source,
+                    float value);
+
+// Set one value of the track's strip as a setting change of its value source,
+// as setValueSource does. Throws for a track without a strip.
 void setVolume(Workspace& project, NodeId track, double decibels);
 void setPan(Workspace& project, NodeId track, double pan);
 void setMute(Workspace& project, NodeId track, bool mute);

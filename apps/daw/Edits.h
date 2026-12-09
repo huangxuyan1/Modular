@@ -36,8 +36,13 @@ void removeTrack(Workspace& project, NodeId track);
 // lacks the preset throws once the old node is out. Throws for a track whose
 // instrument holds no soundfont node. The file is parsed by the caller, so
 // that while the song plays only this exchange falls between two blocks.
+//
+// Then the instrument's level stage (Project.h) is set to `level`, a gain, as
+// a setting change. An instrument without one, whose soundfont node feeds its
+// audio output directly, is given one there; any other is left as it is.
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
-                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program);
+                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program,
+                   float level);
 
 // Sets the clip's start in beats as a setting change; nothing else changes.
 // The start it already has changes nothing and records nothing.
