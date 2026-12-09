@@ -268,9 +268,9 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
   // with Shift) and scroll the pane wherever it holds more than it shows. The
   // claim, made while the pointer is over the roll, holds from the next frame.
   if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
-    const ImGuiID roll = ImGui::GetID("##wheel");
-    ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, roll);
-    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, roll);
+    const ImGuiID owner = ImGui::GetID("##wheel");
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, owner);
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, owner);
   }
   // The wheel scrolls the keys; with Shift, or sideways, it scrolls time; with
   // Ctrl it zooms time and with Alt the keys, around the pointer.

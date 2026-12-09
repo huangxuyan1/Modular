@@ -45,7 +45,8 @@ One window, top to bottom:
   new window gives the pane a third of the space between the bars. Its size and fold
   are the window's layout: they send nothing and are not saved. The splitter takes the
   pointer but no room, so on every tab, and folded, the pane holds no more than it
-  shows and has nothing for the wheel to scroll it to;
+  shows, and the wheel has nothing to scroll it to, unless the window is too narrow
+  for a row of the pane, such as the piano roll's bar;
 - a status line: `Working...` while a line runs; otherwise the `error:` line of the
   last command when the session refused it, then the count of violations and
   warnings, or `Ready` when there are none. Clicking the count lists every problem,
@@ -741,16 +742,17 @@ in CTest beside the purity check, on every platform.
   then the end handle dragged in and **Loop** switched while it plays. The bottom
   pane: its splitter dragged up and down, the arrangement following; folded, without
   the console's prompt, and opened by the arrow and by a tab, sending nothing; and
-  holding no more than it shows on each tab and folded. The wheel: each turn, down and
-  up, with Shift, Ctrl, Alt or none, and sideways, over the piano roll's grid and
-  keyboard moving the roll and scrolling no toolkit window around the pointer, at the
-  window's own size and with the pane made to hold more than it shows (an empty item
-  the test adds to it on each frame), over the ruler moving nothing, and over the grid
-  with a drag held, while a turn over the pane beside the roll's bar scrolls it; over
-  the arrangement's lanes, with rows enough to scroll, moving the arrangement alone,
-  its area made to hold more than it shows or not; the console's log still scrolled up
-  and down by the wheel, and the mixer's strips sideways by Shift with the wheel and by
-  a sideways wheel, the pane staying put.
+  holding no more than it shows on each tab and folded. The wheel: each turn, down, up
+  and sideways, with Shift, Ctrl, Alt or none, over the piano roll's grid and keyboard
+  moving what it moves there (the keys, time, or the zoom of either) and scrolling no
+  toolkit window around the pointer, at the window's own size and with the pane made
+  to hold more than it shows (an empty item the test adds to it on each frame), over
+  the ruler moving nothing, and over the grid with a drag held, while a turn over the
+  pane beside the roll's bar scrolls it; over the arrangement's lanes, with rows
+  enough to scroll, moving what it moves there and nothing around it, its area made to
+  hold more than it shows or not; the console's log still scrolled up and down by the
+  wheel, and the mixer's strips sideways by Shift with the wheel and by a sideways
+  wheel, the pane staying put.
   The piano roll, opened on a clip by a click in the arrangement and its tab: a
   four-note phrase drawn in an empty clip by clicks and drags, read back by `notes`
   as the expected phrase, each note a step of undo; a note dragged, previewed with

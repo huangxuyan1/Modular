@@ -2,7 +2,6 @@
 #include "doctest.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -17,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "Arrangement.h"
@@ -294,6 +294,11 @@ public:
     input(window);
     if (held != ImGuiKey_None) io.AddKeyEvent(held, false);
     input(window);
+  }
+
+  // Turns the wheel sideways alone over the point.
+  void swipe(daw_gui::Window& window, float x, float y, float turns) {
+    wheel(window, x, y, 0, ImGuiKey_None, turns);
   }
 
   // Where the item `label` of the toolkit window `area` is, found as the
@@ -2737,30 +2742,38 @@ TEST_CASE("the piano roll asks for a clip while none is selected") {
 
 namespace {
 
-// A turn of the wheel: up or down with Shift, Ctrl, Alt or no key held, or a
-// turn sideways, as a tilted wheel or a touchpad swipes.
+// A turn of the wheel, down, up or sideways, with Shift, Ctrl, Alt or no key
+// held. A sideways turn is a tilted wheel's, or a touchpad's swipe.
 struct Turn {
-  const char* name;
+  std::string name;
   ImGuiKey held;
   float turns;
   float sideways;
 };
 
-// Every turn of the wheel, each followed by its opposite, so that a view one
-// turn moves has room to move back on the next.
+// Every turn of the wheel: down, up, sideways and back, with each key held and
+// with none. Each is followed by its opposite, so that a view one turn moves
+// has room to move back on the next.
 const std::vector<Turn>& everyTurn() {
-  static const std::vector<Turn> turns{
-      {"the wheel down", ImGuiKey_None, -1, 0},
-      {"the wheel up", ImGuiKey_None, 1, 0},
-      {"Shift and the wheel down", ImGuiMod_Shift, -1, 0},
-      {"Shift and the wheel up", ImGuiMod_Shift, 1, 0},
-      {"Ctrl and the wheel down", ImGuiMod_Ctrl, -1, 0},
-      {"Ctrl and the wheel up", ImGuiMod_Ctrl, 1, 0},
-      {"Alt and the wheel down", ImGuiMod_Alt, -1, 0},
-      {"Alt and the wheel up", ImGuiMod_Alt, 1, 0},
-      {"a sideways turn", ImGuiKey_None, 0, -1},
-      {"a sideways turn back", ImGuiKey_None, 0, 1}};
+  static const std::vector<Turn> turns = [] {
+    const std::pair<ImGuiKey, std::string> keys[] = {{ImGuiKey_None, ""},
+                                                     {ImGuiMod_Shift, "Shift and "},
+                                                     {ImGuiMod_Ctrl, "Ctrl and "},
+                                                     {ImGuiMod_Alt, "Alt and "}};
+    std::vector<Turn> all;
+    for (const auto& [held, with] : keys) {
+      all.push_back({with + "the wheel down", held, -1, 0});
+      all.push_back({with + "the wheel up", held, 1, 0});
+      all.push_back({with + "a sideways turn", held, 0, -1});
+      all.push_back({with + "a sideways turn back", held, 0, 1});
+    }
+    return all;
+  }();
   return turns;
+}
+
+bool scrolled(const ImGuiWindow& window) {
+  return window.Scroll.x != 0 || window.Scroll.y != 0;
 }
 
 // The toolkit windows the point is in, as the pointer finds them: the one it is
@@ -2774,25 +2787,35 @@ std::vector<ImGuiWindow*> windowsAt(Toolkit& toolkit, daw_gui::Window& window, f
   return windows;
 }
 
-// Gives every turn of the wheel at the point. None scrolls a toolkit window the
-// point is in, and each moves the view, as `place` reads where it is; or, when
-// `moves` is false, none does.
-template <class Place>
+// Gives every turn of the wheel at the point. Each moves the view's value that
+// `moved` reads for it, or, when `moves` is false, leaves it; and none scrolls a
+// toolkit window the point is in.
+template <class Moved>
 void turnEveryWay(Toolkit& toolkit, daw_gui::Window& window, float x, float y,
-                  Place place, bool moves = true) {
+                  Moved moved, bool moves = true) {
   const auto windows = windowsAt(toolkit, window, x, y);
   REQUIRE_FALSE(windows.empty());
   for (const Turn& turn : everyTurn()) {
-    const auto before = place();
+    const double before = moved(turn);
     toolkit.wheel(window, x, y, turn.turns, turn.held, turn.sideways);
-    const std::string name = turn.name;
-    CHECK_MESSAGE((place() != before) == moves,
-                  name << (moves ? " moved nothing" : " moved the view"));
+    CHECK_MESSAGE((moved(turn) != before) == moves,
+                  turn.name << (moves ? " moved nothing" : " moved the view"));
     for (const ImGuiWindow* each : windows)
-      CHECK_MESSAGE((each->Scroll.x == 0 && each->Scroll.y == 0),
-                    name << " scrolled " << std::string(each->Name) << " to "
-                         << each->Scroll.x << ", " << each->Scroll.y);
+      CHECK_MESSAGE(!scrolled(*each), turn.name << " scrolled " << std::string(each->Name)
+                                                << " to " << each->Scroll.x << ", "
+                                                << each->Scroll.y);
   }
+}
+
+// The toolkit window of the bottom pane that the point is over, whose name has
+// `name` in it.
+ImGuiWindow* paneChildAt(Toolkit& toolkit, daw_gui::Window& window, float x, float y,
+                         const char* name) {
+  const auto windows = windowsAt(toolkit, window, x, y);
+  REQUIRE(windows.size() == 2);
+  REQUIRE(std::string(windows.back()->Name) == "##bottom");
+  REQUIRE(contains(windows.front()->Name, name));
+  return windows.front();
 }
 
 // Clicks the bottom pane's tab with that name.
@@ -2832,22 +2855,26 @@ TEST_CASE("every turn of the wheel over the piano roll moves the roll and no pan
   auto& toolkit = phrase.toolkit;
   const auto sentBefore = phrase.sent().size();
   const auto& roll = phrase.window.pianoRoll().roll();
-  const auto place = [&roll] {
-    return std::array<double, 4>{roll.keys.scroll, roll.keys.pixelsPerKey,
-                                 roll.timeline.scroll, roll.timeline.pixelsPerBeat};
+  // What a turn moves: time sideways or with Shift, the zoom of time with Ctrl
+  // and of the keys with Alt, else the keys.
+  const auto moved = [&roll](const Turn& turn) -> double {
+    if (turn.sideways != 0 || turn.held == ImGuiMod_Shift) return roll.timeline.scroll;
+    if (turn.held == ImGuiMod_Ctrl) return roll.timeline.pixelsPerBeat;
+    if (turn.held == ImGuiMod_Alt) return roll.keys.pixelsPerKey;
+    return roll.keys.scroll;
   };
   const auto overGrid = [&] {
-    turnEveryWay(toolkit, phrase.window, phrase.x(6), phrase.y(62), place);
+    turnEveryWay(toolkit, phrase.window, phrase.x(6), phrase.y(62), moved);
   };
   const auto overKeyboard = [&] {
     const auto& keyboard = roll.frame.keyboard;
-    turnEveryWay(toolkit, phrase.window, centre(keyboard), middle(keyboard), place);
+    turnEveryWay(toolkit, phrase.window, centre(keyboard), middle(keyboard), moved);
   };
   overGrid();
   overKeyboard();
 
-  // A pane whose content is wider and taller than it is could scroll: the roll
-  // still keeps every turn, though a turn beside the roll's bar scrolls it.
+  // A pane whose content is wider and taller than it could scroll, as a narrow
+  // window's can: the roll still keeps every turn.
   toolkit.outgrow("##bottom");
   toolkit.frame(phrase.window);
   toolkit.frame(phrase.window);
@@ -2859,13 +2886,15 @@ TEST_CASE("every turn of the wheel over the piano roll moves the roll and no pan
   overKeyboard();
   // The ruler keeps the wheel too, though it does nothing with it.
   const auto& ruler = roll.frame.ruler;
-  turnEveryWay(toolkit, phrase.window, centre(ruler), middle(ruler), place, false);
+  turnEveryWay(toolkit, phrase.window, centre(ruler), middle(ruler), moved, false);
   // And so does the grid while a drag is held on it, let go with Escape.
   toolkit.press(phrase.window, phrase.x(6), phrase.y(62));
   REQUIRE(phrase.window.pianoRoll().dragging());
   overGrid();
   toolkit.key(phrase.window, ImGuiKey_Escape);
   toolkit.release(phrase.window);
+  // The outgrown pane does scroll where nothing keeps the wheel: beside the
+  // roll's bar.
   toolkit.wheel(phrase.window, bottom->InnerRect.Max.x - 20,
                 middle(phrase.window.pianoRoll().snapField()), -1, ImGuiKey_None);
   CHECK(bottom->Scroll.y > 0);
@@ -2880,9 +2909,13 @@ TEST_CASE("every turn of the wheel over the arrangement moves the arrangement al
   addTracks(song.console, song.folder, 10);
   song.toolkit.settle(song.window);
   const auto& arrangement = song.window.arrangement();
-  const auto place = [&arrangement] {
-    return std::array<double, 3>{arrangement.rowScroll, arrangement.timeline.scroll,
-                                 arrangement.timeline.pixelsPerBeat};
+  // What a turn moves: time sideways or with Shift, its zoom with Ctrl, else the
+  // rows, with Alt too.
+  const auto moved = [&arrangement](const Turn& turn) -> double {
+    if (turn.sideways != 0 || turn.held == ImGuiMod_Shift)
+      return arrangement.timeline.scroll;
+    if (turn.held == ImGuiMod_Ctrl) return arrangement.timeline.pixelsPerBeat;
+    return arrangement.rowScroll;
   };
   const auto& lanes = arrangement.frame.lanes;
   // Even when its area holds more than it shows.
@@ -2892,9 +2925,9 @@ TEST_CASE("every turn of the wheel over the arrangement moves the arrangement al
       song.toolkit.outgrow("##arrangement");
       song.toolkit.frame(song.window);
       song.toolkit.frame(song.window);
-      REQUIRE_FALSE(unseen("##arrangement").empty());
+      REQUIRE(unseen("##arrangement") != "");
     }
-    turnEveryWay(song.toolkit, song.window, centre(lanes), middle(lanes), place);
+    turnEveryWay(song.toolkit, song.window, centre(lanes), middle(lanes), moved);
   }
   CHECK(song.sent().size() == 10);
 }
@@ -2923,10 +2956,8 @@ TEST_CASE("the wheel still scrolls the console's log, and the mixer sideways") {
 
   // The log, scrolled to its end by its last line, goes back up a turn at a time.
   const auto& pane = mix.window.layout().bottom;
-  const auto logWindows = windowsAt(toolkit, mix.window, pane.width / 2, middle(pane));
-  REQUIRE(logWindows.size() == 2);
-  ImGuiWindow* log = logWindows.front();
-  REQUIRE(contains(log->Name, "##log"));
+  ImGuiWindow* log =
+      paneChildAt(toolkit, mix.window, pane.width / 2, middle(pane), "##log");
   REQUIRE(log->ScrollMax.y > 0);
   CHECK(log->Scroll.y == log->ScrollMax.y);
   toolkit.wheel(mix.window, pane.width / 2, middle(pane), 1, ImGuiKey_None);
@@ -2936,27 +2967,23 @@ TEST_CASE("the wheel still scrolls the console's log, and the mixer sideways") {
   CHECK(log->Scroll.y < up);
   toolkit.wheel(mix.window, pane.width / 2, middle(pane), -1, ImGuiKey_None);
   CHECK(log->Scroll.y == up);
-  CHECK(bottom->Scroll.x == 0);
-  CHECK(bottom->Scroll.y == 0);
+  CHECK_FALSE(scrolled(*bottom));
 
   // The mixer's strips scroll sideways with Shift and the wheel, and with a
   // sideways turn.
   mix.openMixer();
   const auto& name = mix.strip(1).name;
-  const auto mixerWindows = windowsAt(toolkit, mix.window, centre(name), middle(name));
-  REQUIRE(mixerWindows.size() == 2);
-  ImGuiWindow* mixer = mixerWindows.front();
-  REQUIRE(contains(mixer->Name, "##mixer"));
+  ImGuiWindow* mixer =
+      paneChildAt(toolkit, mix.window, centre(name), middle(name), "##mixer");
   REQUIRE(mixer->ScrollMax.x > 0);
   toolkit.wheel(mix.window, centre(name), middle(name), -1, ImGuiMod_Shift);
   const float across = mixer->Scroll.x;
   CHECK(across > 0);
-  toolkit.wheel(mix.window, centre(name), middle(name), 0, ImGuiKey_None, -1);
+  toolkit.swipe(mix.window, centre(name), middle(name), -1);
   CHECK(mixer->Scroll.x > across);
-  toolkit.wheel(mix.window, centre(name), middle(name), 0, ImGuiKey_None, 1);
+  toolkit.swipe(mix.window, centre(name), middle(name), 1);
   CHECK(mixer->Scroll.x == across);
-  CHECK(bottom->Scroll.x == 0);
-  CHECK(bottom->Scroll.y == 0);
+  CHECK_FALSE(scrolled(*bottom));
 }
 
 // --- the claim: the window's console log replays ------------------------------------
