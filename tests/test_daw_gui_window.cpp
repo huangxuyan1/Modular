@@ -3630,26 +3630,32 @@ struct Drawn {
 
 // A sound device that queues up to eight of the blocks it takes, as the Windows
 // device does, so the beat heard is that many blocks behind the beat made, and
-// drops them when asked.
+// drops them when asked, counting the drops.
 class QueuingDevice : public SilentDevice {
 public:
+  explicit QueuingDevice(std::shared_ptr<int> drops) : drops_(std::move(drops)) {}
   std::string write(std::span<const float> left, std::span<const float> right) override {
     ++held_;
     return SilentDevice::write(left, right);
   }
   std::size_t queued() const override { return std::min<std::size_t>(held_, 8); }
-  void drop() override { held_ = 0; }
+  void drop() override {
+    held_ = 0;
+    ++*drops_;
+  }
 
 private:
+  std::shared_ptr<int> drops_;
   std::size_t held_ = 0;
 };
 
-// A session whose play loop the test steps by hand into a device that queues.
-modular::daw::Session::Options queuingSession() {
+// A session whose play loop the test steps by hand into a device that queues,
+// and that counts its drops in `drops`.
+modular::daw::Session::Options queuingSession(const std::shared_ptr<int>& drops) {
   modular::daw::Session::Options options;
-  options.device = [](double,
-                      std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
-    return std::make_unique<QueuingDevice>();
+  options.device = [drops](double,
+                           std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+    return std::make_unique<QueuingDevice>(drops);
   };
   options.stepByHand = true;
   return options;
@@ -3692,7 +3698,8 @@ TEST_CASE("the playhead let go on the ruler stays there while its seek runs, and
 
 TEST_CASE("the playhead let go on the ruler while playing stays there, and the "
           "device drops what it queued before the seek") {
-  Roll roll(queuingSession());
+  const auto drops = std::make_shared<int>(0);
+  Roll roll(queuingSession(drops));
   roll.open(0, "riff");
   auto& toolkit = roll.toolkit;
   auto& window = roll.window;
@@ -3737,6 +3744,7 @@ TEST_CASE("the playhead let go on the ruler while playing stays there, and the "
   }
   for (int frame = 0; frame < 3; ++frame) shows(toolkit.frame(window), 11);
   CHECK(roll.sent().back() == "seek 3:4");
+  CHECK(*drops == 1);
   CHECK(console.view().transport.playing);
   // The device dropped the blocks it queued from before the seek and fills
   // again from the beat sought: the playhead stays there until the first block

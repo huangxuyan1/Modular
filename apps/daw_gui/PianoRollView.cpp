@@ -200,13 +200,9 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   ImGui::SameLine();
   // While a move is pending, the selection already names the notes where they
   // go: the notes the move takes stand for them.
-  std::vector<std::size_t> numbers;
-  if (drag_.pending() && drag_.kind() == NoteDrag::Kind::Move) {
-    for (const NoteView& note : clip.notes)
-      if (drag_.takes(note)) numbers.push_back(note.number);
-  } else {
-    numbers = selection_.numbers(clip);
-  }
+  const auto numbers = drag_.pending() && drag_.kind() == NoteDrag::Kind::Move
+                           ? drag_.numbers()
+                           : selection_.numbers(clip);
   if (!typingVelocity_)
     velocity_ = velocitySent_.value_or(
         numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity);

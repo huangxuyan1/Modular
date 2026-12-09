@@ -234,6 +234,8 @@ public:
   // the press, by its number in the clip's view data then. Pending a move, the
   // selection already names the notes where they will be.
   bool takes(const modular::daw::NoteView& note) const;
+  // The numbers of the notes a move or a resize acts on, ascending.
+  const std::vector<std::size_t>& numbers() const { return numbers_; }
   modular::NodeId clip() const { return clip_.id; }
   // The preview. Draw: the note drawn, its start on the timeline, its length
   // and key. Move: the beats and keys the selected notes move by. Resize: the
@@ -302,6 +304,8 @@ public:
   // The preview, held or pending: whether the note is taken, and the numbers
   // of those taken, ascending.
   bool takes(const modular::daw::NoteView& note) const;
+  // The numbers of the notes a move or a resize acts on, ascending.
+  const std::vector<std::size_t>& numbers() const { return numbers_; }
   std::vector<std::size_t> numbers() const { return numbers_; }
 
 private:

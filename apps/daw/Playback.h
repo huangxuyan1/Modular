@@ -157,7 +157,8 @@ public:
   // sought is heard next. The beat heard starts again at the next block, the
   // first made from the beat sought, as it does at start(): the views show
   // the beat sought from the seek on, also before the device's next turn, and
-  // Stop before that block is heard stops there.
+  // Stop before that block is heard stops there. A key auditioned and still
+  // sounding is cut, as at Stop.
   void afterSeek();
 
   // Keeps the play loop between two blocks for as long as the result lives:

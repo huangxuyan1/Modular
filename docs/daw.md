@@ -785,7 +785,8 @@ sound device opens at play, closed
   100 ms before; the device plays again about 30 ms after the reset. The sound is cut,
   not faded: a fade written after the drop would be heard alone after that gap. A key
   auditioned and still sounding is cut with the song. A seek while playing drops the
-  queue the same way, and the song goes on from the beat sought after that gap.
+  queue the same way, cutting a key still sounding, and the song goes on from the beat
+  sought after that gap.
 - **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
 - **Audition** sounds through the same device, added to what it plays. With the
   setting off, an audition opens the device, as Play does, and it closes once the key

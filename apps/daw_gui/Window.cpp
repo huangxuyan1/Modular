@@ -354,7 +354,7 @@ void Window::draw() {
     piano_.settle();
     loopSent_.reset();
     tempoSent_.reset();
-    renamed_.reset();
+    nameSent_.reset();
   }
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
@@ -565,9 +565,9 @@ void Window::drawArrangement() {
       if (problem.track == track.id) look.problems.push_back(&problem);
     look.drag = &drag_;
     look.edit = &edit_;
-    if (renamed_ && renamed_->target.track == track.id) {
-      look.renamed = &renamed_->name;
-      look.renamedClip = renamed_->target.clip;
+    if (nameSent_ && nameSent_->target.track == track.id) {
+      look.renamed = &nameSent_->name;
+      look.renamedClip = nameSent_->target.clip;
     }
     drawTrack(draw, arrangement_, row, track, look);
   }
@@ -782,7 +782,7 @@ void Window::drawRename(const ViewData& view) {
   rename_.reset();
   if (cancelled || done.text == done.was || blank(done.text)) return;
   if (send(renameLine(done.target.track, done.target.clip, done.text)))
-    renamed_ = Renamed{done.target, done.text};
+    nameSent_ = NameSent{done.target, done.text};
 }
 
 void Window::drawAddTrack(const ViewData& view) {

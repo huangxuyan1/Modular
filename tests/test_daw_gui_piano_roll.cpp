@@ -834,6 +834,7 @@ TEST_CASE("a note drag or a right-drag let go with a line keeps its preview, pen
   CHECK(drag.keys() == 2);
   CHECK(drag.takes(clip.notes[2]));
   CHECK_FALSE(drag.takes(clip.notes[1]));
+  CHECK(drag.numbers() == Numbers{3});
   drag.move(view, beatX(view, 15), keyY(view, 60));
   CHECK(drag.beats() == 2.5);
   CHECK_FALSE(drag.release(selection));

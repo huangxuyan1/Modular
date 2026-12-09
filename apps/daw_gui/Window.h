@@ -163,11 +163,11 @@ private:
   // loop's switch, the tempo, and a name renamed in place.
   std::optional<bool> loopSent_;
   std::optional<double> tempoSent_;
-  struct Renamed {
+  struct NameSent {
     Selection target;
     std::string name;
   };
-  std::optional<Renamed> renamed_;
+  std::optional<NameSent> nameSent_;
   // The soundfont and preset asked for by "Add track" (no track) or a track's
   // "Sound...", until OK sends them.
   struct TrackForm {

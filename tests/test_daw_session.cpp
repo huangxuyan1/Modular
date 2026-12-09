@@ -2360,6 +2360,74 @@ TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the d
   }
 }
 
+TEST_CASE("on a real play thread, a seek while playing drops what the device holds: "
+          "the playhead is the beat sought at once, and after the drop the new place "
+          "is heard") {
+#ifdef __EMSCRIPTEN__
+  return; // no threads to play on
+#endif
+  Folder folder;
+  const auto shared = std::make_shared<QueueDevice::Shared>();
+  Session session(Session::Options{
+      256, [shared](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+        return std::make_unique<QueueDevice>(shared);
+      }});
+  // A note held for the first 32 beats, and silence after them.
+  session.run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
+  const auto held = miditest::midiFile(
+      {miditest::noteOn(0, 60, 127), miditest::noteOff(480 * 32, 60)}, 480 * 64);
+  session.run("clip import Steady " + folder.write("song.mid", held));
+  session.openDevice();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  auto waitFor = [&](auto done) {
+    while (!done() && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return done();
+  };
+  auto played = [&] {
+    const std::lock_guard<std::mutex> lock(shared->mutex);
+    return shared->played.size();
+  };
+  const auto isOpen = [&] {
+    return session.run("device") == "sound device always on, open\n";
+  };
+  REQUIRE(waitFor(isOpen));
+  CHECK(session.run("play") == "playing from bar 1:1\n");
+  REQUIRE(waitFor([&] { return played() >= 40; }));
+
+  // Held in its write, the device's thread has not taken the drop yet, and the
+  // device still holds blocks from before the seek: the playhead is the beat
+  // sought all the same.
+  shared->gate = true;
+  REQUIRE(waitFor([&] { return shared->waiting.load(); }));
+  CHECK(session.run("seek 11") == "at bar 11:1\n");
+  CHECK(session.run("status") == "bar 11:1, tempo 120, playing\n");
+  CHECK(shared->drops == 0);
+  shared->gate = false;
+
+  REQUIRE(waitFor([&] { return shared->drops >= 1; }));
+  const std::size_t from = [&] {
+    const std::lock_guard<std::mutex> lock(shared->mutex);
+    return shared->playedAtDrop;
+  }();
+  REQUIRE(waitFor([&] { return played() >= from + 20; }));
+  {
+    const std::lock_guard<std::mutex> lock(shared->mutex);
+    CHECK(shared->drops == 1);
+    const auto& blocks = shared->played;
+    // Up to the drop, the note; after it, bar 11's silence, but for the note's
+    // release, which ends within the first block.
+    const auto zero = [](float sample) { return sample == 0.0f; };
+    REQUIRE(from >= 40);
+    CHECK(std::none_of(blocks[from - 1].begin(), blocks[from - 1].end(), zero));
+    for (std::size_t i = from + 1; i < blocks.size(); ++i) {
+      CAPTURE(i);
+      CHECK(std::all_of(blocks[i].begin(), blocks[i].end(), zero));
+    }
+  }
+  CHECK(session.run("stop").rfind("stopped at bar 11:", 0) == 0);
+}
+
 TEST_CASE("on a real play thread, a device turned on again as it closes stays open") {
 #ifdef __EMSCRIPTEN__
   return; // no threads to play on
