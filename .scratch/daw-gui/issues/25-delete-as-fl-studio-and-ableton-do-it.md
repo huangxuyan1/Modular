@@ -12,7 +12,7 @@ Backspace, or a right-click on a note, and several clips at once.
 
 **Blocked by:** none.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Behaviour**
 
@@ -67,9 +67,10 @@ button now answers both buttons, and the one that pressed it chooses the drag.
   refusals (a clip short of its track, one not there, one named twice by number and
   id) changing nothing, with their error lines. The existing `clip remove` tests pass
   unchanged.
-- `daw_gui_core_tests`: the selection with Ctrl clicks, its pruning, the box (touching,
-  one row, scrolled, replacing and adding, click and cancel), and the several-clip line
-  run in a real session and undone; the right-click and right drag (`NoteErase`) on
+- `daw_gui_core_tests`: the selection with Ctrl clicks, a right-click inside and
+  outside it, its pruning, the box (touching, one row, scrolled, replacing and adding,
+  adding nothing, click and cancel), and the several-clip line run in a real session
+  and undone; the right-click and right drag (`NoteErase`) on
   notes, their ends, empty grid, one fast move, notes passed twice, notes off the
   grid, and Escape.
 - `daw_gui_window_tests`: Backspace for a clip and a track, not while a line is typed;
@@ -93,8 +94,9 @@ button now answers both buttons, and the one that pressed it chooses the drag.
   label **Remove** whatever it takes.
 - Ctrl with a click toggles the clip on release, so a Ctrl drag stays a copy; a copy
   dragged selects its source alone, as a press without Ctrl always did. Ctrl with a
-  press on empty space keeps the selection, and a box drawn with Ctrl held adds to it;
-  without Ctrl a box replaces it.
+  press on empty space keeps the selection, and a box drawn with Ctrl held adds to it,
+  a track selected alone giving way to the first clip it adds; a box adding nothing
+  changes nothing. Without Ctrl a box replaces the selection.
 - The clip selected last is the current one: the piano roll shows it, and **Split at
   playhead**, **Duplicate** and their keys act on it. Moving, trimming, copying and
   splitting stay one clip at a time (out of scope).
@@ -111,3 +113,35 @@ button now answers both buttons, and the one that pressed it chooses the drag.
 which renames it, as a double click without Ctrl does (`docs/daw-gui.md` says so). The
 look of the box and of the notes taken by the right button (a red outline) has been
 seen by no one: the user checks it by hand.
+
+## Review
+
+`/code-review` on the Standards and Spec axes over `git diff origin/main...HEAD`, run
+before the review fixes (commits 0a553a0 to 46ac4f0).
+
+**Standards.** Two documented-standard breaches, both fixed: `docs/daw-gui.md`'s
+Layers table and prose did not name `Selection`, and `docs/daw.md`'s Verification
+did not name the several-clip `clip remove` test. Judgement calls fixed: the
+single-clip `clipRemoveLine` and `removeLine` in `Gestures` were left used only by
+tests and are gone; `ArrangementSelection::track()` read like a getter and is now
+`trackAlone()`; the right-click rule ("keep the selection the clip is in, else select
+it alone") moved from `Window` into `ArrangementSelection::rightClick()`, with a core
+test; and a Ctrl box touching nothing no longer drops a track selected alone (it
+changes nothing), with a core test. Judgement calls left as they are: `inside()` and a
+view lookup are repeated per file, as the house pattern already does
+(`Arrangement.cpp`, `LoopRegion.cpp`, `PianoRoll.cpp`); an area cut to a frame is
+written out in `clipsIn` and `NoteErase::move` rather than shared through `Layout.h`;
+`clipRemove` in the session pairs ids in a `std::pair`; and the Ctrl click's
+toggle-on-release stays in `Window`, since it depends on whether the copy drag
+started, and the window tests cover it. The names `Pick`, `Window::Selection` (an
+alias of it) and `ArrangementSelection` stay.
+
+**Spec.** No requirement missing or wrong. Raised and answered: the right-click on a
+note sends its removal on the button's release, not its press, so a right drag that
+starts on a note stays one line (recorded above, asked in the PR); Backspace while a
+form is open or during a drag shares Delete's guard and is not tested apart; one
+sentence in `docs/daw-gui.md` ("clicking anywhere else ... selects nothing") did not
+allow for Ctrl and now does. Behaviour beyond the ticket, all recorded above: Ctrl
+with a box, the box's live preview, the refusal of a clip named twice, notes off the
+grid not taken, and the Edit menu's **Delete** greyed while a line runs, as every item
+there is.
