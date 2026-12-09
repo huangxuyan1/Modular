@@ -1064,6 +1064,53 @@ TEST_CASE("Delete and the menus remove clips and tracks by id") {
     CHECK_MESSAGE(!entry.failed, entry.reply);
 }
 
+TEST_CASE("Backspace removes the selected clip or track as Delete does, not while "
+          "typing") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto first = song.track(0).clips.at(0);
+  const auto area = daw_gui::clipArea(song.window.arrangement(), 0, first);
+  song.toolkit.click(song.window, area.x + 5, middle(area));
+  REQUIRE(song.window.selection().clip == first.id);
+
+  // A line begun in the console's prompt keeps Backspace for its text.
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+  const ImGuiID console = ImHashStr("Console", 0, bottom->GetID("##panes"));
+  const ImVec2 prompt = song.toolkit.find(song.window, "##bottom",
+                                          ImHashStr("##prompt", 0, console), "##prompt");
+  song.toolkit.click(song.window, prompt.x, prompt.y);
+  song.toolkit.characters(song.window, "tempo");
+  song.toolkit.key(song.window, ImGuiKey_Backspace);
+  song.finish();
+  CHECK(song.sent().empty());
+  CHECK(song.track(0).clips.size() == 2);
+
+  // A click on the clip takes the keyboard from the prompt.
+  song.toolkit.click(song.window, area.x + 5, middle(area));
+  song.toolkit.key(song.window, ImGuiKey_Backspace);
+  song.finish();
+  CHECK(song.sent() == Lines{"clip remove " + modular::daw::idText(bass) + ' ' +
+                             modular::daw::idText(first.id)});
+  REQUIRE(song.track(0).clips.size() == 1);
+
+  // A header selected, then Backspace.
+  song.toolkit.click(song.window, song.header(), song.rowMiddle(1));
+  song.toolkit.key(song.window, ImGuiKey_Backspace);
+  song.finish();
+  CHECK(song.sent().back() == "track remove " + modular::daw::idText(keys));
+  CHECK(song.console.view().tracks.size() == 1);
+  // With nothing selected, nothing is sent.
+  song.toolkit.click(song.window, song.beatX(20), song.rowMiddle(0));
+  song.toolkit.key(song.window, ImGuiKey_Backspace);
+  song.toolkit.key(song.window, ImGuiKey_Delete);
+  song.finish();
+  CHECK(song.sent().size() == 2);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
 TEST_CASE("a track's soundfont and preset change from its header") {
   Song song;
   const auto other = song.folder.write("other.sf2", toneFont());
@@ -1633,6 +1680,7 @@ struct HeldCtrl {
 void undo(Song& song) {
   song.toolkit.key(song.window, ImGuiKey_Z, true);
   song.finish();
+  REQUIRE_FALSE(song.sent().empty());
   CHECK(song.sent().back() == "undo");
 }
 
@@ -1890,6 +1938,185 @@ TEST_CASE("Ctrl+Z and Ctrl+Y work from an empty prompt, not from a line being ty
   song.finish();
   CHECK(song.sent().size() == 3);
   CHECK(*song.console.view().tempo == 90);
+}
+
+// --- several clips selected -------------------------------------------------------
+
+namespace {
+
+using daw_gui::Pick;
+using Picks = std::vector<Pick>;
+
+// A click with Ctrl held, as a modified drag's press and release.
+void ctrlClick(Song& song, float x, float y) {
+  HeldCtrl ctrl(song);
+  song.toolkit.click(song.window, x, y);
+}
+
+} // namespace
+
+TEST_CASE("Ctrl with a click and a box select several clips; Delete removes them as "
+          "one step") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto first = song.track(0).clips.at(0).id;
+  const auto second = song.track(0).clips.at(1).id;
+  const auto chorus = song.track(1).clips.at(0).id;
+  const float low = song.rowMiddle(0);
+  const float high = song.rowMiddle(1);
+  const auto before = song.session.run("view");
+
+  // A click, then Ctrl with clicks: each clip added, and the chorus taken out
+  // again. The piano roll's clip is the one selected last.
+  song.toolkit.click(song.window, song.beatX(4), low);
+  ctrlClick(song, song.beatX(36), low);
+  ctrlClick(song, song.beatX(20), high);
+  CHECK(song.window.selectedClips() ==
+        Picks{{bass, first}, {bass, second}, {keys, chorus}});
+  CHECK(song.window.selection().clip == chorus);
+  // Away from the last click, or the toolkit counts a double click, which
+  // renames.
+  ctrlClick(song, song.beatX(22), high);
+  CHECK(song.window.selectedClips() == Picks{{bass, first}, {bass, second}});
+  CHECK(song.window.selection().clip == second);
+  // A click with Ctrl copies nothing.
+  CHECK(song.sent().empty());
+
+  // Delete removes both in one line; one Ctrl+Z brings both back.
+  song.toolkit.key(song.window, ImGuiKey_Delete);
+  song.finish();
+  CHECK(song.sent() == Lines{"clip remove " + idOf(bass) + ' ' + idOf(first) + ' ' +
+                             idOf(bass) + ' ' + idOf(second)});
+  CHECK(song.track(0).clips.empty());
+  // The next frame draws the view without them, and they are not selected.
+  song.toolkit.frame(song.window);
+  CHECK(song.window.selectedClips().empty());
+  undo(song);
+  CHECK(song.session.run("view") == before);
+
+  // A box from empty space on Bass at beat 20 to beat 40 on Keys touches
+  // Bass's second clip and the chorus, shown selected until the release
+  // selects them.
+  song.toolkit.press(song.window, song.beatX(20), low);
+  song.toolkit.move(song.window, song.beatX(30), low + 10);
+  song.toolkit.move(song.window, song.beatX(40), high);
+  CHECK(song.window.clipBox().dragging());
+  CHECK(song.window.clipBox().touched() == Picks{{bass, second}, {keys, chorus}});
+  CHECK(song.window.selectedClips().empty());
+  song.toolkit.release(song.window);
+  CHECK_FALSE(song.window.clipBox().pressed());
+  CHECK(song.window.selectedClips() == Picks{{bass, second}, {keys, chorus}});
+  // Backspace removes them in one line, and Ctrl+Z brings them back.
+  song.toolkit.key(song.window, ImGuiKey_Backspace);
+  song.finish();
+  CHECK(song.sent().back() == "clip remove " + idOf(bass) + ' ' + idOf(second) + ' ' +
+                                  idOf(keys) + ' ' + idOf(chorus));
+  CHECK(song.track(0).clips.size() == 1);
+  CHECK(song.track(1).clips.empty());
+  undo(song);
+  CHECK(song.session.run("view") == before);
+
+  // Escape cancels a box, which selects nothing; a box with Ctrl adds.
+  song.toolkit.click(song.window, song.beatX(4), low);
+  song.toolkit.press(song.window, song.beatX(20), low);
+  song.toolkit.move(song.window, song.beatX(40), high);
+  song.toolkit.key(song.window, ImGuiKey_Escape);
+  CHECK_FALSE(song.window.clipBox().pressed());
+  song.toolkit.release(song.window);
+  CHECK(song.window.selectedClips().empty());
+  song.toolkit.click(song.window, song.beatX(4), low);
+  {
+    HeldCtrl ctrl(song);
+    song.toolkit.press(song.window, song.beatX(26), high);
+    song.toolkit.move(song.window, song.beatX(19), high);
+    song.toolkit.release(song.window);
+  }
+  CHECK(song.window.selectedClips() == Picks{{bass, first}, {keys, chorus}});
+
+  // A double click on empty lane space still makes a clip, and selects none.
+  const auto sent = song.sent().size();
+  song.toolkit.doubleClick(song.window, song.beatX(20.4), low);
+  song.finish();
+  CHECK(song.sent().size() == sent + 1);
+  CHECK(song.sent().back() == "clip new " + idOf(bass) + " 6:1");
+  CHECK(song.window.selectedClips().empty());
+  undo(song);
+  CHECK(song.session.run("view") == before);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("a clip's Remove takes the selection it is in, or else the clip alone") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto first = song.track(0).clips.at(0).id;
+  const auto second = song.track(0).clips.at(1).id;
+  const auto chorus = song.track(1).clips.at(0).id;
+  const float low = song.rowMiddle(0);
+  const float high = song.rowMiddle(1);
+  const auto before = song.session.run("view");
+
+  // Right-clicked, a selected clip keeps the selection: Remove takes both.
+  song.toolkit.click(song.window, song.beatX(4), low);
+  ctrlClick(song, song.beatX(20), high);
+  song.toolkit.rightClick(song.window, song.beatX(20), high);
+  CHECK(song.window.selectedClips() == Picks{{bass, first}, {keys, chorus}});
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Remove");
+  song.finish();
+  CHECK(song.sent() == Lines{"clip remove " + idOf(bass) + ' ' + idOf(first) + ' ' +
+                             idOf(keys) + ' ' + idOf(chorus)});
+  undo(song);
+  CHECK(song.session.run("view") == before);
+
+  // Right-clicked, a clip outside the selection is selected alone, and Remove
+  // takes it alone.
+  song.toolkit.click(song.window, song.beatX(4), low);
+  ctrlClick(song, song.beatX(20), high);
+  song.toolkit.rightClick(song.window, song.beatX(36), low);
+  CHECK(song.window.selectedClips() == Picks{{bass, second}});
+  song.toolkit.clickMenuItem(song.window, "##arrangement", "##clip menu", "Remove");
+  song.finish();
+  CHECK(song.sent().back() == "clip remove " + idOf(bass) + ' ' + idOf(second));
+  CHECK(song.track(0).clips.size() == 1);
+  CHECK(song.track(1).clips.size() == 1);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("the Edit menu's Delete is greyed with nothing selected, and removes the "
+          "selection") {
+  Song song;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const auto first = song.track(0).clips.at(0).id;
+  const auto chorus = song.track(1).clips.at(0).id;
+  const float low = song.rowMiddle(0);
+  const auto deleteItem = [&] {
+    song.toolkit.clickItem(song.window, "##transport", "Edit");
+    song.toolkit.clickMenuItem(song.window, "##transport", "##edit", "Delete");
+    song.finish();
+  };
+
+  // Nothing selected: greyed, it sends nothing, and the menu stays open
+  // until a click elsewhere.
+  song.toolkit.click(song.window, song.beatX(20), low);
+  deleteItem();
+  CHECK(song.sent().empty());
+  song.toolkit.click(song.window, song.beatX(20), low);
+
+  song.toolkit.click(song.window, song.beatX(4), low);
+  ctrlClick(song, song.beatX(20), song.rowMiddle(1));
+  deleteItem();
+  CHECK(song.sent() == Lines{"clip remove " + idOf(bass) + ' ' + idOf(first) + ' ' +
+                             idOf(keys) + ' ' + idOf(chorus)});
+  song.toolkit.click(song.window, song.header(), song.rowMiddle(1));
+  deleteItem();
+  CHECK(song.sent().back() == "track remove " + idOf(keys));
+  CHECK(song.console.view().tracks.size() == 1);
+  for (const auto& entry : song.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.reply);
 }
 
 TEST_CASE("Ctrl+Z takes back a whole fader drag in one step") {
@@ -2166,6 +2393,78 @@ TEST_CASE("notes are moved, resized, given a velocity and deleted, each undone")
     phrase.toolkit.key(phrase.window, ImGuiKey_Delete);
     phrase.finish();
     CHECK(phrase.sent().back() == "clip remove " + phrase.keys + ' ' + phrase.clipId);
+  }
+}
+
+TEST_CASE("Backspace, a right-click and a right-drag remove notes, each one step of "
+          "undo") {
+  Phrase phrase;
+  const auto count = [&] { return phrase.console.entries().size(); };
+
+  SUBCASE("Backspace removes the selected notes, and so does the Edit menu's Delete") {
+    phrase.click(phrase.x(5.1), phrase.y(62));
+    phrase.toolkit.key(phrase.window, ImGuiKey_Backspace);
+    phrase.finish();
+    CHECK(phrase.notes() == noteText(1, "2:1", "0.25 beats", 60) +
+                                noteText(2, "2:3", "0.5 beats", 64) +
+                                noteText(3, "2:4", "1 beat", 65) + "no other messages\n");
+    phrase.undoLast(phrase.line("remove", "2"));
+    phrase.click(phrase.x(4.1), phrase.y(60));
+    phrase.toolkit.clickItem(phrase.window, "##transport", "Edit");
+    phrase.toolkit.clickMenuItem(phrase.window, "##transport", "##edit", "Delete");
+    phrase.finish();
+    CHECK_FALSE(contains(phrase.notes(), "key 60"));
+    phrase.undoLast(phrase.line("remove", "1"));
+  }
+  SUBCASE("a right-click on a note removes it at once, and on empty grid nothing") {
+    phrase.toolkit.rightClick(phrase.window, phrase.x(6.1), phrase.y(64));
+    phrase.finish();
+    CHECK(phrase.notes() == noteText(1, "2:1", "0.25 beats", 60) +
+                                noteText(2, "2:2", "1 beat", 62) +
+                                noteText(3, "2:4", "1 beat", 65) + "no other messages\n");
+    phrase.undoLast(phrase.line("remove", "3"));
+    const auto sent = count();
+    phrase.toolkit.rightClick(phrase.window, phrase.x(6.1), phrase.y(67));
+    phrase.toolkit.rightClick(phrase.window, phrase.x(4.6), phrase.y(60));
+    phrase.finish();
+    CHECK(count() == sent);
+  }
+  SUBCASE("a right-drag removes every note it passes over, previewed, in one line") {
+    const auto sent = count();
+    // From empty grid down across note 1, along under the notes, then up
+    // across note 3: notes 2 and 4 are not passed over.
+    phrase.toolkit.press(phrase.window, phrase.x(4.1), phrase.y(66),
+                         ImGuiMouseButton_Right);
+    phrase.toolkit.move(phrase.window, phrase.x(4.1), phrase.y(58));
+    phrase.toolkit.move(phrase.window, phrase.x(6.2), phrase.y(58));
+    phrase.toolkit.move(phrase.window, phrase.x(6.2), phrase.y(66));
+    const auto& erase = phrase.window.pianoRoll().erase();
+    CHECK(erase.active());
+    CHECK(erase.numbers() == std::vector<std::size_t>{1, 3});
+    // Nothing is sent meanwhile, and Space and Delete do nothing.
+    phrase.toolkit.key(phrase.window, ImGuiKey_Space);
+    phrase.toolkit.key(phrase.window, ImGuiKey_Delete);
+    CHECK(count() == sent);
+    phrase.toolkit.release(phrase.window, ImGuiMouseButton_Right);
+    phrase.finish();
+    CHECK(count() == sent + 1);
+    CHECK(phrase.notes() == noteText(1, "2:2", "1 beat", 62) +
+                                noteText(2, "2:4", "1 beat", 65) + "no other messages\n");
+    phrase.undoLast(phrase.line("remove", "1,3"));
+  }
+  SUBCASE("Escape cancels a right-drag") {
+    const auto sent = count();
+    phrase.toolkit.press(phrase.window, phrase.x(5.5), phrase.y(62),
+                         ImGuiMouseButton_Right);
+    phrase.toolkit.move(phrase.window, phrase.x(7.5), phrase.y(62));
+    phrase.toolkit.move(phrase.window, phrase.x(7.5), phrase.y(65));
+    CHECK(phrase.window.pianoRoll().erase().numbers() == std::vector<std::size_t>{2, 4});
+    phrase.toolkit.key(phrase.window, ImGuiKey_Escape);
+    CHECK_FALSE(phrase.window.pianoRoll().erase().active());
+    phrase.toolkit.release(phrase.window, ImGuiMouseButton_Right);
+    phrase.finish();
+    CHECK(count() == sent);
+    CHECK(phrase.notes() == phrase.before);
   }
 }
 

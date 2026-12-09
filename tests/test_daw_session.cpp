@@ -1421,6 +1421,52 @@ TEST_CASE("an undone track remove gives the track back with the same ids, and it
   CHECK(song.run("problems") == "no problems\n");
 }
 
+TEST_CASE("clip remove takes several clips, on one track or several, as one step of "
+          "undo") {
+  Song song;
+  const SongIds ids(song.session);
+  const auto before = stateOf(song);
+  // Every clip is named as the arrangement printed it before the command: Bass's
+  // clip 2 is the late riff, though it is the first left once clip 1 goes.
+  CHECK(song.run("clip remove Bass 1 Keys chorus Bass 2") ==
+        "removed clip riff from Bass\n"
+        "removed clip chorus from Keys\n"
+        "removed clip riff from Bass\n");
+  CHECK(song.run("tracks") ==
+        "1. " + ids.bass + " Bass: soundfont tone.sf2, preset 0:33, 0 clips\n"
+        "2. " + ids.keys + " Keys: soundfont tone.sf2, preset 0:0, 0 clips\n");
+  const auto after = stateOf(song);
+  CHECK(song.run("undo") == "undid clip remove Bass 1 Keys chorus Bass 2\n");
+  CHECK(stateOf(song) == before);
+  CHECK(song.run("redo") == "redid clip remove Bass 1 Keys chorus Bass 2\n");
+  CHECK(stateOf(song) == after);
+  song.run("undo");
+
+  // By id, as the window sends it; the reply is the single remove's, once a clip.
+  CHECK(song.run("clip remove " + ids.bass + ' ' + ids.late + ' ' + ids.keys + ' ' +
+                 ids.chorus) ==
+        "removed clip riff from Bass\nremoved clip chorus from Keys\n");
+  CHECK(song.run("arrangement") ==
+        "tempo 128\n"
+        "1. " + ids.bass + " Bass: soundfont tone.sf2, preset 0:33\n"
+        "   1. " + ids.riff + " riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "2. " + ids.keys + " Keys: soundfont tone.sf2, preset 0:0\n"
+        "   no clips\n");
+  song.run("undo");
+  CHECK(stateOf(song) == before);
+
+  // A refusal removes none of them: a clip short of its track, one not there,
+  // and one named twice, by its number and its id.
+  checkRefused(song, {"clip remove Bass 1 Keys", "clip remove Bass 1 Keys 2",
+                      "clip remove Bass 1 Drums 1", "clip remove Bass 1 Bass 1",
+                      "clip remove Bass 1 " + ids.bass + ' ' + ids.riff});
+  CHECK(song.session.run("clip remove Bass 1 Keys") ==
+        "error: usage: clip remove <track> <clip> [<track> <clip>]...\n");
+  CHECK(song.session.run("clip remove Bass 2 Keys 1 Bass " + ids.late) ==
+        "error: clip: riff on Bass is named twice\n");
+  CHECK(stateOf(song) == before);
+}
+
 TEST_CASE("a redone track add or track sound gives back the same soundfont node, and "
           "its file is not read again") {
   Song song;

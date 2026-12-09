@@ -248,6 +248,39 @@ private:
   double change_ = 0;
 };
 
+// A drag on the grid with the right button, removing notes as FL Studio does:
+// a press on a note takes it, and the pointer then takes every note it passes
+// over, on the grid, however fast it moves. Letting go sends one `note remove`
+// of every note taken, one step of undo, or nothing when it took none, so a
+// right-click on empty grid does nothing. Notes are named by their numbers in
+// the clip's view data read at the press, and the drag is given the piano roll
+// as it stands at each event.
+class NoteErase {
+public:
+  void press(const RollView& view, modular::NodeId track,
+             const modular::daw::ClipView& clip, float x, float y);
+  void move(const RollView& view, float x, float y);
+  // The button let go: the one line, or nothing. The drag ends either way.
+  std::optional<std::string> release();
+  // Escape: the drag ends and removes nothing.
+  void cancel() { *this = NoteErase{}; }
+
+  bool active() const { return active_; }
+  // The preview: whether the note is taken, and the numbers of those taken,
+  // ascending.
+  bool takes(const modular::daw::NoteView& note) const;
+  std::vector<std::size_t> numbers() const { return numbers_; }
+
+private:
+  void take(const modular::daw::NoteView& note);
+
+  bool active_ = false;
+  modular::NodeId track_ = modular::kNoNode;
+  modular::daw::ClipView clip_;
+  std::vector<std::size_t> numbers_;
+  float lastX_ = 0, lastY_ = 0;
+};
+
 // The notes a clip in the arrangement shows in miniature inside `box`: each
 // note of its window that it plays, across the time it sounds there, its keys
 // spread over the box's height from the clip's lowest to its highest.
