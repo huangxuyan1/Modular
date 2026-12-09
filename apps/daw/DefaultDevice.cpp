@@ -70,6 +70,10 @@ public:
 
   void finish() override { output_->drain(); }
   std::size_t queued() const override { return output_->queued(); }
+  void drop() override {
+    // What it dropped was never played: one not yet running still is not.
+    written_ -= std::min(written_, output_->drop());
+  }
   bool running() const override { return running_; }
 
 private:

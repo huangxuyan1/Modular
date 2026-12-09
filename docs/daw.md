@@ -261,7 +261,7 @@ at 120 beats per minute (half a second), and rings out by the bounce's rule. Its
 samples are added to what the sound device plays, from its next block: silence while
 stopped, the song's blocks while playing (see [The sound device](#the-sound-device)).
 The song, and what Play makes of it, is the same with an audition or without. A new
-key cuts the one still sounding. The key is rendered on the session's thread before
+key cuts the one still sounding, and Stop cuts it with the song. The key is rendered on the session's thread before
 the play loop is held, which it is only to hand the samples over: with a 236 MB
 soundfont, about 8 ms. The key is then heard after what the device has queued: under
 three blocks stopped, so about 40 ms from the command, and Play's queue while playing,
@@ -676,13 +676,16 @@ bar 10:2.375, tempo 140, stopped
 ```
 
 - Play starts from the timer's position, once the device plays what it is given, so the
-  note at the playhead is heard whole. Stop ends the loop at once; the few blocks the
-  device still queued play out (under a tenth of a second) and silence follows, so held
-  notes fall silent and the playhead stays at the beat where the sound ends: the next
-  `play` continues from there.
+  note at the playhead is heard whole. Stop ends the loop at once and sets the timer to
+  the beat heard at the command, where the views last drew the playhead, so it does not
+  move: `stopped at` prints it, and the next `play` continues from there, so nothing the
+  device dropped is skipped. The blocks the device still queued are dropped, so the
+  sound ends within about two blocks of the command, about 20 ms on Windows, and
+  silence follows (see [The sound device](#the-sound-device)).
 - While playing, the playhead, in `status` and the views, is the beat the device plays
-  now: the beat the play loop has made, less the blocks the device still queues. With the loop on, the beat heard is the loop node's, not the
-  timer's, and Stop sets the timer to it (see
+  now: the beat the play loop has made, less the blocks the device still queues. With
+  the loop on, the beat heard is the loop node's, not the timer's, and Stop sets the
+  timer to it, also on the lap before a wrap the device has not played yet (see
   [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
@@ -719,8 +722,8 @@ sound device opens at play, closed
   background, so the first `play` finds it running. A script, which runs unattended,
   opens it only when it plays. A `play` that finds it closed, or still opening, waits
   for it.
-- **Always on off.** `play` opens the device and Stop closes it once its queue has
-  played out, as before this setting: each Play pays for the open again. Turned off
+- **Always on off.** `play` opens the device and Stop drops its queue and closes it:
+  each Play pays for the open again. Turned off
   while stopped, the device closes at once; turned on, it opens at once.
 - **The song waits for the device.** A device just opened plays the blocks it is given
   only after a moment: the play loop hands it silence until it has played one block
@@ -729,7 +732,14 @@ sound device opens at play, closed
   why. While playing, Play stops and the next reply says so; the next `play`, or turning
   the setting on, opens it again. A change of the Windows default output is followed
   when the device next opens: turn the setting off and on, or restart.
-- **`quit`** stops Play and closes the device once its queue has played out.
+- **Stop drops the queue.** The device's thread drops the song's blocks the device
+  still queues at its next turn, after the block it is writing, and goes on with
+  silence. On Windows the drop is `waveOutReset`, which takes about 10 ms, so the song
+  is gone from the device 11 to 23 ms after the command where it went on for about
+  100 ms before; the device plays again about 30 ms after the reset. The sound is cut,
+  not faded: a fade written after the drop would be heard alone after that gap. A key
+  auditioned and still sounding is cut with the song.
+- **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
 - **Audition** sounds through the same device, added to what it plays. With the
   setting off, an audition opens the device, as Play does, and it closes once the key
   has played out and nothing plays.
@@ -949,12 +959,19 @@ plays the new beat as the bounce does; a tempo change lands the next note on the
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. The device's setting is tested the same way: always on, Play and Stop open
-it once and never close it; off, each Play opens it and each Stop plays it out and
+it once and never close it; off, each Play opens it and each Stop drops its queue and
 closes it; a device that is not yet running holds the song back, which then starts
 with its first sample; the playhead while playing is the beat of the block the device
-plays now; and a failed device closes and opens again at the next Play. On the device's
-thread, a command answers while the device's write is held, and after Stop the device
-hears only silence. One test plays on the worker thread, unpaced, while the session reads
+plays now; and a failed device closes and opens again at the next Play. Stop, with a
+test device that holds the last blocks it was given, sets the playhead to the beat of
+the block the device plays and drops the rest, so nothing more of the song is heard;
+the next Play starts at that beat and is the bounce from there; with the loop on, the
+beat is kept on the lap before the wrap and the next Play goes round it; off, the
+device closes without playing them; and a key still sounding is cut with the song. On
+the device's thread, a command answers while the device's write is held, and after
+Stop the device hears only silence; with a device that queues, the beat printed at
+Stop is the one `status` printed with the device's write held, and after the drop
+every block is silence. One test plays on the worker thread, unpaced, while the session reads
 `status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
 meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 

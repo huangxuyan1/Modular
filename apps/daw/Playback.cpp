@@ -265,8 +265,10 @@ void Playback::stopThread() {
 
 // Under block_: the next block for the device, into left_ and right_. The
 // song's, once the device runs; silence while stopped, or while the device
-// is starting; none when the device should close, being off and stopped.
+// is starting; none when the device should close, being off and stopped. A
+// Stop's cut comes first: no block, but the device drops what it queued.
 Playback::Block Playback::make() {
+  if (std::exchange(cut_, false)) return Block::Cut;
   const auto number = written_.load(std::memory_order_relaxed);
   auto* loop = loop_.get();
   if (loop && loop->done.load(std::memory_order_acquire)) loop = nullptr;
@@ -330,8 +332,14 @@ std::optional<Playback::Block> Playback::makeHeld() {
 
 // Hands the block made to the device, outside the lock: whoever edits does
 // not wait for the device. A device that fails closes, and stops Play. No
-// block means the device closes, once it has played out its queue.
+// block means the device closes, once it has played out its queue. A cut
+// drops what the device queued: the next block written is the next heard.
 void Playback::write(Block block) {
+  if (block == Block::Cut) {
+    device_->drop();
+    played_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
+    return;
+  }
   if (block == Block::None) {
     device_->finish();
     {
@@ -426,16 +434,27 @@ void Playback::serve() {
 void Playback::stop() {
   if (!loop_) return;
   const auto held = hold();
-  // The Engine goes first; then the timer keeps the beat heard, which the
-  // loop node knows where there is one.
+  // The beat heard, read now: the beat each block began at is the loop
+  // node's where there is one, so on its lap. A loop that failed made no
+  // beats after the failure, and the beat it made stands.
+  const auto beat = loop_->done.load(std::memory_order_acquire)
+                        ? loop_->made()
+                        : heard().value_or(loop_->made());
+  // The Engine goes first; then the timer keeps the beat heard.
   auto& timer = *loop_->timer;
-  auto* loop = loop_->loop;
   loop_.reset();
   timer.stop();
-  if (loop) timer.setPosition(loop->position());
-  // Stepped by hand there is no thread to close a device that is off: a key
-  // still sounding plays out first, as it would on the thread.
-  if (stepByHand_ && !alwaysOn() && device_) playOut();
+  timer.setPosition(beat);
+  // A key still sounding is cut with the song, and the device drops what it
+  // queued at its next turn. Stepped by hand there is no thread: it drops
+  // them now, and a device that is off closes.
+  silenceSound();
+  if (!stepByHand_) {
+    cut_ = true;
+  } else if (device_) {
+    write(Block::Cut);
+    if (!alwaysOn()) write(Block::None);
+  }
 }
 
 std::string Playback::reap() {
@@ -498,7 +517,9 @@ Playback::DeviceState Playback::device() const {
 void Playback::close() {
   stop();
   stopThread();
-  // The thread has ended, so nothing else uses the device.
+  // The thread has ended, so nothing else uses the device. A Stop it had not
+  // carried out yet is carried out here: the song it queued is dropped.
+  if (std::exchange(cut_, false) && device_ && !closing_) write(Block::Cut);
   silenceSound();
   if (device_ && !closing_) device_->finish();
   const std::lock_guard<std::mutex> state(state_);

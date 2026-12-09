@@ -84,7 +84,9 @@ digits (past bar 999 the slot widens). Only the window's counter steps: the cons
 replies and `status` keep the thousandth. While the loop plays, it is the beat heard, so
 at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
-the playhead are the beat the sound device plays now, not the beat made ahead of it. The
+the playhead are the beat the sound device plays now, not the beat made ahead of it.
+**Stop** leaves the playhead there, and the counter then shows that beat exactly: the
+sound ends at the press, and the next Play starts from it ([daw.md](daw.md#play)). The
 window opens the sound device as it starts and keeps it on, so Play starts at once
 ([daw.md](daw.md#the-sound-device)). The tempo field shows the tempo; a tempo typed
 there is sent as `tempo <bpm>` when Enter or a click elsewhere ends the typing, and an
