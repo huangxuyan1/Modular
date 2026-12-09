@@ -76,7 +76,9 @@ the bar and beat the playhead is at, read from the view data, and moves while th
 plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
 to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). While the song
 plays, the position and the playhead are the beat the sound device plays now, not the
-beat made ahead of it. The window opens the sound device as it starts and keeps it on,
+beat made ahead of it, and **Stop** leaves them there: the sound ends at the press and
+the next Play starts from the beat drawn
+([daw.md](daw.md#play)). The window opens the sound device as it starts and keeps it on,
 so Play starts at once ([daw.md](daw.md#the-sound-device)). The tempo
 field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
 click elsewhere ends the typing, and an out-of-range tempo is the session's error in

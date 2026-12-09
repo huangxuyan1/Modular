@@ -127,8 +127,7 @@ struct Playback::Loop {
 
 Playback::Playback(OpenDevice open, std::uint32_t blockFrames, bool stepByHand)
     : open_(std::move(open)), blockFrames_(blockFrames), stepByHand_(stepByHand),
-      left_(blockFrames), right_(blockFrames),
-      kept_(kKept * 2 * static_cast<std::size_t>(blockFrames)) {}
+      left_(blockFrames), right_(blockFrames) {}
 
 Playback::~Playback() {
   stop();
@@ -306,40 +305,8 @@ Playback::Block Playback::make() {
     soundAt_ += frames;
     if (soundAt_ == soundLeft_.size()) silenceSound();
   }
-  const auto kept = kept_.begin() + static_cast<std::ptrdiff_t>(
-                                        (number % kKept) * 2 * blockFrames_);
-  std::copy(left_.begin(), left_.end(), kept);
-  std::copy(right_.begin(), right_.end(), kept + blockFrames_);
   written_.store(number + 1, std::memory_order_release);
   return block;
-}
-
-// Under block_, on the thread that writes, after the device dropped the last
-// `dropped` blocks written: the sound added from the next block is their first
-// kFadeFrames, fading to nothing, so the song does not end on a click. A key
-// auditioned since the Stop sounds on with the fade added. Blocks no longer
-// kept, from a deeper queue, end at once.
-void Playback::fadeOut(std::uint64_t dropped) {
-  const auto written = written_.load(std::memory_order_relaxed);
-  if (dropped == 0 || dropped > std::min<std::uint64_t>(written, kKept)) return;
-  const auto first = written - dropped;
-  const auto frames = static_cast<std::size_t>(
-      std::min<std::uint64_t>(kFadeFrames, dropped * blockFrames_));
-  const auto from = static_cast<std::ptrdiff_t>(soundAt_);
-  std::vector<float> left(soundLeft_.begin() + from, soundLeft_.end());
-  std::vector<float> right(soundRight_.begin() + from, soundRight_.end());
-  left.resize(std::max(left.size(), frames));
-  right.resize(left.size());
-  for (std::size_t i = 0; i < frames; ++i) {
-    const auto at = ((first + i / blockFrames_) % kKept) * 2 * blockFrames_ +
-                    i % blockFrames_;
-    const auto gain = static_cast<float>(frames - i) / static_cast<float>(frames);
-    left[i] += kept_[at] * gain;
-    right[i] += kept_[at + blockFrames_] * gain;
-  }
-  soundLeft_ = std::move(left);
-  soundRight_ = std::move(right);
-  soundAt_ = 0;
 }
 
 // make(), under the lock, after any caller of hold() that is waiting: the
@@ -366,13 +333,11 @@ std::optional<Playback::Block> Playback::makeHeld() {
 // Hands the block made to the device, outside the lock: whoever edits does
 // not wait for the device. A device that fails closes, and stops Play. No
 // block means the device closes, once it has played out its queue. A cut
-// drops what the device queued, and its fade is added from the next block.
+// drops what the device queued: the next block written is the next heard.
 void Playback::write(Block block) {
   if (block == Block::Cut) {
-    const auto dropped = device_->drop();
+    device_->drop();
     played_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
-    const auto held = hold();
-    fadeOut(dropped);
     return;
   }
   if (block == Block::None) {
@@ -482,7 +447,7 @@ void Playback::stop() {
   timer.setPosition(beat);
   // A key still sounding is cut with the song, and the device drops what it
   // queued at its next turn. Stepped by hand there is no thread: it drops
-  // them now, the fade plays out and a device that is off closes.
+  // them now, and a device that is off closes.
   silenceSound();
   if (!stepByHand_) {
     cut_ = true;
@@ -553,17 +518,8 @@ void Playback::close() {
   stop();
   stopThread();
   // The thread has ended, so nothing else uses the device. A Stop it had not
-  // carried out yet is carried out here: what it queued is dropped, and only
-  // the fade plays out.
-  if (device_ && !closing_) {
-    const auto held = hold();
-    if (std::exchange(cut_, false)) {
-      write(Block::Cut);
-      while (device_ && device_->running() && soundAt_ < soundLeft_.size())
-        write(make());
-    }
-  }
-  cut_ = false;
+  // carried out yet is carried out here: the song it queued is dropped.
+  if (std::exchange(cut_, false) && device_ && !closing_) write(Block::Cut);
   silenceSound();
   if (device_ && !closing_) device_->finish();
   const std::lock_guard<std::mutex> state(state_);

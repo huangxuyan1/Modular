@@ -857,10 +857,15 @@ Runtime write failures and bounded wait timeouts are stored rather than thrown b
 `process()`. The host must check `failed()`; `errorMessage()` supplies details outside
 processing. Call `drain()` on the processing thread after the final block to finish
 queued playback. `queued()`, on the processing thread, counts the blocks written
-that the device has not yet played: a host finds the position heard from it. Engine teardown calls `release()`, which resets playback and
-closes the device while retaining the authored node. Destruction also releases it. Preparing,
-processing, draining, and destruction must not run concurrently; failure reporting
-can be read from another thread.
+that the device has not yet played: a host finds the position heard from it.
+`drop()`, on the processing thread, discards those blocks at once with `waveOutReset`
+and returns how many, keeping the device open for the next block: a host stops what
+is heard with it. The reset takes about 10 ms, and the device starts playing again
+about 30 ms after it, so what is written next is heard after a gap. Engine teardown
+calls `release()`, which resets playback and closes the device while retaining the
+authored node. Destruction also releases it. Preparing, processing, draining,
+dropping and destruction must not run concurrently; failure reporting can be read
+from another thread.
 
 Prepared storage remains stable until Windows returns its headers, following
 [waveOutPrepareHeader](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutprepareheader)

@@ -1938,8 +1938,8 @@ TEST_CASE("while playing, the playhead is the beat heard, behind the device's qu
   CHECK(player.run("status") == "bar 1:1.167, tempo 120, playing\n");
 }
 
-TEST_CASE("stop drops what the device holds after a fade of 5 ms, and the next play "
-          "starts at the beat heard") {
+TEST_CASE("stop drops what the device holds, and the next play starts at the beat "
+          "heard") {
   Player player;
   player.song(notes(8));
   player.heard->queued = 4;
@@ -1955,30 +1955,20 @@ TEST_CASE("stop drops what the device holds after a fade of 5 ms, and the next p
   CHECK(player.run("device") == "sound device always on, open\n");
   CHECK_FALSE(player.session.step());
 
-  // What the device held is gone: the song to beat 1, then one block holding
-  // the first 240 frames of what was dropped, fading to nothing, and silence.
-  const auto left = bounced(player.session, 0), right = bounced(player.session, 1);
-  const auto& heard = *player.heard;
-  REQUIRE(heard.left.size() == 24000 + 500);
-  CHECK(std::equal(heard.left.begin(), heard.left.begin() + 24000, left.begin()));
-  CHECK(sounding(heard.left, 24100, 24200));
-  for (std::size_t i = 0; i < 240; ++i) {
-    CAPTURE(i);
-    const auto gain = static_cast<float>(240 - i) / 240.0f;
-    CHECK(heard.left[24000 + i] == doctest::Approx(left[24000 + i] * gain));
-    CHECK(heard.right[24000 + i] == doctest::Approx(right[24000 + i] * gain));
-  }
-  CHECK(silent(heard.left, 24240, 24500));
-  CHECK(silent(heard.right, 24240, 24500));
+  // What the device held is gone: the song to beat 1, and nothing after it.
+  const auto left = bounced(player.session, 0);
+  const auto& heard = player.heard->left;
+  REQUIRE(heard.size() == 24000);
+  CHECK(std::equal(heard.begin(), heard.end(), left.begin()));
 
   // The next Play starts at the beat heard: the second note, which the device
   // dropped, is heard whole.
   player.heard->queued = 0;
   CHECK(player.run("play") == "playing from bar 1:2\n");
   player.steps(30);
-  REQUIRE(heard.left.size() == 24500 + 15000);
-  CHECK(std::equal(heard.left.begin() + 24500, heard.left.end(), left.begin() + 24000));
-  CHECK(sounding(heard.left, 24600, 30000));
+  REQUIRE(heard.size() == 24000 + 15000);
+  CHECK(std::equal(heard.begin() + 24000, heard.end(), left.begin() + 24000));
+  CHECK(sounding(heard, 24100, 30000));
 }
 
 TEST_CASE("with the loop on, stop keeps the beat heard on the lap before the wrap") {
@@ -1993,10 +1983,9 @@ TEST_CASE("with the loop on, stop keeps the beat heard on the lap before the wra
   CHECK(player.run("status") == "bar 1:4.958, tempo 120, playing\n");
   CHECK(player.run("stop") == "stopped at bar 1:4.958\n");
   CHECK(player.run("status") == "bar 1:4.958, tempo 120, stopped\n");
+  // The wrap the device held was dropped with the rest.
   const auto& heard = player.heard->left;
-  // The dropped blocks began in silence, so the fade is silent.
-  REQUIRE(heard.size() == 95000 + 500);
-  CHECK(silent(heard, 95000, 95500));
+  REQUIRE(heard.size() == 95000);
 
   // The next Play goes on from the old lap, round the wrap, as the bounce's
   // passages laid end to end.
@@ -2005,13 +1994,13 @@ TEST_CASE("with the loop on, stop keeps the beat heard on the lap before the wra
   player.steps(4);
   CHECK(player.run("status") == "bar 1:1.042, tempo 120, playing\n");
   const auto left = bounced(player.session, 0);
-  REQUIRE(heard.size() == 95500 + 2000);
-  CHECK(std::equal(heard.begin() + 95500, heard.begin() + 96500, left.begin() + 95000));
-  CHECK(std::equal(heard.begin() + 96500, heard.end(), left.begin()));
-  CHECK(sounding(heard, 96600, 97500));
+  REQUIRE(heard.size() == 95000 + 2000);
+  CHECK(std::equal(heard.begin() + 95000, heard.begin() + 96000, left.begin() + 95000));
+  CHECK(std::equal(heard.begin() + 96000, heard.end(), left.begin()));
+  CHECK(sounding(heard, 96100, 97000));
 }
 
-TEST_CASE("off, the device closes after Stop, playing out only the fade") {
+TEST_CASE("off, the device closes after Stop without playing out the song") {
   Player player;
   player.song(notes(8));
   player.run("device always-on off");
@@ -2019,14 +2008,11 @@ TEST_CASE("off, the device closes after Stop, playing out only the fade") {
   player.run("play");
   player.steps(52);
   CHECK(player.run("stop") == "stopped at bar 1:2\n");
-  // It dropped what it held, played out the fade, and closed.
+  // It dropped what it held, and closed.
   CHECK(player.heard->dropped == 1);
   CHECK(player.heard->finished == 1);
   CHECK(player.run("device") == "sound device opens at play, closed\n");
-  const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 24000 + 500);
-  CHECK(sounding(heard, 24100, 24200));
-  CHECK(silent(heard, 24240, 24500));
+  CHECK(player.heard->left.size() == 24000);
   // The next Play opens it again and starts at the beat heard.
   CHECK(player.run("play") == "playing from bar 1:2\n");
   CHECK(player.heard->opened == 2);
@@ -2044,14 +2030,14 @@ TEST_CASE("a key auditioned while playing is cut with the song at Stop") {
   CHECK(sounding(player.heard->left, 19100, 20000));
   CHECK(player.run("stop") == "stopped at bar 1:1.75\n");
   const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 18000 + 500);
-  CHECK(silent(heard, 13000, 18500));
+  REQUIRE(heard.size() == 18000);
+  CHECK(silent(heard, 13000, 18000));
   // The rest of the key is not heard after Stop, nor in the next Play.
   player.heard->queued = 0;
   CHECK(player.run("play") == "playing from bar 1:1.75\n");
   player.steps(10);
-  REQUIRE(heard.size() == 18500 + 5000);
-  CHECK(silent(heard, 18500, 23500));
+  REQUIRE(heard.size() == 18000 + 5000);
+  CHECK(silent(heard, 18000, 23000));
 }
 
 TEST_CASE("bounce leaves the playhead where Stop left it") {
@@ -2227,7 +2213,7 @@ struct QueueDevice : daw::SoundDevice {
 };
 
 TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the device "
-          "holds: after the fade, only silence") {
+          "holds: after it, only silence") {
 #ifdef __EMSCRIPTEN__
   return; // no threads to play on
 #endif
@@ -2276,13 +2262,11 @@ TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the d
   const std::lock_guard<std::mutex> lock(shared->mutex);
   CHECK(shared->drops == 1);
   const auto& blocks = shared->played;
-  // Up to the drop, the song; after it, the fade's 240 frames, and silence.
+  // Up to the drop, the song; after it, silence.
   const auto zero = [](float sample) { return sample == 0.0f; };
   REQUIRE(from >= 40);
   CHECK(std::none_of(blocks[from - 1].begin(), blocks[from - 1].end(), zero));
-  CHECK(std::none_of(blocks[from].begin(), blocks[from].begin() + 200, zero));
-  CHECK(std::all_of(blocks[from].begin() + 240, blocks[from].end(), zero));
-  for (std::size_t i = from + 1; i < blocks.size(); ++i) {
+  for (std::size_t i = from; i < blocks.size(); ++i) {
     CAPTURE(i);
     CHECK(std::all_of(blocks[i].begin(), blocks[i].end(), zero));
   }
