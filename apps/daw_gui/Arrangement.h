@@ -97,12 +97,13 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
 // A position as the DAW's commands take it: "3:2.5", bar and beat from 1, the
 // beat to a thousandth.
 std::string positionText(double beat);
-// The transport bar's counter. While playing, the beat floored to a sixteenth,
-// always with two decimals, "2:2.75", so it changes four times a beat; stopped,
-// the exact place, as positionText() writes it.
-std::string counterText(double beat, bool playing);
-// The counter's longest text up to bar 999: stopped, to a thousandth.
-inline constexpr char kLongestCounter[] = "999:4.999";
+// The transport bar's counter: bar, beat and sixteenth, each counted from 1,
+// "2.2.4", playing or stopped. The sixteenth is the one the place is in,
+// rounded down, once the place is rounded to a thousandth as positionText()
+// rounds it.
+std::string counterText(double beat);
+// The counter's longest text up to bar 999.
+inline constexpr char kLongestCounter[] = "999.4.4";
 // The line a click on the ruler sends: a seek to the start of the beat under
 // it, "seek 3:2"; never before the song's start.
 std::string seekLine(double beat);

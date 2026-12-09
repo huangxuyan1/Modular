@@ -101,15 +101,15 @@ std::string otherText(const modular::daw::OtherView& other) {
 }
 
 // The width of the transport bar's counter: its longest text up to bar 999,
-// "Bar 999:4.999", with every digit the font's widest, since the window's font
-// need not give every digit one width.
+// "999.4.4", with every digit the font's widest, since the window's font need
+// not give every digit one width.
 float counterSlotWidth() {
   char widest = '0';
   for (char digit = '1'; digit <= '9'; ++digit)
     if (ImGui::CalcTextSize(&digit, &digit + 1).x >
         ImGui::CalcTextSize(&widest, &widest + 1).x)
       widest = digit;
-  std::string longest = std::string("Bar ") + kLongestCounter;
+  std::string longest = kLongestCounter;
   std::replace_if(
       longest.begin(), longest.end(), [](char c) { return c >= '0' && c <= '9'; },
       widest);
@@ -425,15 +425,15 @@ void Window::drawTransport() {
   if (ImGui::Checkbox("Loop", &looping)) send(loopSwitchLine(looping));
   ImGui::EndDisabled();
 
-  // The counter steps by sixteenths while playing, and keeps a slot of one
-  // width, so the Tempo field after it stays put whatever it reads.
+  // The counter, bar.beat.sixteenth, keeps a slot of one width, so the Tempo
+  // field after it stays put whatever it reads.
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   const std::string counter =
-      "Bar " + (view.transport.position ? counterText(*view.transport.position, playing)
-                                        : std::string("-"));
+      view.transport.position ? counterText(*view.transport.position) : "-";
   const float slotStart = ImGui::GetCursorPosX();
   ImGui::TextUnformatted(counter.c_str());
+  ImGui::SetItemTooltip("Bar . Beat . Sixteenth");
   const float slot = std::max(counterSlotWidth(), ImGui::CalcTextSize(counter.c_str()).x);
 
   ImGui::SameLine(slotStart + slot, ImGui::GetStyle().ItemSpacing.x);

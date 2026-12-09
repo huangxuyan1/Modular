@@ -327,9 +327,17 @@ public:
   // to a pixel, found as the pointer finds it: from a point over the item, the
   // pointer moves left until it leaves.
   ImVec2 leftEdge(daw_gui::Window& window, const char* area, const char* label) {
+    return edge(window, area, label, -1, 0);
+  }
+
+  // The last point on the item `label` of the toolkit window `area`, to a
+  // pixel, going from a point over it a pixel at a time by (dx, dy), as the
+  // pointer finds it.
+  ImVec2 edge(daw_gui::Window& window, const char* area, const char* label, float dx,
+              float dy) {
     const ImGuiID id = idOf(area, label);
     ImVec2 at = find(window, area, id, label);
-    while (hovers(window, id, at.x - 1, at.y)) at.x -= 1;
+    while (hovers(window, id, at.x + dx, at.y + dy)) at = {at.x + dx, at.y + dy};
     return at;
   }
 
@@ -338,6 +346,15 @@ public:
                 ImVec2 edge) {
     const ImGuiID id = idOf(area, label);
     return hovers(window, id, edge.x, edge.y) && !hovers(window, id, edge.x - 1, edge.y);
+  }
+
+  // Rests the pointer on the point for as long as a tooltip waits, a
+  // third of a second of frames, and returns the text of the last.
+  std::string rest(daw_gui::Window& window, float x, float y) {
+    move(window, x, y);
+    std::string drawn;
+    for (int frames = 0; frames < 20; ++frames) drawn = frame(window);
+    return drawn;
   }
 
   // What the window last put on the clipboard.
@@ -375,8 +392,7 @@ float centre(const daw_gui::Area& area) { return area.x + area.width / 2; }
 
 // What the window drew for the playhead's position.
 std::string barText(const Console& console) {
-  const auto& transport = console.view().transport;
-  return "Bar " + daw_gui::counterText(*transport.position, transport.playing);
+  return daw_gui::counterText(*console.view().transport.position);
 }
 
 } // namespace
@@ -387,7 +403,7 @@ TEST_CASE("the window opens on the transport bar, the arrangement and the consol
   Console console(session, Console::Running::OnWorker);
   daw_gui::Window window(console);
   const std::string drawn = toolkit.settle(window);
-  for (const char* part : {"File", "Play", "Stop", "Bar 1:1", "Tempo", "daw>"})
+  for (const char* part : {"File", "Play", "Stop", "1.1.1", "Tempo", "daw>"})
     CHECK_MESSAGE(contains(drawn, part), part);
   CHECK(window.title() == "Untitled - daw_gui");
   CHECK_FALSE(window.live());
@@ -465,7 +481,7 @@ TEST_CASE("a project built by a script is drawn from its view data") {
     for (const auto& clip : track.clips)
       CHECK_MESSAGE(contains(drawn, clip.name), clip.name);
   }
-  CHECK(contains(drawn, "Bar 1:1"));
+  CHECK(contains(drawn, "1.1.1"));
   CHECK(window.title() == "song.modular - daw_gui");
 
   // Each clip lies where its start and length put it: clicking inside one
@@ -501,7 +517,7 @@ TEST_CASE("clicking the ruler seeks, stopped or playing, and Space plays and sto
   console.finish();
   CHECK(linesOf(console) == Lines{"seek 3:2"});
   CHECK(*console.view().transport.position == 9);
-  CHECK(contains(toolkit.frame(window), "Bar 3:2"));
+  CHECK(contains(toolkit.frame(window), "3.2.1"));
 
   // The click left the prompt; Space now plays.
   toolkit.key(window, ImGuiKey_Space);
@@ -571,26 +587,35 @@ TEST_CASE("play and stop with the buttons and a stepped device; the tempo is typ
   CHECK(linesOf(console).back() == "status");
 }
 
-TEST_CASE("the counter steps by sixteenths while playing and the Tempo box stays put") {
+TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo box put") {
   Toolkit toolkit;
   modular::daw::Session session(steppedSession());
   Console console(session, Console::Running::OnWorker);
   daw_gui::Window window(console);
   toolkit.settle(window);
-  // Stopped at the start, the counter's text is at its shortest.
+  // Stopped at the start: bar 1, beat 1, sixteenth 1, and no word before it.
   const std::string start = toolkit.frame(window);
-  CHECK(contains(start, "Bar 1:1"));
-  CHECK_FALSE(contains(start, "Bar 1:1."));
+  CHECK(contains(start, "1.1.1"));
+  CHECK_FALSE(contains(start, "Bar 1"));
   const ImVec2 tempo = toolkit.leftEdge(window, "##transport", "##tempo");
+
+  // The counter's slot lies between the Loop switch and the Tempo label: from
+  // the switch's last pixel, a gap, the slot, a gap, "Tempo", a gap, the field.
+  // It is as wide as the longest text up to bar 999, "999.4.4", and no wider:
+  // every digit of the test's font is as wide as the widest.
+  const ImVec2 loop = toolkit.edge(window, "##transport", "Loop", 1, 0);
+  const float gap = ImGui::GetStyle().ItemSpacing.x;
+  const float slot = tempo.x - (loop.x + 1) - 3 * gap - ImGui::CalcTextSize("Tempo").x;
+  CHECK(slot == ImGui::CalcTextSize("999.4.4").x);
 
   toolkit.key(window, ImGuiKey_Space);
   console.finish();
   REQUIRE(console.view().transport.playing);
-  // A beat is 24000 frames at 120 beats per minute, 46.875 blocks of 512: the
-  // song plays block by block until just past the next beat.
+  // A bar is 96000 frames at 120 beats per minute, 187.5 blocks of 512: the
+  // song plays block by block until just past the next bar line.
   Lines counters;
-  for (int block = 0; *console.view().transport.position < 1; ++block) {
-    REQUIRE(block < 60);
+  for (int block = 0; *console.view().transport.position < 4; ++block) {
+    REQUIRE(block < 200);
     REQUIRE(session.step());
     const std::string drawn = toolkit.frame(window);
     const std::string counter = barText(console);
@@ -598,18 +623,42 @@ TEST_CASE("the counter steps by sixteenths while playing and the Tempo box stays
     if (counters.empty() || counters.back() != counter) counters.push_back(counter);
     CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
   }
-  CHECK(counters ==
-        Lines{"Bar 1:1.00", "Bar 1:1.25", "Bar 1:1.50", "Bar 1:1.75", "Bar 1:2.00"});
+  CHECK(counters == Lines{"1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.2.1", "1.2.2",
+                          "1.2.3", "1.2.4", "1.3.1", "1.3.2", "1.3.3", "1.3.4",
+                          "1.4.1", "1.4.2", "1.4.3", "1.4.4", "2.1.1"});
 
-  // Stopped, the counter is the exact place again, and the box has not moved.
+  // Stopped, the counter reads the same way, and the box has not moved.
   toolkit.key(window, ImGuiKey_Space);
   console.finish();
   REQUIRE_FALSE(console.view().transport.playing);
-  const double stopped = *console.view().transport.position;
-  CHECK(stopped > 1);
-  CHECK(contains(toolkit.frame(window), "Bar " + daw_gui::positionText(stopped)));
+  CHECK(*console.view().transport.position > 4);
+  CHECK(contains(toolkit.frame(window), barText(console)));
   CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
-  CHECK(linesOf(console) == Lines{"play", "stop"});
+
+  // Nor at bars of two and three digits, up to the slot's longest text. Past
+  // bar 999 the slot widens by the digit the bar gained.
+  for (const char* line : {"seek 10:1", "seek 100:3", "seek 999:4.75"}) {
+    console.send(line);
+    console.finish();
+    CHECK_MESSAGE(contains(toolkit.frame(window), barText(console)), line);
+    CHECK_MESSAGE(toolkit.startsAt(window, "##transport", "##tempo", tempo), line);
+  }
+  CHECK(barText(console) == "999.4.4");
+  console.send("seek 1000:1");
+  console.finish();
+  CHECK(contains(toolkit.frame(window), "1000.1.1"));
+  CHECK(toolkit.leftEdge(window, "##transport", "##tempo").x ==
+        tempo.x + ImGui::CalcTextSize("0").x);
+
+  // Resting on the counter, halfway down the transport bar's row, a tooltip
+  // names its parts.
+  const std::string tip = "Bar . Beat . Sixteenth";
+  CHECK_FALSE(contains(toolkit.frame(window), tip));
+  const float row = toolkit.edge(window, "##transport", "Loop", 0, -1).y +
+                    ImGui::GetFrameHeight() / 2;
+  CHECK(contains(toolkit.rest(window, loop.x + 1 + gap + 2, row), tip));
+  CHECK(linesOf(console) == Lines{"play", "stop", "seek 10:1", "seek 100:3",
+                                  "seek 999:4.75", "seek 1000:1"});
 }
 
 TEST_CASE("New with unsaved changes asks Save, Discard or Cancel") {
@@ -1364,7 +1413,7 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   CHECK(wrapped > 0);
   CHECK(wrapped < 1);
   CHECK(contains(after, barText(console)));
-  CHECK(contains(after, "Bar 1:1."));
+  CHECK(barText(console).rfind("1.1.", 0) == 0);
 
   // While it plays, the end handle drags in to a shorter range, beats 0 to 2:
   // 100 blocks, 2.13 beats, go round it.
