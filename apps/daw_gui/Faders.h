@@ -61,20 +61,26 @@ enum class Fader { Volume, Pan };
 // to becomes a line under one merge key of its own, so the session hears it
 // while it moves and undoes the whole drag as one step. Lines are taken one at
 // a time, when the caller can send one; the value released is always sent
-// last, so a drag ends at the value it was let go at.
+// last, so a drag ends at the value it was let go at. Let go, it still shows
+// that value until settle(), once the project has been read after its last
+// line, so the fader never shows a value from before it.
 class FaderDrag {
 public:
   // A press on a fader showing `value`. Refused, and nothing changes, while an
-  // earlier drag still has its last line to send.
+  // earlier drag is busy().
   bool press(modular::NodeId track, Fader fader, double value);
   // The fader moved to `value`; it is rounded as a line sends it.
   void move(double value);
-  // The button let go. The drag ends once its last line is taken.
+  // The button let go. A drag that sent nothing ends at once; one that did
+  // ends at settle() once its last line is taken.
   void release();
   // The line to send now, if the fader moved since the last one was taken.
   std::optional<std::string> take();
+  // Every line taken has run and the project has been read after it: a drag
+  // let go whose last line is taken ends, and the view data shows its value.
+  void settle();
 
-  // Whether a drag is in progress or still has its last line to send.
+  // Whether a drag is in progress, or let go and not yet ended.
   bool busy() const { return track_ != modular::kNoNode; }
   // Whether it has a value it has not sent yet.
   bool waiting() const { return busy() && value_ != sent_; }
@@ -86,6 +92,7 @@ private:
   modular::NodeId track_ = modular::kNoNode;
   Fader fader_ = Fader::Volume;
   bool released_ = false;
+  bool sentAny_ = false; // whether this drag has taken a line
   double value_ = 0;
   double sent_ = 0;
   std::string key_;

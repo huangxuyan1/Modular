@@ -196,7 +196,9 @@ private:
 //   touches besides those selected; on a note, the modifier selects it or
 //   takes it out of the selection, and drags nothing.
 // A press and release closer than kDragPixels on a note selects it alone. The
-// drag is given the piano roll as it stands at each event.
+// drag is given the piano roll as it stands at each event, and keeps its
+// preview after the release while its line is pending (RulerPress has the same
+// rule).
 class NoteDrag {
 public:
   enum class Kind { None, Draw, Move, Resize, Box };
@@ -207,13 +209,33 @@ public:
   void move(const RollView& view, float x, float y);
   // The button let go: the drag's one line, or nothing when it changed
   // nothing. The selection follows: a drawn note is selected, moved notes stay
-  // selected, a box adds what it touched. The drag ends either way.
+  // selected, a box adds what it touched. With a line, the drag is pending: it
+  // keeps its preview, and nothing moves it, until settle(). With none, it
+  // ends.
   std::optional<std::string> release(NoteSelection& selection);
-  // Escape: the drag ends and sends nothing.
-  void cancel() { *this = NoteDrag{}; }
+  // Escape: a drag held ends and sends nothing. One pending stays.
+  void cancel() {
+    if (!pending_) *this = NoteDrag{};
+  }
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending drag ends, so the view data shows.
+  void settle() {
+    if (pending_) *this = NoteDrag{};
+  }
 
   Kind kind() const { return kind_; }
+  // Whether the button holds it.
+  bool pressed() const { return kind_ != Kind::None && !pending_; }
+  // Whether it was let go with a line not yet read back.
+  bool pending() const { return pending_; }
+  // Whether the pointer has moved far enough to be dragging, held or pending.
   bool dragging() const { return dragging_; }
+  // Whether a move or a resize acts on the note: one of the notes selected at
+  // the press, by its number in the clip's view data then. Pending a move, the
+  // selection already names the notes where they will be.
+  bool takes(const modular::daw::NoteView& note) const;
+  // The numbers of the notes a move or a resize acts on, ascending.
+  const std::vector<std::size_t>& numbers() const { return numbers_; }
   modular::NodeId clip() const { return clip_.id; }
   // The preview. Draw: the note drawn, its start on the timeline, its length
   // and key. Move: the beats and keys the selected notes move by. Resize: the
@@ -232,6 +254,7 @@ public:
 private:
   Kind kind_ = Kind::None;
   bool dragging_ = false;
+  bool pending_ = false;
   modular::NodeId track_ = modular::kNoNode;
   modular::daw::ClipView clip_;
   // The notes the drag acts on, by number, and the one pressed, by index.
@@ -254,20 +277,32 @@ private:
 // of every note taken, one step of undo, or nothing when it took none, so a
 // right-click on empty grid does nothing. Notes are named by their numbers in
 // the clip's view data read at the press, and the drag is given the piano roll
-// as it stands at each event.
+// as it stands at each event. Let go with its line, it is pending, as a NoteDrag
+// is, until settle().
 class NoteErase {
 public:
   void press(const RollView& view, modular::NodeId track,
              const modular::daw::ClipView& clip, float x, float y);
   void move(const RollView& view, float x, float y);
-  // The button let go: the one line, or nothing. The drag ends either way.
+  // The button let go: the one line, or nothing. With the line, the drag is
+  // pending, its notes still taken; with none, it ends.
   std::optional<std::string> release();
-  // Escape: the drag ends and removes nothing.
-  void cancel() { *this = NoteErase{}; }
+  // Escape: a drag held ends and removes nothing. One pending stays.
+  void cancel() {
+    if (!pending_) *this = NoteErase{};
+  }
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending drag ends.
+  void settle() {
+    if (pending_) *this = NoteErase{};
+  }
 
+  // Whether the button holds it.
   bool active() const { return active_; }
-  // The preview: whether the note is taken, and the numbers of those taken,
-  // ascending.
+  // Whether it was let go with its line not yet read back.
+  bool pending() const { return pending_; }
+  // The preview, held or pending: whether the note is taken, and the numbers
+  // of those taken, ascending.
   bool takes(const modular::daw::NoteView& note) const;
   std::vector<std::size_t> numbers() const { return numbers_; }
 
@@ -275,6 +310,7 @@ private:
   void take(const modular::daw::NoteView& note);
 
   bool active_ = false;
+  bool pending_ = false;
   modular::NodeId track_ = modular::kNoNode;
   modular::daw::ClipView clip_;
   std::vector<std::size_t> numbers_;

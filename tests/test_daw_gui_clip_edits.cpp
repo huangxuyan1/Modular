@@ -244,7 +244,7 @@ TEST_CASE("an edge dragged and let go sends one clip trim to the snapped edge") 
   CHECK(edit.preview().length == 13);
   CHECK(edit.preview().offset == 2);
   CHECK(edit.release() == "clip trim #8 #9 end 6:2");
-  CHECK(edit.kind() == Kind::None);
+  CHECK_FALSE(edit.pressed());
   CHECK_FALSE(edit.release());
 
   // The left edge, at beat 8, dragged 2.6 beats right: the window starts at
@@ -588,4 +588,53 @@ TEST_CASE("the line removing several clips is one command the session takes") {
   CHECK(session.view().tracks[1].clips.empty());
   session.run("undo");
   CHECK(session.run("view") == before);
+}
+
+TEST_CASE("a trim or a copy let go with a line keeps its preview, pending") {
+  const auto data = clips();
+  const auto view = arrangement();
+  const auto& timeline = view.timeline;
+  const float bass = rowMiddle(view, 0);
+  const float keys = rowMiddle(view, 1);
+  const auto box = daw_gui::clipArea(view, 0, data.tracks[0].clips[0]);
+  daw_gui::ClipEdit edit;
+
+  // The right edge trimmed to 21: let go, the preview stays while the trim is
+  // pending, and nothing moves it, sends it again or cancels it.
+  REQUIRE(edit.press(view, data, box.x + box.width - 2, bass, false));
+  CHECK(edit.pressed());
+  edit.move(view, box.x + box.width - 2 - 3.4f * 24, bass);
+  CHECK(edit.release() == "clip trim #8 #9 end 6:2");
+  CHECK(edit.pending());
+  CHECK_FALSE(edit.pressed());
+  CHECK(edit.kind() == Kind::Trim);
+  CHECK(edit.dragging());
+  CHECK(edit.preview().length == 13);
+  edit.move(view, box.x + 10, bass);
+  CHECK(edit.preview().length == 13);
+  CHECK_FALSE(edit.release());
+  edit.cancel();
+  CHECK(edit.pending());
+  edit.settle();
+  CHECK_FALSE(edit.pending());
+  CHECK(edit.kind() == Kind::None);
+
+  // A copy to Keys at beat 28, likewise.
+  REQUIRE(edit.press(view, data, timeline.x(12), bass, true));
+  edit.move(view, timeline.x(32.3), keys);
+  CHECK(edit.release() == "clip copy #8 #9 8:1 #12");
+  CHECK(edit.pending());
+  CHECK(edit.kind() == Kind::Copy);
+  CHECK(edit.to() == 12);
+  CHECK(edit.preview().start == 28);
+  edit.settle();
+  CHECK(edit.kind() == Kind::None);
+
+  // Let go with no line, it ends at once; held, it does not settle.
+  REQUIRE(edit.press(view, data, timeline.x(12), bass, true));
+  edit.settle();
+  CHECK(edit.pressed());
+  CHECK_FALSE(edit.release());
+  CHECK_FALSE(edit.pending());
+  CHECK(edit.kind() == Kind::None);
 }

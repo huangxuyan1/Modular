@@ -63,7 +63,7 @@ std::optional<EdgeHit> edgeAt(const ArrangementView& view,
 // A drag that trims a clip by an edge, or copies it to another place. Like
 // Drag, it becomes a drag once the pointer has moved kDragPixels, is given the
 // arrangement as it stands at each event and keeps its own preview until the
-// release.
+// release, and after it while its line is pending.
 class ClipEdit {
 public:
   enum class Kind { None, Trim, Copy };
@@ -80,12 +80,21 @@ public:
   // way, and the track it goes to is the one under the pointer.
   void move(const ArrangementView& view, float x, float y);
   // The button let go: the drag's one line, or nothing when it changed
-  // nothing. The drag ends either way.
+  // nothing. With a line, the drag is pending: it keeps its preview, and
+  // nothing moves it, until settle(). With none, it ends.
   std::optional<std::string> release();
-  // Escape: the drag ends and sends nothing.
+  // Escape: a drag held ends and sends nothing. One pending stays.
   void cancel();
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending drag ends, so the view data shows.
+  void settle();
 
   Kind kind() const { return kind_; }
+  // Whether the button holds it.
+  bool pressed() const { return kind_ != Kind::None && !pending_; }
+  // Whether it was let go with a line not yet read back.
+  bool pending() const { return pending_; }
+  // Whether the pointer has moved far enough to be dragging, held or pending.
   bool dragging() const { return dragging_; }
   // The clip, by its track's id and its own.
   modular::NodeId track() const { return track_; }
@@ -101,6 +110,7 @@ public:
 private:
   Kind kind_ = Kind::None;
   bool dragging_ = false;
+  bool pending_ = false;
   Edge edge_ = Edge::Start;
   modular::NodeId track_ = modular::kNoNode;
   modular::NodeId to_ = modular::kNoNode;

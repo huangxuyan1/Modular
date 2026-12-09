@@ -50,8 +50,12 @@ public:
   // plays, so the playhead moves. The window calls it once a frame; with lines
   // run here, send() calls it.
   void update();
-  // Waits until every line sent has run, then update().
+  // Waits until every line sent has run, then update(). Not while held.
   void finish();
+  // For tests, with lines run on the worker: while held, the worker starts no
+  // line, so a line sent waits as it would behind a slow one; let go, it runs
+  // the lines waiting. A line already running finishes either way.
+  void hold(bool held);
   // Whether a line is waiting or running on the worker, or has run and not yet
   // been taken in by update().
   bool busy() const;
@@ -95,6 +99,7 @@ private:
   std::vector<ConsoleEntry> finished_;
   bool running_ = false;
   bool ending_ = false;
+  bool held_ = false;
   std::uint64_t batches_ = 0;  // batches run so far
   std::uint64_t read_ = 0;     // batches run when the session was last read
   std::thread worker_;         // last: it starts once the rest is made

@@ -369,7 +369,7 @@ void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
 }
 
 void NoteDrag::move(const RollView& view, float x, float y) {
-  if (kind_ == Kind::None) return;
+  if (!pressed()) return;
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
   beat_ = view.timeline.beat(x);
@@ -409,6 +409,7 @@ void NoteDrag::move(const RollView& view, float x, float y) {
 }
 
 std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
+  if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   const double origin = contentOrigin(clip_);
   switch (kind_) {
@@ -447,8 +448,14 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
     }
     break;
   }
-  *this = NoteDrag{};
+  if (line) pending_ = true;
+  else *this = NoteDrag{};
   return line;
+}
+
+bool NoteDrag::takes(const NoteView& note) const {
+  return (kind_ == Kind::Move || kind_ == Kind::Resize) &&
+         std::find(numbers_.begin(), numbers_.end(), note.number) != numbers_.end();
 }
 
 void NoteErase::press(const RollView& view, NodeId track, const ClipView& clip, float x,
@@ -483,14 +490,18 @@ void NoteErase::move(const RollView& view, float x, float y) {
 }
 
 std::optional<std::string> NoteErase::release() {
-  std::optional<std::string> line;
-  if (active_ && !numbers_.empty()) line = noteRemoveLine(track_, clip_.id, numbers_);
-  *this = NoteErase{};
-  return line;
+  if (!active_) return std::nullopt;
+  if (numbers_.empty()) {
+    *this = NoteErase{};
+    return std::nullopt;
+  }
+  active_ = false;
+  pending_ = true;
+  return noteRemoveLine(track_, clip_.id, numbers_);
 }
 
 bool NoteErase::takes(const NoteView& note) const {
-  return active_ &&
+  return (active_ || pending_) &&
          std::find(numbers_.begin(), numbers_.end(), note.number) != numbers_.end();
 }
 
