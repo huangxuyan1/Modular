@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -176,6 +177,10 @@ public:
     ImGui::NewFrame();
     ImGui::LogToBuffer();
     window.draw();
+    for (const std::string& area : outgrown_) {
+      if (ImGui::Begin(area.c_str())) ImGui::Dummy(ImVec2(kOutgrowth, kOutgrowth));
+      ImGui::End();
+    }
     std::string drawn = GImGui->LogBuffer.c_str();
     ImGui::LogFinish();
     ImGui::Render();
@@ -278,12 +283,14 @@ public:
     type(window, line);
   }
 
-  // Turns the mouse wheel over the point, with Ctrl or Shift held when asked.
-  void wheel(daw_gui::Window& window, float x, float y, float turns, ImGuiKey held) {
+  // Turns the mouse wheel over the point, with Ctrl, Shift or Alt held when
+  // asked, and `sideways` turns across, as a tilted wheel or a touchpad swipes.
+  void wheel(daw_gui::Window& window, float x, float y, float turns, ImGuiKey held,
+             float sideways = 0) {
     ImGuiIO& io = ImGui::GetIO();
     move(window, x, y);
     if (held != ImGuiKey_None) io.AddKeyEvent(held, true);
-    io.AddMouseWheelEvent(0, turns);
+    io.AddMouseWheelEvent(sideways, turns);
     input(window);
     if (held != ImGuiKey_None) io.AddKeyEvent(held, false);
     input(window);
@@ -360,7 +367,14 @@ public:
   // What the window last put on the clipboard.
   const std::string& clipboard() const { return clipboard_; }
 
+  // From the next frame on, the toolkit window `area` holds more than it shows
+  // on both axes, as a pane does whose content outgrows it: every frame adds an
+  // empty item at its end, larger than the screen.
+  void outgrow(const char* area) { outgrown_.push_back(area); }
+
 private:
+  static constexpr float kOutgrowth = 4000;
+
   // The id of the item `label` of the toolkit window `area`.
   static ImGuiID idOf(const char* area, const char* label) {
     ImGuiWindow* found = ImGui::FindWindowByName(area);
@@ -375,6 +389,7 @@ private:
 
   daw_gui::Pacer pacer_;
   std::string clipboard_;
+  std::vector<std::string> outgrown_;
 };
 
 bool contains(const std::string& text, const std::string& part) {
@@ -2716,6 +2731,232 @@ TEST_CASE("the piano roll asks for a clip while none is selected") {
   roll.openPianoRoll();
   CHECK(contains(roll.toolkit.frame(roll.window), "Select a clip"));
   CHECK(roll.sent().empty());
+}
+
+// --- the wheel moves only what it is over -------------------------------------------
+
+namespace {
+
+// A turn of the wheel: up or down with Shift, Ctrl, Alt or no key held, or a
+// turn sideways, as a tilted wheel or a touchpad swipes.
+struct Turn {
+  const char* name;
+  ImGuiKey held;
+  float turns;
+  float sideways;
+};
+
+// Every turn of the wheel, each followed by its opposite, so that a view one
+// turn moves has room to move back on the next.
+const std::vector<Turn>& everyTurn() {
+  static const std::vector<Turn> turns{
+      {"the wheel down", ImGuiKey_None, -1, 0},
+      {"the wheel up", ImGuiKey_None, 1, 0},
+      {"Shift and the wheel down", ImGuiMod_Shift, -1, 0},
+      {"Shift and the wheel up", ImGuiMod_Shift, 1, 0},
+      {"Ctrl and the wheel down", ImGuiMod_Ctrl, -1, 0},
+      {"Ctrl and the wheel up", ImGuiMod_Ctrl, 1, 0},
+      {"Alt and the wheel down", ImGuiMod_Alt, -1, 0},
+      {"Alt and the wheel up", ImGuiMod_Alt, 1, 0},
+      {"a sideways turn", ImGuiKey_None, 0, -1},
+      {"a sideways turn back", ImGuiKey_None, 0, 1}};
+  return turns;
+}
+
+// The toolkit windows the point is in, as the pointer finds them: the one it is
+// over and each that holds it, out to the frame's area.
+std::vector<ImGuiWindow*> windowsAt(Toolkit& toolkit, daw_gui::Window& window, float x,
+                                    float y) {
+  toolkit.move(window, x, y);
+  std::vector<ImGuiWindow*> windows;
+  for (ImGuiWindow* each = GImGui->HoveredWindow; each; each = each->ParentWindow)
+    windows.push_back(each);
+  return windows;
+}
+
+// Gives every turn of the wheel at the point. None scrolls a toolkit window the
+// point is in, and each moves the view, as `place` reads where it is; or, when
+// `moves` is false, none does.
+template <class Place>
+void turnEveryWay(Toolkit& toolkit, daw_gui::Window& window, float x, float y,
+                  Place place, bool moves = true) {
+  const auto windows = windowsAt(toolkit, window, x, y);
+  REQUIRE_FALSE(windows.empty());
+  for (const Turn& turn : everyTurn()) {
+    const auto before = place();
+    toolkit.wheel(window, x, y, turn.turns, turn.held, turn.sideways);
+    const std::string name = turn.name;
+    CHECK_MESSAGE((place() != before) == moves,
+                  name << (moves ? " moved nothing" : " moved the view"));
+    for (const ImGuiWindow* each : windows)
+      CHECK_MESSAGE((each->Scroll.x == 0 && each->Scroll.y == 0),
+                    name << " scrolled " << std::string(each->Name) << " to "
+                         << each->Scroll.x << ", " << each->Scroll.y);
+  }
+}
+
+// Clicks the bottom pane's tab with that name.
+void clickTab(Toolkit& toolkit, daw_gui::Window& window, const char* name) {
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+  const ImGuiID tab = ImHashStr(name, 0, bottom->GetID("##panes"));
+  const ImVec2 at = toolkit.find(window, "##bottom", tab, name);
+  toolkit.click(window, at.x, at.y);
+}
+
+// What of the toolkit window `area` is out of sight, for the wheel to scroll
+// to: empty when it holds no more than it shows, else how much more it holds.
+std::string unseen(const char* area) {
+  const ImGuiWindow* found = ImGui::FindWindowByName(area);
+  REQUIRE_MESSAGE(found, area);
+  if (found->ScrollMax.x == 0 && found->ScrollMax.y == 0) return {};
+  return std::to_string(found->ScrollMax.x) + " across and " +
+         std::to_string(found->ScrollMax.y) + " down";
+}
+
+// Adds tracks named Extra1 and on, playing the song's soundfont.
+void addTracks(Console& console, const Folder& folder, int count) {
+  Lines lines;
+  for (int i = 1; i <= count; ++i)
+    lines.push_back("track add Extra" + std::to_string(i) + ' ' +
+                    quoted(folder.file("tone.sf2")));
+  console.send(lines);
+  console.finish();
+}
+
+} // namespace
+
+TEST_CASE("every turn of the wheel over the piano roll moves the roll and no pane, even "
+          "one it outgrows") {
+  Phrase phrase;
+  auto& toolkit = phrase.toolkit;
+  const auto sentBefore = phrase.sent().size();
+  const auto& roll = phrase.window.pianoRoll().roll();
+  const auto place = [&roll] {
+    return std::array<double, 4>{roll.keys.scroll, roll.keys.pixelsPerKey,
+                                 roll.timeline.scroll, roll.timeline.pixelsPerBeat};
+  };
+  const auto overGrid = [&] {
+    turnEveryWay(toolkit, phrase.window, phrase.x(6), phrase.y(62), place);
+  };
+  const auto overKeyboard = [&] {
+    const auto& keyboard = roll.frame.keyboard;
+    turnEveryWay(toolkit, phrase.window, centre(keyboard), middle(keyboard), place);
+  };
+  overGrid();
+  overKeyboard();
+
+  // A pane whose content is wider and taller than it is could scroll: the roll
+  // still keeps every turn, though a turn beside the roll's bar scrolls it.
+  toolkit.outgrow("##bottom");
+  toolkit.frame(phrase.window);
+  toolkit.frame(phrase.window);
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+  REQUIRE(bottom->ScrollMax.x > 0);
+  REQUIRE(bottom->ScrollMax.y > 0);
+  overGrid();
+  overKeyboard();
+  // The ruler keeps the wheel too, though it does nothing with it.
+  const auto& ruler = roll.frame.ruler;
+  turnEveryWay(toolkit, phrase.window, centre(ruler), middle(ruler), place, false);
+  // And so does the grid while a drag is held on it, let go with Escape.
+  toolkit.press(phrase.window, phrase.x(6), phrase.y(62));
+  REQUIRE(phrase.window.pianoRoll().dragging());
+  overGrid();
+  toolkit.key(phrase.window, ImGuiKey_Escape);
+  toolkit.release(phrase.window);
+  toolkit.wheel(phrase.window, bottom->InnerRect.Max.x - 20,
+                middle(phrase.window.pianoRoll().snapField()), -1, ImGuiKey_None);
+  CHECK(bottom->Scroll.y > 0);
+
+  phrase.finish();
+  CHECK(phrase.sent().size() == sentBefore);
+}
+
+TEST_CASE("every turn of the wheel over the arrangement moves the arrangement alone") {
+  Song song;
+  // Rows enough to scroll.
+  addTracks(song.console, song.folder, 10);
+  song.toolkit.settle(song.window);
+  const auto& arrangement = song.window.arrangement();
+  const auto place = [&arrangement] {
+    return std::array<double, 3>{arrangement.rowScroll, arrangement.timeline.scroll,
+                                 arrangement.timeline.pixelsPerBeat};
+  };
+  const auto& lanes = arrangement.frame.lanes;
+  // Even when its area holds more than it shows.
+  for (const bool outgrown : {false, true}) {
+    CAPTURE(outgrown);
+    if (outgrown) {
+      song.toolkit.outgrow("##arrangement");
+      song.toolkit.frame(song.window);
+      song.toolkit.frame(song.window);
+      REQUIRE_FALSE(unseen("##arrangement").empty());
+    }
+    turnEveryWay(song.toolkit, song.window, centre(lanes), middle(lanes), place);
+  }
+  CHECK(song.sent().size() == 10);
+}
+
+TEST_CASE("the bottom pane holds no more than it shows, on every tab and folded") {
+  Phrase phrase;
+  auto& toolkit = phrase.toolkit;
+  CHECK(unseen("##bottom") == "");
+  clickTab(toolkit, phrase.window, "Mixer");
+  CHECK(unseen("##bottom") == "");
+  clickTab(toolkit, phrase.window, "Console");
+  CHECK(unseen("##bottom") == "");
+  toolkit.clickItem(phrase.window, "##bottom", "##fold");
+  REQUIRE(phrase.window.bottomPane().folded);
+  CHECK(unseen("##bottom") == "");
+}
+
+TEST_CASE("the wheel still scrolls the console's log, and the mixer sideways") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  // Strips enough to pass the pane's right edge, and lines enough to fill the log.
+  addTracks(mix.console, mix.folder, 20);
+  toolkit.settle(mix.window);
+  ImGuiWindow* bottom = ImGui::FindWindowByName("##bottom");
+  REQUIRE(bottom);
+
+  // The log, scrolled to its end by its last line, goes back up a turn at a time.
+  const auto& pane = mix.window.layout().bottom;
+  const auto logWindows = windowsAt(toolkit, mix.window, pane.width / 2, middle(pane));
+  REQUIRE(logWindows.size() == 2);
+  ImGuiWindow* log = logWindows.front();
+  REQUIRE(contains(log->Name, "##log"));
+  REQUIRE(log->ScrollMax.y > 0);
+  CHECK(log->Scroll.y == log->ScrollMax.y);
+  toolkit.wheel(mix.window, pane.width / 2, middle(pane), 1, ImGuiKey_None);
+  const float up = log->Scroll.y;
+  CHECK(up < log->ScrollMax.y);
+  toolkit.wheel(mix.window, pane.width / 2, middle(pane), 1, ImGuiKey_None);
+  CHECK(log->Scroll.y < up);
+  toolkit.wheel(mix.window, pane.width / 2, middle(pane), -1, ImGuiKey_None);
+  CHECK(log->Scroll.y == up);
+  CHECK(bottom->Scroll.x == 0);
+  CHECK(bottom->Scroll.y == 0);
+
+  // The mixer's strips scroll sideways with Shift and the wheel, and with a
+  // sideways turn.
+  mix.openMixer();
+  const auto& name = mix.strip(1).name;
+  const auto mixerWindows = windowsAt(toolkit, mix.window, centre(name), middle(name));
+  REQUIRE(mixerWindows.size() == 2);
+  ImGuiWindow* mixer = mixerWindows.front();
+  REQUIRE(contains(mixer->Name, "##mixer"));
+  REQUIRE(mixer->ScrollMax.x > 0);
+  toolkit.wheel(mix.window, centre(name), middle(name), -1, ImGuiMod_Shift);
+  const float across = mixer->Scroll.x;
+  CHECK(across > 0);
+  toolkit.wheel(mix.window, centre(name), middle(name), 0, ImGuiKey_None, -1);
+  CHECK(mixer->Scroll.x > across);
+  toolkit.wheel(mix.window, centre(name), middle(name), 0, ImGuiKey_None, 1);
+  CHECK(mixer->Scroll.x == across);
+  CHECK(bottom->Scroll.x == 0);
+  CHECK(bottom->Scroll.y == 0);
 }
 
 // --- the claim: the window's console log replays ------------------------------------

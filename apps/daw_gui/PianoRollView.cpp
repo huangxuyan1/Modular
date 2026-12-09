@@ -263,6 +263,15 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
   }
   hovered = hovered || ImGui::IsItemHovered();
 
+  // The roll keeps every turn of the wheel over it, a drag held or not, from
+  // the toolkit, which would hand it on to the pane around the roll (sideways
+  // with Shift) and scroll the pane wherever it holds more than it shows. The
+  // claim, made while the pointer is over the roll, holds from the next frame.
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+    const ImGuiID roll = ImGui::GetID("##wheel");
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, roll);
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, roll);
+  }
   // The wheel scrolls the keys; with Shift, or sideways, it scrolls time; with
   // Ctrl it zooms time and with Alt the keys, around the pointer.
   if (!hovered) return;

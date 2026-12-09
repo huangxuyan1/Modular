@@ -835,15 +835,20 @@ void Window::drawBottomPane() {
 
 void Window::drawSplitter() {
   // Along the pane's top edge, in its padding: dragged, the pane's top follows
-  // the pointer where it took hold.
+  // the pointer where it took hold. It is an item that takes the pointer but
+  // no room: as wide as the pane, it reaches past the pane's content into its
+  // padding, and as room it would make the pane wider than it shows, so that a
+  // sideways turn of the wheel would scroll it.
   const ImVec2 work = ImGui::GetMainViewport()->WorkPos;
   const Area& strip = layout_.splitter;
   const ImVec2 cursor = ImGui::GetCursorScreenPos();
   const ImVec2 min{work.x + strip.x, work.y + strip.y};
   const ImVec2 max{min.x + strip.width, min.y + strip.height};
-  ImGui::SetCursorScreenPos(min);
-  ImGui::InvisibleButton("##splitter", ImVec2(std::max(strip.width, 1.0f),
-                                              std::max(strip.height, 1.0f)));
+  const ImRect grip(min, {min.x + std::max(strip.width, 1.0f),
+                          min.y + std::max(strip.height, 1.0f)});
+  const ImGuiID id = ImGui::GetID("##splitter");
+  ImGui::ItemAdd(grip, id);
+  ImGui::ButtonBehavior(grip, id, nullptr, nullptr);
   const float y = ImGui::GetIO().MousePos.y - work.y;
   if (ImGui::IsItemActivated()) splitterGrab_ = y - strip.y;
   if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
