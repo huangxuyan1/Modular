@@ -4092,7 +4092,7 @@ TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while
   toolkit.key(window, ImGuiKey_A, true);
   toolkit.characters(window, "93");
   enterAndWatch(toolkit, window, console, [&](const std::string& drawn) {
-    CHECK(contains(drawn, "{93}"));
+    CHECK(contains(drawn, "{ 93 }"));
   });
   sent("tempo 93");
 
@@ -4104,7 +4104,7 @@ TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while
   toolkit.key(window, ImGuiKey_A, true);
   toolkit.characters(window, "64");
   enterAndWatch(toolkit, window, console, [&](const std::string& drawn) {
-    CHECK(contains(drawn, "{64}"));
+    CHECK(contains(drawn, "{ 64 }"));
   });
   sent(phrase.line("velocity", "2 64"));
 
@@ -4115,7 +4115,7 @@ TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while
   toolkit.move(window, phrase.x(5.8), phrase.y(63));
   toolkit.move(window, phrase.x(6.3), phrase.y(63));
   letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
-    CHECK(contains(drawn, "{64}"));
+    CHECK(contains(drawn, "{ 64 }"));
   });
   sent(phrase.line("move", "2 2:3 63"));
 

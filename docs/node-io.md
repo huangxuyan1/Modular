@@ -860,7 +860,7 @@ queued playback. `queued()`, on the processing thread, counts the blocks written
 that the device has not yet played: a host finds the position heard from it.
 `drop()`, on the processing thread, discards those blocks at once with `waveOutReset`
 and returns how many, keeping the device open for the next block: a host stops what
-is heard with it. The reset takes about 10 ms, and the device starts playing again
+is heard with it, or moves it, as the DAW does at a seek while playing. The reset takes about 10 ms, and the device starts playing again
 about 30 ms after it, so what is written next is heard after a gap. Engine teardown
 calls `release()`, which resets playback and closes the device while retaining the
 authored node. Destruction also releases it. Preparing, processing, draining,

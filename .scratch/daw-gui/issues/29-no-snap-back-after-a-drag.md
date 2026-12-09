@@ -32,6 +32,15 @@ where I put it.
 - [x] The faders' rule is reused rather than a second one invented: while the
       console is busy, the value sent stays shown. The faders turned out not to keep
       to it fully, so they now do too (see "Facts found").
+- [x] (Hub, 2026-12-09, after the first review) A seek while playing drops the sound
+      device's queued audio, as Stop does since ticket 24, so the sound and the
+      playhead move together. A session test checks that the next blocks heard after a
+      seek come from the new place, with none queued from the old one.
+- [x] (Hub, same day) The other one-frame flickers found here are fixed with the same
+      rule: the **Loop** check box, a tempo typed with Enter, a velocity typed with
+      Enter, and a name renamed in place, each shown as sent until the project has been
+      read after its line, stopped and playing. The velocity field reading 0 while a
+      note move is pending is fixed too.
 
 **Proof**
 
@@ -40,7 +49,10 @@ where I put it.
       pending and check that the drawn place is the new one on every frame. Then let
       the line land and check that nothing moves. A failing line, and a seek while
       playing, are included.
-- [x] `docs/daw-gui.md` follows.
+- [x] Window tests for the four controls, built the same way: the frame that takes
+      the click or the Enter, every frame while the line is held, and the frames after
+      it has run, stopped and playing.
+- [x] `docs/daw-gui.md` follows, and `docs/daw.md` for the seek.
 
 ## Facts found before the work
 
@@ -69,12 +81,15 @@ where I put it.
   that meant five frames or so of the old place at 60 fps, even with the preview held
   until the line had run. The session test saw it: `status` right after `seek 2` read
   `bar 1:1.125`, and a Stop soon after a seek stopped at the old place.
-- **Found, not in this ticket:** controls whose shown state is read from the view data
-  flicker back for a frame after their line is sent, as the drags did, though nothing
-  is dragged. These are the **Loop** check box, a tempo or a velocity typed and ended
-  with Enter, and a name renamed in place. The velocity field also reads 0 for the
-  time a note move is pending, since the selection has already moved with the notes.
-  Each is a candidate for a ticket of its own.
+- **The same flicker without a drag.** Controls whose shown state is read from the
+  view data flickered back for a frame after their line was sent, as the drags did.
+  These are the **Loop** check box (ticked by the click, then unticked until `loop on`
+  had run), a tempo or a velocity typed and ended with Enter (the old number back
+  for a frame), and a name renamed in place (the old name under the closed field).
+  The velocity field also read 0 while a note move was pending, since the selection
+  had already moved with the notes. The first round found these and left them out;
+  the hub then added them to this ticket. The new window test saw each one, in both
+  its stopped and its playing run.
 
 ## Decided here (app policy)
 
@@ -102,15 +117,22 @@ where I put it.
 - **The faders** keep the same rule: a drag that sent a line holds its value until
   `settle()` after its last line, and one that sent nothing ends at release, as
   before.
-- **The beat heard after a seek while playing** (in the DAW, `apps/daw`). `seek` while
-  playing now calls `Playback::restartHeard()`, which makes the beat heard start again
-  at the next block, the first made from the beat sought, as `start()` already does
-  with the first block of a Play. Until the device plays that block, `status` and the views
-  give the beat sought, and a Stop stops there. Nothing heard changes: the blocks the
-  device queued before the seek still play out. The other way would be to drop them at
-  a seek, as Stop does since ticket 24. The sound would then jump at once, at the cost
-  of a cut that may click. That is the user's or the hub's choice. It changes nothing
-  in the window.
+- **A seek while playing** (in the DAW, `apps/daw`; the hub's decision). `seek` while
+  playing calls `Playback::afterSeek()`. It does two things:
+  - It drops the song's blocks the device still queues, by Stop's own path: the
+    device thread takes the cut at its next turn and calls `SoundDevice::drop()`
+    (`waveOutReset` on Windows). The sound and the playhead jump together, after the
+    reset's gap of about 30 ms. The user has heard no click on Stop.
+  - It makes the beat heard start again at the next block, the first made from the
+    beat sought, as `start()` does with a Play's first block.
+
+  The second part is still needed once the queue is dropped. The device thread takes
+  the cut only at its next turn, up to a block later, or later still while it waits
+  in the device's write. The window reads the view data as soon as the seek has run,
+  and in that gap the beat heard would still be read from the old blocks. With the
+  restart, `status` and the views give the beat sought from the seek on, and a Stop
+  in that gap stops there. The first round kept the old audio playing out instead;
+  the hub chose the drop.
 - **The test hold.** `Console::hold(bool)`, for tests, keeps the worker from starting
   a line, so a window test can draw frames while a line is pending, as behind a slow
   command. A frame's drawing is read from Dear ImGui's draw lists: filled rectangles
@@ -118,6 +140,12 @@ where I put it.
   pinned Dear ImGui anti-aliases a rectangle with a fractional edge, so its solid part
   lies half a pixel inside each side. The tests compare frames with each other, and
   the band's place to within that half pixel.
+- **The four controls** keep what they sent in the window (`loopSent_`, `tempoSent_`,
+  `renamed_`, and the piano roll's `velocitySent_`), shown in place of the view data's
+  value until the same `!busy()` that settles the drags. The loop's band follows the
+  sent switch too, so it never disagrees with the box. The velocity field, while a
+  note move is pending, reads the notes the move takes (`NoteDrag::takes`) rather than
+  the selection, which already names them where they go.
 - **A pending preview waits for the console to be idle,** not for its own line alone.
   A line typed at the console prompt while a drag is pending keeps the preview up
   until that line has run too. A line is read back only once nothing else runs, so
@@ -139,7 +167,9 @@ where I put it.
   returns whether it sent, so a gesture whose line was refused settles at once.
   `playhead()` feeds the arrangement, the counter and the piano roll. Pending
   previews are drawn as the line will leave them.
-- *The DAW* (`apps/daw`). `Playback::restartHeard()`, called by `seek` while playing.
+- *The DAW* (`apps/daw`). `Playback::afterSeek()`, called by `seek` while playing:
+  it drops the device's queue and restarts the beat heard (the second round's
+  name; the first round's `restartHeard()` only restarted the beat heard).
 - *The console.* `Console::hold(bool)` for tests.
 - *Docs.* `docs/daw-gui.md`: the counter, a new "Let go" item among the arrangement's
   gestures, the piano roll's dragging and refusals, the faders, slow commands, layers
@@ -175,6 +205,21 @@ the null backend, where a line is held pending as long as a test likes; in the
 program a line runs in a few milliseconds. The user's hand check should repeat the
 original gesture: drag the playhead, stopped and playing. A loop handle, a clip and
 a note can be tried the same way.
+
+**Second round** (the hub's decisions, after the first review). Branch at `7951e52`.
+
+- *Tests first.* The session test "a seek while playing drops what the device holds"
+  replaced the first round's seek test. Against the first round's code it failed
+  three assertions: nothing was dropped, and the old blocks were still heard. The
+  new window test "the Loop box, a tempo, a velocity and a name show what was sent
+  while its line runs, stopped or playing" failed 398 assertions across its two runs:
+  the Loop box and its band, the tempo, the velocity typed, the velocity during a
+  move and the rename each showed the old value in the frames after sending. The
+  window tests' queuing device now drops its queue when asked, as the Windows device
+  does. The playing-seek window test passed throughout, since the first round's
+  restart already kept the playhead.
+- *Merged* `origin/main` at `4005b5b` (ticket 30, the wheel, PR 94), which touched
+  `PianoRollView.cpp` and the window tests. It merged without conflicts.
 
 ## Review
 

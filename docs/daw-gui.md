@@ -227,8 +227,12 @@ the finished gesture's line reaches the session.
   until the rows change. A line the session refuses leaves the project as it was, and
   the view data then shows it so. While the song plays the same holds; the playhead
   stays at the beat sought, which is also the beat the session reports from the seek
-  on ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent the
-  same way.
+  on, and the sound goes there with it, since the seek drops what the device had
+  queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
+  the same way, and so do the controls that show the view data: the **Loop** box, a
+  tempo or a velocity typed and ended, and a name renamed in place show what they sent
+  until the project has been read after their line, never their old value for a
+  frame. While a note move waits, the velocity field reads the notes moved.
 - **New clips.** Double-clicking empty space in a track's lane makes an empty clip
   there, with the length and name `clip new` gives, starting at the grid cell under
   the pointer, as a dropped file does. A double click on a clip renames it instead.
@@ -816,17 +820,21 @@ in CTest beside the purity check, on every platform.
   playhead let go on the ruler, stopped, drawn at the beat sought in the arrangement
   and the piano roll and on the counter, while dragged, on every frame while its seek
   waits, and after it has run; the same while playing, with a device that queues
-  eight blocks, the song stepped while the seek waits, and the playhead staying at the
-  beat sought until the device plays it; a loop handle let go, its band where it was
+  eight blocks and drops them when asked, the song stepped while the seek waits, and
+  the playhead staying at the beat sought until the device plays it; a loop handle let go, its band where it was
   let go on every frame, stopped with the loop off and playing with it on; a clip
   moved, trimmed and copied, and in the piano roll a note drawn, moved, resized and
   erased, every frame from the release on drawing the clips or notes as the view data
   draws them once the line has run; a header dragged keeping its landing line until
   the rows change; a note moved onto another of its key, drawn moved while the line
   waits and back where it was once the session refuses it; a note moved, and that
-  refusal, again while the song plays; and a header's volume
+  refusal, again while the song plays; a header's volume
   fader clicked and dragged, showing the value let go at while its last line waits,
-  also when that line is sent only after the release. It runs in hosted CI.
+  also when that line is sent only after the release; and, stopped and again while
+  playing, **Loop** switched on, a tempo and a velocity typed and ended with Enter, a
+  note moved with the velocity field reading its velocity, and a clip renamed in place,
+  each showing what it sent from the click or the key on, while its line waits and
+  after. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
