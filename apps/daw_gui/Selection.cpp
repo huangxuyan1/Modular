@@ -40,7 +40,8 @@ float rowsTop(const ArrangementView& view) {
 
 std::string clipsRemoveLine(const std::vector<Pick>& clips) {
   std::string line = "clip remove";
-  for (const Pick& clip : clips) line += ' ' + idText(clip.track) + ' ' + idText(clip.clip);
+  for (const Pick& clip : clips)
+    line += ' ' + idText(clip.track) + ' ' + idText(clip.clip);
   return line;
 }
 

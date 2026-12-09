@@ -475,7 +475,8 @@ void NoteErase::move(const RollView& view, float x, float y) {
     const float right = std::min(area.x + area.width, grid.x + grid.width);
     const float bottom = std::min(area.y + area.height, grid.y + grid.height);
     if (right < left || bottom < top) continue;
-    if (crosses({left, top, right - left, bottom - top}, lastX_, lastY_, x, y)) take(note);
+    if (crosses({left, top, right - left, bottom - top}, lastX_, lastY_, x, y))
+      take(note);
   }
   lastX_ = x;
   lastY_ = y;

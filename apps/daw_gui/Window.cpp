@@ -561,8 +561,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     } else if (hit.kind == Hit::Kind::Header) {
       selection_.track(pressedOn.track);
     } else {
-      // Empty space selects nothing, but with Ctrl; in the lanes it starts a
-      // box, whose clips are selected on release.
+      // A press on empty space leaves nothing selected unless Ctrl is held;
+      // in the lanes it starts a box, whose clips are selected on release.
       if (!io.KeyCtrl) selection_.clear();
       box_.press(arrangement_, view, x, y, io.KeyCtrl);
     }

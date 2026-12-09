@@ -49,7 +49,8 @@ void Window::editKeys() {
     send("redo");
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E))
     splitAtPlayhead(selection_.current());
-  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate(selection_.current());
+  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D))
+    duplicate(selection_.current());
 }
 
 void Window::splitAtPlayhead(Selection target) {

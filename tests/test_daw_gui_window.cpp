@@ -1901,7 +1901,8 @@ TEST_CASE("Ctrl with a click and a box select several clips; Delete removes them
   song.toolkit.click(song.window, song.beatX(4), low);
   ctrlClick(song, song.beatX(36), low);
   ctrlClick(song, song.beatX(20), high);
-  CHECK(song.window.selectedClips() == Picks{{bass, first}, {bass, second}, {keys, chorus}});
+  CHECK(song.window.selectedClips() ==
+        Picks{{bass, first}, {bass, second}, {keys, chorus}});
   CHECK(song.window.selection().clip == chorus);
   // Away from the last click, or the toolkit counts a double click, which
   // renames.
