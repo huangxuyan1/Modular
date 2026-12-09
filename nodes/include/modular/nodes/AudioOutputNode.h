@@ -25,6 +25,10 @@ public:
   // Call on the processing thread after the last block to let queued audio finish.
   // Destruction instead discards queued audio and closes the device.
   bool drain();
+  // Call on the processing thread to discard the queued audio not yet played, at
+  // once, and keep the device open: the next block plays after what was played.
+  // Returns how many blocks it discarded; none once failed.
+  std::size_t drop();
   // How many blocks written the device has not played yet. Call on the
   // processing thread; none before prepare().
   std::size_t queued() const;

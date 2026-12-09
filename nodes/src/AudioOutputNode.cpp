@@ -160,6 +160,18 @@ bool AudioOutputNode::drain() {
   return true;
 }
 
+std::size_t AudioOutputNode::drop() {
+  if (failed() || !impl_) return 0;
+  const auto dropped = queued();
+  // Reset returns every buffer at once, marked done, and leaves the device open.
+  if (const auto error = waveOutReset(impl_->device); error != MMSYSERR_NOERROR) {
+    error_.store(error);
+    return 0;
+  }
+  for (auto& buffer : impl_->buffers) buffer.pending = false;
+  return dropped;
+}
+
 std::size_t AudioOutputNode::queued() const {
   if (!impl_) return 0;
   return static_cast<std::size_t>(std::count_if(

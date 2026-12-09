@@ -23,7 +23,9 @@
 // The device has a thread of its own and, by default, stays on: once open it
 // plays silence while stopped, and Play only hands it the song (docs/daw.md,
 // "The sound device"). Each turn the thread takes one block, the song's or
-// silence, and writes it to the device, which sets the pace.
+// silence, and writes it to the device, which sets the pace. Stop drops the
+// song's blocks the device still queues, after a short fade, so the sound ends
+// at the press.
 //
 // The project may be edited while it plays (ADR-0011). The device's thread
 // and whoever edits share one lock: the thread holds it while it makes each
@@ -44,14 +46,18 @@ public:
   // sets Play's pace. Returns a failure message, or nothing when it played.
   virtual std::string write(std::span<const float> left,
                             std::span<const float> right) = 0;
-  // Called once after the last block when Play is stopped: lets what the
-  // device still queued finish, so what was heard ends at the beat the timer
-  // reached. It does not wait for more than that queue.
+  // Called once after the last block, before the device closes: lets what
+  // it still queued finish. It does not wait for more than that queue.
   virtual void finish() {}
   // How many of the blocks written the device has not played yet; called on
   // the thread that writes. The beat heard is that many blocks behind the
   // beat made. A device that plays a block as it takes it has none queued.
   virtual std::size_t queued() const { return 0; }
+  // Drops the blocks written that it has not played yet, at once, and
+  // returns how many; called on the thread that writes, when Play stops, so
+  // the song ends where it is heard. It goes on with the next block written.
+  // A device that plays a block as it takes it has none to drop.
+  virtual std::size_t drop() { return 0; }
   // Whether the device plays what it is given yet: one just opened may take
   // a while to start, and the song waits for it, so its first note is heard.
   virtual bool running() const { return true; }
@@ -92,11 +98,16 @@ public:
   // change followed by follow(). `afterBlock`, when given, runs after each
   // block on the device's thread, between blocks, as a meter is read.
   double start(Workspace& project, std::function<void()> afterBlock = {});
-  // Ends Play: the song's blocks the device queued play out, and the timer
-  // stops at the beat its last block reached, or, where the transport has a
-  // loop node, is set to the beat the loop node last made heard, so the next
-  // Play continues from what was heard. It does not wait for the device,
-  // but for one stepped by hand that is off, which it plays out and closes.
+  // Ends Play at the beat heard: the timer is set to what heard() gives at
+  // the call, the playhead the views last drew to within a block, on the
+  // loop's lap where there is a loop node, so the next Play continues from
+  // what was heard. The song's blocks the device still queues are dropped,
+  // their first few milliseconds faded out, so the sound ends within about a
+  // block with no click; a sound being added, an auditioned key, is cut with
+  // them. The device's thread drops them at its next turn, and a device that
+  // is off then closes, once the fade has played. It does not wait for the
+  // device; stepped by hand, it drops them, plays the fade and, off, closes
+  // the device at once.
   void stop();
   // Ends a play loop that stopped by itself on a failure, as stop() does,
   // and returns its message once. Returns nothing otherwise.
@@ -118,8 +129,9 @@ public:
     std::string failure; // why it last failed to open or play, if it did
   };
   DeviceState device() const;
-  // Plays out what the device queued and closes it: Play stops first. The
-  // next Play, or openDevice(), opens it again. It may wait for the device.
+  // Stops Play, as stop() does, then plays out what the device queued, the
+  // fade only after a Stop, and closes it. The next Play, or openDevice(),
+  // opens it again. It may wait for the device.
   void close();
 
   // Sounds the samples once on the device, added to whatever it plays, the
@@ -170,7 +182,9 @@ public:
 
 private:
   struct Loop;
-  enum class Block { Song, Silence, None };
+  // What make() made: a block of the song or silence in left_ and right_, no
+  // block as the device closes, or the cut a Stop asks for.
+  enum class Block { Song, Silence, None, Cut };
   Block make();
   std::optional<Block> makeHeld();
   std::unique_ptr<SoundDevice> openNow(std::string& failure) const;
@@ -179,6 +193,7 @@ private:
   void startThread();
   void ensureOpen();
   void playOut();
+  void fadeOut(std::uint64_t dropped);
   void silenceSound();
   void stopThread();
   void failDevice(std::string message);
@@ -208,6 +223,15 @@ private:
   // only under block_.
   std::vector<float> soundLeft_, soundRight_;
   std::size_t soundAt_ = 0;
+  bool cut_ = false; // a Stop asks the device to drop the song; under block_
+
+  // The last kKept blocks written, each its left then its right channel, by
+  // number: a Stop fades out the first frames of what the device dropped.
+  // Used only by the thread that writes.
+  static constexpr std::size_t kKept = 16;
+  // The fade's length: 5 ms at kPlayRate.
+  static constexpr std::uint32_t kFadeFrames = 240;
+  std::vector<float> kept_;
 
   // The beat each block written began at, by its number, so the beat heard
   // is found from how many the device still queues. Read on the editing
