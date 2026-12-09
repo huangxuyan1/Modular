@@ -390,8 +390,8 @@ Lines linesOf(const Console& console) {
 float middle(const daw_gui::Area& area) { return area.y + area.height / 2; }
 float centre(const daw_gui::Area& area) { return area.x + area.width / 2; }
 
-// What the window drew for the playhead's position.
-std::string barText(const Console& console) {
+// What the transport bar's counter reads for the playhead's position.
+std::string counterOf(const Console& console) {
   return daw_gui::counterText(*console.view().transport.position);
 }
 
@@ -528,7 +528,7 @@ TEST_CASE("clicking the ruler seeks, stopped or playing, and Space plays and sto
   for (int block = 0; block < 100; ++block) REQUIRE(session.step());
   const std::string playing = toolkit.frame(window);
   CHECK(*console.view().transport.position > 10);
-  CHECK(contains(playing, barText(console)));
+  CHECK(contains(playing, counterOf(console)));
 
   toolkit.click(window, arrangement.timeline.x(20.2), ruler);
   console.finish();
@@ -560,7 +560,7 @@ TEST_CASE("play and stop with the buttons and a stepped device; the tempo is typ
   REQUIRE(linesOf(console) == Lines{"play"});
   for (int block = 0; block < 100; ++block) REQUIRE(session.step());
   const std::string playing = toolkit.frame(window);
-  CHECK(contains(playing, barText(console)));
+  CHECK(contains(playing, counterOf(console)));
   toolkit.clickItem(window, "##transport", "Stop");
   console.finish();
   toolkit.clickItem(window, "##transport", "Play");
@@ -603,9 +603,10 @@ TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo b
   // the switch's last pixel, a gap, the slot, a gap, "Tempo", a gap, the field.
   // It is as wide as the longest text up to bar 999, "999.4.4", and no wider:
   // every digit of the test's font is as wide as the widest.
-  const ImVec2 loop = toolkit.edge(window, "##transport", "Loop", 1, 0);
   const float gap = ImGui::GetStyle().ItemSpacing.x;
-  const float slot = tempo.x - (loop.x + 1) - 3 * gap - ImGui::CalcTextSize("Tempo").x;
+  const float counterStart =
+      toolkit.edge(window, "##transport", "Loop", 1, 0).x + 1 + gap;
+  const float slot = tempo.x - counterStart - 2 * gap - ImGui::CalcTextSize("Tempo").x;
   CHECK(slot == ImGui::CalcTextSize("999.4.4").x);
 
   toolkit.key(window, ImGuiKey_Space);
@@ -618,7 +619,7 @@ TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo b
     REQUIRE(block < 200);
     REQUIRE(session.step());
     const std::string drawn = toolkit.frame(window);
-    const std::string counter = barText(console);
+    const std::string counter = counterOf(console);
     CHECK(contains(drawn, counter));
     if (counters.empty() || counters.back() != counter) counters.push_back(counter);
     CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
@@ -632,7 +633,7 @@ TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo b
   console.finish();
   REQUIRE_FALSE(console.view().transport.playing);
   CHECK(*console.view().transport.position > 4);
-  CHECK(contains(toolkit.frame(window), barText(console)));
+  CHECK(contains(toolkit.frame(window), counterOf(console)));
   CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
 
   // Nor at bars of two and three digits, up to the slot's longest text. Past
@@ -640,10 +641,10 @@ TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo b
   for (const char* line : {"seek 10:1", "seek 100:3", "seek 999:4.75"}) {
     console.send(line);
     console.finish();
-    CHECK_MESSAGE(contains(toolkit.frame(window), barText(console)), line);
+    CHECK_MESSAGE(contains(toolkit.frame(window), counterOf(console)), line);
     CHECK_MESSAGE(toolkit.startsAt(window, "##transport", "##tempo", tempo), line);
   }
-  CHECK(barText(console) == "999.4.4");
+  CHECK(counterOf(console) == "999.4.4");
   console.send("seek 1000:1");
   console.finish();
   CHECK(contains(toolkit.frame(window), "1000.1.1"));
@@ -656,7 +657,7 @@ TEST_CASE("the counter reads bar.beat.sixteenth in a slot that keeps the Tempo b
   CHECK_FALSE(contains(toolkit.frame(window), tip));
   const float row = toolkit.edge(window, "##transport", "Loop", 0, -1).y +
                     ImGui::GetFrameHeight() / 2;
-  CHECK(contains(toolkit.rest(window, loop.x + 1 + gap + 2, row), tip));
+  CHECK(contains(toolkit.rest(window, counterStart + 2, row), tip));
   CHECK(linesOf(console) == Lines{"play", "stop", "seek 10:1", "seek 100:3",
                                   "seek 999:4.75", "seek 1000:1"});
 }
@@ -1404,7 +1405,7 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   const double inLoop = *console.view().transport.position;
   CHECK(inLoop > 3);
   CHECK(inLoop < 4);
-  CHECK(contains(before, barText(console)));
+  CHECK(contains(before, counterOf(console)));
 
   // 50 more: 4.27 beats counted, 0.27 heard after the wrap.
   for (int block = 0; block < 50; ++block) REQUIRE(session.step());
@@ -1412,8 +1413,8 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   const double wrapped = *console.view().transport.position;
   CHECK(wrapped > 0);
   CHECK(wrapped < 1);
-  CHECK(contains(after, barText(console)));
-  CHECK(barText(console).rfind("1.1.", 0) == 0);
+  CHECK(contains(after, counterOf(console)));
+  CHECK(counterOf(console).rfind("1.1.", 0) == 0);
 
   // While it plays, the end handle drags in to a shorter range, beats 0 to 2:
   // 100 blocks, 2.13 beats, go round it.
@@ -1429,7 +1430,7 @@ TEST_CASE("the playhead shows the beat heard, so it jumps back at the loop's wra
   const double shorter = *console.view().transport.position;
   CHECK(shorter > 0);
   CHECK(shorter < 2);
-  CHECK(contains(toolkit.frame(window), barText(console)));
+  CHECK(contains(toolkit.frame(window), counterOf(console)));
 
   // Loop switched off while playing: the playhead goes on past the range.
   toolkit.clickItem(window, "##transport", "Loop");

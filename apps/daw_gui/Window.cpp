@@ -426,7 +426,7 @@ void Window::drawTransport() {
   ImGui::EndDisabled();
 
   // The counter, bar.beat.sixteenth, keeps a slot of one width, so the Tempo
-  // field after it stays put whatever it reads.
+  // field after it stays put whatever it reads up to bar 999.
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   const std::string counter =

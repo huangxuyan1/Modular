@@ -576,11 +576,13 @@ TEST_CASE("the counter reads bar.beat.sixteenth, each counted from 1") {
   CHECK(counterText(3.9999) == "2.1.1");
   CHECK(counterText(-1) == "1.1.1");
 
-  // Bars of one, two, three and more digits.
+  // Bars of one to seven digits.
   CHECK(counterText(2.5) == "1.3.3");
   CHECK(counterText(39.8) == "10.4.4");
   CHECK(counterText(3995.3) == "999.4.2");
   CHECK(counterText(3996) == "1000.1.1");
+  CHECK(counterText(39999.75) == "10000.4.4");
+  CHECK(counterText(399997) == "100000.2.1");
   CHECK(counterText(3999996.5) == "1000000.1.3");
 
   // The text up to bar 999 is at its longest there, which the window's slot fits.

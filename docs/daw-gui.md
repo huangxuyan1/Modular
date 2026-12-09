@@ -75,7 +75,8 @@ off, and gains one at that line, as at the prompt. The counter shows
 the bar, beat and sixteenth the playhead is in, each counted from 1 and joined by dots,
 `2.2.4`, as Ableton shows it; its tooltip names the parts. It is read from the view
 data, the same way playing or stopped, and while the song plays it changes four times
-a beat. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
+a beat. A project without a single transport has no position, and the counter reads
+`-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
 thousandth first, as the console writes it, so where the console names `2:1` the
 counter reads `2.1.1`, never `1.4.4`. A bar is four beats: a project is always in 4/4.
