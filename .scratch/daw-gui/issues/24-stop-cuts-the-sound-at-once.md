@@ -12,15 +12,20 @@ saw it.
 
 **Blocked by:** none (21, The sound device stays on, is done).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Behaviour**
 
-- [x] Stop drops the song's blocks the device still queues, so the sound ends within
-      about two blocks of the command, 11 to 23 ms measured. ~~With a fade of a few milliseconds so there is
-      no click.~~ No fade: on the Windows device a fade written after the drop is heard
-      alone, about 30 ms after the cut (see Evidence, "Decided here").
-      Remains: whether the cut clicks is for the user's ears.
+- [x] Stop drops the song's blocks the device still queues, so the sound ends soon
+      after the command. Asked: within about one block. Done: the device's thread drops
+      them after the block it is writing, within one block, and `waveOutReset` then
+      takes about 10 ms, so the song is gone from the device 11 to 23 ms after the
+      command, about two blocks (see Evidence).
+- [ ] With a fade of a few milliseconds so there is no click. Not done: on the
+      Windows device a fade written after the drop is heard alone, about 30 ms after
+      the cut (see Evidence, "Decided here"), so the cut is abrupt, as the end of the
+      queue was before. Remains for the hub and the user: accept the cut or choose a
+      way to fade before it, and listen for a click.
 - [x] The timer is set to the beat heard at the command (what `Playback::heard()`
       computes, read at the press, to within one block), not the beat made.
       `stopped at bar ...` prints it, and the window draws the playhead there: no jump.
@@ -35,14 +40,18 @@ saw it.
 
 **Proof**
 
-- [x] Session tests with a test device: after `stop` the device receives no more of the
-      song; `status` after Stop equals the beat heard at the press; the next Play's
-      first block starts at that beat; the loop case; the device-off case; a key cut
-      with the song; on a real play thread, with the device's write held, the beat
-      printed at Stop is the one `status` printed, and after the drop only silence.
-- [x] Measured on the real device, before and after, with
-      `build/windows/Release/daw_cli.exe` fed `play`, `status`, `stop`, `status` on an
-      empty project: the playhead's jump on Stop and how long sound continues.
+- [x] Session tests with a test device: after `stop` the device plays no more of the
+      song (stepped by hand it is given none; on a real play thread it is given the
+      block it was writing at the press, and drops it with the rest); `status` after
+      Stop equals the beat heard at the press; the next Play's first block starts at
+      that beat; the loop case; the device-off case; a key cut with the song; on a real
+      play thread, with the device's write held, the beat printed at Stop is the one
+      `status` printed, and after the drop only silence.
+- [x] Measured on the real device, before and after. `build/windows/Release/daw_cli.exe`
+      fed `play`, `status`, `stop`, `status` on an empty project measured the playhead's
+      jump; an empty project sounds nothing, so how long the song goes on was measured
+      with an in-process probe at the device's queue instead (see Evidence). The probe
+      was a throwaway outside the repository.
 - [x] `docs/daw.md` ("The sound device", Play and Stop), `docs/daw-gui.md`,
       `docs/node-io.md` (`AudioOutputNode::drop()`) and the comments in
       `apps/daw/Playback.h` follow.
@@ -91,15 +100,16 @@ After, the drop begins 1 to 12 ms after the command, when the device takes the b
 it was writing, and `waveOutReset` takes about 10.2 ms each time, 8 blocks dropped.
 The device's own output latency comes on top of both columns alike and is not measured.
 
-**Built.** `SoundDevice` gains `drop()`: drop the blocks written and not played, at once,
-and say how many; a device that plays a block as it takes it has none. `Playback::stop()`
+**Built.** `SoundDevice` gains `drop()`: drop the blocks written and not played, at
+once; a device that plays a block as it takes it has none. `Playback::stop()`
 reads `heard()` under the play loop's lock at the call, falling back to the beat made
 when nothing is queued or the loop failed, sets the timer to it, cuts a key still
 sounding and asks the device's thread for a cut: at its next turn the thread calls
 `drop()` outside the lock and goes on with silence. Stepped by hand, Stop drops at once.
 `close()` (and so `quit`) carries out a cut not yet made before it closes the device.
 `WindowsDevice::drop()` calls the new `AudioOutputNode::drop()`, which calls
-`waveOutReset` on the processing thread and keeps the device open.
+`waveOutReset` on the processing thread, keeps the device open and returns how many
+blocks it dropped, so the device's count of what it played stays right.
 
 **Decided here:**
 - **No fade.** A first version faded the first 5 ms of what was dropped into the next
@@ -119,4 +129,34 @@ only at the device's queue.
 
 ## Review
 
-Pending.
+`/mattpocock-skills:code-review` over `git diff origin/main...HEAD` at `adfa42b`, on
+two axes run apart.
+
+**Standards: no hard violations.** Naming, indent, the kernel untouched, the device
+call in `nodes/`, process paths storing errors rather than throwing, the vocabulary of
+`CONTEXT.md`, and the locking rules of `Playback.h` all hold. Fixed from its
+judgement calls:
+- `cut_`'s comment now says it also changes once the thread has ended, as `close()`
+  does.
+- The test device's `finished` comment counted Stops; it counts closes.
+- `stop()`'s header comment now says when the beat made stands: nothing queued, or a
+  failed loop.
+- A failed `waveOutReset` read as "write failed (WinMM n)"; it now says "dropping the
+  queued audio failed".
+- `SoundDevice::drop()` returned a count no caller read (Speculative Generality); it
+  returns nothing. `AudioOutputNode::drop()` keeps its count, which `WindowsDevice`
+  uses.
+- Stepped by hand, `stop()` called `playOut()` with nothing left to play; it closes a
+  device that is off directly, as `setAlwaysOn()` does.
+Left as they are: the real-thread test's `QueueDevice` repeats `GateDevice`'s held
+write and that test's setup (Duplicated Code, in tests, where each test reads alone),
+and `Block::Cut` names a turn rather than a block, as `Block::None` already does.
+
+**Spec: nothing wrong in the code;** the beat heard, the next Play, the loop's lap, the
+device off and on, the key and PR 79's rule each check out, with tests. It asked for
+honest bookkeeping, now done: the fade, not delivered, is an open box rather than a
+struck one; the timing says what was asked (one block) and what was measured (about
+two); the measurement says `daw_cli` measured the jump and the probe the sound; the
+Proof says the real thread's device is given the block it was writing and drops it.
+`quit` dropping the queue and a failed loop keeping the beat made are recorded above
+as decided here.

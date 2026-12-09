@@ -791,7 +791,7 @@ namespace {
 struct Heard {
   std::vector<float> left, right;
   std::atomic<std::size_t> blocks{0};
-  std::size_t finished = 0; // Stops that let the device play out its queue
+  std::size_t finished = 0; // closes that let the device play out its queue
   std::size_t opened = 0;   // times the device was opened
   std::size_t dropped = 0;  // times it dropped what it held
   std::atomic<std::size_t> queued{0}; // blocks the device says it still holds
@@ -814,14 +814,13 @@ public:
   void finish() override { ++heard_->finished; }
   std::size_t queued() const override { return heard_->queued; }
   bool running() const override { return heard_->running; }
-  std::size_t drop() override {
+  void drop() override {
     const std::size_t held = std::min<std::size_t>(heard_->queued, heard_->blocks);
     const auto frames = held * heard_->maxBlock;
     heard_->left.resize(heard_->left.size() - frames);
     heard_->right.resize(heard_->right.size() - frames);
     heard_->blocks -= held;
     ++heard_->dropped;
-    return held;
   }
 
 private:
@@ -2197,13 +2196,11 @@ struct QueueDevice : daw::SoundDevice {
     std::this_thread::sleep_for(std::chrono::microseconds(200));
     return {};
   }
-  std::size_t drop() override {
+  void drop() override {
     const std::lock_guard<std::mutex> lock(shared->mutex);
-    const auto held = shared->held.size();
     shared->held.clear();
     shared->playedAtDrop = shared->played.size();
     ++shared->drops;
-    return held;
   }
   std::size_t queued() const override {
     const std::lock_guard<std::mutex> lock(shared->mutex);

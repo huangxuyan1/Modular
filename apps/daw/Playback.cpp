@@ -453,7 +453,7 @@ void Playback::stop() {
     cut_ = true;
   } else if (device_) {
     write(Block::Cut);
-    playOut();
+    if (!alwaysOn()) write(Block::None);
   }
 }
 

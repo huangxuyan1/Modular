@@ -16,6 +16,7 @@ namespace modular::nodes {
 namespace {
 constexpr std::uint32_t kTimeout = 0x10000;
 constexpr std::uint32_t kWaitFailed = 0x10001;
+constexpr std::uint32_t kDropFailed = 0x10002;
 
 void check(MMRESULT result, const char* operation) {
   if (result != MMSYSERR_NOERROR)
@@ -164,8 +165,8 @@ std::size_t AudioOutputNode::drop() {
   if (failed() || !impl_) return 0;
   const auto dropped = queued();
   // Reset returns every buffer at once, marked done, and leaves the device open.
-  if (const auto error = waveOutReset(impl_->device); error != MMSYSERR_NOERROR) {
-    error_.store(error);
+  if (waveOutReset(impl_->device) != MMSYSERR_NOERROR) {
+    error_.store(kDropFailed);
     return 0;
   }
   for (auto& buffer : impl_->buffers) buffer.pending = false;
@@ -185,6 +186,7 @@ std::string AudioOutputNode::errorMessage() const {
   if (error == 0) return {};
   if (error == kTimeout) return "audio output: device did not return a buffer in time";
   if (error == kWaitFailed) return "audio output: waiting for the device failed";
+  if (error == kDropFailed) return "audio output: dropping the queued audio failed";
   return "audio output: write failed (WinMM " + std::to_string(error) + ")";
 }
 

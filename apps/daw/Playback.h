@@ -52,11 +52,11 @@ public:
   // the thread that writes. The beat heard is that many blocks behind the
   // beat made. A device that plays a block as it takes it has none queued.
   virtual std::size_t queued() const { return 0; }
-  // Drops the blocks written that it has not played yet, at once, and
-  // returns how many; called on the thread that writes, when Play stops, so
-  // the song ends where it is heard. It goes on with the next block written.
-  // A device that plays a block as it takes it has none to drop.
-  virtual std::size_t drop() { return 0; }
+  // Drops the blocks written that it has not played yet, at once; called on
+  // the thread that writes, when Play stops, so the song ends where it is
+  // heard. It goes on with the next block written. A device that plays a
+  // block as it takes it has none to drop.
+  virtual void drop() {}
   // Whether the device plays what it is given yet: one just opened may take
   // a while to start, and the song waits for it, so its first note is heard.
   virtual bool running() const { return true; }
@@ -100,7 +100,9 @@ public:
   // Ends Play at the beat heard: the timer is set to what heard() gives at
   // the call, the playhead the views last drew to within a block, on the
   // loop's lap where there is a loop node, so the next Play continues from
-  // what was heard and nothing dropped is skipped. The song's blocks the
+  // what was heard and nothing dropped is skipped. With nothing queued the
+  // beat made is the beat heard; a loop that failed keeps the beat it made,
+  // as it noted no beats after the failure. The song's blocks the
   // device still queues are dropped, so the sound ends within about a block;
   // a sound being added, an auditioned key, is cut with them. The device's
   // thread drops them at its next turn, and a device that is off then closes.
@@ -220,7 +222,9 @@ private:
   // only under block_.
   std::vector<float> soundLeft_, soundRight_;
   std::size_t soundAt_ = 0;
-  bool cut_ = false; // a Stop asks the device to drop the song; under block_
+  // A Stop asks the device to drop the song; changed under block_, or once
+  // the thread has ended.
+  bool cut_ = false;
 
   // The beat each block written began at, by its number, so the beat heard
   // is found from how many the device still queues. Read on the editing
