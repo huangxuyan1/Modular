@@ -48,6 +48,25 @@ std::string noteWords(const char* command, NodeId track, NodeId clip,
          noteNumbersText(numbers);
 }
 
+// Whether the segment from (x0, y0) to (x1, y1) meets the box, its edges
+// included: what is left of the segment once each edge has cut it is not empty.
+// A segment of no length is a point.
+bool crosses(const Area& box, float x0, float y0, float x1, float y1) {
+  double from = 0, to = 1;
+  // The segment's points at t, from 0 to 1, with toward * t <= room.
+  const auto cut = [&](double toward, double room) {
+    if (toward == 0) return room >= 0;
+    const double t = room / toward;
+    if (toward < 0) from = std::max(from, t);
+    else to = std::min(to, t);
+    return from <= to;
+  };
+  const double dx = x1 - x0;
+  const double dy = y1 - y0;
+  return cut(-dx, x0 - box.x) && cut(dx, box.x + box.width - x0) &&
+         cut(-dy, y0 - box.y) && cut(dy, box.y + box.height - y0);
+}
+
 } // namespace
 
 float KeyAxis::y(int key) const {
@@ -430,6 +449,53 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
   }
   *this = NoteDrag{};
   return line;
+}
+
+void NoteErase::press(const RollView& view, NodeId track, const ClipView& clip, float x,
+                      float y) {
+  *this = NoteErase{};
+  active_ = true;
+  track_ = track;
+  clip_ = clip;
+  lastX_ = x;
+  lastY_ = y;
+  const RollHit hit = hitRoll(view, clip, x, y);
+  if (hit.kind == RollHit::Kind::Note || hit.kind == RollHit::Kind::NoteEnd)
+    take(clip.notes[hit.note]);
+}
+
+void NoteErase::move(const RollView& view, float x, float y) {
+  if (!active_) return;
+  // Each note as the grid shows it, cut at the grid's edges.
+  const Area& grid = view.frame.grid;
+  for (const NoteView& note : clip_.notes) {
+    const Area area = noteArea(view, clip_, note);
+    const float left = std::max(area.x, grid.x);
+    const float top = std::max(area.y, grid.y);
+    const float right = std::min(area.x + area.width, grid.x + grid.width);
+    const float bottom = std::min(area.y + area.height, grid.y + grid.height);
+    if (right < left || bottom < top) continue;
+    if (crosses({left, top, right - left, bottom - top}, lastX_, lastY_, x, y)) take(note);
+  }
+  lastX_ = x;
+  lastY_ = y;
+}
+
+std::optional<std::string> NoteErase::release() {
+  std::optional<std::string> line;
+  if (active_ && !numbers_.empty()) line = noteRemoveLine(track_, clip_.id, numbers_);
+  *this = NoteErase{};
+  return line;
+}
+
+bool NoteErase::takes(const NoteView& note) const {
+  return active_ &&
+         std::find(numbers_.begin(), numbers_.end(), note.number) != numbers_.end();
+}
+
+void NoteErase::take(const NoteView& note) {
+  const auto at = std::lower_bound(numbers_.begin(), numbers_.end(), note.number);
+  if (at == numbers_.end() || *at != note.number) numbers_.insert(at, note.number);
 }
 
 std::vector<Area> miniatureNotes(const Timeline& timeline, const Area& box,

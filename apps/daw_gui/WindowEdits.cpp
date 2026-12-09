@@ -8,7 +8,8 @@
 
 // The window's clip edits and undo: the Edit menu, the Undo and Redo buttons,
 // their keys and the clip menu's split and copy. Each sends its one line, as
-// every gesture does (Window.cpp has the rest of the drawing code).
+// every gesture does (Window.cpp has the rest of the drawing code, and
+// Delete's keys).
 namespace daw_gui {
 
 namespace {
@@ -34,7 +35,7 @@ bool Window::typing() const {
 
 bool Window::pressed() const {
   return drag_.kind() != Drag::Kind::None || edit_.kind() != ClipEdit::Kind::None ||
-         ruler_.pressed() || piano_.dragging();
+         ruler_.pressed() || box_.pressed() || piano_.dragging();
 }
 
 void Window::editKeys() {
@@ -46,8 +47,9 @@ void Window::editKeys() {
     send("undo");
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) && console_.canRedo())
     send("redo");
-  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E)) splitAtPlayhead(selection_);
-  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate(selection_);
+  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_E))
+    splitAtPlayhead(selection_.current());
+  if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) duplicate(selection_.current());
 }
 
 void Window::splitAtPlayhead(Selection target) {
@@ -68,11 +70,15 @@ void Window::drawEditMenu() {
   if (ImGui::MenuItem("Undo", "Ctrl+Z", false, idle && console_.canUndo())) send("undo");
   if (ImGui::MenuItem("Redo", "Ctrl+Y", false, idle && console_.canRedo())) send("redo");
   ImGui::Separator();
-  const bool split = playheadSplit(view, selection_.track, selection_.clip).has_value();
+  const Selection& current = selection_.current();
+  const bool split = playheadSplit(view, current.track, current.clip).has_value();
   if (ImGui::MenuItem("Split at playhead", "Ctrl+E", false, idle && split))
-    splitAtPlayhead(selection_);
-  const bool clip = findClip(view, selection_.track, selection_.clip) != nullptr;
-  if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, idle && clip)) duplicate(selection_);
+    splitAtPlayhead(current);
+  const bool clip = findClip(view, current.track, current.clip) != nullptr;
+  if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, idle && clip)) duplicate(current);
+  // As the key: the selected notes while the piano roll shows, else the clips
+  // or the track; greyed while nothing is selected.
+  if (ImGui::MenuItem("Delete", "Delete", false, idle && canDelete())) deleteSelected();
   ImGui::EndPopup();
 }
 

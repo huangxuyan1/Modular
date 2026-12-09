@@ -52,6 +52,9 @@ constexpr ImU32 kLoopOffColour = IM_COL32(150, 150, 150, 45);
 constexpr ImU32 kLoopHandleColour = IM_COL32(240, 175, 70, 255);
 constexpr ImU32 kLoopHandleOffColour = IM_COL32(170, 170, 170, 140);
 constexpr ImU32 kLoopDragColour = IM_COL32(110, 160, 225, 200);
+// A box being drawn to select clips: its outline and its fill.
+constexpr ImU32 kBoxColour = IM_COL32(110, 160, 225, 255);
+constexpr ImU32 kBoxFillColour = IM_COL32(110, 160, 225, 40);
 
 // Bar numbers on the ruler stand at least this many lines of text apart.
 constexpr float kBarLabelLines = 2.5f;
@@ -136,7 +139,7 @@ std::optional<Found> locate(const ViewData& view, modular::NodeId track,
 // How a track's row is drawn besides its view data.
 struct TrackLook {
   bool selected = false;                     // its header is selected
-  modular::NodeId selectedClip = modular::kNoNode;
+  std::vector<modular::NodeId> selectedClips; // or a box being drawn touches
   std::vector<const ProblemView*> problems;  // those concerning it
   const Drag* drag = nullptr;                // a clip of it may be dragged
   const ClipEdit* edit = nullptr;            // or trimmed, or copied to it
@@ -276,8 +279,10 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
       draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
       continue;
     }
-    drawClip(draw, view, box, clip,
-             clip.id == look.selectedClip ? kSelectedClipColour : kClipColour);
+    const bool selected =
+        std::find(look.selectedClips.begin(), look.selectedClips.end(), clip.id) !=
+        look.selectedClips.end();
+    drawClip(draw, view, box, clip, selected ? kSelectedClipColour : kClipColour);
   }
   if (dragged) {
     ClipView moved = trimming ? look.edit->preview() : *dragged;
@@ -357,20 +362,23 @@ void Window::keys() {
   // acts during a drag, whose line waits for the release.
   if (!typing() && !pressed() && ImGui::IsKeyPressed(ImGuiKey_Space, false))
     playOrStop();
-  // Delete removes the notes selected in the piano roll while it shows, else
-  // the selected clip, or the selected track, unless a form is open or
-  // anything is being typed, even in an empty prompt.
+  // Delete, or Backspace as Ableton has it, removes the notes selected in the
+  // piano roll while it shows, else the selected clips, or the selected track,
+  // unless a form is open or anything is being typed, even in an empty prompt.
   if (!ImGui::GetIO().WantTextInput && !form_ && !pressed() &&
-      ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-    const bool notesRemoved = pianoOpen_ && piano_.removeSelected();
-    if (!notesRemoved) removeSelected();
-  }
+      (ImGui::IsKeyPressed(ImGuiKey_Delete, false) ||
+       ImGui::IsKeyPressed(ImGuiKey_Backspace, false)))
+    deleteSelected();
   editKeys();
 }
 
-void Window::removeSelected() {
-  if (selection_.track == modular::kNoNode) return;
-  send(removeLine(selection_.track, selection_.clip));
+bool Window::canDelete() const {
+  return (pianoOpen_ && !piano_.selection().empty()) || !selection_.empty();
+}
+
+void Window::deleteSelected() {
+  if (pianoOpen_ && piano_.removeSelected()) return;
+  if (const auto line = selection_.removeLine()) send(*line);
 }
 
 void Window::drawTransport() {
@@ -447,7 +455,7 @@ void Window::drawArrangement() {
   // The project may have lost rows since the last frame.
   scrollRows(arrangement_, 0, rows);
   // A selected clip or track that is gone is no longer selected.
-  if (!locate(view, selection_.track, selection_.clip)) selection_ = {};
+  selection_.keepOnly(view);
 
   // The name being edited, the headers' mixer controls and the button come
   // before the item over the whole arrangement, so the pointer finds them
@@ -480,8 +488,13 @@ void Window::drawArrangement() {
   for (std::size_t row = 0; row < view.tracks.size(); ++row) {
     const TrackView& track = view.tracks[row];
     TrackLook look;
-    look.selected = track.id == selection_.track && selection_.clip == modular::kNoNode;
-    if (track.id == selection_.track) look.selectedClip = selection_.clip;
+    const Pick& current = selection_.current();
+    look.selected = track.id == current.track && current.clip == modular::kNoNode;
+    for (const Pick& clip : selection_.clips())
+      if (clip.track == track.id) look.selectedClips.push_back(clip.clip);
+    if (box_.dragging())
+      for (const Pick& clip : box_.touched())
+        if (clip.track == track.id) look.selectedClips.push_back(clip.clip);
     for (const ProblemView& problem : view.problems)
       if (problem.track == track.id) look.problems.push_back(&problem);
     look.drag = &drag_;
@@ -505,6 +518,14 @@ void Window::drawArrangement() {
           otherText(view.others[i]), ImGui::GetColorU32(ImGuiCol_TextDisabled));
   }
   draw->PopClipRect();
+  // A box being drawn, inside the lanes.
+  if (box_.dragging()) {
+    const Area box = box_.area(arrangement_);
+    draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
+    draw->AddRectFilled(topLeft(box), bottomRight(box), kBoxFillColour);
+    draw->AddRect(topLeft(box), bottomRight(box), kBoxColour);
+    draw->PopClipRect();
+  }
 
   // While the ruler holds the playhead, it is drawn where the press puts it.
   if (ruler_.kind() == RulerPress::Kind::Playhead)
@@ -522,16 +543,28 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     const Hit hit = hitTest(arrangement_, view, x, y);
     // A click in the arrangement leaves no note selected, so Delete acts here.
     piano_.clearSelection();
+    ctrlClip_.reset();
+    // What was pressed: a clip, a header, or else empty space.
+    Pick pressedOn;
+    if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
+      const TrackView& track = view.tracks[hit.track];
+      pressedOn.track = track.id;
+      if (hit.kind == Hit::Kind::Clip) pressedOn.clip = track.clips[hit.clip].id;
+    }
     if (hit.kind == Hit::Kind::Ruler) {
       // The playhead, or a loop handle in the loop strip; its line on release.
       if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
-      const TrackView& track = view.tracks[hit.track];
-      selection_ = {track.id, track.clips[hit.clip].id};
+      // With Ctrl, the clip joins the selection or leaves it on release.
+      if (io.KeyCtrl) ctrlClip_ = pressedOn;
+      else selection_.only(pressedOn);
     } else if (hit.kind == Hit::Kind::Header) {
-      selection_ = {view.tracks[hit.track].id, modular::kNoNode};
+      selection_.track(pressedOn.track);
     } else {
-      selection_ = {};
+      // Empty space selects nothing, but with Ctrl; in the lanes it starts a
+      // box, whose clips are selected on release.
+      if (!io.KeyCtrl) selection_.clear();
+      box_.press(arrangement_, view, x, y, io.KeyCtrl);
     }
     // A drag starts only when its line could be sent: with Ctrl a copy, on a
     // clip's edge a trim, otherwise a move.
@@ -543,8 +576,10 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
         drag_.cancel();
         edit_.cancel();
-        startRename(view, selection_);
+        ctrlClip_.reset();
+        startRename(view, pressedOn);
       } else if (const auto line = newClipLine(arrangement_, view, x, y)) {
+        box_.cancel();
         send(*line);
       }
     }
@@ -553,9 +588,12 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       drag_.cancel();
       edit_.cancel();
+      box_.cancel();
+      ctrlClip_.reset();
     } else {
       drag_.move(arrangement_, x, y);
       edit_.move(arrangement_, x, y);
+      box_.move(arrangement_, view, x, y);
     }
   }
   if (ImGui::IsItemActive() && ruler_.pressed()) {
@@ -563,9 +601,16 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     else ruler_.move(arrangement_, x, y);
   }
   if (ImGui::IsItemDeactivated()) {
+    if (ctrlClip_) {
+      // A copy dragged selects its source alone, as a press without Ctrl does.
+      if (edit_.dragging()) selection_.only(*ctrlClip_);
+      else selection_.toggle(*ctrlClip_);
+      ctrlClip_.reset();
+    }
     if (const auto line = drag_.release()) send(*line);
     if (const auto line = edit_.release()) send(*line);
     if (const auto line = ruler_.release()) send(*line);
+    box_.release(selection_);
   }
 
   if (!ImGui::IsItemHovered()) return;
@@ -581,11 +626,16 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     const Hit hit = hitTest(arrangement_, view, x, y);
     if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
-      selection_ = menuTarget_ = {track.id, track.clips[hit.clip].id};
+      menuTarget_ = {track.id, track.clips[hit.clip].id};
+      // A clip of the selection keeps it, so Remove takes every selected
+      // clip; any other clip is selected alone.
+      if (!selection_.holds(menuTarget_)) selection_.only(menuTarget_);
+      menuClips_ = selection_.clips();
       menuBeat_ = hit.beat;
       ImGui::OpenPopup("##clip menu");
     } else if (hit.kind == Hit::Kind::Header) {
-      selection_ = menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
+      menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
+      selection_.track(menuTarget_.track);
       ImGui::OpenPopup("##track menu");
     }
   }
@@ -608,7 +658,7 @@ void Window::drawMenus() {
     if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
     drawClipEditItems();
     if (ImGui::MenuItem("Remove", "Delete", false, idle))
-      send(clipRemoveLine(menuTarget_.track, menuTarget_.clip));
+      send(clipsRemoveLine(menuClips_));
     ImGui::EndPopup();
   }
   if (ImGui::BeginPopup("##track menu")) {
@@ -749,7 +799,7 @@ void Window::drawBottomPane() {
   };
   if (tab("Piano roll")) {
     pianoOpen_ = open;
-    if (open) piano_.draw(selection_.track, selection_.clip);
+    if (open) piano_.draw(selection_.current().track, selection_.current().clip);
     ImGui::EndTabItem();
   }
   if (tab("Mixer")) {

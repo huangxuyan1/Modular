@@ -13,12 +13,14 @@
 #include "ClipEdits.h"
 #include "Console.h"
 #include "Gestures.h"
+#include "Selection.h"
 #include "Session.h"
 
 #include "SoundFontTestFiles.h"
 
 // The arrangement's clip edits as plain C++, with no toolkit: the lines a new
-// clip, a trim, a split and a copy send, and the trim and copy drags. Part of
+// clip, a trim, a split and a copy send, the trim and copy drags, and the
+// selection of several clips with the box that gathers them. Part of
 // daw_gui_core_tests, beside test_daw_gui_core.cpp.
 namespace {
 
@@ -370,4 +372,191 @@ TEST_CASE("a clip dragged with the copy modifier sends one clip copy") {
   edit.move(view, box.x + 60, bass);
   edit.move(view, box.x + 1, bass);
   CHECK_FALSE(edit.release());
+}
+
+// --- several clips selected ----------------------------------------------------
+
+namespace {
+
+using daw_gui::Pick;
+using Picks = std::vector<Pick>;
+
+} // namespace
+
+TEST_CASE("Ctrl with a click adds a clip to the selection or takes it out") {
+  daw_gui::ArrangementSelection selection;
+  CHECK(selection.empty());
+  CHECK_FALSE(selection.removeLine());
+
+  // A track alone gives way to the first clip added.
+  selection.track(8);
+  CHECK(selection.removeLine() == "track remove #8");
+  selection.toggle({8, 9});
+  CHECK(selection.clips() == Picks{{8, 9}});
+  CHECK(selection.current() == Pick{8, 9});
+  selection.toggle({12, 14});
+  selection.toggle({12, 13});
+  CHECK(selection.clips() == Picks{{8, 9}, {12, 14}, {12, 13}});
+  CHECK(selection.current() == Pick{12, 13});
+  CHECK(selection.removeLine() == "clip remove #8 #9 #12 #14 #12 #13");
+
+  // Taken out, the clip selected last before it is current again.
+  selection.toggle({12, 13});
+  CHECK(selection.current() == Pick{12, 14});
+  selection.toggle({8, 9});
+  CHECK(selection.clips() == Picks{{12, 14}});
+  CHECK(selection.current() == Pick{12, 14});
+  selection.toggle({12, 14});
+  CHECK(selection.empty());
+  CHECK(selection.clips().empty());
+
+  // A click without Ctrl selects the clip alone, a header the track alone.
+  selection.toggle({8, 9});
+  selection.toggle({12, 13});
+  selection.only({12, 14});
+  CHECK(selection.clips() == Picks{{12, 14}});
+  CHECK(selection.removeLine() == "clip remove #12 #14");
+  selection.track(12);
+  CHECK(selection.clips().empty());
+  CHECK(selection.current() == Pick{12, modular::kNoNode});
+}
+
+TEST_CASE("the selection forgets the clips and the track the view no longer holds") {
+  auto data = clips();
+  daw_gui::ArrangementSelection selection;
+  selection.only({8, 9});
+  selection.toggle({12, 13});
+  selection.toggle({12, 14});
+  // Clip 14 gone: 13, selected before it, is current.
+  data.tracks[1].clips.pop_back();
+  selection.keepOnly(data);
+  CHECK(selection.clips() == Picks{{8, 9}, {12, 13}});
+  CHECK(selection.current() == Pick{12, 13});
+  // The Keys track gone, its clips go with it.
+  data.tracks.pop_back();
+  selection.keepOnly(data);
+  CHECK(selection.clips() == Picks{{8, 9}});
+  CHECK(selection.current() == Pick{8, 9});
+
+  selection.track(8);
+  selection.keepOnly(data);
+  CHECK(selection.current() == Pick{8, modular::kNoNode});
+  data.tracks.clear();
+  selection.keepOnly(data);
+  CHECK(selection.empty());
+}
+
+TEST_CASE("a box from empty lane space selects the clips it touches") {
+  const auto data = clips();
+  const auto view = arrangement();
+  const auto& timeline = view.timeline;
+  const float bass = rowMiddle(view, 0);
+  const float keys = rowMiddle(view, 1);
+  daw_gui::ArrangementSelection selection;
+  selection.only({12, 14});
+  daw_gui::ClipBox box;
+
+  // Not on a clip, a header, the ruler or outside the lanes.
+  CHECK_FALSE(box.press(view, data, timeline.x(12), bass, false));
+  CHECK_FALSE(box.press(view, data, view.frame.headers.x + 4, bass, false));
+  CHECK_FALSE(box.press(view, data, timeline.x(2), view.frame.ruler.y + 2, false));
+  CHECK_FALSE(box.pressed());
+
+  // From beat 2 on Bass down to beat 20 on Keys: Bass's clip and Keys's first,
+  // not the narrow one at 30.
+  REQUIRE(box.press(view, data, timeline.x(2), bass, false));
+  CHECK(box.pressed());
+  CHECK_FALSE(box.dragging());
+  box.move(view, data, timeline.x(2) + 2, bass + 1);
+  CHECK_FALSE(box.dragging());
+  box.move(view, data, timeline.x(20), keys);
+  CHECK(box.dragging());
+  CHECK(box.touched() == Picks{{8, 9}, {12, 13}});
+  const auto area = box.area(view);
+  CHECK(area.x == doctest::Approx(timeline.x(2)));
+  CHECK(area.width == doctest::Approx(timeline.x(20) - timeline.x(2)));
+  CHECK(area.y == doctest::Approx(bass));
+  CHECK(area.height == doctest::Approx(keys - bass));
+  // Nothing is selected until the release, which replaces the selection.
+  CHECK(selection.clips() == Picks{{12, 14}});
+  box.release(selection);
+  CHECK_FALSE(box.pressed());
+  CHECK(selection.clips() == Picks{{8, 9}, {12, 13}});
+  CHECK(selection.current() == Pick{12, 13});
+
+  // Along one row only, right to left, and with `add` besides those selected:
+  // the box's left edge at a clip's right edge does not touch it.
+  REQUIRE(box.press(view, data, timeline.x(40), keys, true));
+  box.move(view, data, timeline.x(24), keys);
+  CHECK(box.touched() == Picks{{12, 14}});
+  box.release(selection);
+  CHECK(selection.clips() == Picks{{8, 9}, {12, 13}, {12, 14}});
+  CHECK(selection.removeLine() == "clip remove #8 #9 #12 #13 #12 #14");
+
+  // A click selects nothing more, and a cancelled box nothing at all.
+  box.press(view, data, timeline.x(40), keys, false);
+  box.release(selection);
+  CHECK(selection.clips().size() == 3);
+  box.press(view, data, timeline.x(40), keys, false);
+  box.move(view, data, timeline.x(4), bass);
+  CHECK(box.touched().size() == 3);
+  box.cancel();
+  box.release(selection);
+  CHECK(selection.clips().size() == 3);
+  // A box over nothing, without `add`, leaves nothing selected.
+  box.press(view, data, timeline.x(40), keys, false);
+  box.move(view, data, timeline.x(50), bass);
+  box.release(selection);
+  CHECK(selection.empty());
+}
+
+TEST_CASE("a box keeps its corners on the song when the arrangement scrolls") {
+  const auto data = clips();
+  auto view = arrangement();
+  daw_gui::ClipBox box;
+  const float bass = rowMiddle(view, 0);
+  REQUIRE(box.press(view, data, view.timeline.x(2), bass, false));
+  box.move(view, data, view.timeline.x(6), bass + 20);
+  daw_gui::scrollBy(view.timeline, 24);
+  view.rowScroll = 10;
+  const auto area = box.area(view);
+  CHECK(area.x == doctest::Approx(view.timeline.x(2)));
+  CHECK(area.x + area.width == doctest::Approx(view.timeline.x(6)));
+  CHECK(area.y == doctest::Approx(bass - 10));
+}
+
+TEST_CASE("the line removing several clips is one command the session takes") {
+  const auto font = std::filesystem::temp_directory_path() /
+      ("modular-daw-gui-selection-" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+       ".sf2");
+  {
+    std::ofstream out(font, std::ios::binary);
+    const auto bytes = toneFont();
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+  modular::daw::Session session(quietSession());
+  session.run("track add Bass " + daw_gui::quotedWord(font.string()));
+  session.run("track add Keys " + daw_gui::quotedWord(font.string()));
+  std::error_code error;
+  std::filesystem::remove(font, error);
+  REQUIRE_FALSE(session.failed());
+  const auto bass = session.view().tracks.at(0).id;
+  const auto keys = session.view().tracks.at(1).id;
+  for (const auto& line : {daw_gui::clipNewLine(bass, 0), daw_gui::clipNewLine(bass, 16),
+                           daw_gui::clipNewLine(keys, 0)}) {
+    session.run(line);
+    REQUIRE_FALSE(session.failed());
+  }
+  const auto before = session.run("view");
+  const auto& view = session.view();
+  const Picks picks{{bass, view.tracks[0].clips.at(1).id},
+                    {keys, view.tracks[1].clips.at(0).id}};
+  session.run(daw_gui::clipsRemoveLine(picks));
+  REQUIRE_FALSE(session.failed());
+  CHECK(session.view().tracks[0].clips.size() == 1);
+  CHECK(session.view().tracks[1].clips.empty());
+  session.run("undo");
+  CHECK(session.run("view") == before);
 }

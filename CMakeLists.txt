@@ -207,7 +207,8 @@ target_link_libraries(daw_cli PRIVATE modular_daw)
 add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Console.cpp
   apps/daw_gui/Faders.cpp apps/daw_gui/FileMenu.cpp apps/daw_gui/Gestures.cpp
   apps/daw_gui/Layout.cpp apps/daw_gui/LoopRegion.cpp apps/daw_gui/PianoRoll.cpp)
-target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp)
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp
+  apps/daw_gui/Selection.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.

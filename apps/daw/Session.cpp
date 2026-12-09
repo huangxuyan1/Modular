@@ -86,7 +86,7 @@ constexpr char kTrackMoveUsage[] = "track move <track> <place>";
 constexpr char kTrackRemoveUsage[] = "track remove <track>";
 constexpr char kTrackSoundUsage[] = "track sound <track> <soundfont file> [preset]";
 constexpr char kClipMoveUsage[] = "clip move <track> <clip> <position>";
-constexpr char kClipRemoveUsage[] = "clip remove <track> <clip>";
+constexpr char kClipRemoveUsage[] = "clip remove <track> <clip> [<track> <clip>]...";
 constexpr char kClipNewUsage[] = "clip new <track> <position> [bars] [name]";
 constexpr char kClipRenameUsage[] = "clip rename <track> <clip> <name>";
 constexpr char kClipCopyUsage[] = "clip copy <track> <clip> <position> [to track]";
@@ -144,7 +144,7 @@ constexpr HelpLine kHelp[] = {
     {kClipCopyUsage, "copies the clip to the position, on its track or another"},
     {kClipSplitUsage, "cuts the clip in two at the position"},
     {kClipTrimUsage, "moves the clip's start or end edge and keeps its notes"},
-    {kClipRemoveUsage, "removes the clip"},
+    {kClipRemoveUsage, "removes the clips, as one step of undo"},
     {kNotesUsage, "lists the clip's notes by number and counts its other messages"},
     {kNoteAddUsage, "adds a note, velocity 100 and channel 1 unless told"},
     {kNoteMoveUsage, "moves the notes together, the first to the position and key"},
@@ -273,6 +273,11 @@ NodeId findClip(const Workspace& project, NodeId track, const std::string& word)
                trackName + " has no clip ", trackName + " has no clip named "});
 }
 
+// "riff on Bass".
+std::string clipOnTrack(const Workspace& project, NodeId track, NodeId clip) {
+  return nameOf(project, {track}, clip) + " on " + nameOf(project, {}, track);
+}
+
 void expect(const Words& words, std::size_t least, std::size_t most, const char* usage) {
   if (words.size() < least || words.size() > most)
     throw std::invalid_argument(std::string("usage: ") + usage);
@@ -397,13 +402,28 @@ std::string clipMove(Workspace& project, const Words& words) {
          nameOf(project, {}, track) + " to " + formatPosition(start) + '\n';
 }
 
+// One clip or several, each named by its track and itself. Every one is found
+// before any goes, so a number names the clip the arrangement printed before
+// the command; a clip named twice is refused.
 std::string clipRemove(Workspace& project, const Words& words) {
-  expect(words, 4, 4, kClipRemoveUsage);
-  const auto track = findTrack(project, words[2]);
-  const auto clip = findClip(project, track, words[3]);
-  const auto name = nameOf(project, {track}, clip);
-  removeClip(project, track, clip);
-  return "removed clip " + name + " from " + nameOf(project, {}, track) + '\n';
+  if (words.size() < 4 || words.size() % 2 != 0)
+    throw std::invalid_argument(std::string("usage: ") + kClipRemoveUsage);
+  std::vector<std::pair<NodeId, NodeId>> clips;
+  for (std::size_t i = 2; i < words.size(); i += 2) {
+    const auto track = findTrack(project, words[i]);
+    const std::pair<NodeId, NodeId> clip{track, findClip(project, track, words[i + 1])};
+    if (std::find(clips.begin(), clips.end(), clip) != clips.end())
+      throw std::invalid_argument("clip: " + clipOnTrack(project, track, clip.second) +
+                                  " is named twice");
+    clips.push_back(clip);
+  }
+  std::string reply;
+  for (const auto& [track, clip] : clips) {
+    const auto name = nameOf(project, {track}, clip);
+    removeClip(project, track, clip);
+    reply += "removed clip " + name + " from " + nameOf(project, {}, track) + '\n';
+  }
+  return reply;
 }
 
 // --- the mixer (docs/daw.md, "The mixer") ----------------------------------
@@ -637,11 +657,6 @@ const ClipView& clipView(const ViewData& view, NodeId track, NodeId clip) {
       for (const auto& each : shown.clips)
         if (each.id == clip) return each;
   throw std::logic_error("note: the clip is not in the view data");
-}
-
-// "riff on Bass".
-std::string clipOnTrack(const Workspace& project, NodeId track, NodeId clip) {
-  return nameOf(project, {track}, clip) + " on " + nameOf(project, {}, track);
 }
 
 // Note numbers as the notes view prints them: "3", "1,4" or "2-5", and any
