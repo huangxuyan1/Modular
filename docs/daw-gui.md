@@ -73,14 +73,22 @@ while a line runs or the project has no single
 transport; a project saved before the transport supernode has no loop yet, shows it
 off, and gains one at that line, as at the prompt. The position shows
 the bar and beat the playhead is at, read from the view data, and moves while the song
-plays. While the loop plays, it is the beat heard, so at the loop's end it jumps back
-to its start with the sound ([daw.md](daw.md#the-transport-and-the-loop)). While the song
-plays, the position and the playhead are the beat the sound device plays now, not the
-beat made ahead of it. The window opens the sound device as it starts and keeps it on,
-so Play starts at once ([daw.md](daw.md#the-sound-device)). The tempo
-field shows the tempo; a tempo typed there is sent as `tempo <bpm>` when Enter or a
-click elsewhere ends the typing, and an out-of-range tempo is the session's error in
-the console.
+plays. Stopped, it is the exact place to a thousandth of a beat, `Bar 2:2.739`, as the
+console writes it. While the song plays, it is that beat floored to a sixteenth, always
+with two decimals, `Bar 2:2.75` and then `Bar 2:3.00`, so it changes four times a beat
+and can be read. It is the stopped text at the same beat, floored: the beat is rounded
+to a thousandth first, so where the console names `2:1` it reads `2:1.00`, never
+`1:4.75`. The counter sits in a slot as wide as `Bar 999:4.999` with every digit the
+font's widest, so the Tempo field beside it stays put, playing or stopped, whatever the
+digits (past bar 999 the slot widens). Only the window's counter steps: the console's
+replies and `status` keep the thousandth. While the loop plays, it is the beat heard, so
+at the loop's end it jumps back to its start with the sound
+([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
+the playhead are the beat the sound device plays now, not the beat made ahead of it. The
+window opens the sound device as it starts and keeps it on, so Play starts at once
+([daw.md](daw.md#the-sound-device)). The tempo field shows the tempo; a tempo typed
+there is sent as `tempo <bpm>` when Enter or a click elsewhere ends the typing, and an
+out-of-range tempo is the session's error in the console.
 
 **Undo** sends `undo` and **Redo** sends `redo`; each is greyed while there is nothing
 to undo or redo, or while a line runs. Whether there is is the session's
@@ -588,14 +596,16 @@ in CTest beside the purity check, on every platform.
   and back at several zooms, scrolls and left edges; zoom keeps the beat under the
   pointer within its limits; scroll stops at beat 0 and at the last row; what is under
   the pointer on the ruler, a header, a clip's edges, overlapping clips, a lane and
-  outside; `bar:beat` text and the ruler's `seek`. The File menu, with choosers the
-  test answers: New, Open and closing without unsaved changes; New with each of the
-  three answers, a cancelled chooser and a failing save; Open asking before choosing;
-  Save, Save As and Bounce; and `stop` before New, Open and Bounce while playing. The
-  title. The gestures: the grid at each zoom and snapping; each line's words, ids and
-  quoting, and that the session reads them; a drop on a lane and a clip, at both
-  grids, and nowhere else; a clip pressed, dragged and released giving exactly one
-  `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
+  outside; `bar:beat` text and the ruler's `seek`; the transport bar's counter, floored
+  to a sixteenth with two decimals while playing, also just under a bar line and at
+  bars of one, two and three digits, and exact when stopped. The File menu, with
+  choosers the test answers: New, Open and closing without unsaved changes; New with
+  each of the three answers, a cancelled chooser and a failing save; Open asking before
+  choosing; Save, Save As and Bounce; and `stop` before New, Open and Bounce while
+  playing. The title. The gestures: the grid at each zoom and snapping; each line's
+  words, ids and quoting, and that the session reads them; a drop on a lane and a clip,
+  at both grids, and nowhere else; a clip pressed, dragged and released giving exactly
+  one `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
   with no drag, a drag back to where it began, and Escape giving none; and a header
   dragged giving one `track move`, to the first and last places. The clip edits
   (`tests/test_daw_gui_clip_edits.cpp`, in the same program): each line's words and
@@ -659,11 +669,13 @@ in CTest beside the purity check, on every platform.
   instrument, each clip's name, and each clip where a click selects it, sending
   nothing); that clicking the ruler sends `seek`, stopped and playing; that Space, Play
   and Stop play and stop a session stepped by hand while the position drawn follows the
-  playhead, and a typed tempo is sent; that New with unsaved changes asks, and each
-  answer clicked sends its lines; that Ctrl+S and the File menu's Bounce send theirs
-  and the title follows the file; that closing asks, then quits; that the window keeps
-  drawing while a slow line runs and its gestures send nothing meanwhile; and that
-  selection, scroll and zoom send nothing and leave the project unchanged. Each
+  playhead, and a typed tempo is sent; that, across a whole beat played, the counter
+  steps by sixteenths and the Tempo field's left edge stays on the same pixel, found as
+  the pointer finds it, and stays there once stopped; that New with unsaved changes
+  asks, and each answer clicked sends its lines; that Ctrl+S and the File menu's Bounce
+  send theirs and the title follows the file; that closing asks, then quits; that the
+  window keeps drawing while a slow line runs and its gestures send nothing meanwhile;
+  and that selection, scroll and zoom send nothing and leave the project unchanged. Each
   arrangement gesture, checked by the console's lines and the view data afterwards:
   Add track with a cancelled chooser, with a typed name and preset, and with the
   defaults after a Cancel; a MIDI file dropped on a lane, and on places that send

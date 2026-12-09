@@ -541,6 +541,40 @@ TEST_CASE("positions are written as bar and beat, and a ruler click seeks to a b
   CHECK(*session.view().transport.position == 9);
 }
 
+TEST_CASE("the counter steps by sixteenths while playing and is exact when stopped") {
+  using daw_gui::counterText;
+  // Playing: the beat floored to a sixteenth, always with two decimals.
+  CHECK(counterText(0, true) == "1:1.00");
+  CHECK(counterText(5.2, true) == "2:2.00");
+  CHECK(counterText(5.25, true) == "2:2.25");
+  CHECK(counterText(5.5, true) == "2:2.50");
+  CHECK(counterText(5.739, true) == "2:2.50");
+  CHECK(counterText(5.75, true) == "2:2.75");
+  CHECK(counterText(5.999, true) == "2:2.75");
+  CHECK(counterText(6, true) == "2:3.00");
+  // Just under a bar line: a sixteenth below it, or the bar line itself where
+  // the stopped text already reads it; never "1:5.00".
+  CHECK(counterText(3.9994, true) == "1:4.75");
+  CHECK(counterText(3.9999, true) == "2:1.00");
+  CHECK(counterText(-1, true) == "1:1.00");
+  // Bars of one, two and three digits.
+  CHECK(counterText(2.5, true) == "1:3.50");
+  CHECK(counterText(39.8, true) == "10:4.75");
+  CHECK(counterText(3995.3, true) == "999:4.25");
+
+  // Stopped: the exact place, to a thousandth, as positionText gives it.
+  CHECK(counterText(0, false) == "1:1");
+  CHECK(counterText(5.739, false) == "2:2.739");
+  CHECK(counterText(6, false) == "2:3");
+  CHECK(counterText(3.9999, false) == "2:1");
+  CHECK(counterText(39.8, false) == "10:4.8");
+  CHECK(counterText(3995.999, false) == "999:4.999");
+  // That is the longest text up to bar 999, which the window's slot fits.
+  CHECK(counterText(3995.999, false) == daw_gui::kLongestCounter);
+  const std::string longest = daw_gui::kLongestCounter;
+  CHECK(counterText(3995.999, true).size() < longest.size());
+}
+
 // --- the arrangement's gestures ---------------------------------------------------
 
 TEST_CASE("the grid is a beat while beat lines are drawn, a bar otherwise") {
