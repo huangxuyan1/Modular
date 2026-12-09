@@ -27,6 +27,9 @@ public:
   // Whether a fader's drag has a line it has not sent yet, so the window draws
   // the next frame, which sends it, without waiting for input.
   bool waiting() const { return drag_.waiting(); }
+  // The console has read the project after every line sent: a fader let go
+  // shows the view data again (FaderDrag::settle()).
+  void settle() { drag_.settle(); }
   const FaderDrag& drag() const { return drag_; }
   // Where the pane's strips started, and how tall they were, as last drawn.
   const Area& pane() const { return pane_; }

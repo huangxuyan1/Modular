@@ -1984,6 +1984,35 @@ TEST_CASE("while playing, the playhead is the beat heard, behind the device's qu
   CHECK(player.run("status") == "bar 1:1.167, tempo 120, playing\n");
 }
 
+TEST_CASE("after a seek while playing, the playhead is the beat sought until it is "
+          "heard") {
+  Player player;
+  player.song(notes(8));
+  player.heard->queued = 4;
+  player.run("play");
+  player.steps(10);
+  CHECK(player.run("status") == "bar 1:1.125, tempo 120, playing\n");
+  // The device still plays four blocks made before the seek: the playhead is
+  // the beat sought at once, and stays there until the device plays the first
+  // block after it, then goes on from there.
+  CHECK(player.run("seek 2") == "at bar 2:1\n");
+  CHECK(player.run("status") == "bar 2:1, tempo 120, playing\n");
+  CHECK(player.session.view().transport.position == 4);
+  player.steps(4);
+  CHECK(player.run("status") == "bar 2:1, tempo 120, playing\n");
+  player.steps(2);
+  CHECK(player.run("status") == "bar 2:1.042, tempo 120, playing\n");
+  // Stop keeps the beat heard, and drops what the device held.
+  CHECK(player.run("stop") == "stopped at bar 2:1.042\n");
+  // Stopped before the first block after a seek is heard, it stops at the
+  // beat sought.
+  player.run("play");
+  player.steps(10);
+  player.run("seek 3");
+  player.steps(2);
+  CHECK(player.run("stop") == "stopped at bar 3:1\n");
+}
+
 TEST_CASE("stop drops what the device holds, and the next play starts at the beat "
           "heard") {
   Player player;

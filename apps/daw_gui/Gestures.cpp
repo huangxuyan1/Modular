@@ -118,7 +118,7 @@ void Drag::press(const ArrangementView& view, const ViewData& data, float x, flo
 }
 
 void Drag::move(const ArrangementView& view, float x, float y) {
-  if (kind_ == Kind::None) return;
+  if (!pressed()) return;
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
   if (kind_ == Kind::Clip) {
@@ -132,15 +132,23 @@ void Drag::move(const ArrangementView& view, float x, float y) {
 }
 
 std::optional<std::string> Drag::release() {
+  if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   if (kind_ == Kind::Clip && dragging_ && start_ != fromStart_)
     line = clipMoveLine(track_, clip_, start_);
   else if (kind_ == Kind::Header && dragging_ && place_ != fromPlace_)
     line = trackMoveLine(track_, place_);
-  *this = Drag{};
+  if (line) pending_ = true;
+  else *this = Drag{};
   return line;
 }
 
-void Drag::cancel() { *this = Drag{}; }
+void Drag::cancel() {
+  if (!pending_) *this = Drag{};
+}
+
+void Drag::settle() {
+  if (pending_) *this = Drag{};
+}
 
 } // namespace daw_gui

@@ -731,7 +731,11 @@ bar 10:2.375, tempo 140, stopped
   [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
-  [node-io.md](node-io.md)).
+  [node-io.md](node-io.md)). After a seek the playhead is the beat sought at once,
+  and stays there until the device plays the first block made from it: the blocks it
+  still queues from before the seek play out meanwhile, about 85 ms on Windows, but
+  the playhead never goes back to where the seek left, and Stop before then stops at
+  the beat sought.
 - Every command runs while playing but `new`, `open` and `bounce`: see
   [Editing while playing](#editing-while-playing). `quit` stops the sound before the
   program ends.
@@ -997,7 +1001,8 @@ track added and removed.
 Play is tested without a sound card: the tests give the session a device of their own
 and step the play loop by hand, one block at a time. Play, Stop and Play again match a
 bounce of the same passages sample for sample; a seek while playing falls silent and
-plays the new beat as the bounce does; a tempo change lands the next note on the frame
+plays the new beat as the bounce does, and the playhead is the beat sought until the
+device plays it, so Stop before then stops there; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. The device's setting is tested the same way: always on, Play and Stop open

@@ -130,6 +130,10 @@ TEST_CASE("a fader drag sends lines under one key and ends at the value let go")
   CHECK(drag.waiting());
   drag.move(-20);
   CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -4.3"});
+  // It shows that value until the project has been read after it.
+  CHECK(drag.holds(7, daw_gui::Fader::Volume));
+  CHECK(drag.value() == doctest::Approx(-4.3));
+  drag.settle();
   CHECK_FALSE(drag.busy());
   CHECK_FALSE(drag.holds(7, daw_gui::Fader::Volume));
 
@@ -147,9 +151,12 @@ TEST_CASE("a pan drag, a drag that moves nothing, and a press while one finishes
   CHECK(takeAll(drag) == Lines{"gesture pan-12-1 track pan #12 -0.5"});
   drag.move(0.25);
   drag.release();
-  // Another press waits until the last line of this drag is sent.
+  // Another press waits until the last line of this drag is sent and has been
+  // read back.
   CHECK_FALSE(drag.press(7, daw_gui::Fader::Volume, 0));
   CHECK(takeAll(drag) == Lines{"gesture pan-12-1 track pan #12 0.25"});
+  CHECK_FALSE(drag.press(7, daw_gui::Fader::Volume, 0));
+  drag.settle();
 
   // Pressed and let go where it was: nothing, and the drag is over.
   REQUIRE(drag.press(7, daw_gui::Fader::Volume, -6));
@@ -173,6 +180,7 @@ TEST_CASE("a run of a drag's lines is one step of undo in the session") {
     lines.push_back(*drag.take());
   }
   drag.release();
+  drag.settle();
   CHECK_FALSE(drag.busy());
   const std::string key = "gesture volume-99-1 ";
   for (const std::string& line : lines) CHECK(line.rfind(key, 0) == 0);
@@ -272,4 +280,40 @@ TEST_CASE("channel strips stand side by side, the volume fader beside the meter"
   const auto squeezed = daw_gui::stripAt(0, 0, 30, 0, 20);
   CHECK(squeezed.controls.volume.height == 0);
   CHECK(squeezed.meter.height == 0);
+}
+
+TEST_CASE("a fader let go shows the value sent until it settles") {
+  daw_gui::FaderDrag drag;
+  // Let go once its last line is sent: it holds the value, busy, until the
+  // project has been read after that line.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, 0));
+  drag.move(-12);
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -12"});
+  drag.release();
+  CHECK(drag.busy());
+  CHECK_FALSE(drag.waiting());
+  CHECK(drag.holds(7, daw_gui::Fader::Volume));
+  CHECK(drag.value() == -12);
+  CHECK_FALSE(drag.press(7, daw_gui::Fader::Volume, -12));
+  drag.settle();
+  CHECK_FALSE(drag.busy());
+
+  // Let go before its last line is sent: that line goes, then it holds.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, -12));
+  drag.move(-20);
+  drag.release();
+  drag.settle();
+  CHECK(drag.waiting());
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-2 track volume #7 -20"});
+  CHECK(drag.holds(7, daw_gui::Fader::Volume));
+  CHECK(drag.value() == -20);
+  drag.settle();
+  CHECK_FALSE(drag.busy());
+
+  // Held, it does not settle; let go having sent nothing, it ends at once.
+  REQUIRE(drag.press(7, daw_gui::Fader::Pan, 0));
+  drag.settle();
+  CHECK(drag.holds(7, daw_gui::Fader::Pan));
+  drag.release();
+  CHECK_FALSE(drag.busy());
 }

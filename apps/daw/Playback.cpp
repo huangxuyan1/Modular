@@ -528,6 +528,10 @@ void Playback::close() {
   closing_ = false;
 }
 
+void Playback::sought() {
+  songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
+}
+
 std::optional<double> Playback::heard() const {
   if (!loop_) return std::nullopt;
   const auto written = written_.load(std::memory_order_acquire);

@@ -112,7 +112,7 @@ bool ClipEdit::press(const ArrangementView& view, const ViewData& data, float x,
 }
 
 void ClipEdit::move(const ArrangementView& view, float x, float y) {
-  if (kind_ == Kind::None) return;
+  if (!pressed()) return;
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
   const double grid = gridOf(view.timeline);
@@ -145,6 +145,7 @@ void ClipEdit::move(const ArrangementView& view, float x, float y) {
 }
 
 std::optional<std::string> ClipEdit::release() {
+  if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   if (kind_ == Kind::Copy && dragging_ &&
       (preview_.start != from_.start || to_ != track_)) {
@@ -156,10 +157,17 @@ std::optional<std::string> ClipEdit::release() {
              preview_.length != from_.length) {
     line = clipTrimLine(track_, from_.id, edge_, preview_.start + preview_.length);
   }
-  *this = ClipEdit{};
+  if (line) pending_ = true;
+  else *this = ClipEdit{};
   return line;
 }
 
-void ClipEdit::cancel() { *this = ClipEdit{}; }
+void ClipEdit::cancel() {
+  if (!pending_) *this = ClipEdit{};
+}
+
+void ClipEdit::settle() {
+  if (pending_) *this = ClipEdit{};
+}
 
 } // namespace daw_gui

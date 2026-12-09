@@ -196,12 +196,14 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
 
 // The loop's range in the loop strip, a band between its two handles: amber
 // while the loop is on, dimmed while it is off, and blue where a handle being
-// dragged would put it.
+// dragged would put it. Let go, the range stays where the handle put it, in
+// the switch's colour, while its line is pending.
 void drawLoop(ImDrawList* draw, const ArrangementView& view, const LoopRange& loop,
               const RulerPress& press) {
-  const bool dragged = press.dragging();
-  const double start = dragged ? press.start() : loop.start;
-  const double end = dragged ? press.end() : loop.end;
+  const bool moved = press.dragging();
+  const bool dragged = moved && !press.pending();
+  const double start = moved ? press.start() : loop.start;
+  const double end = moved ? press.end() : loop.end;
   const ImU32 band = dragged ? kLoopDragColour : loop.on ? kLoopColour : kLoopOffColour;
   const ImU32 handle = dragged   ? kLoopDragColour
                        : loop.on ? kLoopHandleColour
@@ -280,19 +282,24 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
 
   // Clips inside the lanes only, later ones on top; a clip being dragged or
   // trimmed is drawn as an outline where it is and whole as it would be, and
-  // a copy being dragged whole where it would land.
+  // a copy being dragged whole where it would land. Let go, while its line is
+  // pending, each is drawn as the line will leave it: the clip whole where it
+  // went, with no outline, and the copy as a clip not selected.
   draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
   const ClipView* dragged = nullptr;
   const bool trimming = look.edit && look.edit->dragging() &&
                         look.edit->kind() == ClipEdit::Kind::Trim &&
                         look.edit->track() == track.id;
+  const bool moving = look.drag && look.drag->dragging() &&
+                      look.drag->kind() == Drag::Kind::Clip &&
+                      look.drag->track() == track.id;
   for (const ClipView& clip : track.clips) {
     const Area box = clipArea(view, row, clip);
-    if ((look.drag && look.drag->dragging() && look.drag->kind() == Drag::Kind::Clip &&
-         look.drag->track() == track.id && look.drag->clip() == clip.id) ||
+    if ((moving && look.drag->clip() == clip.id) ||
         (trimming && look.edit->clip() == clip.id)) {
       dragged = &clip;
-      draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
+      const bool pending = moving ? look.drag->pending() : look.edit->pending();
+      if (!pending) draw->AddRect(topLeft(box), bottomRight(box), kSelectedClipColour);
       continue;
     }
     const bool selected =
@@ -308,7 +315,8 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
   if (look.edit && look.edit->dragging() && look.edit->kind() == ClipEdit::Kind::Copy &&
       look.edit->to() == track.id) {
     const ClipView& copy = look.edit->preview();
-    drawClip(draw, view, clipArea(view, row, copy), copy, kSelectedClipColour);
+    drawClip(draw, view, clipArea(view, row, copy), copy,
+             look.edit->pending() ? kClipColour : kSelectedClipColour);
   }
   draw->PopClipRect();
 }
@@ -324,6 +332,15 @@ Window::Window(Console& console, FileChoosers choosers)
 
 void Window::draw() {
   console_.update();
+  // Once the console has read the project after every line sent, a drag let go
+  // gives way to the view data its line produced.
+  if (!console_.busy()) {
+    ruler_.settle();
+    drag_.settle();
+    edit_.settle();
+    mixer_.settle();
+    piano_.settle();
+  }
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                         ImGui::GetFrameHeight(), pane_);
@@ -358,8 +375,15 @@ std::string Window::title() const {
   return windowTitle(console_.file(), console_.unsaved());
 }
 
-void Window::send(const std::string& line) {
-  if (!console_.busy()) console_.send(line);
+bool Window::send(const std::string& line) {
+  if (console_.busy()) return false;
+  console_.send(line);
+  return true;
+}
+
+std::optional<double> Window::playhead() const {
+  if (ruler_.kind() == RulerPress::Kind::Playhead) return ruler_.playhead();
+  return console_.view().transport.position;
 }
 
 void Window::playOrStop() { send(console_.view().transport.playing ? "stop" : "play"); }
@@ -426,11 +450,12 @@ void Window::drawTransport() {
   ImGui::EndDisabled();
 
   // The counter, bar.beat.sixteenth, keeps a slot of one width, so the Tempo
-  // field after it stays put whatever it reads up to bar 999.
+  // field after it stays put whatever it reads up to bar 999. It reads where
+  // the playhead shows, the ruler's while it is dragged there.
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  const std::string counter =
-      view.transport.position ? counterText(*view.transport.position) : "-";
+  const auto shown = playhead();
+  const std::string counter = shown ? counterText(*shown) : "-";
   const float slotStart = ImGui::GetCursorPosX();
   ImGui::TextUnformatted(counter.c_str());
   ImGui::SetItemTooltip("Bar . Beat . Sixteenth");
@@ -548,11 +573,9 @@ void Window::drawArrangement() {
     draw->PopClipRect();
   }
 
-  // While the ruler holds the playhead, it is drawn where the press puts it.
-  if (ruler_.kind() == RulerPress::Kind::Playhead)
-    drawPlayhead(draw, arrangement_, ruler_.playhead());
-  else if (view.transport.position)
-    drawPlayhead(draw, arrangement_, *view.transport.position);
+  // While the ruler holds the playhead, or its seek is pending, it is drawn
+  // where the press puts it.
+  if (const auto at = playhead()) drawPlayhead(draw, arrangement_, *at);
   draw->ChannelsMerge();
 }
 
@@ -628,9 +651,11 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       else selection_.toggle(*ctrlClip_);
       ctrlClip_.reset();
     }
-    if (const auto line = drag_.release()) send(*line);
-    if (const auto line = edit_.release()) send(*line);
-    if (const auto line = ruler_.release()) send(*line);
+    // Let go, a drag keeps its preview while its line is pending; one not
+    // sent, as while another line runs, ends at once.
+    if (const auto line = drag_.release(); line && !send(*line)) drag_.settle();
+    if (const auto line = edit_.release(); line && !send(*line)) edit_.settle();
+    if (const auto line = ruler_.release(); line && !send(*line)) ruler_.settle();
     box_.release(selection_);
   }
 
@@ -639,7 +664,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   // handle, the pointer shows the edge moves.
   const bool edge =
       edgeAt(arrangement_, view, x, y) || handleAt(arrangement_, view, x, y);
-  if (edit_.kind() == ClipEdit::Kind::Trim || ruler_.holdsHandle() ||
+  if ((edit_.pressed() && edit_.kind() == ClipEdit::Kind::Trim) || ruler_.holdsHandle() ||
       (!pressed() && edge))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
@@ -818,7 +843,8 @@ void Window::drawBottomPane() {
   };
   if (tab("Piano roll")) {
     pianoOpen_ = open;
-    if (open) piano_.draw(selection_.current().track, selection_.current().clip);
+    if (open)
+      piano_.draw(selection_.current().track, selection_.current().clip, playhead());
     ImGui::EndTabItem();
   }
   if (tab("Mixer")) {

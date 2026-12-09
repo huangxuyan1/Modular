@@ -145,8 +145,16 @@ public:
 
   // While playing, the beat the device plays now: the beat made, less what
   // the device still has queued. Nothing when stopped, or when the device
-  // has nothing queued, when the beat made is the beat heard.
+  // has nothing queued, when the beat made is the beat heard. Only blocks made
+  // since start() or the last sought() count: until the device plays the first
+  // of them, it is that block's beat, or nothing before it is made.
   std::optional<double> heard() const;
+  // A seek while playing, made under hold(): the blocks the device still
+  // queues from before it play out, but the beat heard starts again at the
+  // next block, the first made from the beat sought, as it does at start(). So
+  // the views show the beat sought at once, and Stop before that block is
+  // heard stops there.
+  void sought();
 
   // Keeps the play loop between two blocks for as long as the result lives:
   // the lock the device's thread holds while it makes each block. Whoever
@@ -235,7 +243,8 @@ private:
   std::array<std::atomic<double>, kBeats> beats_{};
   std::atomic<std::uint64_t> written_{0}; // blocks handed to the device
   std::atomic<std::uint64_t> played_{0};  // blocks it no longer queues
-  std::atomic<std::uint64_t> songFrom_{0}; // the first block of this Play
+  // The first block of this Play, or since the last seek while playing.
+  std::atomic<std::uint64_t> songFrom_{0};
 };
 
 } // namespace modular::daw

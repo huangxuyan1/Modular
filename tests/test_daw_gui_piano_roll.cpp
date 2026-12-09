@@ -415,7 +415,7 @@ TEST_CASE("a click on the grid draws a note a grid step long in the cell under i
   CHECK(drag.key() == 62);
   CHECK(selection.empty());
   CHECK(drag.release(selection) == "note add #7 #9 3:4.5 0.25 62");
-  CHECK(drag.kind() == NoteDrag::Kind::None);
+  CHECK_FALSE(drag.pressed());
   // The drawn note is selected alone, once the view reads it.
   ClipView drawn = clip;
   drawn.notes.push_back(note(5, 7.5, 0.25, 62));
@@ -810,4 +810,81 @@ TEST_CASE("the lines a drag sends move, resize and remove the notes in the sessi
   CHECK(clipOf().notes[2].length == 1);
   run(daw_gui::noteRemoveLine(track, clip.id, selection.numbers(clipOf())));
   CHECK(clipOf().notes.size() == 2);
+}
+
+TEST_CASE("a note drag or a right-drag let go with a line keeps its preview, pending") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteSelection selection;
+  NoteDrag drag;
+
+  // Note 3 moved 2.5 beats later and two keys up: let go, its preview stays
+  // while the move is pending, and nothing moves it, sends it again or cancels
+  // it. The notes it acts on are those it was given at the press.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
+             0.5);
+  CHECK(drag.pressed());
+  drag.move(view, beatX(view, 12.95), keyY(view, 69));
+  CHECK(drag.release(selection) == "note move #7 #9 3 4:1.5 69");
+  CHECK(drag.pending());
+  CHECK_FALSE(drag.pressed());
+  CHECK(drag.kind() == NoteDrag::Kind::Move);
+  CHECK(drag.dragging());
+  CHECK(drag.beats() == 2.5);
+  CHECK(drag.keys() == 2);
+  CHECK(drag.takes(clip.notes[2]));
+  CHECK_FALSE(drag.takes(clip.notes[1]));
+  drag.move(view, beatX(view, 15), keyY(view, 60));
+  CHECK(drag.beats() == 2.5);
+  CHECK_FALSE(drag.release(selection));
+  drag.cancel();
+  CHECK(drag.pending());
+  drag.settle();
+  CHECK_FALSE(drag.pending());
+  CHECK(drag.kind() == NoteDrag::Kind::None);
+  CHECK_FALSE(drag.takes(clip.notes[2]));
+
+  // A click on empty grid draws a note: it is pending, though never dragged.
+  drag.press(view, kTrack, clip, selection, beatX(view, 13.1), keyY(view, 62), false,
+             0.5);
+  CHECK(drag.release(selection) == "note add #7 #9 4:2 0.5 62");
+  CHECK(drag.pending());
+  CHECK(drag.kind() == NoteDrag::Kind::Draw);
+  CHECK(drag.start() == 13);
+  drag.settle();
+
+  // A click on a note selects it and sends nothing: it ends at once. Held, a
+  // drag does not settle.
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
+             0.5);
+  drag.settle();
+  CHECK(drag.pressed());
+  CHECK_FALSE(drag.release(selection));
+  CHECK_FALSE(drag.pending());
+  CHECK(drag.kind() == NoteDrag::Kind::None);
+
+  // A right-drag: the notes it took stay taken while their removal is pending.
+  daw_gui::NoteErase erase;
+  erase.press(view, kTrack, clip, beatX(view, 8.2), keyY(view, 60));
+  erase.move(view, beatX(view, 8.2), keyY(view, 72));
+  erase.move(view, beatX(view, 14), keyY(view, 72));
+  CHECK(erase.release() == "note remove #7 #9 1,4");
+  CHECK(erase.pending());
+  CHECK_FALSE(erase.active());
+  CHECK(erase.takes(clip.notes[0]));
+  CHECK(erase.takes(clip.notes[3]));
+  erase.move(view, beatX(view, 10), keyY(view, 64));
+  CHECK_FALSE(erase.takes(clip.notes[1]));
+  CHECK_FALSE(erase.release());
+  erase.cancel();
+  CHECK(erase.pending());
+  erase.settle();
+  CHECK_FALSE(erase.pending());
+  CHECK_FALSE(erase.takes(clip.notes[0]));
+  // Nothing taken: it ends at once.
+  erase.press(view, kTrack, clip, beatX(view, 9.5), keyY(view, 65));
+  erase.settle();
+  CHECK(erase.active());
+  CHECK_FALSE(erase.release());
+  CHECK_FALSE(erase.pending());
 }

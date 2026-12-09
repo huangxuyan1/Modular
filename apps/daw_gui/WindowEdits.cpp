@@ -34,8 +34,8 @@ bool Window::typing() const {
 }
 
 bool Window::pressed() const {
-  return drag_.kind() != Drag::Kind::None || edit_.kind() != ClipEdit::Kind::None ||
-         ruler_.pressed() || box_.pressed() || piano_.dragging();
+  return drag_.pressed() || edit_.pressed() || ruler_.pressed() || box_.pressed() ||
+         piano_.dragging();
 }
 
 void Window::editKeys() {

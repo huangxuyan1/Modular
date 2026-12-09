@@ -60,12 +60,13 @@ public:
   const ClipBox& clipBox() const { return box_; }
   // The arrangement's geometry as last drawn, scroll and zoom included.
   const ArrangementView& arrangement() const { return arrangement_; }
-  // The drag in progress, if any, and its preview.
+  // The drag in progress, or let go with its line pending, if any, and its
+  // preview.
   const Drag& drag() const { return drag_; }
-  // The trim or copy being dragged, if any, and its preview.
+  // The trim or copy being dragged, or pending, if any, and its preview.
   const ClipEdit& clipEdit() const { return edit_; }
-  // A press on the ruler in progress, if any: the playhead or a loop handle,
-  // and where it would put them.
+  // A press on the ruler in progress, or pending, if any: the playhead or a
+  // loop handle, and where it would put them.
   const RulerPress& rulerPress() const { return ruler_; }
   // The mixer's controls, in the headers and the mixer pane.
   const MixerView& mixer() const { return mixer_; }
@@ -98,8 +99,12 @@ private:
   void drawStatus();
   void drawQuestion();
   // A gesture's line. While a line runs, a gesture sends nothing, since what
-  // it would send was read before that line changed the project.
-  void send(const std::string& line);
+  // it would send was read before that line changed the project. Returns
+  // whether it sent the line.
+  bool send(const std::string& line);
+  // Where the playhead shows: where the ruler holds it or has sent it, until
+  // that seek has been read back; else the view data's, if the project has one.
+  std::optional<double> playhead() const;
   void playOrStop();
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;

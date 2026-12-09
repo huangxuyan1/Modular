@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -9,12 +10,14 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -2200,11 +2203,12 @@ struct Roll {
   Folder folder;
   std::string file = songFile(folder);
   Toolkit toolkit;
-  modular::daw::Session session{steppedSession()};
+  modular::daw::Session session;
   Console console{session, Console::Running::OnWorker};
   daw_gui::Window window{console};
 
-  Roll() {
+  explicit Roll(modular::daw::Session::Options options = steppedSession())
+      : session(options) {
     console.open(file);
     console.finish();
     toolkit.settle(window);
@@ -3226,4 +3230,511 @@ TEST_CASE("a note drawn and a fader pulled while playing are heard from the next
   studio.toolkit.key(window, ImGuiKey_Space);
   studio.finish();
   CHECK(studio.last() == "stop");
+}
+
+// --- a drag let go keeps its preview while its line is pending --------------------
+
+namespace {
+
+// The window's colours, as Window.cpp and PianoRollView.cpp draw them.
+constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
+constexpr ImU32 kClipColour = IM_COL32(64, 104, 160, 255);
+constexpr ImU32 kSelectedClipColour = IM_COL32(110, 160, 225, 255);
+constexpr ImU32 kLoopOffColour = IM_COL32(150, 150, 150, 45);
+constexpr ImU32 kLoopOnColour = IM_COL32(230, 160, 60, 120);
+constexpr ImU32 kNoteColour = IM_COL32(64, 104, 160, 255);
+constexpr ImU32 kSelectedNoteColour = IM_COL32(235, 160, 70, 255);
+constexpr ImU32 kUnheardNoteColour = IM_COL32(64, 104, 160, 110);
+
+// What the toolkit window `name` drew in the last frame. A child window is
+// named by its parent's name, a slash and its own, and an id after it.
+const ImDrawList& drawnBy(const std::string& name) {
+  ImGuiWindow* found = nullptr;
+  for (ImGuiWindow* window : GImGui->Windows) {
+    const std::string_view own = window->Name;
+    if (window->Active && (own == name || own.starts_with(name + '_'))) found = window;
+  }
+  REQUIRE_MESSAGE(found, name);
+  return *found->DrawList;
+}
+
+// The rectangles drawn filled in exactly that colour, each as its left, top,
+// right and bottom, in order. A filled rectangle lies in the draw list as its
+// four corners from the top left, clockwise; one with a fractional edge is
+// anti-aliased, its solid part half a pixel inside each side, and found so.
+using Rects = std::vector<std::array<float, 4>>;
+Rects filledIn(const ImDrawList& drawn, ImU32 colour) {
+  Rects rects;
+  const ImVector<ImDrawVert>& points = drawn.VtxBuffer;
+  for (int i = 0; i + 3 < points.Size; ++i) {
+    const ImDrawVert* corner = &points[i];
+    if (corner[0].col != colour || corner[1].col != colour || corner[2].col != colour ||
+        corner[3].col != colour || corner[0].pos.y != corner[1].pos.y ||
+        corner[1].pos.x != corner[2].pos.x || corner[2].pos.y != corner[3].pos.y ||
+        corner[3].pos.x != corner[0].pos.x)
+      continue;
+    rects.push_back({corner[0].pos.x, corner[0].pos.y, corner[2].pos.x, corner[2].pos.y});
+    i += 3;
+  }
+  std::sort(rects.begin(), rects.end());
+  return rects;
+}
+
+// The rectangles in any of the colours, in order; the colours apart when
+// `apart`, one list after another with a mark between them.
+Rects filledIn(const ImDrawList& drawn, std::initializer_list<ImU32> colours,
+               bool apart = true) {
+  Rects rects;
+  for (const ImU32 colour : colours) {
+    const Rects some = filledIn(drawn, colour);
+    rects.insert(rects.end(), some.begin(), some.end());
+    if (apart) rects.push_back({-1, -1, -1, -1});
+  }
+  if (!apart) std::sort(rects.begin(), rects.end());
+  return rects;
+}
+
+std::string textOf(const Rects& rects) {
+  std::string text;
+  for (const auto& rect : rects) {
+    text += '(';
+    for (const float side : rect) text += std::to_string(side) + ' ';
+    text += ") ";
+  }
+  return text;
+}
+
+// Whether the playhead was drawn at x: the points drawn in its colour lie
+// either side of it, a line half a pixel off, so their mean is within a pixel.
+bool playheadAt(const ImDrawList& drawn, float x) {
+  double sum = 0;
+  int count = 0;
+  for (const ImDrawVert& point : drawn.VtxBuffer) {
+    if (point.col != kPlayheadColour) continue;
+    sum += point.pos.x;
+    ++count;
+  }
+  return count > 0 && std::abs(sum / count - x) <= 1.0;
+}
+
+// Draws frames while the console holds a line the window sent, then lets the
+// line run and draws on until the window has read the project after it, and a
+// few frames more. `check` sees the text of every frame.
+template <class Check>
+void watch(Toolkit& toolkit, daw_gui::Window& window, Console& console, Check check) {
+  for (int frame = 0; frame < 5; ++frame) check(toolkit.frame(window));
+  REQUIRE(console.busy());
+  console.hold(false);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (console.busy()) {
+    REQUIRE(std::chrono::steady_clock::now() < deadline);
+    check(toolkit.frame(window));
+  }
+  for (int frame = 0; frame < 3; ++frame) check(toolkit.frame(window));
+}
+
+// Lets go of the button while the console holds the line that sends, and
+// watches: the first frame checked is the one that takes the release in.
+template <class Check>
+void letGoAndWatch(Toolkit& toolkit, daw_gui::Window& window, Console& console,
+                   Check check, ImGuiMouseButton button = ImGuiMouseButton_Left) {
+  ImGui::GetIO().AddMouseButtonEvent(button, false);
+  watch(toolkit, window, console, check);
+}
+
+// What a frame drew, with whether the console was still busy with the line
+// after it: running it, or not yet having read the project after it.
+struct Drawn {
+  bool busy;
+  Rects rects;
+};
+
+// A sound device that takes every block and says it still queues eight, as
+// the Windows device does, so the beat heard is eight blocks behind the beat
+// made.
+class QueuingDevice : public SilentDevice {
+public:
+  std::size_t queued() const override { return 8; }
+};
+
+// A session whose play loop the test steps by hand into a device that queues.
+modular::daw::Session::Options queuingSession() {
+  modular::daw::Session::Options options;
+  options.device = [](double,
+                      std::uint32_t) -> std::unique_ptr<modular::daw::SoundDevice> {
+    return std::make_unique<QueuingDevice>();
+  };
+  options.stepByHand = true;
+  return options;
+}
+
+} // namespace
+
+TEST_CASE("the playhead let go on the ruler stays there while its seek runs, stopped "
+          "or playing, and the counter and the piano roll follow it") {
+  Roll roll;
+  roll.open(0, "riff");
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  auto& console = roll.console;
+  const auto& arrangement = window.arrangement();
+  const float ruler = middle(arrangement.frame.ruler);
+  // Everywhere the playhead shows: on the arrangement, in the piano roll and
+  // on the counter.
+  const auto shows = [&](const std::string& drawn, double beat) {
+    CHECK(contains(drawn, daw_gui::counterText(beat)));
+    CHECK(playheadAt(drawnBy("##arrangement"), arrangement.timeline.x(beat)));
+    CHECK(playheadAt(drawnBy("##bottom/##roll"),
+                     window.pianoRoll().roll().timeline.x(beat)));
+  };
+  shows(toolkit.frame(window), 0);
+
+  // Stopped: pressed at beat 3.4 and dragged to 6.5, it follows the pointer,
+  // and let go it stays at beat 6 while its seek waits and once it has run.
+  console.hold(true);
+  toolkit.press(window, arrangement.timeline.x(3.4), ruler);
+  shows(toolkit.frame(window), 3);
+  toolkit.move(window, arrangement.timeline.x(6.5), ruler);
+  shows(toolkit.frame(window), 6);
+  letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    shows(drawn, 6);
+  });
+  CHECK(roll.sent().back() == "seek 2:3");
+  CHECK(*console.view().transport.position == 6);
+
+}
+
+TEST_CASE("the playhead let go on the ruler while playing stays there, though the "
+          "device still queues what it made before the seek") {
+  Roll roll(queuingSession());
+  roll.open(0, "riff");
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  auto& console = roll.console;
+  const auto& arrangement = window.arrangement();
+  const float ruler = middle(arrangement.frame.ruler);
+  const auto shows = [&](const std::string& drawn, double beat) {
+    CHECK(contains(drawn, daw_gui::counterText(beat)));
+    CHECK(playheadAt(drawnBy("##arrangement"), arrangement.timeline.x(beat)));
+    CHECK(playheadAt(drawnBy("##bottom/##roll"),
+                     window.pianoRoll().roll().timeline.x(beat)));
+  };
+
+  // Playing, 60 blocks in: about a beat made, eight blocks of it still queued.
+  toolkit.key(window, ImGuiKey_Space);
+  roll.finish();
+  REQUIRE(console.view().transport.playing);
+  for (int block = 0; block < 60; ++block) REQUIRE(roll.session.step());
+  toolkit.frame(window);
+  const double before = *console.view().transport.position;
+  CHECK(before > 1);
+  CHECK(before < 1.5);
+
+  // Dragged from beat 9.2 to 11.7 and let go: the playhead stays at beat 11
+  // while the seek waits, the song playing on, and once it has run.
+  console.hold(true);
+  toolkit.press(window, arrangement.timeline.x(9.2), ruler);
+  toolkit.move(window, arrangement.timeline.x(11.7), ruler);
+  shows(toolkit.frame(window), 11);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  for (int frame = 0; frame < 5; ++frame) {
+    shows(toolkit.frame(window), 11);
+    // Between frames, with the line waiting, the song plays a block.
+    REQUIRE(roll.session.step());
+  }
+  REQUIRE(console.busy());
+  console.hold(false);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (console.busy()) {
+    REQUIRE(std::chrono::steady_clock::now() < deadline);
+    shows(toolkit.frame(window), 11);
+  }
+  for (int frame = 0; frame < 3; ++frame) shows(toolkit.frame(window), 11);
+  CHECK(roll.sent().back() == "seek 3:4");
+  CHECK(console.view().transport.playing);
+  // The device plays out the eight blocks it queued from before the seek; the
+  // playhead stays at the beat sought until the first block after it is heard,
+  // then goes on from there.
+  for (int block = 0; block < 8; ++block) {
+    REQUIRE(roll.session.step());
+    shows(toolkit.frame(window), 11);
+  }
+  for (int block = 0; block < 4; ++block) REQUIRE(roll.session.step());
+  toolkit.frame(window);
+  CHECK(*console.view().transport.position > 11);
+  CHECK(*console.view().transport.position < 11.5);
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("a loop handle let go keeps the range there while its line runs, stopped or "
+          "playing") {
+  Toolkit toolkit;
+  modular::daw::Session session(steppedSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  const auto& arrangement = window.arrangement();
+  const auto& timeline = arrangement.timeline;
+  const float strip = middle(arrangement.frame.loopStrip);
+  // The loop's band, where the view data or a handle let go puts it, in the
+  // colour of the loop's switch: each side within the half pixel the toolkit's
+  // anti-aliasing takes off a rectangle with fractional edges (filledIn()). A
+  // beat is 24 pixels.
+  const auto band = [&](double start, double end, bool on) {
+    const Rects drawn =
+        filledIn(drawnBy("##arrangement"), on ? kLoopOnColour : kLoopOffColour);
+    REQUIRE_MESSAGE(drawn.size() == 1, textOf(drawn));
+    const auto& strip = arrangement.frame.loopStrip;
+    const std::array<float, 4> expected{timeline.x(start), strip.y, timeline.x(end),
+                                        strip.y + strip.height};
+    for (std::size_t side = 0; side < 4; ++side)
+      CHECK_MESSAGE(std::abs(drawn[0][side] - expected[side]) <= 0.5f,
+                    textOf(drawn) << "side " << side << " expected " << expected[side]);
+  };
+  toolkit.frame(window);
+  band(0, 16, false);
+
+  // The end, from bar 5 dragged to beat 11.6 and let go: the band ends at beat
+  // 12 while the range waits, and once it is set.
+  console.hold(true);
+  toolkit.press(window, timeline.x(16), strip);
+  toolkit.move(window, timeline.x(13.2), strip);
+  toolkit.move(window, timeline.x(11.6), strip);
+  letGoAndWatch(toolkit, window, console, [&](const std::string&) { band(0, 12, false); });
+  CHECK(linesOf(console) == Lines{"loop 1:1 4:1"});
+
+  // Playing, with the loop on: the start, from bar 1 to beat 4.3.
+  toolkit.clickItem(window, "##transport", "Loop");
+  console.finish();
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE(console.view().transport.playing);
+  for (int block = 0; block < 30; ++block) REQUIRE(session.step());
+  toolkit.frame(window);
+  band(0, 12, true);
+  console.hold(true);
+  toolkit.press(window, timeline.x(0) + 2, strip);
+  toolkit.move(window, timeline.x(2.2), strip);
+  toolkit.move(window, timeline.x(4.3), strip);
+  letGoAndWatch(toolkit, window, console, [&](const std::string&) { band(4, 12, true); });
+  CHECK(console.view().transport.playing);
+  CHECK(linesOf(console) == Lines{"loop 1:1 4:1", "loop on", "play", "loop 2:1 4:1"});
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("a clip moved, trimmed or copied stays where it was let go while its line "
+          "runs") {
+  Song song;
+  auto& toolkit = song.toolkit;
+  auto& window = song.window;
+  auto& console = song.console;
+  const auto bass = song.track(0).id;
+  const auto keys = song.track(1).id;
+  const float y = song.rowMiddle(0);
+  // The clips as drawn, plain and selected.
+  const auto clips = [] {
+    return filledIn(drawnBy("##arrangement"), {kClipColour, kSelectedClipColour});
+  };
+  toolkit.frame(window);
+  const Rects before = clips();
+  std::vector<Drawn> seen;
+  const auto record = [&](const std::string&) { seen.push_back({console.busy(), clips()}); };
+  // Every frame from the release on drew the clips as the last one, drawn from
+  // the view data after the line, does; and the line moved something.
+  const auto steady = [&] {
+    REQUIRE_FALSE(seen.empty());
+    const Rects& last = seen.back().rects;
+    CHECK_FALSE(seen.back().busy);
+    for (const Drawn& frame : seen)
+      CHECK_MESSAGE(frame.rects == last,
+                    "drawn: " << textOf(frame.rects) << "\nlast:  " << textOf(last));
+    CHECK(last != before);
+    for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+  };
+  console.hold(true);
+
+  SUBCASE("moved") {
+    // Bass's second clip, from beat 32 to 36.
+    const auto clip = song.track(0).clips.at(1);
+    toolkit.press(window, song.beatX(33), y);
+    toolkit.move(window, song.beatX(35.5), y);
+    toolkit.move(window, song.beatX(37.4), y);
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(song.sent() == Lines{"clip move " + idOf(bass) + ' ' + idOf(clip.id) + " 10:1"});
+  }
+  SUBCASE("trimmed") {
+    // Bass's second clip's end, from beat 48 to 44.
+    const auto clip = song.track(0).clips.at(1);
+    toolkit.press(window, song.beatX(48) - 2, y);
+    toolkit.move(window, song.beatX(45.2) - 2, y);
+    toolkit.move(window, song.beatX(44.3) - 2, y);
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(song.sent() ==
+          Lines{"clip trim " + idOf(bass) + ' ' + idOf(clip.id) + " end 12:1"});
+  }
+  SUBCASE("copied") {
+    // Bass's first clip, copied to Keys at beat 32.
+    const auto clip = song.track(0).clips.at(0);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    toolkit.press(window, song.beatX(4), y);
+    toolkit.move(window, song.beatX(20), song.rowMiddle(1));
+    toolkit.move(window, song.beatX(36.3), song.rowMiddle(1));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    toolkit.frame(window);
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(song.sent() == Lines{"clip copy " + idOf(bass) + ' ' + idOf(clip.id) + " 9:1 " +
+                               idOf(keys)});
+  }
+  SUBCASE("a header dragged keeps its landing line until the rows change") {
+    toolkit.press(window, song.header(), song.rowMiddle(0));
+    toolkit.move(window, song.header(), song.rowMiddle(1));
+    toolkit.move(window, song.header(), song.rowMiddle(1) + 3);
+    letGoAndWatch(toolkit, window, console, [&](const std::string&) {
+      // The rows change only once the line has been read back.
+      CHECK(window.drag().pending() == console.busy());
+      CHECK(song.track(0).id == (console.busy() ? bass : keys));
+    });
+    CHECK(song.sent() == Lines{"track move " + idOf(bass) + " 2"});
+  }
+}
+
+TEST_CASE("a note drawn, moved, resized or erased stays as it was let go while its "
+          "line runs, and a move the session refuses goes back") {
+  Phrase phrase;
+  auto& toolkit = phrase.toolkit;
+  auto& window = phrase.window;
+  auto& console = phrase.console;
+  // The notes as drawn: plain, selected and outside the clip's window.
+  const auto notes = [] {
+    return filledIn(drawnBy("##bottom/##roll"),
+                    {kNoteColour, kSelectedNoteColour, kUnheardNoteColour});
+  };
+  toolkit.frame(window);
+  const Rects before = notes();
+  std::vector<Drawn> seen;
+  const auto record = [&](const std::string&) { seen.push_back({console.busy(), notes()}); };
+  const auto steady = [&] {
+    REQUIRE_FALSE(seen.empty());
+    const Rects& last = seen.back().rects;
+    CHECK_FALSE(seen.back().busy);
+    for (const Drawn& frame : seen)
+      CHECK_MESSAGE(frame.rects == last,
+                    "drawn: " << textOf(frame.rects) << "\nlast:  " << textOf(last));
+    CHECK(last != before);
+    for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+  };
+  const auto sentBefore = phrase.sent().size();
+  console.hold(true);
+
+  SUBCASE("drawn") {
+    toolkit.press(window, phrase.x(6.6), phrase.y(67));
+    toolkit.move(window, phrase.x(7.2), phrase.y(67));
+    toolkit.move(window, phrase.x(7.45), phrase.y(67));
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("add", "2:3.5 1 67"));
+  }
+  SUBCASE("moved") {
+    toolkit.press(window, phrase.x(5.3), phrase.y(62));
+    toolkit.move(window, phrase.x(5.8), phrase.y(63));
+    toolkit.move(window, phrase.x(6.3), phrase.y(63));
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("move", "2 2:3 63"));
+  }
+  SUBCASE("resized") {
+    toolkit.press(window, phrase.x(8) - 2, phrase.y(65));
+    toolkit.move(window, phrase.x(8.2), phrase.y(65));
+    toolkit.move(window, phrase.x(8.55), phrase.y(66));
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("resize", "4 1.5"));
+  }
+  SUBCASE("erased with the right button") {
+    // Down across note 1, along under the notes, then up across note 3.
+    toolkit.press(window, phrase.x(4.1), phrase.y(66), ImGuiMouseButton_Right);
+    toolkit.move(window, phrase.x(4.1), phrase.y(58));
+    toolkit.move(window, phrase.x(6.2), phrase.y(58));
+    toolkit.move(window, phrase.x(6.2), phrase.y(66));
+    letGoAndWatch(toolkit, window, console, record, ImGuiMouseButton_Right);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("remove", "1,3"));
+  }
+  SUBCASE("a move onto another note of its key is refused, and the note goes back") {
+    // Note 2 a beat later and two keys up overlaps note 3, key 64 at beat 6.
+    // The notes' places alone are compared: what is selected after a refusal
+    // is not this ticket's.
+    const auto places = [] {
+      return filledIn(drawnBy("##bottom/##roll"),
+                      {kNoteColour, kSelectedNoteColour, kUnheardNoteColour}, false);
+    };
+    const Rects placed = places();
+    toolkit.press(window, phrase.x(5.3), phrase.y(62));
+    toolkit.move(window, phrase.x(5.8), phrase.y(63));
+    toolkit.move(window, phrase.x(6.3), phrase.y(64));
+    letGoAndWatch(toolkit, window, console, [&](const std::string&) {
+      seen.push_back({console.busy(), places()});
+    });
+    REQUIRE(seen.front().busy);
+    const Rects& moved = seen.front().rects;
+    CHECK(moved != placed);
+    for (const Drawn& frame : seen)
+      CHECK_MESSAGE(frame.rects == (frame.busy ? moved : placed), textOf(frame.rects));
+    CHECK_FALSE(seen.back().busy);
+    REQUIRE(phrase.console.entries().back().line == phrase.line("move", "2 2:3 64"));
+    CHECK(phrase.console.entries().back().failed);
+    CHECK(phrase.notes() == phrase.before);
+  }
+  CHECK(phrase.sent().size() >= sentBefore + 1);
+}
+
+TEST_CASE("a fader let go shows the value sent while its line runs") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  auto& console = mix.console;
+  const auto box = mix.header(0).volume;
+  const auto shows = [&](const std::string& drawn, double decibels) {
+    CHECK_MESSAGE(contains(drawn, daw_gui::volumeText(decibels)),
+                  daw_gui::volumeText(decibels));
+  };
+
+  // A click jumps the fader to where it is pressed, a line that waits; let go,
+  // the fader stays there while it waits and once it has run.
+  console.hold(true);
+  const ImVec2 low = across(box, 0.3f);
+  toolkit.press(window, low.x, low.y);
+  const double clicked = window.mixer().drag().value();
+  REQUIRE(clicked < -6);
+  letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    shows(drawn, clicked);
+  });
+  CHECK(daw_gui::volumeText(mix.track(0).volume) == daw_gui::volumeText(clicked));
+
+  // Pressed at the middle, a line that waits, and dragged on while it does:
+  // let go, the last value is sent once the first has run, and the fader
+  // stays at it while it waits and once it has run.
+  console.hold(true);
+  const ImVec2 half = across(box, 0.5f);
+  const ImVec2 high = across(box, 0.8f);
+  toolkit.press(window, half.x, half.y);
+  toolkit.move(window, high.x, high.y);
+  const double last = window.mixer().drag().value();
+  REQUIRE(last > clicked);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  shows(toolkit.frame(window), last);
+  console.hold(false);
+  console.finish();
+  console.hold(true);
+  watch(toolkit, window, console, [&](const std::string& drawn) { shows(drawn, last); });
+  CHECK(daw_gui::volumeText(mix.track(0).volume) == daw_gui::volumeText(last));
+  const Lines sent = mix.sent();
+  REQUIRE(sent.size() == 3);
+  CHECK(sent.back() ==
+        daw_gui::gestureLine("volume-" + mix.number(0) + "-2",
+                             daw_gui::volumeLine(mix.track(0).id, last)));
+  for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
 }
