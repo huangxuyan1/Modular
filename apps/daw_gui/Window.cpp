@@ -106,8 +106,10 @@ float counterSlotWidth() {
     if (ImGui::CalcTextSize(&digit, &digit + 1).x >
         ImGui::CalcTextSize(&widest, &widest + 1).x)
       widest = digit;
-  const std::string three(3, widest);
-  const std::string longest = "Bar " + three + ':' + widest + '.' + three;
+  std::string longest = std::string("Bar ") + kLongestCounter;
+  std::replace_if(
+      longest.begin(), longest.end(), [](char c) { return c >= '0' && c <= '9'; },
+      widest);
   return ImGui::CalcTextSize(longest.c_str()).x;
 }
 

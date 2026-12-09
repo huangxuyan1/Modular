@@ -304,13 +304,18 @@ public:
     REQUIRE_MESSAGE(found, area);
     const ImRect rect = found->Rect();
     for (float y = rect.Min.y + 2; y < rect.Max.y; y += 5)
-      for (float x = rect.Min.x + 2; x < rect.Max.x; x += 5) {
-        ImGui::GetIO().AddMousePosEvent(x, y);
-        frame(window);
-        if (GImGui->HoveredId == id) return {x, y};
-      }
+      for (float x = rect.Min.x + 2; x < rect.Max.x; x += 5)
+        if (hovers(window, id, x, y)) return {x, y};
     FAIL("no item " << label << " in " << area);
     return {};
+  }
+
+  // Moves the pointer to the point, draws a frame and says whether the item
+  // with the id is under it.
+  bool hovers(daw_gui::Window& window, ImGuiID id, float x, float y) {
+    ImGui::GetIO().AddMousePosEvent(x, y);
+    frame(window);
+    return GImGui->HoveredId == id;
   }
 
   void clickItem(daw_gui::Window& window, const char* area, const char* label) {
@@ -318,36 +323,34 @@ public:
     click(window, at.x, at.y);
   }
 
-  // Whether the pointer at the point is over the item `label` of the toolkit
-  // window `area`.
-  bool hovers(daw_gui::Window& window, const char* area, const char* label, float x,
-              float y) {
-    ImGuiWindow* found = ImGui::FindWindowByName(area);
-    REQUIRE_MESSAGE(found, area);
-    ImGui::GetIO().AddMousePosEvent(x, y);
-    frame(window);
-    return GImGui->HoveredId == found->GetID(label);
-  }
-
-  // A point on the item's left edge, to a pixel, found as the pointer finds
-  // it: from a point over the item, the pointer moves left until it leaves.
+  // A point on the left edge of the item `label` of the toolkit window `area`,
+  // to a pixel, found as the pointer finds it: from a point over the item, the
+  // pointer moves left until it leaves.
   ImVec2 leftEdge(daw_gui::Window& window, const char* area, const char* label) {
-    ImVec2 at = find(window, area, label);
-    while (hovers(window, area, label, at.x - 1, at.y)) at.x -= 1;
+    const ImGuiID id = idOf(area, label);
+    ImVec2 at = find(window, area, id, label);
+    while (hovers(window, id, at.x - 1, at.y)) at.x -= 1;
     return at;
   }
 
   // Whether the item's left edge is still where leftEdge() found it.
   bool startsAt(daw_gui::Window& window, const char* area, const char* label,
                 ImVec2 edge) {
-    return hovers(window, area, label, edge.x, edge.y) &&
-           !hovers(window, area, label, edge.x - 1, edge.y);
+    const ImGuiID id = idOf(area, label);
+    return hovers(window, id, edge.x, edge.y) && !hovers(window, id, edge.x - 1, edge.y);
   }
 
   // What the window last put on the clipboard.
   const std::string& clipboard() const { return clipboard_; }
 
 private:
+  // The id of the item `label` of the toolkit window `area`.
+  static ImGuiID idOf(const char* area, const char* label) {
+    ImGuiWindow* found = ImGui::FindWindowByName(area);
+    REQUIRE_MESSAGE(found, area);
+    return found->GetID(label);
+  }
+
   void input(daw_gui::Window& window) {
     pacer_.input();
     settle(window);
@@ -575,7 +578,9 @@ TEST_CASE("the counter steps by sixteenths while playing and the Tempo box stays
   daw_gui::Window window(console);
   toolkit.settle(window);
   // Stopped at the start, the counter's text is at its shortest.
-  CHECK(contains(toolkit.frame(window), "Bar 1:1"));
+  const std::string start = toolkit.frame(window);
+  CHECK(contains(start, "Bar 1:1"));
+  CHECK_FALSE(contains(start, "Bar 1:1."));
   const ImVec2 tempo = toolkit.leftEdge(window, "##transport", "##tempo");
 
   toolkit.key(window, ImGuiKey_Space);

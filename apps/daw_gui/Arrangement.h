@@ -101,6 +101,8 @@ std::string positionText(double beat);
 // always with two decimals, "2:2.75", so it changes four times a beat; stopped,
 // the exact place, as positionText() writes it.
 std::string counterText(double beat, bool playing);
+// The counter's longest text up to bar 999: stopped, to a thousandth.
+inline constexpr char kLongestCounter[] = "999:4.999";
 // The line a click on the ruler sends: a seek to the start of the beat under
 // it, "seek 3:2"; never before the song's start.
 std::string seekLine(double beat);

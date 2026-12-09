@@ -569,6 +569,10 @@ TEST_CASE("the counter steps by sixteenths while playing and is exact when stopp
   CHECK(counterText(3.9999, false) == "2:1");
   CHECK(counterText(39.8, false) == "10:4.8");
   CHECK(counterText(3995.999, false) == "999:4.999");
+  // That is the longest text up to bar 999, which the window's slot fits.
+  CHECK(counterText(3995.999, false) == daw_gui::kLongestCounter);
+  const std::string longest = daw_gui::kLongestCounter;
+  CHECK(counterText(3995.999, true).size() < longest.size());
 }
 
 // --- the arrangement's gestures ---------------------------------------------------

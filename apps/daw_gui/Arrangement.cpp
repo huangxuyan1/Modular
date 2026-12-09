@@ -17,6 +17,17 @@ constexpr float kRulerLines = 2.0f;
 constexpr float kLoopStripShare = 0.4f;
 constexpr float kRowLines = 3.4f;
 
+// A sixteenth note is a quarter of a beat.
+constexpr long long kSixteenthsPerBeat = 4;
+constexpr long long kThousandthsPerSixteenth = 1000 / kSixteenthsPerBeat;
+
+// A beat in whole thousandths, never before the song's start. Positions round
+// here before they are split into bar and beat, so 3.9999 reads 2:1, not 1:5,
+// and the counter while playing is the stopped text floored.
+long long thousandthsOf(double beat) {
+  return std::llround(std::max(beat, 0.0) * 1000.0);
+}
+
 bool inside(const Area& area, float x, float y) {
   return x >= area.x && x < area.x + area.width && y >= area.y &&
          y < area.y + area.height;
@@ -123,8 +134,7 @@ std::string numberText(double value) {
 }
 
 std::string positionText(double beat) {
-  // To a thousandth of a beat before splitting, so 3.9999 reads 2:1, not 1:5.
-  const long long thousandths = std::llround(std::max(beat, 0.0) * 1000.0);
+  const long long thousandths = thousandthsOf(beat);
   const long long perBar = static_cast<long long>(kBeatsPerBar) * 1000;
   const long long bar = thousandths / perBar + 1;
   return std::to_string(bar) + ':' +
@@ -133,14 +143,15 @@ std::string positionText(double beat) {
 
 std::string counterText(double beat, bool playing) {
   if (!playing) return positionText(beat);
-  // To a thousandth first, as positionText() does, so 3.9999 reads 2:1.00 where
-  // the stopped text reads 2:1; then down to the sixteenth.
-  const long long sixteenths = std::llround(std::max(beat, 0.0) * 1000.0) / 250;
-  const long long perBar = static_cast<long long>(kBeatsPerBar) * 4;
+  // The stopped text's thousandths, then down to the sixteenth.
+  const long long sixteenths = thousandthsOf(beat) / kThousandthsPerSixteenth;
+  const long long perBar = static_cast<long long>(kBeatsPerBar) * kSixteenthsPerBeat;
   const long long inBar = sixteenths % perBar;
-  static constexpr const char* kQuarters[] = {"00", "25", "50", "75"};
-  return std::to_string(sixteenths / perBar + 1) + ':' + std::to_string(inBar / 4 + 1) +
-         '.' + kQuarters[inBar % 4];
+  // A sixteenth's place in its beat, as the beat's two decimals.
+  static constexpr const char* kSixteenthDecimals[] = {"00", "25", "50", "75"};
+  return std::to_string(sixteenths / perBar + 1) + ':' +
+         std::to_string(inBar / kSixteenthsPerBeat + 1) + '.' +
+         kSixteenthDecimals[inBar % kSixteenthsPerBeat];
 }
 
 std::string seekLine(double beat) {
