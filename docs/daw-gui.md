@@ -85,14 +85,14 @@ the console.
 **Undo** sends `undo` and **Redo** sends `redo`; each is greyed while there is nothing
 to undo or redo, or while a line runs. Whether there is is the session's
 (`Session::canUndo()` and `canRedo()`), read with the view data after each line. The
-**Edit** menu holds the same two, as **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y),
-**Split at playhead** (Ctrl+E) and **Duplicate** (Ctrl+D) for the selected clip, and
-**Delete** (Delete or Backspace), greyed while nothing is selected, which removes what
-the keys do (see the gestures below). The four keys follow the rule Space does: they act wherever the
-keyboard is except while text is being typed, where an empty console prompt does not
-count, so a name or a line being typed keeps Ctrl+Z for its own text; and not during a
-drag or with a form open. With nothing to undo or redo, the keys send nothing, as the
-buttons do.
+**Edit** menu holds the same two, as **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), **Split
+at playhead** (Ctrl+E) and **Duplicate** (Ctrl+D) for the selected clip, and
+**Delete** (Delete or Backspace), greyed while nothing is selected, which removes
+what the keys do (see the gestures below). The four Ctrl keys follow the rule Space does:
+they act wherever the keyboard is except while text is being typed, where an empty
+console prompt does not count, so a name or a line being typed keeps Ctrl+Z for its
+own text; and not during a drag or with a form open. With nothing to undo or redo,
+the keys send nothing, as the buttons do.
 
 ### The arrangement
 
@@ -321,8 +321,8 @@ project.
   note removes it, as FL Studio has it; held and dragged, the right button takes every
   note the pointer passes over on the grid, however fast it moves, drawn as a red
   outline until the release, which sends one `note remove` of them all, one step of
-  undo. A right-click or a right drag over empty grid sends nothing, and **Escape**
-  cancels the drag, as Space and Delete do nothing meanwhile.
+  undo. A right-click or a right drag over empty grid sends nothing; **Escape**
+  cancels the drag, and Space and Delete do nothing meanwhile.
 - **Velocity.** The field shows the first selected note's velocity, and is greyed
   while no note is selected; a velocity typed, from 1 to 127, is set on every
   selected note.
