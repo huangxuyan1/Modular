@@ -97,6 +97,20 @@ std::string otherText(const modular::daw::OtherView& other) {
   return text;
 }
 
+// The width of the transport bar's counter: its longest text up to bar 999,
+// "Bar 999:4.999", with every digit the font's widest, since the window's font
+// need not give every digit one width.
+float counterSlotWidth() {
+  char widest = '0';
+  for (char digit = '1'; digit <= '9'; ++digit)
+    if (ImGui::CalcTextSize(&digit, &digit + 1).x >
+        ImGui::CalcTextSize(&widest, &widest + 1).x)
+      widest = digit;
+  const std::string three(3, widest);
+  const std::string longest = "Bar " + three + ':' + widest + '.' + three;
+  return ImGui::CalcTextSize(longest.c_str()).x;
+}
+
 std::string counted(std::size_t count, const char* one, const char* many) {
   return std::to_string(count) + ' ' + (count == 1 ? one : many);
 }
@@ -401,13 +415,18 @@ void Window::drawTransport() {
   if (ImGui::Checkbox("Loop", &looping)) send(loopSwitchLine(looping));
   ImGui::EndDisabled();
 
+  // The counter steps by sixteenths while playing, and keeps a slot of one
+  // width, so the Tempo field after it stays put whatever it reads.
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  const std::string position =
-      view.transport.position ? positionText(*view.transport.position) : "-";
-  ImGui::Text("Bar %s", position.c_str());
+  const std::string counter =
+      "Bar " + (view.transport.position ? counterText(*view.transport.position, playing)
+                                        : std::string("-"));
+  const float slotStart = ImGui::GetCursorPosX();
+  ImGui::TextUnformatted(counter.c_str());
+  const float slot = std::max(counterSlotWidth(), ImGui::CalcTextSize(counter.c_str()).x);
 
-  ImGui::SameLine();
+  ImGui::SameLine(slotStart + slot, ImGui::GetStyle().ItemSpacing.x);
   ImGui::TextUnformatted("Tempo");
   ImGui::SameLine();
   if (!typingTempo_) tempo_ = view.tempo.value_or(0.0);

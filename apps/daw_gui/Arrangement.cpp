@@ -131,6 +131,18 @@ std::string positionText(double beat) {
          numberText(static_cast<double>(thousandths % perBar + 1000) / 1000.0);
 }
 
+std::string counterText(double beat, bool playing) {
+  if (!playing) return positionText(beat);
+  // To a thousandth first, as positionText() does, so 3.9999 reads 2:1.00 where
+  // the stopped text reads 2:1; then down to the sixteenth.
+  const long long sixteenths = std::llround(std::max(beat, 0.0) * 1000.0) / 250;
+  const long long perBar = static_cast<long long>(kBeatsPerBar) * 4;
+  const long long inBar = sixteenths % perBar;
+  static constexpr const char* kQuarters[] = {"00", "25", "50", "75"};
+  return std::to_string(sixteenths / perBar + 1) + ':' + std::to_string(inBar / 4 + 1) +
+         '.' + kQuarters[inBar % 4];
+}
+
 std::string seekLine(double beat) {
   return "seek " + positionText(std::floor(std::max(beat, 0.0)));
 }

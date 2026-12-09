@@ -318,6 +318,32 @@ public:
     click(window, at.x, at.y);
   }
 
+  // Whether the pointer at the point is over the item `label` of the toolkit
+  // window `area`.
+  bool hovers(daw_gui::Window& window, const char* area, const char* label, float x,
+              float y) {
+    ImGuiWindow* found = ImGui::FindWindowByName(area);
+    REQUIRE_MESSAGE(found, area);
+    ImGui::GetIO().AddMousePosEvent(x, y);
+    frame(window);
+    return GImGui->HoveredId == found->GetID(label);
+  }
+
+  // A point on the item's left edge, to a pixel, found as the pointer finds
+  // it: from a point over the item, the pointer moves left until it leaves.
+  ImVec2 leftEdge(daw_gui::Window& window, const char* area, const char* label) {
+    ImVec2 at = find(window, area, label);
+    while (hovers(window, area, label, at.x - 1, at.y)) at.x -= 1;
+    return at;
+  }
+
+  // Whether the item's left edge is still where leftEdge() found it.
+  bool startsAt(daw_gui::Window& window, const char* area, const char* label,
+                ImVec2 edge) {
+    return hovers(window, area, label, edge.x, edge.y) &&
+           !hovers(window, area, label, edge.x - 1, edge.y);
+  }
+
   // What the window last put on the clipboard.
   const std::string& clipboard() const { return clipboard_; }
 
@@ -346,7 +372,8 @@ float centre(const daw_gui::Area& area) { return area.x + area.width / 2; }
 
 // What the window drew for the playhead's position.
 std::string barText(const Console& console) {
-  return "Bar " + daw_gui::positionText(*console.view().transport.position);
+  const auto& transport = console.view().transport;
+  return "Bar " + daw_gui::counterText(*transport.position, transport.playing);
 }
 
 } // namespace
@@ -539,6 +566,45 @@ TEST_CASE("play and stop with the buttons and a stepped device; the tempo is typ
   toolkit.type(window, "status");
   console.finish();
   CHECK(linesOf(console).back() == "status");
+}
+
+TEST_CASE("the counter steps by sixteenths while playing and the Tempo box stays put") {
+  Toolkit toolkit;
+  modular::daw::Session session(steppedSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  // Stopped at the start, the counter's text is at its shortest.
+  CHECK(contains(toolkit.frame(window), "Bar 1:1"));
+  const ImVec2 tempo = toolkit.leftEdge(window, "##transport", "##tempo");
+
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE(console.view().transport.playing);
+  // A beat is 24000 frames at 120 beats per minute, 46.875 blocks of 512: the
+  // song plays block by block until just past the next beat.
+  Lines counters;
+  for (int block = 0; *console.view().transport.position < 1; ++block) {
+    REQUIRE(block < 60);
+    REQUIRE(session.step());
+    const std::string drawn = toolkit.frame(window);
+    const std::string counter = barText(console);
+    CHECK(contains(drawn, counter));
+    if (counters.empty() || counters.back() != counter) counters.push_back(counter);
+    CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
+  }
+  CHECK(counters ==
+        Lines{"Bar 1:1.00", "Bar 1:1.25", "Bar 1:1.50", "Bar 1:1.75", "Bar 1:2.00"});
+
+  // Stopped, the counter is the exact place again, and the box has not moved.
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE_FALSE(console.view().transport.playing);
+  const double stopped = *console.view().transport.position;
+  CHECK(stopped > 1);
+  CHECK(contains(toolkit.frame(window), "Bar " + daw_gui::positionText(stopped)));
+  CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
+  CHECK(linesOf(console) == Lines{"play", "stop"});
 }
 
 TEST_CASE("New with unsaved changes asks Save, Discard or Cancel") {

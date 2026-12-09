@@ -35,3 +35,18 @@ moves.
 - [ ] A window test on the null-backend harness: the Tempo box's position is the same
       across a whole beat while playing, and from playing to stopped.
 - [ ] `docs/daw-gui.md` follows.
+
+## Decided here (app policy)
+
+- **Rounded, then floored.** While playing, the beat is first rounded to a thousandth,
+  as the stopped text and the console's `formatPosition` do, and then floored to the
+  sixteenth. So the counter is always the stopped text at the same beat, floored: at
+  3.9999 it reads `2:1.00`, as the stopped counter and the console read `2:1`, and
+  never `1:4.75` there, nor `1:5.00`. At 3.9994 (`1:4.999` stopped) it reads `1:4.75`.
+- **The slot.** It is as wide as `Bar 999:4.999`, the longest text up to bar 999
+  (stopped, to a thousandth), with every digit the font's widest, measured each frame,
+  so it does not rely on the digits sharing a width. The Tempo label is placed at the
+  slot's end, a fixed offset from where the counter begins, never after the text.
+  Past bar 999 the slot widens to the text rather than writing over the Tempo label.
+- **Where it lives.** `counterText` is plain C++ beside `positionText` in
+  `Arrangement`; the slot is the toolkit's measure, in `Window::drawTransport`.
