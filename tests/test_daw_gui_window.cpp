@@ -304,13 +304,18 @@ public:
     REQUIRE_MESSAGE(found, area);
     const ImRect rect = found->Rect();
     for (float y = rect.Min.y + 2; y < rect.Max.y; y += 5)
-      for (float x = rect.Min.x + 2; x < rect.Max.x; x += 5) {
-        ImGui::GetIO().AddMousePosEvent(x, y);
-        frame(window);
-        if (GImGui->HoveredId == id) return {x, y};
-      }
+      for (float x = rect.Min.x + 2; x < rect.Max.x; x += 5)
+        if (hovers(window, id, x, y)) return {x, y};
     FAIL("no item " << label << " in " << area);
     return {};
+  }
+
+  // Moves the pointer to the point, draws a frame and says whether the item
+  // with the id is under it.
+  bool hovers(daw_gui::Window& window, ImGuiID id, float x, float y) {
+    ImGui::GetIO().AddMousePosEvent(x, y);
+    frame(window);
+    return GImGui->HoveredId == id;
   }
 
   void clickItem(daw_gui::Window& window, const char* area, const char* label) {
@@ -318,10 +323,34 @@ public:
     click(window, at.x, at.y);
   }
 
+  // A point on the left edge of the item `label` of the toolkit window `area`,
+  // to a pixel, found as the pointer finds it: from a point over the item, the
+  // pointer moves left until it leaves.
+  ImVec2 leftEdge(daw_gui::Window& window, const char* area, const char* label) {
+    const ImGuiID id = idOf(area, label);
+    ImVec2 at = find(window, area, id, label);
+    while (hovers(window, id, at.x - 1, at.y)) at.x -= 1;
+    return at;
+  }
+
+  // Whether the item's left edge is still where leftEdge() found it.
+  bool startsAt(daw_gui::Window& window, const char* area, const char* label,
+                ImVec2 edge) {
+    const ImGuiID id = idOf(area, label);
+    return hovers(window, id, edge.x, edge.y) && !hovers(window, id, edge.x - 1, edge.y);
+  }
+
   // What the window last put on the clipboard.
   const std::string& clipboard() const { return clipboard_; }
 
 private:
+  // The id of the item `label` of the toolkit window `area`.
+  static ImGuiID idOf(const char* area, const char* label) {
+    ImGuiWindow* found = ImGui::FindWindowByName(area);
+    REQUIRE_MESSAGE(found, area);
+    return found->GetID(label);
+  }
+
   void input(daw_gui::Window& window) {
     pacer_.input();
     settle(window);
@@ -346,7 +375,8 @@ float centre(const daw_gui::Area& area) { return area.x + area.width / 2; }
 
 // What the window drew for the playhead's position.
 std::string barText(const Console& console) {
-  return "Bar " + daw_gui::positionText(*console.view().transport.position);
+  const auto& transport = console.view().transport;
+  return "Bar " + daw_gui::counterText(*transport.position, transport.playing);
 }
 
 } // namespace
@@ -539,6 +569,47 @@ TEST_CASE("play and stop with the buttons and a stepped device; the tempo is typ
   toolkit.type(window, "status");
   console.finish();
   CHECK(linesOf(console).back() == "status");
+}
+
+TEST_CASE("the counter steps by sixteenths while playing and the Tempo box stays put") {
+  Toolkit toolkit;
+  modular::daw::Session session(steppedSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::Window window(console);
+  toolkit.settle(window);
+  // Stopped at the start, the counter's text is at its shortest.
+  const std::string start = toolkit.frame(window);
+  CHECK(contains(start, "Bar 1:1"));
+  CHECK_FALSE(contains(start, "Bar 1:1."));
+  const ImVec2 tempo = toolkit.leftEdge(window, "##transport", "##tempo");
+
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE(console.view().transport.playing);
+  // A beat is 24000 frames at 120 beats per minute, 46.875 blocks of 512: the
+  // song plays block by block until just past the next beat.
+  Lines counters;
+  for (int block = 0; *console.view().transport.position < 1; ++block) {
+    REQUIRE(block < 60);
+    REQUIRE(session.step());
+    const std::string drawn = toolkit.frame(window);
+    const std::string counter = barText(console);
+    CHECK(contains(drawn, counter));
+    if (counters.empty() || counters.back() != counter) counters.push_back(counter);
+    CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
+  }
+  CHECK(counters ==
+        Lines{"Bar 1:1.00", "Bar 1:1.25", "Bar 1:1.50", "Bar 1:1.75", "Bar 1:2.00"});
+
+  // Stopped, the counter is the exact place again, and the box has not moved.
+  toolkit.key(window, ImGuiKey_Space);
+  console.finish();
+  REQUIRE_FALSE(console.view().transport.playing);
+  const double stopped = *console.view().transport.position;
+  CHECK(stopped > 1);
+  CHECK(contains(toolkit.frame(window), "Bar " + daw_gui::positionText(stopped)));
+  CHECK(toolkit.startsAt(window, "##transport", "##tempo", tempo));
+  CHECK(linesOf(console) == Lines{"play", "stop"});
 }
 
 TEST_CASE("New with unsaved changes asks Save, Discard or Cancel") {
