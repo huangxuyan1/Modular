@@ -60,18 +60,18 @@ using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 
 // A soundfont instrument: a supernode around one soundfont node linked to
 // `file` (ADR-0007), playing the preset at `bank` and `program`, and its
-// level stage after it at the preset's level (soundFontLevel,
-// InstrumentLevel.h). `bytes` are the file's, and must outlive the template.
-// A file that does not parse or lacks the preset throws.
+// level stage after it at the preset's gain (soundFontGain, InstrumentLevel.h).
+// `bytes` are the file's, and must outlive the template. A file that does not
+// parse or lacks the preset throws.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
 // The same from a file already parsed, which the instrument shares rather
-// than parses again, with its level stage's gain given: what an audition,
-// rendered at every key at its track's level, needs.
+// than parses again, with its level stage at `gain`: what an audition,
+// rendered at every key at its track's gain, needs.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
                                        std::uint16_t bank, std::uint16_t program,
-                                       float level);
+                                       float gain);
 
 // Adds a track named `name` holding the instrument the template builds and a
 // mixer strip after it (Mixer.h), after every numbered track in the order.
@@ -158,21 +158,27 @@ std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId 
 const nodes::SoundFontNode* soundFontOf(const Workspace& project, NodeId track);
 nodes::SoundFontNode* soundFontOf(Workspace& project, NodeId track);
 
-// Where the level stage inside the track's instrument is: the gain node the
-// soundfont node alone feeds, which feeds the instrument's audio output, and
-// the value source on its gain input, which holds the gain. Known by that
-// chain of wires alone, as a mixer strip is. An instrument made before level
-// stages has none: its soundfont node feeds its audio output directly.
+// Where the level stage inside the track's instrument is: the value source
+// holding its gain, on the gain input of the gain node that the instrument's
+// soundfont node feeds and that feeds its audio output. Known by that chain of
+// wires alone, read upstream from the audio output, as a mixer strip is. An
+// instrument made before level stages has none: its soundfont node feeds its
+// audio output directly.
 struct LevelPlace {
   GraphPath path; // the instrument's graph
-  NodeId gain = kNoNode;
   NodeId source = kNoNode;
 };
 std::optional<LevelPlace> levelPlaceOf(const Workspace& project, NodeId track);
 
 // The gain the track's instrument plays its soundfont node at: its level
 // stage's, or 1 without one.
-float instrumentLevelOf(const Workspace& project, NodeId track);
+float instrumentGainOf(const Workspace& project, NodeId track);
+
+// Gives the track's instrument a level stage at `gain`, through the
+// workspace's edit calls, where its soundfont node feeds its audio output
+// directly, as in an instrument made before level stages. Returns false,
+// changing nothing, for an instrument of any other shape.
+bool addLevelStage(Workspace& project, NodeId track, float gain);
 
 // The top level's one main output, or nothing when there is none or more than
 // one. The transport is found by transportOf (Transport.h).

@@ -438,12 +438,13 @@ unchanged; level is a gain node's job.
   over the points the zone plays, times the gain a note-on of the soundfont node gives
   it, from its `initialAttenuation` and the default modulators (CC7 held at 100, the
   velocity at 127), its resonance and its pan's share of each side. The loudest side
-  of the loudest key decides. The level is rounded to a tenth of a decibel, so it is
-  the same in every build, and raises a preset 40 dB at most, so near-silent samples
-  are not raised into noise; a preset that sounds nothing stays at 0 dB. It reads
-  every sample the preset plays once, a few milliseconds for a General MIDI preset,
-  before the project changes. Middle C at velocity 100 then plays near -11 dBFS on
-  both FluidR3 and SGM.
+  of the loudest key decides. The level is rounded to a tenth of a decibel, so the
+  maths library's last place, which differs between builds, all but never changes
+  it, and it raises a preset 40 dB at most, so near-silent samples are not raised
+  into noise; a preset that sounds nothing stays at 0 dB. It reads every sample the
+  preset plays once, a few milliseconds for a General MIDI preset, before the project
+  changes. Middle C at velocity 100 then plays at -10.6 dBFS on FluidR3 and -11.4 on
+  SGM.
 - **The fader** still runs from silence to +6 dB, and its 0 dB is the instrument's
   level. Nothing names the level in the views; it is the stage's setting, saved with
   the project.
@@ -454,9 +455,10 @@ unchanged; level is a gain node's job.
   only the instrument's ports, so the stage breaks none.
 - **A project saved before level stages** has instruments without one: the soundfont
   node feeds the audio output directly. Such an instrument opens, plays and bounces as
-  it did, and its audition is as quiet as it is. `track sound` on it gives it a stage
-  at its new preset's level, in that command's batch, so `undo` takes the stage back
-  with the sound.
+  it did, and its audition is as quiet as it is; no problem is listed and the views
+  show nothing new. `track sound` on it gives it a stage at its new preset's level
+  (`addLevelStage`), in that command's batch, so `undo` takes the stage back with the
+  sound. An instrument of any other shape is left without one.
 - **No limiter.** Several loud tracks at once can pass full scale; the bounce says
   how many samples it clipped, and the faders bring it back.
 

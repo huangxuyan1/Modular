@@ -296,7 +296,8 @@ wire from a value source there. It is set from the preset whenever the sound is 
 so that the preset plays at a normal DAW level and the track's fader at 0 dB means that
 level. Known by its wires alone. An instrument made before level stages has none and
 plays as it did.
-_Avoid_: normalization (nothing is rendered or measured), trim, makeup gain
+_Avoid_: normalization (no rendering is measured: the level is read from the preset's
+zones), trim, makeup gain
 
 **Solo node**:
 The one top-level node every mixer strip sends its solo flag to, which says whether any

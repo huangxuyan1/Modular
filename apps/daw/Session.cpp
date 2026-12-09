@@ -374,10 +374,10 @@ Edit trackSound(Workspace& project, const Words& words) {
   const auto parsed =
       std::make_shared<nodes::SoundFont>(nodes::SoundFont::parse(readFile(words[3])));
   // Found here, apart from the project: it reads every sample the preset plays.
-  const auto level = gainOf(soundFontLevel(*parsed, {preset.first, preset.second}));
-  return [&project, track, file, parsed, preset, level] {
+  const auto gain = soundFontGain(*parsed, {preset.first, preset.second});
+  return [&project, track, file, parsed, preset, gain] {
     setTrackSound(project, track, file, std::move(*parsed), preset.first, preset.second,
-                  level);
+                  gain);
     const auto fileName = file.filename().u8string();
     return nameOf(project, {}, track) + " plays soundfont " +
            std::string(fileName.begin(), fileName.end()) + ", preset " +
@@ -997,7 +997,7 @@ std::string Session::audition(const Words& words) {
   // Rendered here, on the session's thread, which alone reads the project;
   // the device adds it to what it plays, stopped or playing.
   const auto rendering =
-      renderKey(*font, instrumentLevelOf(project_, track), static_cast<std::uint8_t>(key),
+      renderKey(*font, instrumentGainOf(project_, track), static_cast<std::uint8_t>(key),
                 static_cast<std::uint8_t>(velocity));
   std::vector<float> left(rendering.frames), right(rendering.frames);
   for (std::size_t i = 0; i < rendering.frames; ++i) {

@@ -7,7 +7,9 @@
 // bank keeps headroom for 16 channels in one synth, so its presets play far
 // below a DAW's level; a DAW track is one instrument with its own fader. The
 // instrument's level stage (Project.h) makes up the difference, set from the
-// preset whenever the sound is chosen.
+// preset whenever the sound is chosen. The level is read from the preset's
+// zones, as the soundfont node's note-on takes them, so a change to how the
+// node sums a voice's gain is a change here too.
 namespace modular::daw {
 
 // Where a preset's loudest note at velocity 127 should peak, in dBFS.
@@ -29,9 +31,16 @@ inline constexpr double kMostLevel = 40.0;
 // and its pan's equal-power share of that side. The loudest side of the
 // loudest key decides. A sum of peaks overstates zones that do not peak
 // together, so such a preset plays a little lower; the file's own modulators,
-// the envelopes, the filter's cutoff and the LFOs are not read. Rounded to a
-// tenth, it is the same in every build.
+// the envelopes, the filter's cutoff and the LFOs are not read.
+//
+// It uses the maths library, whose last place differs between builds (see
+// nodes/src/SoundFontMaths.h). Rounded to a tenth, the level differs between
+// builds only if it falls within that last place of a twentieth of a decibel.
 double soundFontLevel(const nodes::SoundFont& font,
                       nodes::SoundFont::PresetNumber preset);
+
+// The gain a level stage holds for the preset: soundFontLevel's, as gainOf
+// (Mixer.h) turns decibels into the gain a value source holds.
+float soundFontGain(const nodes::SoundFont& font, nodes::SoundFont::PresetNumber preset);
 
 } // namespace modular::daw

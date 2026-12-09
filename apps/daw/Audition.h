@@ -18,9 +18,9 @@ inline constexpr double kAuditionBeats = 1.0;
 
 // The key as a bounce of a one-note song renders it: held for kAuditionBeats
 // on channel 1, then rung out by the bounce's rule, through a level stage at
-// `level`, the gain its track's instrument plays at (instrumentLevelOf).
-// Throws for a soundfont node that holds no playable file.
-Rendering renderKey(const nodes::SoundFontNode& font, float level, std::uint8_t key,
+// `gain`, the gain its track's instrument plays at (instrumentGainOf). Throws
+// for a soundfont node that holds no playable file.
+Rendering renderKey(const nodes::SoundFontNode& font, float gain, std::uint8_t key,
                     std::uint8_t velocity);
 
 } // namespace modular::daw

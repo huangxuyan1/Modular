@@ -20,6 +20,7 @@
 
 #include "Bounce.h"
 #include "InstrumentLevel.h"
+#include "Project.h"
 #include "Session.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
@@ -1147,6 +1148,8 @@ TEST_CASE("a level brings the preset's loudest note at velocity 127 to peak at -
   CHECK(levelOf({{steady(16384), {set(gen::kVelocity, 64)}}}) == 19.1);
   // A resonance of 10 dB costs 5 dB at DC.
   CHECK(levelOf({{steady(16384), {set(gen::kInitialFilterQ, 100)}}}) == 12.2);
+  // A level stage holds that level's gain.
+  CHECK(daw::soundFontGain(levelFont({{steady(16384), {}}}), {0, 0}) == gainAt(7.2));
 }
 
 TEST_CASE("a level sums each side's zones on a key, and the loudest key decides") {
@@ -1309,6 +1312,28 @@ TEST_CASE("an instrument saved without a level stage opens and plays as it was, 
   runOk(old, "save " + folder.quoted("undone.modular"));
   CHECK(folder.read("undone.modular") == opened);
   CHECK(rendered(old).left == before.left);
+}
+
+TEST_CASE("an instrument of another shape is given no level stage") {
+  Folder folder;
+  const auto font = folder.write("tone.sf2", toneFont());
+  Session old;
+  runOk(old, "open " + folder.write("old.modular", std::string(kSavedBeforeStrips)));
+  const auto keys = trackNamed(old, "Keys");
+  // Keys's soundfont node no longer feeds its audio output.
+  auto& graph = instrumentGraph(old, keys);
+  for (const auto id : nodesOf<BoundaryNode>(graph)) {
+    const auto& boundary = as<BoundaryNode>(graph, id);
+    if (boundary.direction() == BoundaryDirection::Output)
+      graph.disconnect(id, boundary.port());
+  }
+  CHECK(runOk(old, "track sound Keys " + font) ==
+        "Keys plays soundfont tone.sf2, preset 0:0\n");
+  CHECK_FALSE(daw::levelPlaceOf(old.workspace(), keys));
+  CHECK(instrumentGraph(old, keys).nodeCount() == 3);
+  CHECK(daw::instrumentGainOf(old.workspace(), keys) == 1.0f);
+  CHECK_FALSE(daw::addLevelStage(old.workspace(), keys, 2.0f));
+  CHECK(instrumentGraph(old, keys).nodeCount() == 3);
 }
 
 TEST_CASE("an audition sounds at its track's level, with a level stage or without") {

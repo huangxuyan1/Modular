@@ -19,9 +19,7 @@ namespace modular::daw {
 namespace {
 
 using nodes::ClipNode;
-using nodes::ConstFloatNode;
 using nodes::EventMergeNode;
-using nodes::GainNode;
 using nodes::MixNode;
 using nodes::SoundFontNode;
 
@@ -35,32 +33,6 @@ ClipNode& requireClip(Graph& inner, NodeId clip) {
   auto* found = dynamic_cast<ClipNode*>(&inner.node(clip));
   if (!found) throw std::invalid_argument("clip: not a clip node");
   return *found;
-}
-
-// Sets the level stage after the soundfont node `font`, in the track's
-// instrument at `path`, to `level`. An instrument made before level stages,
-// whose soundfont node feeds its audio output directly, is given one there.
-void setLevel(Workspace& project, NodeId track, const GraphPath& path, NodeId font,
-              float level) {
-  if (const auto stage = levelPlaceOf(project, track)) {
-    setValueSource(project, path, stage->source, level);
-    return;
-  }
-  const auto& graph = project.graphAt(path);
-  const auto out = static_cast<const SoundFontNode&>(graph.node(font)).out();
-  const auto wires = graph.connectionsOf(font, out);
-  if (wires.size() != 1) return;
-  const auto audio = wires[0];
-  const auto* boundary = dynamic_cast<const BoundaryNode*>(&graph.node(audio.dstNode));
-  if (!boundary || boundary->direction() != BoundaryDirection::Output) return;
-  project.disconnect(path, audio.dstNode, audio.dstPort);
-  const auto source = project.addNode<ConstFloatNode>(path, level);
-  const auto gain = project.addNode<GainNode>(path, 2u);
-  const auto& gainNode = static_cast<const GainNode&>(graph.node(gain));
-  const auto value = static_cast<const ConstFloatNode&>(graph.node(source)).value();
-  project.connect(path, font, out, gain, gainNode.in());
-  project.connect(path, source, value, gain, gainNode.gain());
-  project.connect(path, gain, gainNode.out(), audio.dstNode, audio.dstPort);
 }
 
 } // namespace
@@ -98,7 +70,7 @@ void removeTrack(Workspace& project, NodeId track) {
 
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    nodes::SoundFont font, std::uint16_t bank, std::uint16_t program,
-                   float level) {
+                   float gain) {
   const auto place = soundFontPlaceOf(project, track);
   if (!place)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
@@ -135,7 +107,12 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
     else
       throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }
-  setLevel(project, track, path, fresh, level);
+  // The level stage follows the preset; an instrument made before stages is
+  // given one.
+  if (const auto stage = levelPlaceOf(project, track))
+    setValueSource(project, stage->path, stage->source, gain);
+  else
+    addLevelStage(project, track, gain);
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {
