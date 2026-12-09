@@ -594,6 +594,78 @@ TEST_CASE("a note's end dragged resizes it, and several by the same change") {
   CHECK(drag.release(selection) == "note resize #7 #9 1-2 -0.25");
 }
 
+TEST_CASE("a right-click on a note removes it, and on empty grid does nothing") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteErase erase;
+  CHECK_FALSE(erase.active());
+  // On note 2, its end included.
+  erase.press(view, kTrack, clip, beatX(view, 9.5), keyY(view, 64));
+  CHECK(erase.active());
+  CHECK(erase.numbers() == Numbers{2});
+  CHECK(erase.takes(clip.notes[1]));
+  CHECK_FALSE(erase.takes(clip.notes[0]));
+  CHECK(erase.release() == "note remove #7 #9 2");
+  CHECK_FALSE(erase.active());
+  erase.press(view, kTrack, clip, beatX(view, 10) - 1, keyY(view, 64));
+  CHECK(erase.release() == "note remove #7 #9 2");
+  // Empty grid: beside note 2 on its key, and above it.
+  erase.press(view, kTrack, clip, beatX(view, 10) + 1, keyY(view, 64));
+  CHECK(erase.active());
+  CHECK(erase.numbers().empty());
+  CHECK_FALSE(erase.release());
+  erase.press(view, kTrack, clip, beatX(view, 9.5), keyY(view, 65));
+  CHECK_FALSE(erase.release());
+}
+
+TEST_CASE("a right-drag takes every note the pointer passes over, however fast") {
+  const auto view = roll();
+  const ClipView clip = riff();
+  daw_gui::NoteErase erase;
+  // Pressed on note 1, straight up past key 72 at its beat, then along key 72
+  // over note 4: notes 2 and 3 lie between, and are not passed over.
+  erase.press(view, kTrack, clip, beatX(view, 8.2), keyY(view, 60));
+  erase.move(view, beatX(view, 8.2), keyY(view, 75));
+  erase.move(view, beatX(view, 8.2), keyY(view, 72));
+  CHECK(erase.numbers() == Numbers{1});
+  erase.move(view, beatX(view, 14), keyY(view, 72));
+  CHECK(erase.numbers() == Numbers{1, 4});
+  CHECK(erase.takes(clip.notes[3]));
+  CHECK(erase.release() == "note remove #7 #9 1,4");
+
+  // One move from empty grid down across beat 9.5 passes over note 2 alone,
+  // and one along key 67 over note 3; back over note 3, it is taken once.
+  erase.press(view, kTrack, clip, beatX(view, 9.5), keyY(view, 70));
+  erase.move(view, beatX(view, 9.5), keyY(view, 50));
+  CHECK(erase.numbers() == Numbers{2});
+  erase.move(view, beatX(view, 2), keyY(view, 67));
+  CHECK(erase.numbers() == Numbers{2});
+  erase.move(view, beatX(view, 20), keyY(view, 67));
+  erase.move(view, beatX(view, 2), keyY(view, 67));
+  CHECK(erase.numbers() == Numbers{2, 3});
+  CHECK(erase.release() == "note remove #7 #9 2-3");
+
+  // Escape: nothing.
+  erase.press(view, kTrack, clip, beatX(view, 8.2), keyY(view, 60));
+  erase.move(view, beatX(view, 14), keyY(view, 72));
+  erase.cancel();
+  CHECK_FALSE(erase.active());
+  CHECK_FALSE(erase.release());
+}
+
+TEST_CASE("a right-drag takes only the notes the grid shows") {
+  auto view = roll();
+  const ClipView clip = riff();
+  // Key 70 at the top: note 4, key 72, lies above the grid, under the ruler.
+  view.keys.scroll = 127 - 70;
+  daw_gui::NoteErase erase;
+  erase.press(view, kTrack, clip, beatX(view, 2), keyY(view, 66));
+  erase.move(view, beatX(view, 2), keyY(view, 72));
+  erase.move(view, beatX(view, 14), keyY(view, 72));
+  CHECK(erase.numbers().empty());
+  CHECK_FALSE(erase.release());
+}
+
 TEST_CASE("the selection keeps notes by what they are and forgets those gone") {
   const ClipView clip = riff();
   daw_gui::NoteSelection selection;

@@ -34,6 +34,8 @@ constexpr ImU32 kOutsideColour = IM_COL32(0, 0, 0, 70);
 constexpr ImU32 kBeforeContentColour = IM_COL32(0, 0, 0, 130);
 constexpr ImU32 kBoxColour = IM_COL32(235, 160, 70, 255);
 constexpr ImU32 kPlayheadColour = IM_COL32(240, 90, 80, 255);
+// A note the right button has taken, drawn as an outline until the release.
+constexpr ImU32 kErasedNoteColour = IM_COL32(240, 90, 80, 255);
 
 // The wheel scrolls this many lines of text a notch, and zooms by this factor.
 constexpr float kWheelLines = 3.0f;
@@ -105,6 +107,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
     track_ = clip_ = modular::kNoNode;
     selection_.clear();
     drag_.cancel();
+    erase_.cancel();
     ImGui::TextDisabled("Select a clip in the arrangement to see its notes.");
     return;
   }
@@ -113,6 +116,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
     clip_ = clip->id;
     selection_.clear();
     drag_.cancel();
+    erase_.cancel();
     show_ = true;
   }
   // Between lines, the selection holds only notes the clip has.
@@ -229,19 +233,34 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
   if (!ImGui::IsItemActive()) heldKey_ = -1;
   bool hovered = ImGui::IsItemHovered();
 
-  // The grid: drawing, moving and resizing notes, and the box.
+  // The grid: with the left button drawing, moving and resizing notes, and
+  // the box; with the right, removing the notes it passes over.
   ImGui::SetCursorScreenPos(topLeft(frame.grid));
-  ImGui::InvisibleButton("##grid", ImVec2(std::max(frame.grid.width, 1.0f),
-                                          std::max(frame.grid.height, 1.0f)));
+  ImGui::InvisibleButton("##grid",
+                         ImVec2(std::max(frame.grid.width, 1.0f),
+                                std::max(frame.grid.height, 1.0f)),
+                         ImGuiButtonFlags_MouseButtonLeft |
+                             ImGuiButtonFlags_MouseButtonRight);
   // A drag starts only when its line could be sent.
-  if (ImGui::IsItemActivated() && !console_.busy())
-    drag_.press(roll_, track.id, clip, selection_, x, y, io.KeyCtrl, snap_);
-  if (ImGui::IsItemActive() && dragging()) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) drag_.cancel();
-    else drag_.move(roll_, x, y);
+  if (ImGui::IsItemActivated() && !console_.busy()) {
+    if (GImGui->ActiveIdMouseButton == ImGuiMouseButton_Right)
+      erase_.press(roll_, track.id, clip, x, y);
+    else
+      drag_.press(roll_, track.id, clip, selection_, x, y, io.KeyCtrl, snap_);
   }
-  if (ImGui::IsItemDeactivated())
+  if (ImGui::IsItemActive() && dragging()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      drag_.cancel();
+      erase_.cancel();
+    } else {
+      drag_.move(roll_, x, y);
+      erase_.move(roll_, x, y);
+    }
+  }
+  if (ImGui::IsItemDeactivated()) {
     if (const auto line = drag_.release(selection_)) send(*line);
+    if (const auto line = erase_.release()) send(*line);
+  }
   hovered = hovered || ImGui::IsItemHovered();
 
   // The wheel scrolls the keys; with Shift, or sideways, it scrolls time; with
@@ -344,6 +363,10 @@ void PianoRollView::drawNotes(const ClipView& clip) {
   };
   for (const NoteView& note : clip.notes) {
     const Area area = noteArea(roll_, clip, note);
+    if (erase_.takes(note)) {
+      box(area, kErasedNoteColour, false);
+      continue;
+    }
     const double start = origin + note.start;
     const bool heard = start >= clip.start && start < windowEnd;
     const bool selected = selection_.holds(note);

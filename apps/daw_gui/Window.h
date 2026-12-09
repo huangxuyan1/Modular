@@ -13,6 +13,7 @@
 #include "LoopRegion.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
+#include "Selection.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -46,14 +47,17 @@ public:
   // The project's file and whether it has unsaved changes (windowTitle).
   std::string title() const;
 
-  // The clip the user selected, by its track's id and its own; a track alone,
-  // its header clicked, with no clip; nothing at all when nothing is selected.
-  // Where the user is looking, never in the project.
-  struct Selection {
-    modular::NodeId track = modular::kNoNode;
-    modular::NodeId clip = modular::kNoNode;
-  };
-  const Selection& selection() const { return selection_; }
+  // The clip the user selected last, by its track's id and its own, which the
+  // piano roll shows; a track alone, its header clicked, with no clip; nothing
+  // at all when nothing is selected. Where the user is looking, never in the
+  // project.
+  using Selection = Pick;
+  const Selection& selection() const { return selection_.current(); }
+  // Every clip selected, by a click, Ctrl with clicks or a box, in the order
+  // selected; none for a track alone.
+  const std::vector<Pick>& selectedClips() const { return selection_.clips(); }
+  // The box being drawn from empty lane space, if any, and the clips it touches.
+  const ClipBox& clipBox() const { return box_; }
   // The arrangement's geometry as last drawn, scroll and zoom included.
   const ArrangementView& arrangement() const { return arrangement_; }
   // The drag in progress, if any, and its preview.
@@ -84,7 +88,10 @@ private:
   void drawTrackForm();
   void startRename(const modular::daw::ViewData& view, Selection target);
   void startTrackForm(modular::NodeId track);
-  void removeSelected();
+  // Delete, Backspace and the Edit menu's Delete: the notes selected in the
+  // piano roll while it shows, else the selected clips, else the track.
+  bool canDelete() const;
+  void deleteSelected();
   void drawBottomPane();
   void drawSplitter();
   void drawConsole();
@@ -96,9 +103,10 @@ private:
   void playOrStop();
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
-  // Whether a press on the arrangement has taken a clip, an edge, a header or
-  // the ruler, or one on the piano roll's grid a note or its end, dragged yet
-  // or not.
+  // Whether a press on the arrangement has taken a clip, an edge, a header,
+  // the ruler or empty lane space for a box, or one on the piano roll's grid a
+  // note or its end, or its right button the notes it passes, dragged yet or
+  // not.
   bool pressed() const;
   void editKeys();
   void drawEditMenu();
@@ -113,7 +121,11 @@ private:
   FileMenu files_;
   // Where the user is looking, never part of the project.
   ArrangementView arrangement_;
-  Selection selection_;
+  ArrangementSelection selection_;
+  // A clip pressed with Ctrl: on release it joins the selection or leaves it,
+  // unless the press became a copy.
+  std::optional<Pick> ctrlClip_;
+  ClipBox box_;
   Drag drag_;
   ClipEdit edit_;
   RulerPress ruler_;
@@ -125,11 +137,13 @@ private:
   BottomPane pane_;
   float splitterGrab_ = 0;
   // Whether the bottom pane showed the piano roll in the last frame, so Delete
-  // removes its selected notes.
+  // and Backspace remove its selected notes.
   bool pianoOpen_ = false;
-  // The clip or track whose menu is open, and the beat it was opened at.
+  // The clip or track whose menu is open, the beat it was opened at, and the
+  // clips its Remove takes: the selection, when the clip is in it.
   Selection menuTarget_;
   double menuBeat_ = 0;
+  std::vector<Pick> menuClips_;
   // A name being edited in place, until Enter or a click elsewhere sends it
   // and Escape drops it.
   struct Rename {
