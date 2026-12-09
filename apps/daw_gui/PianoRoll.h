@@ -304,8 +304,6 @@ public:
   // The preview, held or pending: whether the note is taken, and the numbers
   // of those taken, ascending.
   bool takes(const modular::daw::NoteView& note) const;
-  // The numbers of the notes a move or a resize acts on, ascending.
-  const std::vector<std::size_t>& numbers() const { return numbers_; }
   std::vector<std::size_t> numbers() const { return numbers_; }
 
 private:
