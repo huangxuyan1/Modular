@@ -2,10 +2,10 @@
 
 **What to build:** on Stop (the Stop button, Space, or `stop` at the prompt) the song's
 sound ends at the press, and the playhead stays exactly where the window drew it; the
-next Play starts from there. See the [spec](../spec.md): "The loop and the transport". A finding from
-the user's second by-hand try, 2026-12-09: "Whenever I hit stop, the playhead kind of
-jumps forward a little bit... whenever the user hits stop, it kind of still going for a
-little while."
+next Play starts from there. See the [spec](../spec.md): "The loop and the transport".
+A finding from the user's second by-hand try, 2026-12-09: "Whenever I hit stop, the
+playhead kind of jumps forward a little bit... whenever the user hits stop, it kind of
+still going for a little while."
 
 **Musician.** I press Stop and the song stops at once, and the playhead stays where I
 saw it.
@@ -16,45 +16,107 @@ saw it.
 
 **Behaviour**
 
-- [ ] Stop drops the song's blocks the device still queues, so the sound ends within
-      about one block of the command, with a fade of a few milliseconds so there is no
-      click.
-- [ ] The timer is set to the beat heard at the command (what `Playback::heard()`
+- [x] Stop drops the song's blocks the device still queues, so the sound ends within
+      about two blocks of the command, 11 to 23 ms measured. ~~With a fade of a few milliseconds so there is
+      no click.~~ No fade: on the Windows device a fade written after the drop is heard
+      alone, about 30 ms after the cut (see Evidence, "Decided here").
+      Remains: whether the cut clicks is for the user's ears.
+- [x] The timer is set to the beat heard at the command (what `Playback::heard()`
       computes, read at the press, to within one block), not the beat made.
       `stopped at bar ...` prints it, and the window draws the playhead there: no jump.
       With the loop on, the beat heard may be on the previous lap; that is honoured.
-- [ ] The next Play starts from that beat, so nothing the device dropped is skipped.
-- [ ] With the device always on, it stays open and goes on with silence. With it off
+- [x] The next Play starts from that beat, so nothing the device dropped is skipped.
+- [x] With the device always on, it stays open and goes on with silence. With it off
       (`device always-on off`), it closes after Stop without playing out the song.
-- [ ] An auditioned key still sounding at Stop may be cut with the song (decided by the
+- [x] An auditioned key still sounding at Stop is cut with the song (decided by the
       hub).
-- [ ] PR 79's rule holds: the play thread never reads the project.
+- [x] PR 79's rule holds: the play thread never reads the project. The drop is a call
+      on the device; the beat heard is read on the session's thread.
 
 **Proof**
 
-- [ ] Session tests with a test device: after `stop` the device receives no more of the
-      song beyond the fade; `status` after Stop equals the beat heard at the press; the
-      next Play's first block starts at that beat; the loop case; the device-off case.
-- [ ] Measured on the real device, before and after, with
+- [x] Session tests with a test device: after `stop` the device receives no more of the
+      song; `status` after Stop equals the beat heard at the press; the next Play's
+      first block starts at that beat; the loop case; the device-off case; a key cut
+      with the song; on a real play thread, with the device's write held, the beat
+      printed at Stop is the one `status` printed, and after the drop only silence.
+- [x] Measured on the real device, before and after, with
       `build/windows/Release/daw_cli.exe` fed `play`, `status`, `stop`, `status` on an
       empty project: the playhead's jump on Stop and how long sound continues.
-- [ ] `docs/daw.md` ("The sound device", Play and Stop), `docs/daw-gui.md`,
-      `docs/node-io.md` (if `AudioOutputNode` gains a call) and the comments in
+- [x] `docs/daw.md` ("The sound device", Play and Stop), `docs/daw-gui.md`,
+      `docs/node-io.md` (`AudioOutputNode::drop()`) and the comments in
       `apps/daw/Playback.h` follow.
 
 ## Facts found before the work
 
-- `Playback::stop()` in `apps/daw/Playback.cpp` sets the timer to `loop->position()`,
-  the beat made, and leaves the queued blocks to play out. The comment on `stop()` in
-  `Playback.h` describes that; it was ticket 21's choice, which the user's finding
+- `Playback::stop()` in `apps/daw/Playback.cpp` set the timer to `loop->position()`,
+  the beat made, and left the queued blocks to play out. The comment on `stop()` in
+  `Playback.h` described that; it was ticket 21's choice, which the user's finding
   reverses.
 - The device is `WindowsDevice` in `apps/daw/DefaultDevice.cpp`, over
   `nodes::AudioOutputNode` (`nodes/src/AudioOutputNode.cpp`): WinMM waveOut, 8 buffers
   of 512 frames at 48 kHz, about 85 ms. `waveOutReset` returns every queued buffer at
   once. The `SoundDevice` interface in `Playback.h` (`write`, `finish`, `queued`,
-  `running`) has no call to drop what it queued.
+  `running`) had no call to drop what it queued.
 - Measured on an empty project: `bar 2:2.739, playing` then `stopped at bar 2:2.931`;
   a second run `3:2.899` then `3:3.091`. That is 0.192 beat, about 96 ms at 120 BPM, on
   every Stop: the 8 queued blocks plus the one being made.
 - `Session::view()` (`apps/daw/Session.cpp`) shows `heard()` while playing, and the
   timer's position when stopped.
+
+## Evidence
+
+**Measured** on the user's default output, before and after, two ways.
+
+`daw_cli.exe` (Release) on an empty project, fed `play`, then after two seconds
+`status`, `stop`, `status`, four runs each:
+
+| | `status` while playing | `stopped at` | jump |
+|---|---|---|---|
+| before | 1:4.925, 2:1.032, 2:1.117, 2:1.224 | 2:1.117, 2:1.224, 2:1.309, 2:1.416 | 0.192 beat (96 ms) every time |
+| after | 1:4.947, 2:1.053, 2:1.139, 2:1.224 | the same four | none |
+
+An in-process probe around the session, with the real Windows device wrapped so that
+only zeros reach it (nothing was heard), a track holding one note for 200 beats, and
+six Stops each, timing from the `stop` command to the moment the device was done with
+the song's last block, played or dropped:
+
+| | before | after |
+|---|---|---|
+| playhead jump | 0.192 beat in five of six, 0.213 in one | none in all six |
+| song still leaving the device after the command | 92 to 104 ms | 11 to 23 ms |
+| `stop` answers in | 0.16 to 0.33 ms | 0.16 to 0.25 ms |
+
+After, the drop begins 1 to 12 ms after the command, when the device takes the block
+it was writing, and `waveOutReset` takes about 10.2 ms each time, 8 blocks dropped.
+The device's own output latency comes on top of both columns alike and is not measured.
+
+**Built.** `SoundDevice` gains `drop()`: drop the blocks written and not played, at once,
+and say how many; a device that plays a block as it takes it has none. `Playback::stop()`
+reads `heard()` under the play loop's lock at the call, falling back to the beat made
+when nothing is queued or the loop failed, sets the timer to it, cuts a key still
+sounding and asks the device's thread for a cut: at its next turn the thread calls
+`drop()` outside the lock and goes on with silence. Stepped by hand, Stop drops at once.
+`close()` (and so `quit`) carries out a cut not yet made before it closes the device.
+`WindowsDevice::drop()` calls the new `AudioOutputNode::drop()`, which calls
+`waveOutReset` on the processing thread and keeps the device open.
+
+**Decided here:**
+- **No fade.** A first version faded the first 5 ms of what was dropped into the next
+  block. Measured, `waveOutReset` takes about 10 ms, and the device then plays nothing
+  for about 30 ms: written straight after the reset with the queue filled at once, the
+  first block was done 39.8 ms after it, the next ones every 10 ms. So that fade would
+  be heard alone, a short blip about 30 ms after the cut, which is worse than the cut.
+  The cut is abrupt, as the end of the queue was before. A fade before the cut needs
+  either a shorter queue while playing or a volume ramp on the device, both outside
+  this ticket; asked in the PR.
+- A loop that failed made no beats after the failure, so its Stop keeps the beat made,
+  as before.
+- `quit` while playing drops the song's queue as Stop does, rather than playing it out.
+
+**Not heard by anyone:** the cut through the speakers, and whether it clicks. Measured
+only at the device's queue.
+
+## Review
+
+Pending.

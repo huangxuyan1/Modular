@@ -2225,10 +2225,9 @@ TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the d
       }});
   // A note held for 64 beats: every block of the song sounds.
   session.run("track add Steady " + folder.write("steady.sf2", steadyFont(8000, -12000)));
-  session.run("clip import Steady " +
-              folder.write("song.mid", miditest::midiFile({miditest::noteOn(0, 60, 127),
-                                                           miditest::noteOff(480 * 64, 60)},
-                                                          480 * 64)));
+  const auto held = miditest::midiFile(
+      {miditest::noteOn(0, 60, 127), miditest::noteOff(480 * 64, 60)}, 480 * 64);
+  session.run("clip import Steady " + folder.write("song.mid", held));
   session.openDevice();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   auto waitFor = [&](auto done) {
@@ -2240,7 +2239,10 @@ TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the d
     const std::lock_guard<std::mutex> lock(shared->mutex);
     return shared->played.size();
   };
-  REQUIRE(waitFor([&] { return session.run("device") == "sound device always on, open\n"; }));
+  const auto isOpen = [&] {
+    return session.run("device") == "sound device always on, open\n";
+  };
+  REQUIRE(waitFor(isOpen));
   CHECK(session.run("play") == "playing from bar 1:1\n");
   REQUIRE(waitFor([&] { return played() >= 40; }));
 
