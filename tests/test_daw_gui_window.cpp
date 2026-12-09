@@ -3500,7 +3500,8 @@ TEST_CASE("a loop handle let go keeps the range there while its line runs, stopp
   toolkit.press(window, timeline.x(16), strip);
   toolkit.move(window, timeline.x(13.2), strip);
   toolkit.move(window, timeline.x(11.6), strip);
-  letGoAndWatch(toolkit, window, console, [&](const std::string&) { band(0, 12, false); });
+  letGoAndWatch(toolkit, window, console,
+                [&](const std::string&) { band(0, 12, false); });
   CHECK(linesOf(console) == Lines{"loop 1:1 4:1"});
 
   // Playing, with the loop on: the start, from bar 1 to beat 4.3.
@@ -3538,7 +3539,9 @@ TEST_CASE("a clip moved, trimmed or copied stays where it was let go while its l
   toolkit.frame(window);
   const Rects before = clips();
   std::vector<Drawn> seen;
-  const auto record = [&](const std::string&) { seen.push_back({console.busy(), clips()}); };
+  const auto record = [&](const std::string&) {
+    seen.push_back({console.busy(), clips()});
+  };
   // Every frame from the release on drew the clips as the last one, drawn from
   // the view data after the line, does; and the line moved something.
   const auto steady = [&] {
@@ -3561,7 +3564,8 @@ TEST_CASE("a clip moved, trimmed or copied stays where it was let go while its l
     toolkit.move(window, song.beatX(37.4), y);
     letGoAndWatch(toolkit, window, console, record);
     steady();
-    CHECK(song.sent() == Lines{"clip move " + idOf(bass) + ' ' + idOf(clip.id) + " 10:1"});
+    CHECK(song.sent() ==
+          Lines{"clip move " + idOf(bass) + ' ' + idOf(clip.id) + " 10:1"});
   }
   SUBCASE("trimmed") {
     // Bass's second clip's end, from beat 48 to 44.
@@ -3615,7 +3619,9 @@ TEST_CASE("a note drawn, moved, resized or erased stays as it was let go while i
   toolkit.frame(window);
   const Rects before = notes();
   std::vector<Drawn> seen;
-  const auto record = [&](const std::string&) { seen.push_back({console.busy(), notes()}); };
+  const auto record = [&](const std::string&) {
+    seen.push_back({console.busy(), notes()});
+  };
   const auto steady = [&] {
     REQUIRE_FALSE(seen.empty());
     const Rects& last = seen.back().rects;
