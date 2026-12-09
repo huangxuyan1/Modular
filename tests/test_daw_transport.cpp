@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "Bounce.h"
+#include "Project.h"
 #include "Session.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
@@ -656,11 +657,18 @@ TEST_CASE("a project saved by the walking skeleton opens, plays and bounces as b
   CHECK(session.view().others.empty());
   CHECK_FALSE(session.view().transport.loop.has_value());
 
-  // It bounces the bytes the same song built today bounces: a transport with
-  // its loop off sounds as a bare timer.
+  // It bounces the bytes the same song built today bounces, once its level
+  // stages, which the old instruments lack, are at a gain of 1: a transport
+  // with its loop off sounds as a bare timer.
   Folder built;
   Session today;
   buildSong(today, built);
+  for (const auto& track : today.view().tracks) {
+    const auto stage = daw::levelPlaceOf(today.workspace(), track.id);
+    REQUIRE(stage);
+    auto& graph = today.workspace().graphAt(stage->path);
+    static_cast<ConstFloatNode&>(graph.node(stage->source)).setConstant(1.0f);
+  }
   const auto bytes = bounceBytes(today, built, "today.wav");
   CHECK(bounceBytes(session, folder, "old.wav") == bytes);
 

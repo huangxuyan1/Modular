@@ -190,6 +190,8 @@ add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.
   apps/daw/Notes.cpp apps/daw/Audition.cpp)
 # The transport supernode and the loop commands.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
+# The level a soundfont instrument plays its preset at.
+target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)

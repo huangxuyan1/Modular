@@ -7,6 +7,7 @@
 #include <typeinfo>
 
 #include "Project.h"
+#include "Wiring.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -34,19 +35,6 @@ const Graph& innerOf(const Workspace& project, NodeId track) {
   const auto* found = dynamic_cast<const Supernode*>(&project.graph().node(track));
   if (!found) throw std::invalid_argument("track: not a supernode");
   return found->inner();
-}
-
-// The node feeding the input, if exactly one wire comes in and its node is a T.
-template <class T>
-std::optional<NodeId> feeder(const Graph& graph, NodeId node, PortId port) {
-  const auto wires = graph.connectionsOf(node, port);
-  std::optional<NodeId> found;
-  for (const auto& wire : wires) {
-    if (wire.dstNode != node || wire.dstPort != port) continue;
-    if (found || typeid(graph.node(wire.srcNode)) != typeid(T)) return std::nullopt;
-    found = wire.srcNode;
-  }
-  return found;
 }
 
 template <class T>
@@ -89,11 +77,7 @@ SettingStep setConstant(float value) {
 void setSource(Workspace& project, NodeId track, NodeId StripPlace::*which, float value) {
   const auto place = stripOf(project, track);
   if (!place) throw std::invalid_argument("track: it has no mixer strip");
-  const auto source = (*place).*which;
-  const auto& node = nodeAs<ConstFloatNode>(innerOf(project, track), source);
-  const float was = node.constant();
-  if (value == was) return; // no change, so no step of undo
-  project.changeSetting({track}, source, setConstant(value), setConstant(was));
+  setValueSource(project, {track}, (*place).*which, value);
 }
 
 float flag(bool set) { return set ? 1.0f : 0.0f; }
@@ -147,31 +131,6 @@ void stripWith(Edit& edit, NodeId fromNode, PortId fromPort, NodeId audioOut,
   edit.connect(gateGain, gateGainNode.out(), meter, meterNode.in());
   edit.connect(meter, meterNode.out(), audioOut, audioOutPort);
 }
-
-struct PlainEdit {
-  Graph& target;
-  const Graph& graph() const { return target; }
-  template <class T, class... Args>
-  NodeId add(Args&&... args) {
-    return target.addNode<T>(std::forward<Args>(args)...);
-  }
-  void connect(NodeId src, PortId srcPort, NodeId dst, PortId dstPort) {
-    target.connect(src, srcPort, dst, dstPort);
-  }
-};
-
-struct JournalEdit {
-  Workspace& project;
-  GraphPath path;
-  const Graph& graph() const { return project.graphAt(path); }
-  template <class T, class... Args>
-  NodeId add(Args&&... args) {
-    return project.addNode<T>(path, std::forward<Args>(args)...);
-  }
-  void connect(NodeId src, PortId srcPort, NodeId dst, PortId dstPort) {
-    project.connect(path, src, srcPort, dst, dstPort);
-  }
-};
 
 // The track's face port that its inner boundary of this name exposes.
 PortId facePort(const Workspace& project, NodeId track, BoundaryDirection direction,
@@ -306,11 +265,20 @@ bool ensureStrips(Workspace& project) {
   return changed;
 }
 
+void setValueSource(Workspace& project, const GraphPath& path, NodeId source,
+                    float value) {
+  const float was = nodeAs<ConstFloatNode>(project.graphAt(path), source).constant();
+  if (value == was) return; // no change, so no step of undo
+  project.changeSetting(path, source, setConstant(value), setConstant(was));
+}
+
+float gainOf(double decibels) {
+  if (std::isinf(decibels) && decibels < 0) return 0.0f;
+  return static_cast<float>(std::pow(10.0, decibels / 20.0));
+}
+
 void setVolume(Workspace& project, NodeId track, double decibels) {
-  const float gain = std::isinf(decibels) && decibels < 0
-                         ? 0.0f
-                         : static_cast<float>(std::pow(10.0, decibels / 20.0));
-  setSource(project, track, &StripPlace::volume, gain);
+  setSource(project, track, &StripPlace::volume, gainOf(decibels));
 }
 
 void setPan(Workspace& project, NodeId track, double pan) {

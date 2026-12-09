@@ -35,7 +35,9 @@ inside the transport: timer ──► loop node ──► transport out
 inside Bass: transport in ─┬─► clip ─┬─► merge ──► instrument ──► strip ──► audio out
                            └─► clip ─┘
 
-inside the instrument: MIDI in ──► soundfont node ──► audio out
+inside the instrument: MIDI in ──► soundfont node ──► level gain ──► audio out
+                                                           ▲
+                                                     level source
 ```
 
 - **A new project** holds three nodes: the transport, a stereo mix node with one free
@@ -61,7 +63,7 @@ inside the instrument: MIDI in ──► soundfont node ──► audio out
   `makeTrack`: a template that builds it in the track's graph and returns its
   supernode and ports; `makeTrack` declares the role. The skeleton has one,
   `soundFontInstrument`: one soundfont node linked to its file (ADR-0007) at a chosen
-  preset.
+  preset, then its [level stage](#the-instruments-level).
 - **A clip** is one clip node directly inside its track, wired from the transport
   input to a new input of the merge node, and named by its `daw.name` annotation.
   `importClip` takes a parsed MIDI file and a start in beats; the clip holds the
@@ -125,7 +127,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track rename <track> <name>` | Changes the track's name annotation; nothing heard changes |
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
 | `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
-| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset; with no preset, the track keeps the one it plays |
+| `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset, and sets the instrument's [level](#the-instruments-level) for it; with no preset, the track keeps the one it plays |
 | `clip new <track> <position> [bars] [name]` | Adds an empty clip, 4 bars long and named `clip` by default; bars may have a fraction, up to 1000000 |
 | `clip move <track> <clip> <position>` | Sets the clip's start; its window and notes move with it |
 | `clip rename <track> <clip> <name>` | Changes the clip's name annotation; nothing heard changes |
@@ -419,6 +421,46 @@ daw> mixer
   whose stereo output is not fed by exactly one wire has nothing a strip could follow:
   it is left without one, and a mixer command naming it says
   `error: track: it has no mixer strip`.
+
+### The instrument's level
+
+A General MIDI soundfont keeps headroom for 16 channels in one synth: FluidR3's piano
+plays middle C at velocity 100 near -23 dBFS, and SGM's near -35. A DAW track is one
+instrument with its own fader, so every soundfont instrument holds a **level stage**
+after its soundfont node: a gain node whose gain comes down a value wire from a value
+source inside the instrument, as a strip's volume does. The soundfont node itself is
+unchanged; level is a gain node's job.
+
+- **Its value** is set when the sound is chosen, by `track add` and `track sound`, from
+  the chosen preset, so that the preset's loudest note at velocity 127 peaks near
+  -6 dBFS (`InstrumentLevel.h`). It is computed from the preset's zones, never by
+  rendering: for each key, each zone it plays at velocity 127 adds its sample's peak,
+  over the points the zone plays, times the gain a note-on of the soundfont node gives
+  it, from its `initialAttenuation` and the default modulators (CC7 held at 100, the
+  velocity at 127), its resonance and its pan's share of each side. The loudest side
+  of the loudest key decides. The level is rounded to a tenth of a decibel, so the
+  maths library's last place, which differs between builds, all but never changes
+  it, and it raises a preset 40 dB at most, so near-silent samples are not raised
+  into noise; a preset that sounds nothing stays at 0 dB. It reads every sample the
+  preset plays once, a few milliseconds for a General MIDI preset, before the project
+  changes. Middle C at velocity 100 then plays at -10.6 dBFS on FluidR3 and -11.4 on
+  SGM.
+- **The fader** still runs from silence to +6 dB, and its 0 dB is the instrument's
+  level. Nothing names the level in the views; it is the stage's setting, saved with
+  the project.
+- **An audition** plays through a level stage at its track's gain, so a key sounds as
+  the track plays it.
+- **Found by its wires**: the gain node the soundfont node alone feeds, which feeds the
+  instrument's audio output, with a value source on its gain input. The rules check
+  only the instrument's ports, so the stage breaks none.
+- **A project saved before level stages** has instruments without one: the soundfont
+  node feeds the audio output directly. Such an instrument opens, plays and bounces as
+  it did, and its audition is as quiet as it is; no problem is listed and the views
+  show nothing new. `track sound` on it gives it a stage at its new preset's level
+  (`addLevelStage`), in that command's batch, so `undo` takes the stage back with the
+  sound. An instrument of any other shape is left without one.
+- **No limiter.** Several loud tracks at once can pass full scale; the bounce says
+  how many samples it clipped, and the faders bring it back.
 
 ## Save, Open and linked files
 

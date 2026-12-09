@@ -387,7 +387,8 @@ More strips than the pane is wide scroll sideways.
   to +6 dB, and sends to a tenth of a decibel; the pan fader from -1, full left, to
   1, and sends to a hundredth. A header shows them as `-6.0 dB` and `L50`, `C` or
   `R25`; a strip's standing fader shows the decibels alone. A fader takes no typed
-  value.
+  value. At 0 dB a soundfont track plays at its instrument's level, which the window
+  never shows ([the instrument's level](daw.md#the-instruments-level)).
 - **Marks.** A lit **M** (amber) marks a muted track and a lit **S** (green) a soloed
   one. A track that is not heard, because it is muted or because another track is
   soloed and it is not, has its faders and its strip's name drawn faint.

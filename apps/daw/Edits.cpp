@@ -69,7 +69,8 @@ void removeTrack(Workspace& project, NodeId track) {
 }
 
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
-                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program) {
+                   nodes::SoundFont font, std::uint16_t bank, std::uint16_t program,
+                   float gain) {
   const auto place = soundFontPlaceOf(project, track);
   if (!place)
     throw std::invalid_argument("track: its instrument holds no soundfont node");
@@ -106,6 +107,12 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
     else
       throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }
+  // The level stage follows the preset; an instrument made before stages is
+  // given one.
+  if (const auto stage = levelPlaceOf(project, track))
+    setValueSource(project, stage->path, stage->source, gain);
+  else
+    addLevelStage(project, track, gain);
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {

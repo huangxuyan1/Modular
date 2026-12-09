@@ -10,8 +10,10 @@
 #include <typeinfo>
 #include <utility>
 
+#include "InstrumentLevel.h"
 #include "Mixer.h"
 #include "Transport.h"
+#include "Wiring.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -22,7 +24,9 @@ namespace modular::daw {
 namespace {
 
 using nodes::ClipNode;
+using nodes::ConstFloatNode;
 using nodes::EventMergeNode;
+using nodes::GainNode;
 using nodes::MainOutputNode;
 using nodes::MixNode;
 using nodes::SoundFontNode;
@@ -119,9 +123,37 @@ Workspace newProject() {
 
 namespace {
 
-// The supernode around one soundfont node, which `load` fills.
+// The level stage's nodes and wires, made through `edit`, between the
+// soundfont node's output and the instrument's audio output.
+template <class Edit>
+void levelStageWith(Edit& edit, NodeId font, PortId fontOut, NodeId audio,
+                    PortId audioPort, float gain) {
+  const auto source = edit.template add<ConstFloatNode>(gain);
+  const auto stage = edit.template add<GainNode>(2u);
+  const auto& graph = edit.graph();
+  const auto& stageNode = static_cast<const GainNode&>(graph.node(stage));
+  const auto value = static_cast<const ConstFloatNode&>(graph.node(source)).value();
+  edit.connect(font, fontOut, stage, stageNode.in());
+  edit.connect(source, value, stage, stageNode.gain());
+  edit.connect(stage, stageNode.out(), audio, audioPort);
+}
+
+// The instrument's one stereo audio output, if it has exactly one.
+std::optional<NodeId> audioOutOf(const Graph& instrument) {
+  const auto found =
+      boundaries(instrument, BoundaryDirection::Output, PortType::audio(2));
+  if (found.size() != 1) return std::nullopt;
+  return found[0];
+}
+
+PortId portOf(const Graph& graph, NodeId boundary) {
+  return static_cast<const BoundaryNode&>(graph.node(boundary)).port();
+}
+
+// The supernode around one soundfont node, which `load` fills, and its level
+// stage at `gain`.
 template <class Load>
-InstrumentPorts soundFontWrapper(Graph& track, const Load& load) {
+InstrumentPorts soundFontWrapper(Graph& track, const Load& load, float gain) {
   // The wrapper's contents are built first, so a file that fails leaves the
   // track's graph as it was.
   Graph inner;
@@ -132,10 +164,11 @@ InstrumentPorts soundFontWrapper(Graph& track, const Load& load) {
                                                  PortType::audio(2), "audio");
   auto& sound = static_cast<SoundFontNode&>(inner.node(font));
   load(sound);
-  const auto midiPort = static_cast<BoundaryNode&>(inner.node(midi)).port();
-  const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
+  const auto midiPort = portOf(inner, midi);
+  const auto audioPort = portOf(inner, audio);
   inner.connect(midi, midiPort, font, sound.midiIn());
-  inner.connect(font, sound.out(), audio, audioPort);
+  PlainEdit edit{inner};
+  levelStageWith(edit, font, sound.out(), audio, audioPort, gain);
 
   const auto wrapper = track.addNode<Supernode>();
   static_cast<Supernode&>(track.node(wrapper)).inner() = std::move(inner);
@@ -148,20 +181,30 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program) {
   return [file = std::move(file), bytes, bank, program](Graph& track) {
-    return soundFontWrapper(track, [&](SoundFontNode& sound) {
-      sound.loadLinked(file, bytes);
-      sound.setPreset(bank, program);
-    });
+    auto font = nodes::SoundFont::parse(bytes);
+    const auto gain = soundFontGain(font, {bank, program});
+    return soundFontWrapper(
+        track,
+        [&](SoundFontNode& sound) {
+          sound.loadLinked(file, std::move(font));
+          sound.setPreset(bank, program);
+        },
+        gain);
   };
 }
 
 InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
-                                       std::uint16_t bank, std::uint16_t program) {
-  return [file = std::move(file), font = std::move(font), bank, program](Graph& track) {
-    return soundFontWrapper(track, [&](SoundFontNode& sound) {
-      sound.loadLinked(file, font);
-      sound.setPreset(bank, program);
-    });
+                                       std::uint16_t bank, std::uint16_t program,
+                                       float gain) {
+  return [file = std::move(file), font = std::move(font), bank, program,
+          gain](Graph& track) {
+    return soundFontWrapper(
+        track,
+        [&](SoundFontNode& sound) {
+          sound.loadLinked(file, font);
+          sound.setPreset(bank, program);
+        },
+        gain);
   };
 }
 
@@ -346,6 +389,43 @@ SoundFontNode* soundFontOf(Workspace& project, NodeId track) {
   // The same node the const query finds; the project it is in is not const.
   return const_cast<SoundFontNode*>(
       soundFontOf(static_cast<const Workspace&>(project), track));
+}
+
+std::optional<LevelPlace> levelPlaceOf(const Workspace& project, NodeId track) {
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place) return std::nullopt;
+  const auto& graph = project.graphAt(place->path);
+  const auto out = audioOutOf(graph);
+  if (!out) return std::nullopt;
+  const auto stage = feeder<GainNode>(graph, *out, portOf(graph, *out));
+  if (!stage) return std::nullopt;
+  const auto& stageNode = static_cast<const GainNode&>(graph.node(*stage));
+  const auto source = feeder<ConstFloatNode>(graph, *stage, stageNode.gain());
+  if (feeder<SoundFontNode>(graph, *stage, stageNode.in()) != place->node || !source)
+    return std::nullopt;
+  return LevelPlace{place->path, *source};
+}
+
+float instrumentGainOf(const Workspace& project, NodeId track) {
+  const auto place = levelPlaceOf(project, track);
+  if (!place) return 1.0f;
+  const auto& graph = project.graphAt(place->path);
+  return static_cast<const ConstFloatNode&>(graph.node(place->source)).constant();
+}
+
+bool addLevelStage(Workspace& project, NodeId track, float gain) {
+  const auto place = soundFontPlaceOf(project, track);
+  if (!place) return false;
+  const auto& graph = project.graphAt(place->path);
+  const auto out = audioOutOf(graph);
+  if (!out) return false;
+  const auto outPort = portOf(graph, *out);
+  if (feeder<SoundFontNode>(graph, *out, outPort) != place->node) return false;
+  const auto fontOut = static_cast<const SoundFontNode&>(graph.node(place->node)).out();
+  project.disconnect(place->path, *out, outPort);
+  JournalEdit edit{project, place->path};
+  levelStageWith(edit, place->node, fontOut, *out, outPort, gain);
+  return true;
 }
 
 std::optional<NodeId> mainOutputOf(const Workspace& project) {
