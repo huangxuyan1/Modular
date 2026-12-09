@@ -130,7 +130,8 @@ handle takes that handle, the nearer of the two (below). Dragging across the rul
 never sets or switches the loop. Clicking a clip selects it alone and sends
 nothing; Ctrl with a click adds a clip to the selection or takes it out; a box drawn
 from empty space in the lanes selects the clips it touches; clicking a header selects
-its track alone; clicking anywhere else in the arrangement selects nothing. The mouse
+its track alone; clicking anywhere else in the arrangement, without Ctrl, selects
+nothing. The mouse
 wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
 around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
@@ -511,23 +512,24 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry and gestures, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
+| The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code | `Window`, `WindowEdits`, `MixerView`, `PianoRollView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler
 click's `seek`, the File menu's lines and question, and in `Gestures` the grid, the
-drop, the clip and header drags with their previews and every arrangement line, in
-`ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
+drop, the clip and header drags with their previews and every other arrangement line,
+in `Selection` the selected track or clips, the box that selects clips and the one
+line removing what is selected, in `ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
 the pointer and the split and copy lines, in `Faders` the mixer's lines, a fader's
 drag as one gesture, the meters' scale and where the controls lie in a header and a
 strip, in `LoopRegion` the loop's band and handles in the loop strip, the ruler's press
 taking the playhead or a handle, and the `seek` and `loop` lines, in `Layout` the
 bottom pane's height, fold and splitter, and in `PianoRoll` keys and beats to pixels
 and back, the zoom buttons, the octaves' names, the snap,
-the selected notes, the note drags with their previews, every note line and the notes
-a clip shows in miniature). Positions are written `bar:beat` there by the window's
+the selected notes, the note drags with their previews, the right button's drag
+removing notes, every note line and the notes a clip shows in miniature). Positions are written `bar:beat` there by the window's
 own code, at four
 beats to a bar as the DAW counts them, since the build check keeps the DAW's own
 formatting out of reach.
@@ -603,10 +605,11 @@ in CTest beside the purity check, on every platform.
   limits; a trim not dragged, dragged back or cancelled giving none; a Ctrl drag giving
   one `clip copy`, to its own track and another; the console reading whether undo
   and redo have a step; several clips selected by Ctrl with clicks, taken out again,
-  and forgotten when the view no longer holds them, with the line removing them; a box
+  and forgotten when the view no longer holds them, with the line removing them; a
+  clip right-clicked keeping the selection it is in, or selected alone; a box
   from empty lane space touching the clips it meets, along one row too, kept on the
-  song as the arrangement scrolls, replacing or adding to the selection, and a click
-  or Escape selecting nothing; and that line removing two clips in a real session as
+  song as the arrangement scrolls, replacing or adding to the selection, a box adding
+  nothing changing nothing, and a click or Escape selecting nothing; and that line removing two clips in a real session as
   one step of undo.
   The mixer's controls
   (`tests/test_daw_gui_faders.cpp`): each line's words, values rounded, silence at the

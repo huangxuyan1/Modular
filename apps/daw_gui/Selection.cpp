@@ -54,7 +54,7 @@ void ArrangementSelection::clear() {
   clips_.clear();
 }
 
-void ArrangementSelection::track(NodeId track) {
+void ArrangementSelection::trackAlone(NodeId track) {
   current_ = {track, modular::kNoNode};
   clips_.clear();
 }
@@ -75,12 +75,13 @@ void ArrangementSelection::toggle(const Pick& clip) {
 }
 
 void ArrangementSelection::box(const std::vector<Pick>& clips, bool add) {
-  if (!add || clips_.empty()) clear();
-  for (const Pick& clip : clips) {
-    if (holds(clip)) continue;
-    clips_.push_back(clip);
-    current_ = clip;
-  }
+  if (!add) clear();
+  for (const Pick& clip : clips)
+    if (!holds(clip)) toggle(clip);
+}
+
+void ArrangementSelection::rightClick(const Pick& clip) {
+  if (!holds(clip)) only(clip);
 }
 
 void ArrangementSelection::keepOnly(const ViewData& view) {

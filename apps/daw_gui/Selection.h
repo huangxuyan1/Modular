@@ -38,7 +38,7 @@ public:
 
   void clear();
   // A header clicked: the track alone.
-  void track(modular::NodeId track);
+  void trackAlone(modular::NodeId track);
   // A clip clicked: the clip alone.
   void only(const Pick& clip);
   // Ctrl with a click on a clip: the clip is added, or taken out when it is
@@ -46,8 +46,11 @@ public:
   // selected alone gives way to the clip.
   void toggle(const Pick& clip);
   // A box let go: the clips it touched are selected alone, or, with `add`,
-  // besides those selected.
+  // besides those selected; a box adding nothing changes nothing.
   void box(const std::vector<Pick>& clips, bool add);
+  // A clip right-clicked: a clip of the selection keeps it, so the clip's
+  // Remove takes every selected clip; any other clip is selected alone.
+  void rightClick(const Pick& clip);
   // Forgets the tracks and clips the view no longer holds.
   void keepOnly(const modular::daw::ViewData& view);
 

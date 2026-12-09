@@ -581,11 +581,8 @@ TEST_CASE("the gestures' lines name tracks and clips by id and quote their words
   CHECK(daw_gui::clipImportLine(8, "riff.mid", 9) == "clip import #8 \"riff.mid\" 3:2");
   CHECK(daw_gui::clipMoveLine(8, 10, 33) == "clip move #8 #10 9:2");
   CHECK(daw_gui::clipRenameLine(8, 10, "verse 1") == "clip rename #8 #10 \"verse 1\"");
-  CHECK(daw_gui::clipRemoveLine(8, 10) == "clip remove #8 #10");
   CHECK(daw_gui::renameLine(8, modular::kNoNode, "A") == "track rename #8 \"A\"");
   CHECK(daw_gui::renameLine(8, 10, "A") == "clip rename #8 #10 \"A\"");
-  CHECK(daw_gui::removeLine(8, modular::kNoNode) == "track remove #8");
-  CHECK(daw_gui::removeLine(8, 10) == "clip remove #8 #10");
   CHECK(daw_gui::nameFromFile("C:\\fonts\\Grand Piano.sf2") == "Grand Piano");
   CHECK(daw_gui::nameFromFile("bass.sf2") == "bass");
 }

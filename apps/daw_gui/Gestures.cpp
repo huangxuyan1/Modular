@@ -76,17 +76,9 @@ std::string clipRenameLine(NodeId track, NodeId clip, const std::string& name) {
   return "clip rename " + idText(track) + ' ' + idText(clip) + ' ' + quotedWord(name);
 }
 
-std::string clipRemoveLine(NodeId track, NodeId clip) {
-  return "clip remove " + idText(track) + ' ' + idText(clip);
-}
-
 std::string renameLine(NodeId track, NodeId clip, const std::string& name) {
   return clip == modular::kNoNode ? trackRenameLine(track, name)
                                   : clipRenameLine(track, clip, name);
-}
-
-std::string removeLine(NodeId track, NodeId clip) {
-  return clip == modular::kNoNode ? trackRemoveLine(track) : clipRemoveLine(track, clip);
 }
 
 std::string nameFromFile(const std::string& file) {

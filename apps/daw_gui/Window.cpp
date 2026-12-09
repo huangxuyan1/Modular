@@ -559,7 +559,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       if (io.KeyCtrl) ctrlClip_ = pressedOn;
       else selection_.only(pressedOn);
     } else if (hit.kind == Hit::Kind::Header) {
-      selection_.track(pressedOn.track);
+      selection_.trackAlone(pressedOn.track);
     } else {
       // A press on empty space leaves nothing selected unless Ctrl is held;
       // in the lanes it starts a box, whose clips are selected on release.
@@ -627,15 +627,13 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (hit.kind == Hit::Kind::Clip) {
       const TrackView& track = view.tracks[hit.track];
       menuTarget_ = {track.id, track.clips[hit.clip].id};
-      // A clip of the selection keeps it, so Remove takes every selected
-      // clip; any other clip is selected alone.
-      if (!selection_.holds(menuTarget_)) selection_.only(menuTarget_);
+      selection_.rightClick(menuTarget_);
       menuClips_ = selection_.clips();
       menuBeat_ = hit.beat;
       ImGui::OpenPopup("##clip menu");
     } else if (hit.kind == Hit::Kind::Header) {
       menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
-      selection_.track(menuTarget_.track);
+      selection_.trackAlone(menuTarget_.track);
       ImGui::OpenPopup("##track menu");
     }
   }

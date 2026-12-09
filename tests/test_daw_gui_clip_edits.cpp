@@ -389,7 +389,7 @@ TEST_CASE("Ctrl with a click adds a clip to the selection or takes it out") {
   CHECK_FALSE(selection.removeLine());
 
   // A track alone gives way to the first clip added.
-  selection.track(8);
+  selection.trackAlone(8);
   CHECK(selection.removeLine() == "track remove #8");
   selection.toggle({8, 9});
   CHECK(selection.clips() == Picks{{8, 9}});
@@ -416,9 +416,24 @@ TEST_CASE("Ctrl with a click adds a clip to the selection or takes it out") {
   selection.only({12, 14});
   CHECK(selection.clips() == Picks{{12, 14}});
   CHECK(selection.removeLine() == "clip remove #12 #14");
-  selection.track(12);
+  selection.trackAlone(12);
   CHECK(selection.clips().empty());
   CHECK(selection.current() == Pick{12, modular::kNoNode});
+}
+
+TEST_CASE("a clip right-clicked keeps the selection it is in, or is selected alone") {
+  daw_gui::ArrangementSelection selection;
+  selection.only({8, 9});
+  selection.toggle({12, 13});
+  selection.rightClick({8, 9});
+  CHECK(selection.clips() == Picks{{8, 9}, {12, 13}});
+  CHECK(selection.removeLine() == "clip remove #8 #9 #12 #13");
+  selection.rightClick({12, 14});
+  CHECK(selection.clips() == Picks{{12, 14}});
+  CHECK(selection.current() == Pick{12, 14});
+  selection.trackAlone(8);
+  selection.rightClick({8, 9});
+  CHECK(selection.clips() == Picks{{8, 9}});
 }
 
 TEST_CASE("the selection forgets the clips and the track the view no longer holds") {
@@ -438,7 +453,7 @@ TEST_CASE("the selection forgets the clips and the track the view no longer hold
   CHECK(selection.clips() == Picks{{8, 9}});
   CHECK(selection.current() == Pick{8, 9});
 
-  selection.track(8);
+  selection.trackAlone(8);
   selection.keepOnly(data);
   CHECK(selection.current() == Pick{8, modular::kNoNode});
   data.tracks.clear();
@@ -503,11 +518,25 @@ TEST_CASE("a box from empty lane space selects the clips it touches") {
   box.cancel();
   box.release(selection);
   CHECK(selection.clips().size() == 3);
-  // A box over nothing, without `add`, leaves nothing selected.
-  box.press(view, data, timeline.x(40), keys, false);
-  box.move(view, data, timeline.x(50), bass);
-  box.release(selection);
+  // A box over nothing adds nothing, and without `add` leaves nothing
+  // selected; with a track selected alone, one adding a clip replaces it.
+  const auto emptyBox = [&](bool add) {
+    box.press(view, data, timeline.x(40), keys, add);
+    box.move(view, data, timeline.x(50), bass);
+    box.release(selection);
+  };
+  emptyBox(true);
+  CHECK(selection.clips().size() == 3);
+  emptyBox(false);
   CHECK(selection.empty());
+  selection.trackAlone(8);
+  emptyBox(true);
+  CHECK(selection.current() == Pick{8, modular::kNoNode});
+  box.press(view, data, timeline.x(40), keys, true);
+  box.move(view, data, timeline.x(24), keys);
+  box.release(selection);
+  CHECK(selection.clips() == Picks{{12, 14}});
+  CHECK(selection.current() == Pick{12, 14});
 }
 
 TEST_CASE("a box keeps its corners on the song when the arrangement scrolls") {

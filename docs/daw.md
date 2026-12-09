@@ -884,7 +884,10 @@ graph and the playhead left as they were, the clipped-sample count and an empty
 project. It also drives each of ticket 11's commands: its effect on the views, the
 graph and the bounce (a renamed or moved track bounces the same bytes; a removed clip
 bounces as a song that never had it; a removed track leaves nothing in a saved file),
-each refusal changing nothing, the naming rules, `help` and scripts. For ids and the
+each refusal changing nothing, the naming rules, `help` and scripts; and several clips
+removed by one `clip remove`, named by name, number and id as the arrangement printed
+them before it, undone and redone as one step, and refused whole, changing nothing,
+when a clip is missing or named twice. For ids and the
 view data it checks that the views print each id, that every command taking a track or
 a clip accepts one, that ids survive renames, moves and removals of others, that an id
 naming nothing changes nothing, that a name of the id form is refused, what
