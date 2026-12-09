@@ -24,7 +24,8 @@
 // plays silence while stopped, and Play only hands it the song (docs/daw.md,
 // "The sound device"). Each turn the thread takes one block, the song's or
 // silence, and writes it to the device, which sets the pace. Stop drops the
-// song's blocks the device still queues, so the sound ends at the press.
+// song's blocks the device still queues, so the sound ends at the press, and
+// a seek while playing drops them too, so the beat sought is heard next.
 //
 // The project may be edited while it plays (ADR-0011). The device's thread
 // and whoever edits share one lock: the thread holds it while it makes each
@@ -54,8 +55,9 @@ public:
   virtual std::size_t queued() const { return 0; }
   // Drops the blocks written that it has not played yet, at once; called on
   // the thread that writes, when Play stops, so the song ends where it is
-  // heard. It goes on with the next block written. A device that plays a
-  // block as it takes it has none to drop.
+  // heard, and at a seek while playing, so the beat sought is heard next. It
+  // goes on with the next block written. A device that plays a block as it
+  // takes it has none to drop.
   virtual void drop() {}
   // Whether the device plays what it is given yet: one just opened may take
   // a while to start, and the song waits for it, so its first note is heard.
@@ -146,15 +148,17 @@ public:
   // While playing, the beat the device plays now: the beat made, less what
   // the device still has queued. Nothing when stopped, or when the device
   // has nothing queued, when the beat made is the beat heard. Only blocks made
-  // since start() or the last restartHeard() count: until the device plays the first
-  // of them, it is that block's beat, or nothing before it is made.
+  // since start() or the last afterSeek() count: until the device plays the
+  // first of them, it is that block's beat, or nothing before it is made.
   std::optional<double> heard() const;
-  // After a seek while playing, made under hold(): the blocks the device still
-  // queues from before it play out, but the beat heard starts again at the
-  // next block, the first made from the beat sought, as it does at start(). So
-  // the views show the beat sought at once, and Stop before that block is
-  // heard stops there.
-  void restartHeard();
+  // After a seek while playing, made under hold(): the song's blocks the
+  // device still queues from before the seek are dropped, as at stop(), at
+  // the device thread's next turn (stepped by hand, at once), so the beat
+  // sought is heard next. The beat heard starts again at the next block, the
+  // first made from the beat sought, as it does at start(): the views show
+  // the beat sought from the seek on, also before the device's next turn, and
+  // Stop before that block is heard stops there.
+  void afterSeek();
 
   // Keeps the play loop between two blocks for as long as the result lives:
   // the lock the device's thread holds while it makes each block. Whoever
@@ -230,8 +234,8 @@ private:
   // only under block_.
   std::vector<float> soundLeft_, soundRight_;
   std::size_t soundAt_ = 0;
-  // A Stop asks the device to drop the song; changed under block_, or once
-  // the thread has ended.
+  // A Stop, or a seek while playing, asks the device to drop the song;
+  // changed under block_, or once the thread has ended.
   bool cut_ = false;
 
   // The beat each block written began at, by its number, so the beat heard

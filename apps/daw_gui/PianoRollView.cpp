@@ -105,14 +105,15 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
   const ViewData& view = console_.view();
   const TrackView* track = nullptr;
   const ClipView* clip = findClip(view, trackId, clipId, &track);
-  // Another clip, or none: a drag held or pending was the last clip's, and
-  // ends.
+  // Another clip, or none: a drag held or pending, and a velocity sent, were
+  // the last clip's, and end.
   if (!clip) {
     // Nothing to show: no clip selected, or it is gone.
     track_ = clip_ = modular::kNoNode;
     selection_.clear();
     drag_ = NoteDrag{};
     erase_ = NoteErase{};
+    velocitySent_.reset();
     ImGui::TextDisabled("Select a clip in the arrangement to see its notes.");
     return;
   }
@@ -122,6 +123,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
     selection_.clear();
     drag_ = NoteDrag{};
     erase_ = NoteErase{};
+    velocitySent_.reset();
     show_ = true;
   }
   // Between lines, the selection holds only notes the clip has.
@@ -196,9 +198,18 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   ImGui::SameLine();
   ImGui::TextUnformatted("Velocity");
   ImGui::SameLine();
-  const auto numbers = selection_.numbers(clip);
+  // While a move is pending, the selection already names the notes where they
+  // go: the notes the move takes stand for them.
+  std::vector<std::size_t> numbers;
+  if (drag_.pending() && drag_.kind() == NoteDrag::Kind::Move) {
+    for (const NoteView& note : clip.notes)
+      if (drag_.takes(note)) numbers.push_back(note.number);
+  } else {
+    numbers = selection_.numbers(clip);
+  }
   if (!typingVelocity_)
-    velocity_ = numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity;
+    velocity_ = velocitySent_.value_or(
+        numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity);
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000").x +
                           ImGui::GetStyle().FramePadding.x * 2);
   ImGui::BeginDisabled(!idle || numbers.empty());
@@ -206,8 +217,11 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   typingVelocity_ = ImGui::IsItemActive();
   velocityField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
                     ImGui::GetItemRectSize().x, ImGui::GetItemRectSize().y};
-  if (ImGui::IsItemDeactivatedAfterEdit() && !numbers.empty())
-    send(noteVelocityLine(track.id, clip.id, numbers, std::clamp(velocity_, 1, 127)));
+  if (ImGui::IsItemDeactivatedAfterEdit() && !numbers.empty()) {
+    const int velocity = std::clamp(velocity_, 1, 127);
+    if (send(noteVelocityLine(track.id, clip.id, numbers, velocity)))
+      velocitySent_ = velocity;
+  }
   ImGui::EndDisabled();
 
   // The clip's other messages are kept as they are and not shown.

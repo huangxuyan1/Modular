@@ -528,8 +528,11 @@ void Playback::close() {
   closing_ = false;
 }
 
-void Playback::restartHeard() {
+void Playback::afterSeek() {
+  if (!loop_) return;
   songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
+  if (!stepByHand_) cut_ = true;
+  else if (device_) write(Block::Cut);
 }
 
 std::optional<double> Playback::heard() const {

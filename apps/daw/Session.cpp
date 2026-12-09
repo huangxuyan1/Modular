@@ -1168,7 +1168,7 @@ std::string Session::batched(const Words& words) {
   if (command == "stop") return stop(words);
   if (command == "seek") {
     auto reply = seek(project_, words, playback_.playing());
-    if (playback_.playing()) playback_.restartHeard();
+    if (playback_.playing()) playback_.afterSeek();
     return reply;
   }
   if (command == "loop") {

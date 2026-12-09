@@ -159,6 +159,10 @@ struct TrackLook {
   std::vector<const ProblemView*> problems;  // those concerning it
   const Drag* drag = nullptr;                // a clip of it may be dragged
   const ClipEdit* edit = nullptr;            // or trimmed, or copied to it
+  // A name sent in place for the track, or for its clip `renamedClip`, shown
+  // until the project has been read after its line.
+  const std::string* renamed = nullptr;
+  modular::NodeId renamedClip = modular::kNoNode;
 };
 
 void drawRuler(ImDrawList* draw, const ArrangementView& view) {
@@ -238,7 +242,7 @@ void drawPlayhead(ImDrawList* draw, const ArrangementView& view, double beat) {
 
 // A clip with its notes in miniature (miniatureNotes) and its name over them.
 void drawClip(ImDrawList* draw, const ArrangementView& view, Area box,
-              const ClipView& clip, ImU32 colour) {
+              const ClipView& clip, ImU32 colour, const std::string& name) {
   const float inset = ImGui::GetStyle().FramePadding.y / 2;
   box.y += inset;
   box.height -= 2 * inset;
@@ -252,7 +256,7 @@ void drawClip(ImDrawList* draw, const ArrangementView& view, Area box,
                         kMiniatureColour);
   draw->AddRect(topLeft(box), bottomRight(box), kClipEdgeColour);
   const float left = std::max(box.x, view.frame.lanes.x);
-  label({left, box.y, box.x + box.width - left, box.height}, clip.name,
+  label({left, box.y, box.x + box.width - left, box.height}, name,
         ImGui::GetColorU32(ImGuiCol_Text));
 }
 
@@ -268,13 +272,18 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
                 {strip.x + strip.width, header.y + header.height},
                 ImGui::GetColorU32(ImGuiCol_Separator));
   const float second = ImGui::GetTextLineHeightWithSpacing();
+  const std::string& name =
+      look.renamed && look.renamedClip == modular::kNoNode ? *look.renamed : track.name;
+  const auto clipName = [&](const ClipView& clip) -> const std::string& {
+    return look.renamed && look.renamedClip == clip.id ? *look.renamed : clip.name;
+  };
   if (look.problems.empty()) {
-    label(header, track.name, ImGui::GetColorU32(ImGuiCol_Text));
+    label(header, name, ImGui::GetColorU32(ImGuiCol_Text));
     label(header, track.instrument, ImGui::GetColorU32(ImGuiCol_TextDisabled), second);
   } else {
     // Marked, with the first problem in place of the instrument: a missing
     // soundfont's warning names the file.
-    label(header, "! " + track.name, kProblemColour);
+    label(header, "! " + name, kProblemColour);
     std::string text = look.problems.front()->text;
     if (look.problems.size() > 1)
       text += " (+" + std::to_string(look.problems.size() - 1) + " more)";
@@ -306,18 +315,20 @@ void drawTrack(ImDrawList* draw, const ArrangementView& view, std::size_t row,
     const bool selected =
         std::find(look.selectedClips.begin(), look.selectedClips.end(), clip.id) !=
         look.selectedClips.end();
-    drawClip(draw, view, box, clip, selected ? kSelectedClipColour : kClipColour);
+    drawClip(draw, view, box, clip, selected ? kSelectedClipColour : kClipColour,
+             clipName(clip));
   }
   if (dragged) {
     ClipView moved = trimming ? look.edit->preview() : *dragged;
     if (!trimming) moved.start = look.drag->start();
-    drawClip(draw, view, clipArea(view, row, moved), moved, kSelectedClipColour);
+    drawClip(draw, view, clipArea(view, row, moved), moved, kSelectedClipColour,
+             clipName(moved));
   }
   if (look.edit && look.edit->dragging() && look.edit->kind() == ClipEdit::Kind::Copy &&
       look.edit->to() == track.id) {
     const ClipView& copy = look.edit->preview();
     drawClip(draw, view, clipArea(view, row, copy), copy,
-             look.edit->pending() ? kClipColour : kSelectedClipColour);
+             look.edit->pending() ? kClipColour : kSelectedClipColour, copy.name);
   }
   draw->PopClipRect();
 }
@@ -341,6 +352,9 @@ void Window::draw() {
     edit_.settle();
     mixer_.settle();
     piano_.settle();
+    loopSent_.reset();
+    tempoSent_.reset();
+    renamed_.reset();
   }
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
@@ -445,9 +459,10 @@ void Window::drawTransport() {
   // The loop's switch, from the view data. A project whose transport is a bare
   // timer has no loop yet; switching it on gives it one.
   ImGui::SameLine();
-  bool looping = view.transport.loop && view.transport.loop->on;
+  bool looping = loopSent_.value_or(view.transport.loop && view.transport.loop->on);
   ImGui::BeginDisabled(!idle || !view.transport.position);
-  if (ImGui::Checkbox("Loop", &looping)) send(loopSwitchLine(looping));
+  if (ImGui::Checkbox("Loop", &looping) && send(loopSwitchLine(looping)))
+    loopSent_ = looping;
   ImGui::EndDisabled();
 
   // The counter, bar.beat.sixteenth, keeps a slot of one width, so the Tempo
@@ -465,14 +480,15 @@ void Window::drawTransport() {
   ImGui::SameLine(slotStart + slot, ImGui::GetStyle().ItemSpacing.x);
   ImGui::TextUnformatted("Tempo");
   ImGui::SameLine();
-  if (!typingTempo_) tempo_ = view.tempo.value_or(0.0);
+  if (!typingTempo_) tempo_ = tempoSent_.value_or(view.tempo.value_or(0.0));
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000.000").x +
                           ImGui::GetStyle().FramePadding.x * 2);
   ImGui::BeginDisabled(!idle || !view.tempo);
   ImGui::InputDouble("##tempo", &tempo_, 0.0, 0.0, "%g");
   typingTempo_ = ImGui::IsItemActive();
   // The tempo is sent once typed, when Enter or a click elsewhere ends it.
-  if (ImGui::IsItemDeactivatedAfterEdit()) send("tempo " + numberText(tempo_));
+  if (ImGui::IsItemDeactivatedAfterEdit() && send("tempo " + numberText(tempo_)))
+    tempoSent_ = tempo_;
   ImGui::EndDisabled();
 }
 
@@ -526,7 +542,10 @@ void Window::drawArrangement() {
   drawRuler(draw, arrangement_);
   draw->PopClipRect();
   draw->PushClipRect(topLeft(frame.loopStrip), bottomRight(frame.loopStrip), true);
-  if (const auto loop = shownLoop(view)) drawLoop(draw, arrangement_, *loop, ruler_);
+  if (auto loop = shownLoop(view)) {
+    if (loopSent_) loop->on = *loopSent_;
+    drawLoop(draw, arrangement_, *loop, ruler_);
+  }
   draw->PopClipRect();
 
   const Area rowsArea{frame.headers.x, frame.headers.y,
@@ -546,6 +565,10 @@ void Window::drawArrangement() {
       if (problem.track == track.id) look.problems.push_back(&problem);
     look.drag = &drag_;
     look.edit = &edit_;
+    if (renamed_ && renamed_->target.track == track.id) {
+      look.renamed = &renamed_->name;
+      look.renamedClip = renamed_->target.clip;
+    }
     drawTrack(draw, arrangement_, row, track, look);
   }
   // Where a dragged header would land: a line on the far edge of the row it
@@ -758,7 +781,8 @@ void Window::drawRename(const ViewData& view) {
   const Rename done = *rename_;
   rename_.reset();
   if (cancelled || done.text == done.was || blank(done.text)) return;
-  send(renameLine(done.target.track, done.target.clip, done.text));
+  if (send(renameLine(done.target.track, done.target.clip, done.text)))
+    renamed_ = Renamed{done.target, done.text};
 }
 
 void Window::drawAddTrack(const ViewData& view) {

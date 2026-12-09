@@ -37,6 +37,7 @@ public:
   void settle() {
     drag_.settle();
     erase_.settle();
+    velocitySent_.reset();
   }
   // Whether a press of either button on the grid is held.
   bool dragging() const { return drag_.pressed() || erase_.active(); }
@@ -75,6 +76,9 @@ private:
   // The velocity as it is being typed, until Enter sends it.
   int velocity_ = 0;
   bool typingVelocity_ = false;
+  // A velocity sent, shown in the field until the project has been read after
+  // its line, as a drag's preview is.
+  std::optional<int> velocitySent_;
   // The key held down on the keyboard, or -1.
   int heldKey_ = -1;
   Area velocityField_;

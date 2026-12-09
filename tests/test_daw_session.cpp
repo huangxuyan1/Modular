@@ -1984,26 +1984,39 @@ TEST_CASE("while playing, the playhead is the beat heard, behind the device's qu
   CHECK(player.run("status") == "bar 1:1.167, tempo 120, playing\n");
 }
 
-TEST_CASE("after a seek while playing, the playhead is the beat sought until it is "
-          "heard") {
+TEST_CASE("a seek while playing drops what the device holds: the beat sought is heard "
+          "next, and the playhead is there at once") {
   Player player;
   player.song(notes(8));
   player.heard->queued = 4;
   player.run("play");
   player.steps(10);
   CHECK(player.run("status") == "bar 1:1.125, tempo 120, playing\n");
-  // The device still plays four blocks made before the seek: the playhead is
-  // the beat sought at once, and stays there until the device plays the first
-  // block after it, then goes on from there.
+  // Ten blocks of 500 frames made, four still held: the device drops those
+  // four at the seek, as at Stop, so the first 3000 frames are all of the
+  // song before it that is heard.
   CHECK(player.run("seek 2") == "at bar 2:1\n");
+  CHECK(player.heard->dropped == 1);
+  const auto& heard = player.heard->left;
+  CHECK(heard.size() == 3000);
+  // The playhead is the beat sought at once, and stays there until the device
+  // plays the first block made from it, then goes on from there.
   CHECK(player.run("status") == "bar 2:1, tempo 120, playing\n");
   CHECK(player.session.view().transport.position == 4);
   player.steps(4);
   CHECK(player.run("status") == "bar 2:1, tempo 120, playing\n");
   player.steps(2);
   CHECK(player.run("status") == "bar 2:1.042, tempo 120, playing\n");
-  // Stop keeps the beat heard, and drops what the device held.
-  CHECK(player.run("stop") == "stopped at bar 2:1.042\n");
+  // What is heard after the seek is the song from bar 2, as the bounce plays
+  // it, once the note the seek released has ended, within a millisecond.
+  player.steps(40);
+  REQUIRE(heard.size() == 3000 + 46 * 500);
+  const auto left = bounced(player.session, 0);
+  CHECK(std::equal(heard.begin(), heard.begin() + 3000, left.begin()));
+  CHECK(std::equal(heard.begin() + 3000 + 100, heard.end(),
+                   left.begin() + 4 * 24000 + 100));
+  // Stop keeps the beat heard.
+  CHECK(player.run("stop") == "stopped at bar 2:1.875\n");
   // Stopped before the first block after a seek is heard, it stops at the
   // beat sought.
   player.run("play");

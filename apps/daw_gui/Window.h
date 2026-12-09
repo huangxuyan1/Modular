@@ -158,6 +158,16 @@ private:
     bool focus = true;
   };
   std::optional<Rename> rename_;
+  // What a control that shows the view data sent, shown in its place until the
+  // project has been read after the line (draw()), as a drag's preview is: the
+  // loop's switch, the tempo, and a name renamed in place.
+  std::optional<bool> loopSent_;
+  std::optional<double> tempoSent_;
+  struct Renamed {
+    Selection target;
+    std::string name;
+  };
+  std::optional<Renamed> renamed_;
   // The soundfont and preset asked for by "Add track" (no track) or a track's
   // "Sound...", until OK sends them.
   struct TrackForm {

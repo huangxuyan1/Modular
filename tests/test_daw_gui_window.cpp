@@ -3342,6 +3342,17 @@ void letGoAndWatch(Toolkit& toolkit, daw_gui::Window& window, Console& console,
   watch(toolkit, window, console, check);
 }
 
+// Presses Enter while the console holds the line that sends, and watches: the
+// first frame checked is the one that takes the key in.
+template <class Check>
+void enterAndWatch(Toolkit& toolkit, daw_gui::Window& window, Console& console,
+                   Check check) {
+  ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+  check(toolkit.frame(window));
+  ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+  watch(toolkit, window, console, check);
+}
+
 // What a frame drew, with whether the console was still busy with the line
 // after it: running it, or not yet having read the project after it.
 struct Drawn {
@@ -3349,12 +3360,20 @@ struct Drawn {
   Rects rects;
 };
 
-// A sound device that takes every block and says it still queues eight, as
-// the Windows device does, so the beat heard is eight blocks behind the beat
-// made.
+// A sound device that queues up to eight of the blocks it takes, as the Windows
+// device does, so the beat heard is that many blocks behind the beat made, and
+// drops them when asked.
 class QueuingDevice : public SilentDevice {
 public:
-  std::size_t queued() const override { return 8; }
+  std::string write(std::span<const float> left, std::span<const float> right) override {
+    ++held_;
+    return SilentDevice::write(left, right);
+  }
+  std::size_t queued() const override { return std::min<std::size_t>(held_, 8); }
+  void drop() override { held_ = 0; }
+
+private:
+  std::size_t held_ = 0;
 };
 
 // A session whose play loop the test steps by hand into a device that queues.
@@ -3403,8 +3422,8 @@ TEST_CASE("the playhead let go on the ruler stays there while its seek runs, and
   CHECK(*console.view().transport.position == 6);
 }
 
-TEST_CASE("the playhead let go on the ruler while playing stays there, though the "
-          "device still queues what it made before the seek") {
+TEST_CASE("the playhead let go on the ruler while playing stays there, and the "
+          "device drops what it queued before the seek") {
   Roll roll(queuingSession());
   roll.open(0, "riff");
   auto& toolkit = roll.toolkit;
@@ -3451,9 +3470,9 @@ TEST_CASE("the playhead let go on the ruler while playing stays there, though th
   for (int frame = 0; frame < 3; ++frame) shows(toolkit.frame(window), 11);
   CHECK(roll.sent().back() == "seek 3:4");
   CHECK(console.view().transport.playing);
-  // The device plays out the eight blocks it queued from before the seek; the
-  // playhead stays at the beat sought until the first block after it is heard,
-  // then goes on from there.
+  // The device dropped the blocks it queued from before the seek and fills
+  // again from the beat sought: the playhead stays there until the first block
+  // after the seek is heard, then goes on from there.
   for (int block = 0; block < 8; ++block) {
     REQUIRE(roll.session.step());
     shows(toolkit.frame(window), 11);
@@ -3766,4 +3785,82 @@ TEST_CASE("a fader let go shows the value sent while its line runs") {
         daw_gui::gestureLine("volume-" + mix.number(0) + "-2",
                              daw_gui::volumeLine(mix.track(0).id, last)));
   for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
+}
+
+TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while its "
+          "line runs, stopped or playing") {
+  Phrase phrase;
+  auto& toolkit = phrase.toolkit;
+  auto& window = phrase.window;
+  auto& console = phrase.console;
+  SUBCASE("stopped") {}
+  SUBCASE("playing") {
+    REQUIRE(phrase.run("play").rfind("playing from", 0) == 0);
+    for (int block = 0; block < 20; ++block) REQUIRE(phrase.session.step());
+    toolkit.frame(window);
+  }
+  const bool playing = console.view().transport.playing;
+  const auto sent = [&](const std::string& line) {
+    REQUIRE_FALSE(console.entries().empty());
+    CHECK(console.entries().back().line == line);
+    CHECK_MESSAGE(!console.entries().back().failed, console.entries().back().reply);
+  };
+
+  // Loop, switched on: the box is ticked and the band amber from the click,
+  // while its line waits and after.
+  console.hold(true);
+  const ImVec2 loop = toolkit.find(window, "##transport", "Loop");
+  toolkit.press(window, loop.x, loop.y);
+  letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    CHECK(contains(drawn, "[x] Loop"));
+    CHECK(filledIn(drawnBy("##arrangement"), kLoopOnColour).size() == 1);
+  });
+  sent("loop on");
+
+  // A tempo typed and ended with Enter: the field reads it from the key on.
+  console.hold(true);
+  const ImVec2 tempo = toolkit.find(window, "##transport", "##tempo");
+  toolkit.click(window, tempo.x, tempo.y);
+  toolkit.key(window, ImGuiKey_A, true);
+  toolkit.characters(window, "93");
+  enterAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    CHECK(contains(drawn, "{93}"));
+  });
+  sent("tempo 93");
+
+  // A velocity typed for note 2, selected: the field reads it from the key on.
+  phrase.click(phrase.x(5.1), phrase.y(62));
+  console.hold(true);
+  const auto field = window.pianoRoll().velocityField();
+  toolkit.click(window, centre(field), middle(field));
+  toolkit.key(window, ImGuiKey_A, true);
+  toolkit.characters(window, "64");
+  enterAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    CHECK(contains(drawn, "{64}"));
+  });
+  sent(phrase.line("velocity", "2 64"));
+
+  // Note 2 moved: the field still reads its velocity while the move waits,
+  // though the selection already names the note where it goes.
+  console.hold(true);
+  toolkit.press(window, phrase.x(5.3), phrase.y(62));
+  toolkit.move(window, phrase.x(5.8), phrase.y(63));
+  toolkit.move(window, phrase.x(6.3), phrase.y(63));
+  letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    CHECK(contains(drawn, "{64}"));
+  });
+  sent(phrase.line("move", "2 2:3 63"));
+
+  // The clip renamed in place: its new name shows from Enter on.
+  console.hold(true);
+  const auto& arrangement = window.arrangement();
+  toolkit.doubleClick(window, arrangement.timeline.x(10),
+                      middle(daw_gui::rowArea(arrangement, 1)));
+  toolkit.key(window, ImGuiKey_A, true);
+  toolkit.characters(window, "verse");
+  enterAndWatch(toolkit, window, console, [&](const std::string& drawn) {
+    CHECK(contains(drawn, "verse"));
+  });
+  sent("clip rename " + phrase.keys + ' ' + phrase.clipId + " \"verse\"");
+  CHECK(console.view().transport.playing == playing);
 }
