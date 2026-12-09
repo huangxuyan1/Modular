@@ -23,7 +23,7 @@ constexpr long long kThousandthsPerSixteenth = 1000 / kSixteenthsPerBeat;
 
 // A beat in whole thousandths, never before the song's start. Positions round
 // here before they are split into bar and beat, so 3.9999 reads 2:1, not 1:5,
-// and the counter while playing is the stopped text floored.
+// and the counter reads 2.1.1 there, not 1.4.4.
 long long thousandthsOf(double beat) {
   return std::llround(std::max(beat, 0.0) * 1000.0);
 }
@@ -141,17 +141,15 @@ std::string positionText(double beat) {
          numberText(static_cast<double>(thousandths % perBar + 1000) / 1000.0);
 }
 
-std::string counterText(double beat, bool playing) {
-  if (!playing) return positionText(beat);
-  // The stopped text's thousandths, then down to the sixteenth.
+std::string counterText(double beat) {
+  // The place's thousandths, as positionText() rounds them, then down to the
+  // sixteenth.
   const long long sixteenths = thousandthsOf(beat) / kThousandthsPerSixteenth;
   const long long perBar = static_cast<long long>(kBeatsPerBar) * kSixteenthsPerBeat;
   const long long inBar = sixteenths % perBar;
-  // A sixteenth's place in its beat, as the beat's two decimals.
-  static constexpr const char* kSixteenthDecimals[] = {"00", "25", "50", "75"};
-  return std::to_string(sixteenths / perBar + 1) + ':' +
+  return std::to_string(sixteenths / perBar + 1) + '.' +
          std::to_string(inBar / kSixteenthsPerBeat + 1) + '.' +
-         kSixteenthDecimals[inBar % kSixteenthsPerBeat];
+         std::to_string(inBar % kSixteenthsPerBeat + 1);
 }
 
 std::string seekLine(double beat) {

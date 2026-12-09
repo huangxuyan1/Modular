@@ -71,21 +71,23 @@ shows whether the loop is on, read from the view data, and sends `loop on` or
 `loop off` when clicked; it is the only control that switches the loop. It is greyed
 while a line runs or the project has no single
 transport; a project saved before the transport supernode has no loop yet, shows it
-off, and gains one at that line, as at the prompt. The position shows
-the bar and beat the playhead is at, read from the view data, and moves while the song
-plays. Stopped, it is the exact place to a thousandth of a beat, `Bar 2:2.739`, as the
-console writes it. While the song plays, it is that beat floored to a sixteenth, always
-with two decimals, `Bar 2:2.75` and then `Bar 2:3.00`, so it changes four times a beat
-and can be read. It is the stopped text at the same beat, floored: the beat is rounded
-to a thousandth first, so where the console names `2:1` it reads `2:1.00`, never
-`1:4.75`. The counter sits in a slot as wide as `Bar 999:4.999` with every digit the
-font's widest, so the Tempo field beside it stays put, playing or stopped, whatever the
-digits (past bar 999 the slot widens). Only the window's counter steps: the console's
-replies and `status` keep the thousandth. While the loop plays, it is the beat heard, so
-at the loop's end it jumps back to its start with the sound
+off, and gains one at that line, as at the prompt. The counter shows
+the bar, beat and sixteenth the playhead is in, each counted from 1 and joined by dots,
+`2.2.4`, as Ableton shows it; its tooltip names the parts. It is read from the view
+data, the same way playing or stopped, and while the song plays it changes four times
+a beat. A project without a single transport has no position, and the counter reads
+`-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
+`2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
+thousandth first, as the console writes it, so where the console names `2:1` the
+counter reads `2.1.1`, never `1.4.4`. A bar is four beats: a project is always in 4/4.
+The counter sits in a slot as wide as `999.4.4` with every digit the font's widest, so
+the Tempo field beside it stays put, playing or stopped, whatever the digits (past bar
+999 the slot widens). Only the counter reads this way: the console's replies, `status`
+and the lines the window sends keep `bar:beat` to a thousandth. While the loop plays,
+it is the beat heard, so at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
 the playhead are the beat the sound device plays now, not the beat made ahead of it.
-**Stop** leaves the playhead there, and the counter then shows that beat exactly: the
+**Stop** leaves the playhead there, and the counter then shows where it stopped: the
 sound ends at the press, and the next Play starts from it ([daw.md](daw.md#play)). The
 window opens the sound device as it starts and keeps it on, so Play starts at once
 ([daw.md](daw.md#the-sound-device)). The tempo field shows the tempo; a tempo typed
@@ -598,9 +600,10 @@ in CTest beside the purity check, on every platform.
   and back at several zooms, scrolls and left edges; zoom keeps the beat under the
   pointer within its limits; scroll stops at beat 0 and at the last row; what is under
   the pointer on the ruler, a header, a clip's edges, overlapping clips, a lane and
-  outside; `bar:beat` text and the ruler's `seek`; the transport bar's counter, floored
-  to a sixteenth with two decimals while playing, also just under a bar line and at
-  bars of one, two and three digits, and exact when stopped. The File menu, with
+  outside; `bar:beat` text and the ruler's `seek`; the transport bar's counter,
+  `bar.beat.sixteenth`, on, just before and just after each sixteenth of a beat, at a
+  bar's first and last sixteenth, just under a bar line and at bars of one to seven
+  digits. The File menu, with
   choosers the test answers: New, Open and closing without unsaved changes; New with
   each of the three answers, a cancelled chooser and a failing save; Open asking before
   choosing; Save, Save As and Bounce; and `stop` before New, Open and Bounce while
@@ -671,9 +674,12 @@ in CTest beside the purity check, on every platform.
   instrument, each clip's name, and each clip where a click selects it, sending
   nothing); that clicking the ruler sends `seek`, stopped and playing; that Space, Play
   and Stop play and stop a session stepped by hand while the position drawn follows the
-  playhead, and a typed tempo is sent; that, across a whole beat played, the counter
-  steps by sixteenths and the Tempo field's left edge stays on the same pixel, found as
-  the pointer finds it, and stays there once stopped; that New with unsaved changes
+  playhead, and a typed tempo is sent; that the counter's slot is as wide as `999.4.4`
+  and no wider; that, across a whole bar played, the counter steps through the bar's
+  sixteen sixteenths and the Tempo field's left edge stays on the same pixel, found as
+  the pointer finds it, and stays there once stopped and at bars of two and three
+  digits, and moves a digit right past bar 999; that resting on the counter shows its
+  tooltip; that New with unsaved changes
   asks, and each answer clicked sends its lines; that Ctrl+S and the File menu's Bounce
   send theirs and the title follows the file; that closing asks, then quits; that the
   window keeps drawing while a slow line runs and its gestures send nothing meanwhile;
