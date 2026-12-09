@@ -200,12 +200,13 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view) {
 // the switch's colour, while its line is pending.
 void drawLoop(ImDrawList* draw, const ArrangementView& view, const LoopRange& loop,
               const RulerPress& press) {
+  // A handle moved, held or let go; and still held.
   const bool moved = press.dragging();
-  const bool dragged = moved && !press.pending();
+  const bool held = moved && !press.pending();
   const double start = moved ? press.start() : loop.start;
   const double end = moved ? press.end() : loop.end;
-  const ImU32 band = dragged ? kLoopDragColour : loop.on ? kLoopColour : kLoopOffColour;
-  const ImU32 handle = dragged   ? kLoopDragColour
+  const ImU32 band = held ? kLoopDragColour : loop.on ? kLoopColour : kLoopOffColour;
+  const ImU32 handle = held      ? kLoopDragColour
                        : loop.on ? kLoopHandleColour
                                  : kLoopHandleOffColour;
   const Area box = loopArea(view, start, end);

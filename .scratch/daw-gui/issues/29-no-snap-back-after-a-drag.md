@@ -12,7 +12,7 @@ where I put it.
 
 **Blocked by:** none.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Behaviour** (decided by the hub; the user may revise)
 
@@ -103,9 +103,9 @@ where I put it.
   `settle()` after its last line, and one that sent nothing ends at release, as
   before.
 - **The beat heard after a seek while playing** (in the DAW, `apps/daw`). `seek` while
-  playing now calls `Playback::sought()`, which makes the beat heard start again at
-  the next block, the first made from the beat sought, as `start()` already does with
-  the first block of a Play. Until the device plays that block, `status` and the views
+  playing now calls `Playback::restartHeard()`, which makes the beat heard start again
+  at the next block, the first made from the beat sought, as `start()` already does
+  with the first block of a Play. Until the device plays that block, `status` and the views
   give the beat sought, and a Stop stops there. Nothing heard changes: the blocks the
   device queued before the seek still play out. The other way would be to drop them at
   a seek, as Stop does since ticket 24. The sound would then jump at once, at the cost
@@ -114,4 +114,105 @@ where I put it.
 - **The test hold.** `Console::hold(bool)`, for tests, keeps the worker from starting
   a line, so a window test can draw frames while a line is pending, as behind a slow
   command. A frame's drawing is read from Dear ImGui's draw lists: filled rectangles
-  in a clip's, a note's or the loop band's colour, and the playhead's points.
+  in a clip's, a note's or the loop band's colour, and the playhead's points. The
+  pinned Dear ImGui anti-aliases a rectangle with a fractional edge, so its solid part
+  lies half a pixel inside each side. The tests compare frames with each other, and
+  the band's place to within that half pixel.
+- **A pending preview waits for the console to be idle,** not for its own line alone.
+  A line typed at the console prompt while a drag is pending keeps the preview up
+  until that line has run too. A line is read back only once nothing else runs, so
+  this is the earliest point at which the view data shows the drag's line.
+
+## Delivery record
+
+**Built.** Branch `claude/brave-allen-5fc821`, from `origin/main` at `7391190`.
+
+- *The gestures* (plain C++). `RulerPress`, `Drag`, `ClipEdit`, `NoteDrag` and
+  `NoteErase` each gain `pending()`, `pressed()` and `settle()`. `release()` with a line
+  leaves the gesture pending. `move()`, `release()` and Escape's `cancel()` leave a
+  pending gesture as it is. `NoteDrag::takes(note)` names the notes a move or resize
+  acts on, by their numbers at the press, since after the release the selection has
+  already moved with them. `FaderDrag` keeps its drag until `settle()` once it has sent
+  a line.
+- *The window* (`Window`, `WindowEdits`, `MixerView`, `PianoRollView`). `draw()`
+  settles every gesture when `Console::busy()` is false after `update()`. `send()`
+  returns whether it sent, so a gesture whose line was refused settles at once.
+  `playhead()` feeds the arrangement, the counter and the piano roll. Pending
+  previews are drawn as the line will leave them.
+- *The DAW* (`apps/daw`). `Playback::restartHeard()`, called by `seek` while playing.
+- *The console.* `Console::hold(bool)` for tests.
+- *Docs.* `docs/daw-gui.md`: the counter, a new "Let go" item among the arrangement's
+  gestures, the piano roll's dragging and refusals, the faders, slow commands, layers
+  and both test lists. `docs/daw.md`: the beat heard after a seek, and its test.
+  `CONTEXT.md`: "preview" in the Audition entry's _Avoid_ line.
+
+**Red and green.** The tests were written first. The gesture API was stubbed:
+`pending()` false, `settle()` doing nothing, `takes()` false. Results against the stubs:
+
+- `daw_gui_core_tests`: 5 new cases failed (50 assertions).
+- `daw_gui_window_tests`: the 6 new cases failed (503 assertions):
+  - the ruler's playhead and its counter and piano roll playhead, stopped and playing;
+  - the loop handle;
+  - clip move, trim and copy;
+  - note draw, move, resize and erase, and the refused move;
+  - the fader.
+
+  In each, the release frame and the frames while the line was held drew the old
+  place, a copy vanished, or erased notes came back. The existing 53 cases passed.
+- `daw_tests`: the new case "after a seek while playing, the playhead is the beat
+  sought until it is heard" failed. `status` right after the seek read the old place,
+  and a Stop soon after a seek stopped at the old place.
+
+With the code, every test passes. The window tests' note drags and the refused move
+also run while playing; the review asked for those, and they were added after.
+
+**Checks.** `scripts/build_windows.ps1` in Debug and Release, all tests, 27 of 27 each.
+Also passing: `check_docs.py`, `git diff --check`,
+`check_line_length.py origin/main HEAD` and `check_public_content.py`.
+
+**Not checked by hand.** Nobody has looked at the real window. The fix is proved on
+the null backend, where a line is held pending as long as a test likes; in the
+program a line runs in a few milliseconds. The user's hand check should repeat the
+original gesture: drag the playhead, stopped and playing. A loop handle, a clip and
+a note can be tried the same way.
+
+## Review
+
+**2026-12-09, `/code-review`** over `git diff origin/main...HEAD`, Standards and Spec in
+parallel sub-agents.
+
+*Standards.* No hard breaches: the layers, ADR-0009's source rule, the kernel and
+the test seams follow the documented rules. Fixed:
+- `CONTEXT.md`'s Audition entry called a preview "a drag shown before its command is
+  sent"; it now reads "what a drag shows until its command has run".
+- `Playback::sought()`, a mutator named like the query beside it, is now
+  `restartHeard()`.
+- `drawLoop`'s `dragged` is now `held`.
+- A window test named "stopped or playing" covered stopped only; it is renamed, and
+  its stray blank line is gone.
+
+Declined, as judgement calls:
+- The pending state repeated in five gesture classes. Each class already owned its
+  own lifecycle and reset, and a shared base for five small value types would add more
+  than it saves.
+- The `line && !send(*line)` settle at five call sites, and the two `send()` bodies,
+  which were alike before.
+- Bools rather than a state enum, as the classes had them.
+- `dragging()` staying true while pending. It is documented, and the drawing code reads
+  it for the preview.
+- `drawTrack`'s `moving` check, which was inline before too.
+- `"pending"` in `CONTEXT.md`. It is window state, as "dragging" is, not project
+  vocabulary.
+
+*Spec.* Every requirement met, and no test found that would pass on the old code.
+Fixed: note drags were proved stopped only, and the failing line ran stopped; a note
+move and the refused move now also run while the song plays. Noted:
+- The header drag's landing line is checked through the gesture's state, not through
+  what is drawn.
+- The header drag and the faders go beyond the brief's list, as "Facts found"
+  explains.
+- `Playback::restartHeard()` changes what `status` and the view data report for the
+  ~85 ms after a seek while playing: the beat sought, not the pre-seek beat still
+  sounding. The hub or the user should accept that, or choose to drop the queued
+  blocks at a seek instead.
+- A pending preview waits for the whole console to be idle (see "Decided here").

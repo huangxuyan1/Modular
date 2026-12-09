@@ -528,7 +528,7 @@ void Playback::close() {
   closing_ = false;
 }
 
-void Playback::sought() {
+void Playback::restartHeard() {
   songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
 }
 

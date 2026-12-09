@@ -3370,8 +3370,8 @@ modular::daw::Session::Options queuingSession() {
 
 } // namespace
 
-TEST_CASE("the playhead let go on the ruler stays there while its seek runs, stopped "
-          "or playing, and the counter and the piano roll follow it") {
+TEST_CASE("the playhead let go on the ruler stays there while its seek runs, and the "
+          "counter and the piano roll follow it") {
   Roll roll;
   roll.open(0, "riff");
   auto& toolkit = roll.toolkit;
@@ -3401,7 +3401,6 @@ TEST_CASE("the playhead let go on the ruler stays there while its seek runs, sto
   });
   CHECK(roll.sent().back() == "seek 2:3");
   CHECK(*console.view().transport.position == 6);
-
 }
 
 TEST_CASE("the playhead let go on the ruler while playing stays there, though the "
@@ -3606,7 +3605,7 @@ TEST_CASE("a clip moved, trimmed or copied stays where it was let go while its l
 }
 
 TEST_CASE("a note drawn, moved, resized or erased stays as it was let go while its "
-          "line runs, and a move the session refuses goes back") {
+          "line runs, and a move the session refuses goes back, stopped or playing") {
   Phrase phrase;
   auto& toolkit = phrase.toolkit;
   auto& window = phrase.window;
@@ -3632,47 +3631,19 @@ TEST_CASE("a note drawn, moved, resized or erased stays as it was let go while i
     CHECK(last != before);
     for (const auto& entry : console.entries()) CHECK_MESSAGE(!entry.failed, entry.reply);
   };
-  const auto sentBefore = phrase.sent().size();
-  console.hold(true);
-
-  SUBCASE("drawn") {
-    toolkit.press(window, phrase.x(6.6), phrase.y(67));
-    toolkit.move(window, phrase.x(7.2), phrase.y(67));
-    toolkit.move(window, phrase.x(7.45), phrase.y(67));
-    letGoAndWatch(toolkit, window, console, record);
-    steady();
-    CHECK(phrase.sent().back() == phrase.line("add", "2:3.5 1 67"));
-  }
-  SUBCASE("moved") {
+  // Note 2 a beat later and a key up.
+  const auto moveNote = [&] {
     toolkit.press(window, phrase.x(5.3), phrase.y(62));
     toolkit.move(window, phrase.x(5.8), phrase.y(63));
     toolkit.move(window, phrase.x(6.3), phrase.y(63));
     letGoAndWatch(toolkit, window, console, record);
     steady();
     CHECK(phrase.sent().back() == phrase.line("move", "2 2:3 63"));
-  }
-  SUBCASE("resized") {
-    toolkit.press(window, phrase.x(8) - 2, phrase.y(65));
-    toolkit.move(window, phrase.x(8.2), phrase.y(65));
-    toolkit.move(window, phrase.x(8.55), phrase.y(66));
-    letGoAndWatch(toolkit, window, console, record);
-    steady();
-    CHECK(phrase.sent().back() == phrase.line("resize", "4 1.5"));
-  }
-  SUBCASE("erased with the right button") {
-    // Down across note 1, along under the notes, then up across note 3.
-    toolkit.press(window, phrase.x(4.1), phrase.y(66), ImGuiMouseButton_Right);
-    toolkit.move(window, phrase.x(4.1), phrase.y(58));
-    toolkit.move(window, phrase.x(6.2), phrase.y(58));
-    toolkit.move(window, phrase.x(6.2), phrase.y(66));
-    letGoAndWatch(toolkit, window, console, record, ImGuiMouseButton_Right);
-    steady();
-    CHECK(phrase.sent().back() == phrase.line("remove", "1,3"));
-  }
-  SUBCASE("a move onto another note of its key is refused, and the note goes back") {
-    // Note 2 a beat later and two keys up overlaps note 3, key 64 at beat 6.
-    // The notes' places alone are compared: what is selected after a refusal
-    // is not this ticket's.
+  };
+  // Note 2 a beat later and two keys up overlaps note 3, key 64 at beat 6, and
+  // is refused. The notes' places alone are compared: what is selected after a
+  // refusal is not this ticket's.
+  const auto refusedMove = [&] {
     const auto places = [] {
       return filledIn(drawnBy("##bottom/##roll"),
                       {kNoteColour, kSelectedNoteColour, kUnheardNoteColour}, false);
@@ -3693,6 +3664,58 @@ TEST_CASE("a note drawn, moved, resized or erased stays as it was let go while i
     REQUIRE(phrase.console.entries().back().line == phrase.line("move", "2 2:3 64"));
     CHECK(phrase.console.entries().back().failed);
     CHECK(phrase.notes() == phrase.before);
+  };
+  // Playing, 20 blocks in, the console then holding lines again.
+  const auto play = [&] {
+    console.hold(false);
+    REQUIRE(phrase.run("play").rfind("playing from", 0) == 0);
+    for (int block = 0; block < 20; ++block) REQUIRE(phrase.session.step());
+    toolkit.frame(window);
+    REQUIRE(console.view().transport.playing);
+    console.hold(true);
+  };
+  const auto sentBefore = phrase.sent().size();
+  console.hold(true);
+
+  SUBCASE("drawn") {
+    toolkit.press(window, phrase.x(6.6), phrase.y(67));
+    toolkit.move(window, phrase.x(7.2), phrase.y(67));
+    toolkit.move(window, phrase.x(7.45), phrase.y(67));
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("add", "2:3.5 1 67"));
+  }
+  SUBCASE("moved") { moveNote(); }
+  SUBCASE("moved while playing") {
+    play();
+    moveNote();
+    CHECK(console.view().transport.playing);
+  }
+  SUBCASE("resized") {
+    toolkit.press(window, phrase.x(8) - 2, phrase.y(65));
+    toolkit.move(window, phrase.x(8.2), phrase.y(65));
+    toolkit.move(window, phrase.x(8.55), phrase.y(66));
+    letGoAndWatch(toolkit, window, console, record);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("resize", "4 1.5"));
+  }
+  SUBCASE("erased with the right button") {
+    // Down across note 1, along under the notes, then up across note 3.
+    toolkit.press(window, phrase.x(4.1), phrase.y(66), ImGuiMouseButton_Right);
+    toolkit.move(window, phrase.x(4.1), phrase.y(58));
+    toolkit.move(window, phrase.x(6.2), phrase.y(58));
+    toolkit.move(window, phrase.x(6.2), phrase.y(66));
+    letGoAndWatch(toolkit, window, console, record, ImGuiMouseButton_Right);
+    steady();
+    CHECK(phrase.sent().back() == phrase.line("remove", "1,3"));
+  }
+  SUBCASE("a move onto another note of its key is refused, and the note goes back") {
+    refusedMove();
+  }
+  SUBCASE("the same refusal while playing") {
+    play();
+    refusedMove();
+    CHECK(console.view().transport.playing);
   }
   CHECK(phrase.sent().size() >= sentBefore + 1);
 }

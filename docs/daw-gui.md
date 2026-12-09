@@ -802,7 +802,8 @@ in CTest beside the purity check, on every platform.
   erased, every frame from the release on drawing the clips or notes as the view data
   draws them once the line has run; a header dragged keeping its landing line until
   the rows change; a note moved onto another of its key, drawn moved while the line
-  waits and back where it was once the session refuses it; and a header's volume
+  waits and back where it was once the session refuses it; a note moved, and that
+  refusal, again while the song plays; and a header's volume
   fader clicked and dragged, showing the value let go at while its last line waits,
   also when that line is sent only after the release. It runs in hosted CI.
 - `daw_gui_sources` and `daw_gui_check`, above.
