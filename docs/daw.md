@@ -1021,7 +1021,9 @@ device closes without playing them; and a key still sounding is cut with the son
 the device's thread, a command answers while the device's write is held, and after
 Stop the device hears only silence; with a device that queues, the beat printed at
 Stop is the one `status` printed with the device's write held, and after the drop
-every block is silence. One test plays on the worker thread, unpaced, while the session reads
+every block is silence; and a seek made while the device's write is held gives the beat
+sought in `status` before the device's thread has dropped anything, and after the drop
+the device hears the new place. One test plays on the worker thread, unpaced, while the session reads
 `status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
 meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 

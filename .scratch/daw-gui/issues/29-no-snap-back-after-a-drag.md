@@ -203,8 +203,9 @@ Also passing: `check_docs.py`, `git diff --check`,
 **Not checked by hand.** Nobody has looked at the real window. The fix is proved on
 the null backend, where a line is held pending as long as a test likes; in the
 program a line runs in a few milliseconds. The user's hand check should repeat the
-original gesture: drag the playhead, stopped and playing. A loop handle, a clip and
-a note can be tried the same way.
+original gesture: drag the playhead, stopped and playing, and listen that the sound
+jumps with it, after Stop's short gap. A loop handle, a clip, a note, **Loop**, a
+tempo, a velocity and a rename can be tried the same way.
 
 **Second round** (the hub's decisions, after the first review). Branch at `7951e52`.
 
@@ -220,6 +221,27 @@ a note can be tried the same way.
   restart already kept the playhead.
 - *Merged* `origin/main` at `4005b5b` (ticket 30, the wheel, PR 94), which touched
   `PianoRollView.cpp` and the window tests. It merged without conflicts.
+- *Two more tests,* after the round-two review:
+  - A real-thread session test holds the device in its write across a seek. The
+    playhead is the beat sought before the device's thread has taken the drop, and
+    after the drop only the new place is heard.
+  - The window's queuing device counts its drops, and the playing-seek test checks
+    there is one.
+- *Seen red.* The round-two window test's first tempo and velocity checks looked for
+  `{93}`, but Dear ImGui logs a field as `{ 93 }`, so they could never pass; the
+  corrected checks were not part of the first red run. They were seen red afterwards
+  on purpose: the held tempo and velocity, and the velocity field reading a pending
+  move's notes, were reverted for one build and not committed. The tempo check failed
+  53 times, the velocity typed 62 and the velocity during a move 63. The same build
+  without the beat-heard restart in `afterSeek()` failed the threaded test's `status`
+  right after the seek. So the restart is needed and tested; the stepped tests alone
+  could not show it, since a stepped session takes the drop at once.
+- *A slip, fixed.* One round-two commit (`cb2634e`) gave `NoteErase` a second
+  `numbers()`, and so did not compile; the next commit (`34907cf`) removed it. No
+  build was claimed for `cb2634e`.
+- *Checks* at `34907cf`: `scripts/build_windows.ps1` in Debug and Release, all
+  tests, 27 of 27 each. Also passing: `check_docs.py`, `git diff --check`,
+  `check_line_length.py origin/main HEAD` and `check_public_content.py`.
 
 ## Review
 
@@ -261,3 +283,31 @@ move and the refused move now also run while the song plays. Noted:
   sounding. The hub or the user should accept that, or choose to drop the queued
   blocks at a seek instead.
 - A pending preview waits for the whole console to be idle (see "Decided here").
+
+**2026-12-09, round two, `/code-review`** over the round-two commits
+(`7951e52..68385e0` and `9800ede..d6cfc8a`, leaving out what the merge brought),
+Standards and Spec in parallel sub-agents.
+
+*Standards.* No hard breaches. The threaded `afterSeek()` was checked as sound: `cut_`
+and `songFrom_` are written under the play loop's lock, a seek then a Stop gives one
+cut, and `close()` takes a cut not yet taken. Fixed:
+- The notes a pending move takes are now named by `NoteDrag::numbers()`, not
+  gathered in the drawing code.
+- `renamed_` is now `nameSent_`, as the other sent values are named.
+- A seek cuts an auditioned key still sounding, as Stop does, rather than let it go on
+  after a gap.
+
+Declined:
+- The four sent values live in the drawing code, beside each field's own typing state.
+- `afterSeek()` is named for when the session calls it; its comment says what it does.
+- `TrackLook`'s name and clip are kept as two fields.
+
+*Spec.* The argument that the beat-heard restart is still needed after the drop holds.
+It was argued but not tested, so the real-thread test above was added. Also fixed:
+the auditioned key above, and the window seek test, whose name promised a drop it did
+not check. Noted:
+- A rename shows the new name at once in the arrangement only. The piano roll's title
+  and the mixer's strip change once the line has run. They never showed the new name
+  before, so nothing goes back.
+- The velocity field during a pending move was not in the hub's list, but it is the
+  same flicker.
