@@ -85,9 +85,10 @@ the console.
 **Undo** sends `undo` and **Redo** sends `redo`; each is greyed while there is nothing
 to undo or redo, or while a line runs. Whether there is is the session's
 (`Session::canUndo()` and `canRedo()`), read with the view data after each line. The
-**Edit** menu holds the same two, as **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), and
-**Split at playhead** (Ctrl+E) and **Duplicate** (Ctrl+D) for the selected clip (see
-the gestures below). The four keys follow the rule Space does: they act wherever the
+**Edit** menu holds the same two, as **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y),
+**Split at playhead** (Ctrl+E) and **Duplicate** (Ctrl+D) for the selected clip, and
+**Delete** (Delete or Backspace), greyed while nothing is selected, which removes what
+the keys do (see the gestures below). The four keys follow the rule Space does: they act wherever the
 keyboard is except while text is being typed, where an empty console prompt does not
 count, so a name or a line being typed keeps Ctrl+Z for its own text; and not during a
 drag or with a form open. With nothing to undo or redo, the keys send nothing, as the
@@ -126,9 +127,11 @@ playing, and **Escape** first sends nothing. So a click anywhere in a beat seeks
 start, and the playhead lands on a beat, not between two. The whole ruler is the
 playhead's grip but the loop's handles: a press in the loop strip within 8 pixels of a
 handle takes that handle, the nearer of the two (below). Dragging across the ruler
-never sets or switches the loop. Clicking a clip selects it and sends
-nothing; clicking a header selects its track; clicking anywhere else in the
-arrangement selects nothing. The mouse wheel scrolls the tracks;
+never sets or switches the loop. Clicking a clip selects it alone and sends
+nothing; Ctrl with a click adds a clip to the selection or takes it out; a box drawn
+from empty space in the lanes selects the clips it touches; clicking a header selects
+its track alone; clicking anywhere else in the arrangement selects nothing. The mouse
+wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
 around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
 where the user is looking: they never reach the project and are not saved.
@@ -156,7 +159,7 @@ the finished gesture's line reaches the session.
 | **Loop** in the transport bar | `loop on` or `loop off` |
 | A header dragged up or down and let go | `track move #<track> <place>` |
 | A name double-clicked, edited and ended | `track rename #<track> "<name>"` or `clip rename #<track> #<clip> "<name>"` |
-| Delete, or **Remove** in the right-click menu | `clip remove #<track> #<clip>` or `track remove #<track>` |
+| Delete or Backspace, the Edit menu's **Delete**, or **Remove** in the right-click menu | `clip remove #<track> #<clip> [#<track> #<clip>]...` or `track remove #<track>` |
 | **Sound...** in a header's right-click menu, then OK | `track sound #<track> "<soundfont>" [preset]` |
 
 - **The grid.** Positions snap to the grid the ruler draws: a beat while beat lines
@@ -216,18 +219,34 @@ the finished gesture's line reaches the session.
   right-clicked, and **Split at playhead** at the playhead; each is greyed unless that
   lies inside the clip, after its start and before its end, and Ctrl+E then sends
   nothing.
+- **Selecting several clips.** Ctrl with a click on a clip adds it to the selection,
+  or takes it out when it is selected; a click without Ctrl selects the clip alone, and
+  a click on a header the track alone. A press on empty space in the lanes, with no
+  clip under it, becomes a box once the pointer has moved 4 pixels: the clips it
+  touches are drawn selected as it grows, and letting go selects them, alone or, with
+  Ctrl held at the press, besides those selected; **Escape** cancels it, and a press
+  and release without a drag selects nothing. The clip selected last is the one the
+  piano roll shows and **Split at playhead** and **Duplicate** act on; moving,
+  copying, trimming and splitting take one clip at a time. A double click on empty
+  lane space still makes a clip, and a double click on a clip renames it, Ctrl held
+  or not: two quick Ctrl clicks on one spot of a clip rename it.
 - **Renaming.** Double-clicking a header or a clip opens its name in place; Enter, or
   a click elsewhere, sends the rename when the name changed, and Escape leaves the
   old name. A double quote cannot be typed into a name, since a command's word cannot
   hold one. **Rename** in the right-click menus does the same.
-- **Removing.** Delete removes the selected clip, or the selected track with
-  everything on it (but the notes selected in the [piano roll](#the-piano-roll) while
-  it shows; a click in the arrangement leaves no note selected), unless something is being typed (the console's prompt has the
-  keyboard until a click elsewhere), a form is open or a drag is under way; Space
-  does nothing during a drag either. The
+- **Removing.** Delete, or Backspace as Ableton has it, removes the selected clips in
+  one line, so one `undo` brings them all back, or the selected track with everything
+  on it (but the notes selected in the [piano roll](#the-piano-roll) while it shows; a
+  click in the arrangement leaves no note selected), unless something is being typed
+  (the console's prompt has the keyboard until a click elsewhere, and a line begun in
+  it keeps Backspace for its text), a form is open or a drag is under way; Space does
+  nothing during a drag either. The Edit menu's **Delete** does what the keys do. The
   right-click menus of a clip (**Rename**, **Split at playhead**, **Split here**,
   **Duplicate**, **Remove**) and of a header (**Rename**, **Sound...**, **Remove**) do
-  the same for what was right-clicked.
+  the same for what was right-clicked. A clip right-clicked inside a selection of
+  several keeps the selection, and its **Remove** takes every selected clip; a clip
+  right-clicked outside the selection is selected alone, and its **Remove** takes it
+  alone. Its other items act on the clip right-clicked.
 - **Refusals.** A line the session refuses, such as a rename to `#5`, which reads as an
   id, shows its `error:` line in red in the console and in the status line, and the
   window, drawn from the session's view data, shows the project unchanged.
@@ -270,7 +289,8 @@ project.
 | A note dragged and let go | `note move #<track> #<clip> <notes> <bar>:<beat> <key>` |
 | A note's end dragged and let go | `note resize #<track> #<clip> <notes> <beats>`, or `+<beats>` or `-<beats>` for several |
 | A velocity typed in the bar, then Enter or a click elsewhere | `note velocity #<track> #<clip> <notes> <velocity>` |
-| Delete with notes selected | `note remove #<track> #<clip> <notes>` |
+| Delete or Backspace with notes selected, or the Edit menu's **Delete** | `note remove #<track> #<clip> <notes>` |
+| A note right-clicked, or the right button dragged over notes, then let go | `note remove #<track> #<clip> <notes>` |
 | A key of the keyboard pressed | `audition #<track> <key>` |
 
 - **Notes by number.** A line names notes by their numbers in the view data read when
@@ -297,6 +317,12 @@ project.
   none shorter than a step unless it already was.
 - **Selecting.** Ctrl with a click on a note adds it to the selection or takes it out;
   Ctrl with a drag on empty grid draws a box, and every note it touches is added.
+- **Removing.** Delete or Backspace removes the selected notes. A right-click on a
+  note removes it, as FL Studio has it; held and dragged, the right button takes every
+  note the pointer passes over on the grid, however fast it moves, drawn as a red
+  outline until the release, which sends one `note remove` of them all, one step of
+  undo. A right-click or a right drag over empty grid sends nothing, and **Escape**
+  cancels the drag, as Space and Delete do nothing meanwhile.
 - **Velocity.** The field shows the first selected note's velocity, and is greyed
   while no note is selected; a velocity typed, from 1 to 127, is set on every
   selected note.
@@ -575,8 +601,13 @@ in CTest beside the purity check, on every platform.
   edges under the pointer, also of a clip too narrow for two full edges; an edge
   dragged giving exactly one `clip trim` to the snapped edge, at both grids, with its
   limits; a trim not dragged, dragged back or cancelled giving none; a Ctrl drag giving
-  one `clip copy`, to its own track and another; and the console reading whether undo
-  and redo have a step.
+  one `clip copy`, to its own track and another; the console reading whether undo
+  and redo have a step; several clips selected by Ctrl with clicks, taken out again,
+  and forgotten when the view no longer holds them, with the line removing them; a box
+  from empty lane space touching the clips it meets, along one row too, kept on the
+  song as the arrangement scrolls, replacing or adding to the selection, and a click
+  or Escape selecting nothing; and that line removing two clips in a real session as
+  one step of undo.
   The mixer's controls
   (`tests/test_daw_gui_faders.cpp`): each line's words, values rounded, silence at the
   fader's floor, and that the session reads them; the volume and pan texts; a fader
@@ -608,7 +639,10 @@ in CTest beside the purity check, on every platform.
   and several; the selection kept through renumbering; the zoom buttons around the
   grid's middle and their limits; a 1/32 note at the most zoom; each C named at the
   fewest, start and most pixels per key, none overlapping; the miniature; and a drawn
-  phrase moved, resized and removed in a real session by the lines the drags send.
+  phrase moved, resized and removed in a real session by the lines the drags send; a
+  right-click taking the note under it, its end included, and nothing on empty grid;
+  and a right drag taking each note the pointer passes over in one move, once each,
+  only those the grid shows, or none once cancelled.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -637,6 +671,13 @@ in CTest beside the purity check, on every platform.
   menu; a project with a missing soundfont, a violation and an unknown node showing the
   marked header, the other row, the count and, clicked, the list; and a refused rename
   showing its error in the console and the status line with the project unchanged.
+  Backspace removing a clip and a track as Delete does, and nothing while a line is
+  being typed or nothing is selected; several clips selected by Ctrl with clicks and
+  by a box, previewed, with Escape cancelling a box, Ctrl adding one, and a double
+  click on an empty lane still making a clip, each selection removed by Delete or
+  Backspace in one line that one Ctrl+Z takes back; a selected clip's **Remove** taking
+  the selection, and an unselected one's the clip alone; and the Edit menu's
+  **Delete** greyed with nothing selected, then removing clips and a track.
   The clip edits and undo, each checked by the console's lines and the view data,
   and each followed by Ctrl+Z giving back the view data from before it: a double click
   on an empty lane; both edges trimmed, with the preview and nothing sent until the
@@ -674,7 +715,11 @@ in CTest beside the purity check, on every platform.
   cancelling another; a note's end dragged; a velocity typed for two notes selected
   with Ctrl; a box drawn with Ctrl and Delete removing its notes; two notes moved
   together by one line; each of these undone by Ctrl+Z to the phrase as it was; a
-  click in the arrangement leaving Delete to the clip; the keyboard sending one
+  click in the arrangement leaving Delete to the clip; Backspace and the Edit menu's
+  **Delete** removing selected notes, a right-click removing a note and nothing on empty
+  grid, and a right drag removing the notes it passed over in one line, previewed,
+  Space and Delete doing nothing meanwhile, and Escape cancelling another; the keyboard
+  sending one
   `audition` for a press held over several keys, changing nothing; the snap chosen as
   Off, a note then placed at the beat under the pointer; the wheel scrolling and
   zooming both axes; the zoom buttons and **Fit**, and each C shown named at the

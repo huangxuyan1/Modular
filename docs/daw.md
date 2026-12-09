@@ -132,7 +132,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `clip copy <track> <clip> <position> [to track]` | Adds a copy of the clip, its whole content, window and name, at the position, on its own track or the one named |
 | `clip split <track> <clip> <position>` | Cuts the clip in two at a position inside it: a copy plays from there to the end and the clip itself now ends there |
 | `clip trim <track> <clip> start\|end <position>` | Moves the window's start or end edge to the position and keeps every message |
-| `clip remove <track> <clip>` | Removes the clip node, its wires, the merge input it fed and its annotations |
+| `clip remove <track> <clip> [<track> <clip>]...` | Removes each clip node, its wires, the merge input it fed and its annotations, as one step of undo; every clip is named as before the command, and one named twice is refused |
 | `notes <track> <clip>` | Lists the clip's notes by number and counts its other messages (see [Notes](#notes)) |
 | `note add <track> <clip> <position> <beats> <key> [velocity] [channel]` | Adds a note, velocity 100 and channel 1 by default |
 | `note move <track> <clip> <notes> <position> [key]` | Moves the notes together: the first to the position and, if given, the key |

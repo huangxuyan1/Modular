@@ -16,33 +16,98 @@ Backspace, or a right-click on a note, and several clips at once.
 
 **Behaviour**
 
-- [ ] Backspace does everything Delete does: the notes selected in the piano roll
+- [x] Backspace does everything Delete does: the notes selected in the piano roll
       while it shows, else the selected clip or clips, else the selected track, under
       the same conditions as Delete (not while anything is typed, a form is open or a
       drag is under way).
-- [ ] In the piano roll, a right-click on a note removes that note at once (FL
+- [x] In the piano roll, a right-click on a note removes that note at once (FL
       Studio). A right-drag removes every note the pointer passes over, previewed as it
       goes, sent as one `note remove` line on release (one undo step); Escape during it
       cancels and sends nothing. A right-click on empty grid does nothing.
-- [ ] Several clips: Ctrl+click adds a clip to the selection or takes it out; a box
+- [x] Several clips: Ctrl+click adds a clip to the selection or takes it out; a box
       drawn from empty lane space selects the clips it touches. Double-click on empty
       lane space still makes a new clip. Delete or Backspace removes every selected
       clip in one undo step, through one command line that removes several clips
       (ADR-0009: the window changes the project only by command text; ADR-0010: one
       command is one undo step).
-- [ ] The Edit menu gains **Delete** (shortcut shown as Delete), greyed when nothing is
+- [x] The Edit menu gains **Delete** (shortcut shown as Delete), greyed when nothing is
       selected.
-- [ ] A clip's right-click **Remove** while several are selected: decided and recorded
-      here.
+- [x] A clip's right-click **Remove** while several are selected: decided and recorded
+      here (below).
 - Out of scope: moving, duplicating or splitting several clips at once; the known "a
   refused note move loses the selection" issue.
 
 **Proof**
 
-- [ ] Window tests on the null-backend harness (`tests/test_daw_gui_window.cpp`,
+- [x] Window tests on the null-backend harness (`tests/test_daw_gui_window.cpp`,
       `tests/test_daw_gui_piano_roll.cpp`): Backspace for notes, clips and a track;
       right-click and right-drag on notes, with Escape; Ctrl+click and box selection;
       Delete of several clips as one line, and one `undo` bringing them all back.
-- [ ] Session tests for the several-clip remove command, its refusals and its undo.
-- [ ] `docs/daw-gui.md` (gesture tables, Removing) and `docs/daw.md` (the command)
+- [x] Session tests for the several-clip remove command, its refusals and its undo.
+- [x] `docs/daw-gui.md` (gesture tables, Removing) and `docs/daw.md` (the command)
       follow.
+
+## Evidence
+
+**Built.** `clip remove` takes one `<track> <clip>` pair or several
+(`clip remove <track> <clip> [<track> <clip>]...`) and removes them in its one batch,
+so one `undo` brings them all back; its reply is a `removed clip ...` line for each.
+In the window, a new plain C++ module, `Selection.h`, holds the arrangement's
+selection (a track alone, or clips in the order selected, the last one current),
+the box drawn from empty lane space and the line Delete sends for them. `Window`
+keeps it instead of its one track and clip: Delete and Backspace share one path,
+`deleteSelected()`, which the Edit menu's new **Delete** also calls. In the piano
+roll, `NoteErase` (`PianoRoll.h`) is the right button's drag: the grid's invisible
+button now answers both buttons, and the one that pressed it chooses the drag.
+
+**Checked.**
+- `daw_tests`: "clip remove takes several clips, on one track or several, as one step
+  of undo": three clips over two tracks named by name and number, then by id; the
+  views, saved bytes and bounce from before and after across `undo` and `redo`;
+  refusals (a clip short of its track, one not there, one named twice by number and
+  id) changing nothing, with their error lines. The existing `clip remove` tests pass
+  unchanged.
+- `daw_gui_core_tests`: the selection with Ctrl clicks, its pruning, the box (touching,
+  one row, scrolled, replacing and adding, click and cancel), and the several-clip line
+  run in a real session and undone; the right-click and right drag (`NoteErase`) on
+  notes, their ends, empty grid, one fast move, notes passed twice, notes off the
+  grid, and Escape.
+- `daw_gui_window_tests`: Backspace for a clip and a track, not while a line is typed;
+  Ctrl clicks and a box selecting several clips, removed by Delete and by Backspace in
+  one line each, each taken back by one Ctrl+Z; Escape on a box; a Ctrl box adding; a
+  double click on an empty lane still making a clip; a clip's **Remove** inside and
+  outside the selection; the Edit menu's **Delete** greyed, then removing clips and a
+  track; Backspace and the Edit menu's **Delete** removing notes; a right-click on a
+  note and on empty grid; a right drag over two of four notes, previewed, Space and
+  Delete doing nothing meanwhile; and Escape cancelling a right drag.
+
+**Decided here:**
+- The several-clip command is `clip remove` itself, taking pairs, rather than a new
+  command: one clip reads and replies as before. Every clip is found before any goes,
+  so a number names the clip the arrangement printed before the command, and a clip
+  named twice is refused rather than removed once.
+- A clip's right-click **Remove** while several are selected (the hub's
+  recommendation): a clip right-clicked inside the selection keeps it, and **Remove**
+  takes every selected clip; a clip outside it is selected alone, and **Remove** takes
+  it alone. The menu's other items act on the clip right-clicked. The item keeps the
+  label **Remove** whatever it takes.
+- Ctrl with a click toggles the clip on release, so a Ctrl drag stays a copy; a copy
+  dragged selects its source alone, as a press without Ctrl always did. Ctrl with a
+  press on empty space keeps the selection, and a box drawn with Ctrl held adds to it;
+  without Ctrl a box replaces it.
+- The clip selected last is the current one: the piano roll shows it, and **Split at
+  playhead**, **Duplicate** and their keys act on it. Moving, trimming, copying and
+  splitting stay one clip at a time (out of scope).
+- In the piano roll, a right press on empty grid starts the drag too, as in FL Studio,
+  so notes passed after it are taken; a right-click on empty grid still sends nothing.
+  The note right-clicked goes on the button's release, with the drag's one line. A
+  move is followed as a segment, so a fast drag takes every note it crosses, and only
+  notes the grid shows are taken.
+- The Edit menu's **Delete** comes after **Duplicate**, its shortcut shown as Delete,
+  and is greyed while no note is selected in the piano roll showing and no clip or
+  track is selected.
+
+**Known limits:** two quick Ctrl clicks on one spot of a clip are a double click,
+which renames it, as a double click without Ctrl does (`docs/daw-gui.md` says so). The
+look of the box and of the notes taken by the right button (a red outline) has been
+seen by no one: the user checks it by hand.
