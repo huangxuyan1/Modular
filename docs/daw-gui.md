@@ -43,7 +43,10 @@ One window, top to bottom:
   of text each; the arrow before the tabs folds the pane to its row of tabs and opens
   it again, and so does a tab clicked or the splitter dragged while it is folded. A
   new window gives the pane a third of the space between the bars. Its size and fold
-  are the window's layout: they send nothing and are not saved;
+  are the window's layout: they send nothing and are not saved. The splitter takes the
+  pointer but no room, so on every tab, and folded, the pane holds no more than it
+  shows, and the wheel has nothing to scroll it to, unless the window is too narrow
+  for a row of the pane, such as the piano roll's bar;
 - a status line: `Working...` while a line runs; otherwise the `error:` line of the
   last command when the session refused it, then the count of violations and
   warnings, or `Ready` when there are none. Clicking the count lists every problem,
@@ -146,7 +149,9 @@ its track alone; clicking anywhere else in the arrangement, without Ctrl, select
 nothing. The mouse
 wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
-around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
+around the pointer, from 2 to 400 pixels per beat. The arrangement's area is a window
+of its own that never scrolls with the wheel, so every turn over it, with Shift, Ctrl,
+Alt or none, and sideways, moves the arrangement alone. Selection, scroll and zoom are
 where the user is looking: they never reach the project and are not saved.
 
 ### The arrangement's gestures
@@ -290,7 +295,11 @@ buttons zoom time and the keys around the grid's middle, by half again a press, 
 shortcuts. The wheel scrolls the keys; Shift with the wheel, or a sideways wheel,
 scrolls time; Ctrl with the wheel zooms time around the pointer, from 2 to 400 pixels
 a beat, where a 1/32 note is 50 pixels wide, and Alt with the wheel zooms the keys,
-from 6 to 40 pixels a key. Each octave's C is named at every key zoom: when a key is
+from 6 to 40 pixels a key. Every turn of the wheel over the roll, its grid, keyboard
+or ruler, with a drag held or not, moves the roll alone and never the pane around it:
+the roll claims the wheel from Dear ImGui, which would otherwise hand a turn it does
+not scroll with on to the pane, sideways when Shift is held. Over the ruler the wheel
+does nothing. Each octave's C is named at every key zoom: when a key is
 shorter than a line of text, the name stands over the C and the keys just above it,
 on white at the keyboard's right edge. Scroll, zoom, the snap,
 the selected notes and a drag are where the user is looking and never reach the
@@ -366,7 +375,8 @@ pane: an **M** (mute) and an **S** (solo) button, a volume fader in decibels and
 fader. The pane's strips stand side by side in the tracks' order, each with the
 track's name, the two buttons, the pan fader, a standing volume fader beside a level
 meter, and the meter's readout; the song's meter, named **Song**, stands after them.
-More strips than the pane is wide scroll sideways.
+More strips than the pane is wide scroll sideways, by the scroll bar, Shift with the
+wheel or a sideways wheel.
 
 | Gesture | Lines sent |
 | --- | --- |
@@ -450,7 +460,7 @@ it, exactly the text `daw_cli` would print; a failed command's reply is drawn in
 The prompt at its foot sends a typed line through the same call when Enter is pressed
 and keeps the keyboard for the next line. A line of nothing but spaces is not sent,
 and a line never starts with a space: Space in an empty prompt plays and stops.
-The log scrolls to its end when a line is added.
+The log scrolls to its end when a line is added, and the wheel scrolls it.
 
 **Copy lines**, at the prompt's end, puts on the system clipboard the lines the window
 sent, typed or not, in order, one to a line, each ending in a newline, so that pasted
@@ -731,7 +741,18 @@ in CTest beside the purity check, on every platform.
   position drawn is inside the loop before the wrap and back near its start after it,
   then the end handle dragged in and **Loop** switched while it plays. The bottom
   pane: its splitter dragged up and down, the arrangement following; folded, without
-  the console's prompt, and opened by the arrow and by a tab, sending nothing.
+  the console's prompt, and opened by the arrow and by a tab, sending nothing; and
+  holding no more than it shows on each tab and folded. The wheel: each turn, down, up
+  and sideways, with Shift, Ctrl, Alt or none, over the piano roll's grid and keyboard
+  moving what it moves there (the keys, time, or the zoom of either) and scrolling no
+  toolkit window around the pointer, at the window's own size and with the pane made
+  to hold more than it shows (an empty item the test adds to it on each frame), over
+  the ruler moving nothing, and over the grid with a drag held, while a turn over the
+  pane beside the roll's bar scrolls it; over the arrangement's lanes, with rows
+  enough to scroll, moving what it moves there and nothing around it, its area made to
+  hold more than it shows or not; the console's log still scrolled up and down by the
+  wheel, and the mixer's strips sideways by Shift with the wheel and by a sideways
+  wheel, the pane staying put.
   The piano roll, opened on a clip by a click in the arrangement and its tab: a
   four-note phrase drawn in an empty clip by clicks and drags, read back by `notes`
   as the expected phrase, each note a step of undo; a note dragged, previewed with
