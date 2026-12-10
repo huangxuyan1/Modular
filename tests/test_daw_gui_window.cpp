@@ -11,6 +11,7 @@
 #include <fstream>
 #include <future>
 #include <initializer_list>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "Console.h"
 #include "Faders.h"
 #include "FileMenu.h"
+#include "Fonts.h"
 #include "Pacer.h"
 #include "PianoRoll.h"
 #include "Session.h"
@@ -147,13 +149,19 @@ std::string songFile(const Folder& folder) {
   return song;
 }
 
-// One toolkit context on the null backend, for one test.
+// The window's font size, in pixels, at a scale of one.
+constexpr float kFontSize = 16.0f;
+
+// One toolkit context on the null backend, for one test. Its font is Dear ImGui's
+// built-in one, whose every digit is 7 pixels wide, or, given a fonts folder, the
+// window's own font made from it as the program makes it.
 class Toolkit {
 public:
-  Toolkit() {
+  explicit Toolkit(const std::filesystem::path& fonts = {}) {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
-    ImGui::GetIO().Fonts->AddFontDefault();
+    if (fonts.empty()) ImGui::GetIO().Fonts->AddFontDefault();
+    else fonts_ = daw_gui::addWindowFont(*ImGui::GetIO().Fonts, fonts, kFontSize);
     ImGui_ImplNull_Init();
     // The clipboard is the test's own string, never the system's.
     ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
@@ -398,6 +406,8 @@ private:
   daw_gui::Pacer pacer_;
   std::string clipboard_;
   std::vector<std::string> outgrown_;
+  // Kept until the context is gone, which reads them.
+  daw_gui::FontFiles fonts_;
 };
 
 bool contains(const std::string& text, const std::string& part) {
@@ -1093,6 +1103,91 @@ TEST_CASE("names are edited in place; Escape keeps the old one") {
   CHECK_FALSE(song.console.entries().back().failed);
   CHECK(song.track(0).clips.at(0).id == clip.id);
   CHECK(song.track(0).clips.at(0).name == "verse 1");
+}
+
+namespace {
+
+// A path spelled in UTF-8, as the window's lines spell file names, and back.
+std::filesystem::path utf8Path(const std::string& text) {
+  return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+std::string utf8Text(const std::filesystem::path& path) {
+  const auto text = path.u8string();
+  return std::string(text.begin(), text.end());
+}
+
+} // namespace
+
+TEST_CASE("Chinese names are typed, dropped and drawn, and a Chinese file titles the "
+          "window") {
+  Folder folder;
+  // Every file is made up here: the soundfont is the tests' square tone, and the MIDI
+  // file is middle C once a beat for 16 beats, under a made-up name of the shape
+  // Chinese MIDI files have: full-width brackets, underscores and Latin letters among
+  // the Chinese.
+  const auto font = folder.write("tone.sf2", toneFont());
+  const std::string piece = "晚风小调（钢琴版）_练习曲_demo_v2";
+  const std::string midi = utf8Text(folder.path / utf8Path(piece + ".mid"));
+  {
+    const auto bytes = notes(16, 60);
+    std::ofstream out(utf8Path(midi), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
+  const std::string saved = utf8Text(folder.path / utf8Path("中文.modular"));
+  // The system's own fonts, where Windows has them; without them every character the
+  // built-in font lacks is drawn as its fallback, which must not fail either.
+  Toolkit toolkit(daw_gui::systemFontFolder());
+  modular::daw::Session session(quietSession());
+  Console console(session, Console::Running::OnWorker);
+  daw_gui::FileChoosers choosers;
+  choosers.saveProject = [&] { return std::optional<std::string>(saved); };
+  daw_gui::Window window(console, choosers);
+  toolkit.settle(window);
+
+  // A track named in Chinese at the prompt, its characters typed as an IME gives them.
+  toolkit.type(window, "track add 钢琴 " + quoted(font));
+  console.finish();
+  REQUIRE_FALSE(console.entries().back().failed);
+  REQUIRE(console.view().tracks.size() == 1);
+  // The MIDI file with that name, dropped on the track's lane.
+  const auto lane = daw_gui::rowArea(window.arrangement(), 0);
+  window.drop({midi}, window.arrangement().timeline.x(0), middle(lane));
+  console.finish();
+  toolkit.settle(window);
+  REQUIRE(console.view().tracks.at(0).clips.size() == 1);
+  CHECK(console.view().tracks.at(0).clips.at(0).name == piece);
+  // The track renamed in place.
+  toolkit.doubleClick(window, window.arrangement().frame.headers.x + 6, middle(lane));
+  toolkit.retype(window, "右手");
+  console.finish();
+  CHECK(console.view().tracks.at(0).name == "右手");
+  // Saved under a Chinese name, which the title shows.
+  toolkit.key(window, ImGuiKey_S, true);
+  console.finish();
+  toolkit.settle(window);
+  CHECK(window.title() == "中文.modular - daw_gui");
+  CHECK(std::filesystem::is_regular_file(utf8Path(saved)));
+
+  const std::string drawn = toolkit.frame(window);
+  for (const std::string& part : {std::string("daw> track add 钢琴"), std::string("右手"),
+                                  piece, std::string("中文.modular")})
+    CHECK_MESSAGE(contains(drawn, part), part);
+  // With the system's Chinese font each character drawn was loaded with a glyph of its
+  // own.
+  std::error_code error;
+  const auto chinese = daw_gui::systemFontFolder() / "msyh.ttc";
+  if (!std::filesystem::is_regular_file(chinese, error)) {
+    MESSAGE("glyphs not checked: no msyh.ttc in the system's fonts folder");
+    return;
+  }
+  ImFontBaked* baked = ImGui::GetIO().Fonts->Fonts[0]->GetFontBaked(kFontSize);
+  const std::string text = "钢琴右手" + piece + "中文";
+  for (const char* at = text.c_str(); *at;) {
+    unsigned int c = 0;
+    at += ImTextCharFromUtf8(&c, at, text.c_str() + text.size());
+    CHECK_MESSAGE(baked->IsGlyphLoaded(static_cast<ImWchar>(c)), "U+" << std::hex << c);
+  }
 }
 
 TEST_CASE("Delete and the menus remove clips and tracks by id") {

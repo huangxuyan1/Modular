@@ -220,7 +220,10 @@ if(WIN32 AND NOT EMSCRIPTEN)
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
     apps/daw_gui/PianoRollView.cpp apps/daw_gui/Window.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
-  target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
+  # The window's font, made from the system's font files.
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
+  target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui
+    PRIVATE shell32 ole32)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
     shell32 ole32 uuid)
@@ -413,7 +416,8 @@ add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)
 # no output: keys typed into the console and the text it then draws. No window and no
 # graphics device, so hosted CI runs it.
 if(WIN32 AND NOT EMSCRIPTEN)
-  add_executable(daw_gui_window_tests tests/test_daw_gui_window.cpp)
+  add_executable(daw_gui_window_tests tests/test_daw_gui_window.cpp
+    tests/test_daw_gui_fonts.cpp)
   target_include_directories(daw_gui_window_tests PRIVATE third_party/doctest)
   target_link_libraries(daw_gui_window_tests PRIVATE modular_daw_gui_window
     modular_imgui_null)
