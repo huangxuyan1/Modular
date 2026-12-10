@@ -18,16 +18,17 @@ relevant linked contract instead of treating this summary as the complete design
   `docs/adr/` records durable trade-offs. Check both before changing behavior.
   A proposal, old code or provisional implementation is not an accepted decision.
 - **Roadmap:** `docs/roadmap.md` orders the falsifiable claims; read it before kernel
-  work. Latest closed: audio subtype (ADR-0003) — ports carry an opaque subtype beside
-  audio's channel count; Save writes `MODULAR_GRAPH 2` and still opens version 1.
+  work. Latest closed: the DAW's window (ADR-0009) — `daw_gui` changes the project only
+  through command text, and its console log replays through `daw_cli --script` to the
+  same project and bounce. The walking skeleton's claim is still open.
 - **Current Windows GUI:** Tickets 01–05 (authoring, playback, WAV takes,
   Save/Open) are implemented; Undo/Redo and supernode import remain deferred.
   Read `.scratch/graph-editor/spec.md` for agreed scope,
   `.scratch/graph-editor/planning.md` for ticket/review evidence,
   `docs/graph-editor.md` for app behavior, `docs/node-io.md` for nodes and
   `docs/graph-persistence.md` for Save/Open. The DAW's window, `daw_gui`, is built
-  (daw-gui tickets 01–19): a console log replays through `daw_cli --script` to the same
-  project and bounce; its claim waits on the user's by-hand song. Read
+  (daw-gui tickets 01–31): a console log replays through `daw_cli --script` to the same
+  project and bounce; its claim closed 2026-12-09 on the user's by-hand tries. Read
   `.scratch/daw-gui/spec.md` and `docs/daw-gui.md`.
 - **Build and tests:** On Windows run
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1`.

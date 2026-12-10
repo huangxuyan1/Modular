@@ -12,7 +12,7 @@ same bytes. Then I write a short song in the window myself.
                 window), 16 (The piano roll), 17 (The mixer in the window), 18 (The loop
                 in the window).
 
-**Status:** ready-for-human
+**Status:** done
 
 **The replay test**
 
@@ -35,18 +35,19 @@ same bytes. Then I write a short song in the window myself.
 
 **Records**
 
-- [ ] `docs/roadmap.md` records the claim under Proven with its close, and nothing else in
-      the roadmap changes. *Held for the user:* closing a roadmap claim is the user's
-      decision and waits for the by-hand song below; the proposed text is in the PR.
+- [x] `docs/roadmap.md` records the claim under Proven with its close, and nothing else in
+      the roadmap changes. Closed 2026-12-09 on the user's word, after the by-hand tries
+      below.
 - [x] The `daw_gui` doc, `docs/daw.md`, `docs/project-foundations.md` and the `AGENTS.md`
       pointer to the current GUI describe what was built.
 - [x] The purity check and the one-way-in build check pass.
 
 **By hand (the user)**
 
-- [ ] The user writes a short song in the window on Windows, with their own soundfonts,
+- [x] The user writes a short song in the window on Windows, with their own soundfonts,
       and judges how it looks, feels and sounds. What they find is recorded here; anything
-      to fix becomes its own ticket.
+      to fix becomes its own ticket. *Done as four rounds of tries* (see 2026-12-09
+      below), which the user ruled stand for the song.
 
 **By-hand script.** About half an hour. Look and listen for what each step says; note
 anything that looks wrong, feels slow or sounds wrong, with the console's lines around it.
@@ -143,3 +144,38 @@ the implementing session itself in turn rather than by parallel review agents.
   solo, a loop drag and switch, Ctrl+Z, Ctrl+Y and **Undo**, save and bounce. Both
   tests check no `stop` is sent. Gap found, not fixed: user story 67 asks to copy the
   console's lines into a file, and the window offers no way to copy them.
+
+**2026-12-09 — by hand, and the close.** The user tried the window on Windows with their
+own soundfonts and MIDI files in four rounds. Every finding became its own ticket, and
+the user tried each fix by hand:
+
+- *First round:* Play slow to start and keys slow to sound (21, 23); the bottom pane,
+  piano roll zoom, the playhead on the ruler and the loop's handles (22).
+- *Second:* Stop let queued audio play on (24); Delete and right-click erase as other
+  DAWs do (25); the bar counter flickered and changed width (26).
+- *Third:* the counter reads `2.2.4` (27); soundfont instruments were too quiet even at
+  +6 dB, so `track add` and `track sound` now place a level stage, a gain node, after
+  the soundfont node (28).
+- *Fourth:* a drag snapped back for a frame after release (29); Shift+wheel moved the
+  whole window (30); Chinese names drew as boxes (31).
+
+None of them was an edit outside the command line or a replay that differed. After the
+fourth round the user found nothing more ("I don't see any more issues") and ruled that
+their tries stand for the by-hand song. The thirteen-step script above was a guide, not
+a checklist: the byte-for-byte replay rests on the tests. Ticket 20 (**Copy lines**)
+closed the review's gap on user story 67.
+
+- *Records.* `docs/roadmap.md` gains the claim under Proven, with its close, two findings
+  that bear on its wording (the level stage is command text; a gesture's preview is
+  where the user is looking) and its class, moderate. Next claim and the tail are
+  unchanged: the walking skeleton's claim and its ticket 12 stay the user's.
+  `docs/daw-gui.md`'s claim section and the `AGENTS.md` pointers say the claim closed.
+- *Checks.* Documentation only: `check_docs.py`, `git diff --check` and
+  `check_public_content.py origin/main HEAD`.
+- *Review.* Documentation only, so the session reviewed the diff itself on both axes
+  rather than with parallel review agents. Standards: wrapped near 90 columns like the
+  rest of the roadmap, no code span split across lines. Spec: the claim is quoted as the
+  spec states it, each falsifier is matched to its check, and the roadmap gains only the
+  Proven row and the close. Fixed: the class read "held at moderate", though no class was
+  ever predicted for this claim; ticket 20 was first counted among the user's findings,
+  though it came from ticket 19's review.

@@ -82,6 +82,7 @@ requirements oracle** — the engine bends to plugins, not the reverse.
 | The event payload carries a conformant plugin note (VST3 `NoteOnEvent`, CLAP `clap_event_note`), and widening it to do so changed not one line under `nodes/` | 2026-08-05 | moderate |
 | A wired, stateful node gains and loses ports mid-project without disturbing any other wire or its DSP state — the edit never replaces the node; state across a recompile is map ticket 10's, still open | 2026-11-20 | expensive |
 | An 80-band spectral stream and an 80-channel speaker bus cannot be connected to each other by mistake — and no file under `nodes/` changed to make that true; saved graphs moved to `MODULAR_GRAPH 2`, and version 1 still opens | 2026-11-28 | moderate |
+| A window drives the DAW system through command text alone and holds nothing the graph does not — its console log, replayed by `daw_cli --script`, gives the same project file and the same bounce | 2026-12-09 | moderate |
 
 The third one is the smallest claim on this list and is kept because its *falsifier* did real
 work: "no file under `nodes/` changed" is what turned the moderate-class ruling from an
@@ -209,6 +210,64 @@ edits where the spec named one. The corrupt-input test's unsupported version mov
 3, as planned. A MIDI-times test added after the spec compared Save's whole output with
 literal version 1 bytes, and now expects the same MIDI content in a version 2 container. Any
 new container version would break such a comparison; neither edit reaches the kernel.
+
+The sixth claim, the DAW's window, never headed the next-claim slot. It was cut from the
+tail on 2026-12-04 while the walking skeleton held that slot (see the tail), and it closed
+first. It stays here as it was stated, with its close:
+
+> **Claim.** A window drives the DAW system through command text alone and holds nothing
+> the graph does not.
+>
+> **Falsified by:** an edit that reaches the project without a command line; a GUI session
+> whose console log, replayed by `daw_cli --script`, does not give the same project file
+> and the same bounce; or anything the window shows that is lost or changed by save and
+> reopen. Selection, scroll, zoom and which pane is open do not count: they are where the
+> user is looking.
+
+*Closed 2026-12-09*, cut as `.scratch/daw-gui/` (spec and nineteen tickets; ticket 20 added
+**Copy lines** for a user story ticket 19 found unmet, and eleven more came from the user's
+tries). Each falsifier has a check that runs on every build:
+
+- **No other way in.** The `daw_gui_sources` build check fails a window source that
+  reaches past the session's calls and the view data (ADR-0009).
+- **The log replays.** A window test performs one session of gestures covering every
+  feature, with no line typed, and gives its console's lines to the real
+  `daw_cli --script` on a new project. The saved project file and the bounce matched the
+  window's byte for byte on the first run, and still do.
+- **Nothing shown is lost by save and reopen.** A fresh `daw_cli` that opens the saved
+  project prints the window's view data again byte for byte, except the playhead, which is
+  not saved.
+- **Edits while playing.** A note drawn and a fader dragged between two blocks are heard
+  as the edited song's bounce from the same place, sample for sample, and the window never
+  sends `stop` for an edit.
+
+The spec left the close to the user: a short song written in the window by hand, judged
+for how it looks, feels and sounds. The user tried the window on Windows with their own
+soundfonts and MIDI files in four rounds, and each round's findings became tickets: 21 to
+23, 24 to 26, 27 and 28, then 29 to 31. None was an edit outside the command line or a
+replay that differed. They were how the window looks, feels and sounds: Play slow to start
+and the keyboard slow to sound, the bottom pane, piano roll zoom, the playhead and the loop
+handles, queued audio playing on after Stop, delete gestures, the bar counter, a soundfont
+instrument too quiet to use, a drag's one-frame snap-back, the wheel moving the wrong pane,
+and Chinese names drawn as boxes. After the fourth round the user found nothing more and
+ruled that their tries stand for the by-hand song.
+
+Two findings bear on the claim's wording. **The soundfont's level** was fixed in the
+graph, not in the window: `track add` and `track sound` place a gain node after the
+soundfont node and set it from the preset, so the fix is command text and replays like
+everything else. A project saved before it keeps its old level until `track sound` runs
+again. And **"holds nothing the graph does not"** allows one kind of state that
+the falsifier's list did not name: a gesture's preview. A dragged playhead, clip, note or
+fader is drawn where the pointer left it until its line has run and the next view data
+arrives (ticket 29). Like selection, it is where the user is looking, never saved, and
+replaced by the view data the line produces.
+
+The class is moderate. The kernel gained a node's running life (ADR-0011): a
+recompile carries running nodes over, and `Node`'s additions are defaulted hooks with
+`PrepareInfo` unchanged, as map ticket 10 ruled. The workspace gained the undo journal
+(ADR-0010) with no media word. The walking skeleton's claim stays where it is, under Next
+claim, with its own by-hand listening check (its ticket 12) still the user's; this close
+changes nothing there.
 
 ## Next claim
 
