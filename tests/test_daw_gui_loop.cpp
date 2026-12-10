@@ -308,3 +308,54 @@ TEST_CASE("a handle clicked, dragged back or cancelled sends nothing") {
   modular::daw::Session session(quietSession());
   CHECK(session.run(*line) == "loop bar 1:1 to bar 3:1, off\n");
 }
+
+TEST_CASE("a press let go with a line keeps its preview, pending, until it settles") {
+  const auto view = wideArrangement();
+  const auto& timeline = view.timeline;
+  const float y = seekY(view);
+  const auto data = looped(true);
+  daw_gui::RulerPress press;
+
+  // The playhead let go at beat 14: its seek is sent, and it stays there while
+  // the seek is pending, pressed no more.
+  press.press(view, data, timeline.x(9.5), y);
+  press.move(view, timeline.x(14.7), y);
+  CHECK(press.release() == "seek 4:3");
+  CHECK(press.pending());
+  CHECK_FALSE(press.pressed());
+  CHECK(press.kind() == Kind::Playhead);
+  CHECK(press.playhead() == 14);
+  // Meanwhile nothing moves it, sends it again or cancels it.
+  press.move(view, timeline.x(20.5), y);
+  CHECK(press.playhead() == 14);
+  CHECK_FALSE(press.release());
+  press.cancel();
+  CHECK(press.pending());
+  // Once the line has run and the project been read, the view data shows.
+  press.settle();
+  CHECK_FALSE(press.pending());
+  CHECK(press.kind() == Kind::None);
+
+  // A handle let go keeps its range, pending, no longer held.
+  press.press(view, data, timeline.x(12), stripY(view));
+  press.move(view, timeline.x(15.6), stripY(view));
+  CHECK(press.release() == "loop 2:1 5:1");
+  CHECK(press.pending());
+  CHECK(press.dragging());
+  CHECK_FALSE(press.holdsHandle());
+  CHECK(press.kind() == Kind::LoopEnd);
+  CHECK(press.start() == 4);
+  CHECK(press.end() == 16);
+  press.settle();
+  CHECK(press.kind() == Kind::None);
+
+  // Let go with no line, a press ends at once; a press held does not settle.
+  press.press(view, data, timeline.x(12), stripY(view));
+  CHECK_FALSE(press.release());
+  CHECK_FALSE(press.pending());
+  CHECK(press.kind() == Kind::None);
+  press.press(view, data, timeline.x(9.5), y);
+  press.settle();
+  CHECK(press.pressed());
+  CHECK(press.playhead() == 9);
+}

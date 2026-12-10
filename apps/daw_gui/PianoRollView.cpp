@@ -80,8 +80,10 @@ const ClipView* findClip(const ViewData& view, modular::NodeId track,
 
 } // namespace
 
-void PianoRollView::send(const std::string& line) {
-  if (!console_.busy()) console_.send(line);
+bool PianoRollView::send(const std::string& line) {
+  if (console_.busy()) return false;
+  console_.send(line);
+  return true;
 }
 
 bool PianoRollView::removeSelected() {
@@ -98,16 +100,20 @@ bool PianoRollView::removeSelected() {
   return true;
 }
 
-void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
+void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
+                         std::optional<double> playhead) {
   const ViewData& view = console_.view();
   const TrackView* track = nullptr;
   const ClipView* clip = findClip(view, trackId, clipId, &track);
+  // Another clip, or none: a drag held or pending, and a velocity sent, were
+  // the last clip's, and end.
   if (!clip) {
     // Nothing to show: no clip selected, or it is gone.
     track_ = clip_ = modular::kNoNode;
     selection_.clear();
-    drag_.cancel();
-    erase_.cancel();
+    drag_ = NoteDrag{};
+    erase_ = NoteErase{};
+    velocitySent_.reset();
     ImGui::TextDisabled("Select a clip in the arrangement to see its notes.");
     return;
   }
@@ -115,8 +121,9 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
     track_ = track->id;
     clip_ = clip->id;
     selection_.clear();
-    drag_.cancel();
-    erase_.cancel();
+    drag_ = NoteDrag{};
+    erase_ = NoteErase{};
+    velocitySent_.reset();
     show_ = true;
   }
   // Between lines, the selection holds only notes the clip has.
@@ -135,7 +142,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId) {
     }
     pointer(*track, *clip);
     drawGrid(*clip);
-    drawNotes(*clip);
+    drawNotes(*clip, playhead);
     drawKeyboard();
   }
   ImGui::EndChild();
@@ -191,9 +198,14 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   ImGui::SameLine();
   ImGui::TextUnformatted("Velocity");
   ImGui::SameLine();
-  const auto numbers = selection_.numbers(clip);
+  // While a move is pending, the selection already names the notes where they
+  // go: the notes the move takes stand for them.
+  const auto numbers = drag_.pending() && drag_.kind() == NoteDrag::Kind::Move
+                           ? drag_.numbers()
+                           : selection_.numbers(clip);
   if (!typingVelocity_)
-    velocity_ = numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity;
+    velocity_ = velocitySent_.value_or(
+        numbers.empty() ? 0 : clip.notes[numbers.front() - 1].velocity);
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000").x +
                           ImGui::GetStyle().FramePadding.x * 2);
   ImGui::BeginDisabled(!idle || numbers.empty());
@@ -201,8 +213,11 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   typingVelocity_ = ImGui::IsItemActive();
   velocityField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
                     ImGui::GetItemRectSize().x, ImGui::GetItemRectSize().y};
-  if (ImGui::IsItemDeactivatedAfterEdit() && !numbers.empty())
-    send(noteVelocityLine(track.id, clip.id, numbers, std::clamp(velocity_, 1, 127)));
+  if (ImGui::IsItemDeactivatedAfterEdit() && !numbers.empty()) {
+    const int velocity = std::clamp(velocity_, 1, 127);
+    if (send(noteVelocityLine(track.id, clip.id, numbers, velocity)))
+      velocitySent_ = velocity;
+  }
   ImGui::EndDisabled();
 
   // The clip's other messages are kept as they are and not shown.
@@ -257,12 +272,23 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
       erase_.move(roll_, x, y);
     }
   }
+  // Let go, a drag keeps its preview while its line is pending; one not sent,
+  // as while another line runs, ends at once.
   if (ImGui::IsItemDeactivated()) {
-    if (const auto line = drag_.release(selection_)) send(*line);
-    if (const auto line = erase_.release()) send(*line);
+    if (const auto line = drag_.release(selection_); line && !send(*line)) drag_.settle();
+    if (const auto line = erase_.release(); line && !send(*line)) erase_.settle();
   }
   hovered = hovered || ImGui::IsItemHovered();
 
+  // The roll keeps every turn of the wheel over it, a drag held or not, from
+  // the toolkit, which would hand it on to the pane around the roll (sideways
+  // with Shift) and scroll the pane wherever it holds more than it shows. The
+  // claim, made while the pointer is over the roll, holds from the next frame.
+  if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+    const ImGuiID owner = ImGui::GetID("##wheel");
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelX, owner);
+    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, owner);
+  }
   // The wheel scrolls the keys; with Shift, or sideways, it scrolls time; with
   // Ctrl it zooms time and with Alt the keys, around the pointer.
   if (!hovered) return;
@@ -350,34 +376,39 @@ void PianoRollView::drawGrid(const ClipView& clip) {
   draw->PopClipRect();
 }
 
-void PianoRollView::drawNotes(const ClipView& clip) {
+void PianoRollView::drawNotes(const ClipView& clip, std::optional<double> playhead) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const RollFrame& frame = roll_.frame;
   draw->PushClipRect(topLeft(frame.grid), bottomRight(frame.grid), true);
   const double origin = contentOrigin(clip);
   const double windowEnd = clip.start + clip.length;
-  const NoteDrag::Kind kind = drag_.dragging() ? drag_.kind() : NoteDrag::Kind::None;
+  // A drag's preview shows while it is dragged, and from the release while its
+  // line is pending, so a note drawn by a click shows at once too.
+  const bool shown = drag_.dragging() || drag_.pending();
+  const NoteDrag::Kind kind = shown ? drag_.kind() : NoteDrag::Kind::None;
   const auto box = [&](Area area, ImU32 fill, bool filled) {
     if (filled) draw->AddRectFilled(topLeft(area), bottomRight(area), fill);
     draw->AddRect(topLeft(area), bottomRight(area), filled ? kNoteEdgeColour : fill);
   };
   for (const NoteView& note : clip.notes) {
     const Area area = noteArea(roll_, clip, note);
+    // Taken by the right button: an outline while held, gone once let go.
     if (erase_.takes(note)) {
-      box(area, kErasedNoteColour, false);
+      if (erase_.active()) box(area, kErasedNoteColour, false);
       continue;
     }
     const double start = origin + note.start;
     const bool heard = start >= clip.start && start < windowEnd;
     const bool selected = selection_.holds(note);
-    if (!selected || (kind != NoteDrag::Kind::Move && kind != NoteDrag::Kind::Resize)) {
+    if ((kind != NoteDrag::Kind::Move && kind != NoteDrag::Kind::Resize) ||
+        !drag_.takes(note)) {
       box(area, selected ? kSelectedNoteColour : heard ? kNoteColour : kUnheardNoteColour,
           true);
       continue;
     }
-    // A note being moved or resized: an outline where it is, whole where it
-    // would end up.
-    box(area, kSelectedNoteColour, false);
+    // A note being moved or resized: an outline where it is while dragged, and
+    // whole where it would end up.
+    if (!drag_.pending()) box(area, kSelectedNoteColour, false);
     NoteView moved = note;
     if (kind == NoteDrag::Kind::Move) {
       moved.start += drag_.beats();
@@ -401,9 +432,9 @@ void PianoRollView::drawNotes(const ClipView& clip) {
                    roll_.keys.y(drag_.boxLow()) + roll_.keys.pixelsPerKey},
                   kBoxColour);
   }
-  // The playhead, where the song is.
-  if (const auto position = console_.view().transport.position) {
-    const float x = roll_.timeline.x(*position);
+  // The playhead, where the window shows it.
+  if (playhead) {
+    const float x = roll_.timeline.x(*playhead);
     draw->AddLine({x, frame.ruler.y}, {x, frame.grid.y + frame.grid.height},
                   kPlayheadColour, 2.0f);
   }

@@ -72,7 +72,7 @@ void Console::work() {
     std::vector<std::string> lines;
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      wake_.wait(lock, [this] { return ending_ || !waiting_.empty(); });
+      wake_.wait(lock, [this] { return ending_ || (!held_ && !waiting_.empty()); });
       if (ending_) return;
       lines = std::move(waiting_.front());
       waiting_.pop_front();
@@ -108,6 +108,14 @@ void Console::finish() {
     idle_.wait(lock, [this] { return !running_ && waiting_.empty(); });
   }
   update();
+}
+
+void Console::hold(bool held) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    held_ = held;
+  }
+  wake_.notify_all();
 }
 
 bool Console::busy() const {

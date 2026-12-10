@@ -731,7 +731,11 @@ bar 10:2.375, tempo 140, stopped
   [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
-  [node-io.md](node-io.md)).
+  [node-io.md](node-io.md)). A seek while playing drops the blocks the device still
+  queues, as Stop does (see [The sound device](#the-sound-device)), so the beat
+  sought is heard next and the sound and the playhead move together. The playhead is
+  the beat sought at once, and stays there until the device plays the first block
+  made from it, and Stop before then stops at the beat sought.
 - Every command runs while playing but `new`, `open` and `bounce`: see
   [Editing while playing](#editing-while-playing). `quit` stops the sound before the
   program ends.
@@ -780,7 +784,9 @@ sound device opens at play, closed
   is gone from the device 11 to 23 ms after the command where it went on for about
   100 ms before; the device plays again about 30 ms after the reset. The sound is cut,
   not faded: a fade written after the drop would be heard alone after that gap. A key
-  auditioned and still sounding is cut with the song.
+  auditioned and still sounding is cut with the song. A seek while playing drops the
+  queue the same way, cutting a key still sounding, and the song goes on from the beat
+  sought after that gap.
 - **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
 - **Audition** sounds through the same device, added to what it plays. With the
   setting off, an audition opens the device, as Play does, and it closes once the key
@@ -997,7 +1003,9 @@ track added and removed.
 Play is tested without a sound card: the tests give the session a device of their own
 and step the play loop by hand, one block at a time. Play, Stop and Play again match a
 bounce of the same passages sample for sample; a seek while playing falls silent and
-plays the new beat as the bounce does; a tempo change lands the next note on the frame
+plays the new beat as the bounce does, drops what the device held so the beat sought is
+heard next, as the bounce plays it, and keeps the playhead at the beat sought until the
+device plays it, so Stop before then stops there; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. The device's setting is tested the same way: always on, Play and Stop open
@@ -1013,7 +1021,9 @@ device closes without playing them; and a key still sounding is cut with the son
 the device's thread, a command answers while the device's write is held, and after
 Stop the device hears only silence; with a device that queues, the beat printed at
 Stop is the one `status` printed with the device's write held, and after the drop
-every block is silence. One test plays on the worker thread, unpaced, while the session reads
+every block is silence; and a seek made while the device's write is held gives the beat
+sought in `status` before the device's thread has dropped anything, and after the drop
+the device hears the new place. One test plays on the worker thread, unpaced, while the session reads
 `status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
 meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 

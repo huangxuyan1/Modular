@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+#include <string>
+
 #include "Console.h"
 #include "Layout.h"
 #include "PianoRoll.h"
@@ -19,18 +22,25 @@ public:
   explicit PianoRollView(Console& console) : console_(console) {}
 
   // The pane, from the toolkit's cursor to the end of the space left, for the
-  // clip `clip` of the track `track`; a hint when they name no clip.
-  void draw(modular::NodeId track, modular::NodeId clip);
+  // clip `clip` of the track `track`; a hint when they name no clip. The
+  // playhead is drawn at `playhead`, where the window shows it, if anywhere.
+  void draw(modular::NodeId track, modular::NodeId clip,
+            std::optional<double> playhead);
 
   // Delete or Backspace: sends the removal of the selected notes of the clip
   // shown. False, sending nothing, when no note is selected.
   bool removeSelected();
   // A click elsewhere: no note is selected.
   void clearSelection() { selection_.clear(); }
-  // Whether a press of either button on the grid is held.
-  bool dragging() const {
-    return drag_.kind() != NoteDrag::Kind::None || erase_.active();
+  // The console has read the project after every line sent: a drag pending
+  // its line ends, and the notes show from the view data.
+  void settle() {
+    drag_.settle();
+    erase_.settle();
+    velocitySent_.reset();
   }
+  // Whether a press of either button on the grid is held.
+  bool dragging() const { return drag_.pressed() || erase_.active(); }
 
   // Where the user is looking, as last drawn: the geometry, the drag, the
   // selection and the snap, and where the bar's velocity field and snap
@@ -48,9 +58,10 @@ private:
                   const modular::daw::ClipView& clip);
   void pointer(const modular::daw::TrackView& track, const modular::daw::ClipView& clip);
   void drawGrid(const modular::daw::ClipView& clip);
-  void drawNotes(const modular::daw::ClipView& clip);
+  void drawNotes(const modular::daw::ClipView& clip, std::optional<double> playhead);
   void drawKeyboard();
-  void send(const std::string& line);
+  // Sends the line unless one runs; returns whether it did.
+  bool send(const std::string& line);
 
   Console& console_;
   RollView roll_;
@@ -65,6 +76,9 @@ private:
   // The velocity as it is being typed, until Enter sends it.
   int velocity_ = 0;
   bool typingVelocity_ = false;
+  // A velocity sent, shown in the field until the project has been read after
+  // its line, as a drag's preview is.
+  std::optional<int> velocitySent_;
   // The key held down on the keyboard, or -1.
   int heldKey_ = -1;
   Area velocityField_;

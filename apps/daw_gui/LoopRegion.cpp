@@ -79,6 +79,7 @@ void RulerPress::press(const ArrangementView& view, const modular::daw::ViewData
 }
 
 void RulerPress::move(const ArrangementView& view, float x, float y) {
+  if (pending_) return;
   if (kind_ == Kind::Playhead) {
     playhead_ = std::floor(std::max(view.timeline.beat(x), 0.0));
     return;
@@ -98,13 +99,23 @@ void RulerPress::move(const ArrangementView& view, float x, float y) {
 }
 
 std::optional<std::string> RulerPress::release() {
+  if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   if (kind_ == Kind::Playhead)
     line = seekLine(playhead_);
   else if (dragging_ && (start_ != fromStart_ || end_ != fromEnd_))
     line = loopRangeLine(start_, end_);
-  *this = RulerPress{};
+  if (line) pending_ = true;
+  else *this = RulerPress{};
   return line;
+}
+
+void RulerPress::cancel() {
+  if (!pending_) *this = RulerPress{};
+}
+
+void RulerPress::settle() {
+  if (pending_) *this = RulerPress{};
 }
 
 } // namespace daw_gui

@@ -116,6 +116,7 @@ bool FaderDrag::press(NodeId track, Fader fader, double value) {
   track_ = track;
   fader_ = fader;
   released_ = false;
+  sentAny_ = false;
   value_ = sent_ = fader == Fader::Volume ? volumeValue(value) : panValue(value);
   key_ = (fader == Fader::Volume ? "volume-" : "pan-") + std::to_string(track) + '-' +
          std::to_string(gestures_);
@@ -130,17 +131,20 @@ void FaderDrag::move(double value) {
 void FaderDrag::release() {
   if (!busy()) return;
   released_ = true;
-  if (value_ == sent_) track_ = modular::kNoNode;
+  if (!sentAny_ && value_ == sent_) track_ = modular::kNoNode;
 }
 
 std::optional<std::string> FaderDrag::take() {
   if (!busy() || value_ == sent_) return std::nullopt;
   sent_ = value_;
-  std::string line = gestureLine(
+  sentAny_ = true;
+  return gestureLine(
       key_,
       fader_ == Fader::Volume ? volumeLine(track_, value_) : panLine(track_, value_));
-  if (released_) track_ = modular::kNoNode;
-  return line;
+}
+
+void FaderDrag::settle() {
+  if (released_ && value_ == sent_) track_ = modular::kNoNode;
 }
 
 bool FaderDrag::holds(NodeId track, Fader fader) const {

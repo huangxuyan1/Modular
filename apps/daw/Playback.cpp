@@ -528,6 +528,16 @@ void Playback::close() {
   closing_ = false;
 }
 
+void Playback::afterSeek() {
+  if (!loop_) return;
+  songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
+  // A key still sounding is cut with the blocks dropped, as at Stop, rather
+  // than go on after a gap.
+  silenceSound();
+  if (!stepByHand_) cut_ = true;
+  else if (device_) write(Block::Cut);
+}
+
 std::optional<double> Playback::heard() const {
   if (!loop_) return std::nullopt;
   const auto written = written_.load(std::memory_order_acquire);

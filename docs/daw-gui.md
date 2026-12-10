@@ -43,7 +43,10 @@ One window, top to bottom:
   of text each; the arrow before the tabs folds the pane to its row of tabs and opens
   it again, and so does a tab clicked or the splitter dragged while it is folded. A
   new window gives the pane a third of the space between the bars. Its size and fold
-  are the window's layout: they send nothing and are not saved;
+  are the window's layout: they send nothing and are not saved. The splitter takes the
+  pointer but no room, so on every tab, and folded, the pane holds no more than it
+  shows, and the wheel has nothing to scroll it to, unless the window is too narrow
+  for a row of the pane, such as the piano roll's bar;
 - a status line: `Working...` while a line runs; otherwise the `error:` line of the
   last command when the session refused it, then the count of violations and
   warnings, or `Ready` when there are none. Clicking the count lists every problem,
@@ -75,7 +78,8 @@ off, and gains one at that line, as at the prompt. The counter shows
 the bar, beat and sixteenth the playhead is in, each counted from 1 and joined by dots,
 `2.2.4`, as Ableton shows it; its tooltip names the parts. It is read from the view
 data, the same way playing or stopped, and while the song plays it changes four times
-a beat. A project without a single transport has no position, and the counter reads
+a beat. While the playhead is dragged on the ruler, and until its `seek` has run, the
+counter follows the playhead being dragged, as the piano roll's playhead does. A project without a single transport has no position, and the counter reads
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
 thousandth first, as the console writes it, so where the console names `2:1` the
@@ -146,7 +150,9 @@ its track alone; clicking anywhere else in the arrangement, without Ctrl, select
 nothing. The mouse
 wheel scrolls the tracks;
 Shift with the wheel, or a sideways wheel, scrolls time; Ctrl with the wheel zooms time
-around the pointer, from 2 to 400 pixels per beat. Selection, scroll and zoom are
+around the pointer, from 2 to 400 pixels per beat. The arrangement's area is a window
+of its own that never scrolls with the wheel, so every turn over it, with Shift, Ctrl,
+Alt or none, and sideways, moves the arrangement alone. Selection, scroll and zoom are
 where the user is looking: they never reach the project and are not saved.
 
 ### The arrangement's gestures
@@ -211,6 +217,22 @@ the finished gesture's line reaches the session.
   where it would land; a dragged header shows a line where the track would land.
   Letting go sends the one line, or nothing when the clip or track would end where it
   started. **Escape** during a drag cancels it and sends nothing.
+- **Let go.** What a drag moved stays where it was let go while its line runs, and
+  never goes back to its old place for a frame. The playhead, the loop's range, a clip
+  moved, trimmed or copied, and in the piano roll a note drawn, moved, resized or
+  erased keep their preview until the window has read the project after the line,
+  and from the release they are drawn as the line will leave them: a moved or trimmed
+  clip without its outline, a copy as a clip not selected, the loop's range in the
+  colour of its switch, an erased note gone. A header dragged keeps its landing line
+  until the rows change. A line the session refuses leaves the project as it was, and
+  the view data then shows it so. While the song plays the same holds; the playhead
+  stays at the beat sought, which is also the beat the session reports from the seek
+  on, and the sound goes there with it, since the seek drops what the device had
+  queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
+  the same way, and so do the controls that show the view data: the **Loop** box, a
+  tempo or a velocity typed and ended, and a name renamed in place show what they sent
+  until the project has been read after their line, never their old value for a
+  frame. While a note move waits, the velocity field reads the notes moved.
 - **New clips.** Double-clicking empty space in a track's lane makes an empty clip
   there, with the length and name `clip new` gives, starting at the grid cell under
   the pointer, as a dropped file does. A double click on a clip renames it instead.
@@ -281,7 +303,8 @@ Black keys' rows are darker; a line marks each bar, a fainter one each beat and 
 step of the snap while they stand 8 pixels apart. Time outside the clip's window is
 shaded, darker before its content begins, where no note can start; a note the window
 does not play is drawn faint, as `notes` lists it `not heard`. Selected notes are
-orange, and the playhead crosses the grid too.
+orange, and the playhead crosses the grid too, following the ruler's playhead while it
+is dragged and until its `seek` has run.
 
 Opening a clip shows its window across the grid's width and its notes' keys, or
 middle C, in the middle. The bar's **Time** `-` and `+` and **Keys** `-` and `+`
@@ -290,7 +313,11 @@ buttons zoom time and the keys around the grid's middle, by half again a press, 
 shortcuts. The wheel scrolls the keys; Shift with the wheel, or a sideways wheel,
 scrolls time; Ctrl with the wheel zooms time around the pointer, from 2 to 400 pixels
 a beat, where a 1/32 note is 50 pixels wide, and Alt with the wheel zooms the keys,
-from 6 to 40 pixels a key. Each octave's C is named at every key zoom: when a key is
+from 6 to 40 pixels a key. Every turn of the wheel over the roll, its grid, keyboard
+or ruler, with a drag held or not, moves the roll alone and never the pane around it:
+the roll claims the wheel from Dear ImGui, which would otherwise hand a turn it does
+not scroll with on to the pane, sideways when Shift is held. Over the ruler the wheel
+does nothing. Each octave's C is named at every key zoom: when a key is
 shorter than a line of text, the name stands over the C and the keys just above it,
 on white at the keyboard's right edge. Scroll, zoom, the snap,
 the selected notes and a drag are where the user is looking and never reach the
@@ -348,10 +375,13 @@ project.
   moved 4 pixels. While dragging, moved or resized notes are drawn as an outline
   where they are and whole where they would land, a drawn note whole, and a box as
   its outline. Nothing is sent until the release; Escape cancels the drag, and Space
-  and Delete do nothing meanwhile. A drag does not start while a line runs.
+  and Delete do nothing meanwhile. A drag does not start while a line runs. Let go,
+  the notes are drawn where the line leaves them, without their outlines, until it has
+  run, and a right drag's notes are gone at once (see
+  [Let go](#the-arrangements-gestures)).
 - **Refusals.** A line the session refuses, such as a note that would overlap another
   of the same key and channel, shows its `error:` line, and the notes stay as the view
-  data has them.
+  data has them: a note moved onto another goes back once the refusal is read.
 - **Undo.** Ctrl+Z, **Undo** or a typed `undo` takes back a note line, one gesture at
   a time; neither Ctrl+Z nor Ctrl+Y acts during a note drag.
 - **While playing,** each note line is an edit the session makes between two blocks
@@ -366,7 +396,8 @@ pane: an **M** (mute) and an **S** (solo) button, a volume fader in decibels and
 fader. The pane's strips stand side by side in the tracks' order, each with the
 track's name, the two buttons, the pan fader, a standing volume fader beside a level
 meter, and the meter's readout; the song's meter, named **Song**, stands after them.
-More strips than the pane is wide scroll sideways.
+More strips than the pane is wide scroll sideways, by the scroll bar, Shift with the
+wheel or a sideways wheel.
 
 | Gesture | Lines sent |
 | --- | --- |
@@ -382,7 +413,9 @@ More strips than the pane is wide scroll sideways.
   when the one before it has run; the moves between are not sent, and the value let
   go is always sent last, so the drag ends exactly where it was let go. A press jumps
   the fader to the pointer, as a move does; pressed and let go where it already
-  stands, it sends nothing. While a line runs, a drag does not start.
+  stands, it sends nothing. While a line runs, a drag does not start. Let go, the
+  fader shows the value let go at until its last line has run and the project has
+  been read after it, never the value before it.
 - **Values.** The volume fader runs from -60 dB, which it sends as `-inf`, silence,
   to +6 dB, and sends to a tenth of a decibel; the pan fader from -1, full left, to
   1, and sends to a hundredth. A header shows them as `-6.0 dB` and `L50`, `C` or
@@ -443,14 +476,17 @@ the view is read again every frame; the file and the unsaved check, a snapshot o
 whole project, are read only after a line. While a line runs, the
 window's buttons, keys, clicks and File menu send nothing, since what they would send
 was read before that line changed the project; a line typed in the console waits its
-turn. Closing the window while a line runs does nothing until it ends.
+turn. A drag let go keeps its preview while its line runs, until the view data read
+after it shows the same ([Let go](#the-arrangements-gestures)); one let go while another
+line runs sends nothing and ends at once. Closing the window while a line runs does
+nothing until it ends.
 
 The console lists each line sent, as `daw> <line>`, with the session's reply below
 it, exactly the text `daw_cli` would print; a failed command's reply is drawn in red.
 The prompt at its foot sends a typed line through the same call when Enter is pressed
 and keeps the keyboard for the next line. A line of nothing but spaces is not sent,
 and a line never starts with a space: Space in an empty prompt plays and stops.
-The log scrolls to its end when a line is added.
+The log scrolls to its end when a line is added, and the wheel scrolls it.
 
 **Copy lines**, at the prompt's end, puts on the system clipboard the lines the window
 sent, typed or not, in order, one to a line, each ending in a newline, so that pasted
@@ -578,7 +614,8 @@ formatting out of reach.
 
 `Console` runs lines on its worker thread in the program and in the window tests; it
 runs them in the calling thread where there are no threads, as in the web build of
-its tests.
+its tests. A window test may hold the worker, so that a line sent waits as it would
+behind a slow one (`Console::hold`).
 
 Dear ImGui is fetched at configure time at a pinned commit, for the Windows GUI
 targets only ([third-party notices](../THIRD_PARTY_NOTICES.md)).
@@ -641,14 +678,16 @@ in CTest beside the purity check, on every platform.
   words, ids and quoting, and that the session reads them; a drop on a lane and a clip,
   at both grids, and nowhere else; a clip pressed, dragged and released giving exactly
   one `clip move` to the snapped start, also at a bar's grid and before bar 1; a press
-  with no drag, a drag back to where it began, and Escape giving none; and a header
-  dragged giving one `track move`, to the first and last places. The clip edits
+  with no drag, a drag back to where it began, and Escape giving none; a header
+  dragged giving one `track move`, to the first and last places; and a clip or header
+  drag let go with its line pending, as the ruler's is. The clip edits
   (`tests/test_daw_gui_clip_edits.cpp`, in the same program): each line's words and
   that the session takes them; a double click on an empty lane and nowhere else; the
   edges under the pointer, also of a clip too narrow for two full edges; an edge
   dragged giving exactly one `clip trim` to the snapped edge, at both grids, with its
   limits; a trim not dragged, dragged back or cancelled giving none; a Ctrl drag giving
-  one `clip copy`, to its own track and another; the console reading whether undo
+  one `clip copy`, to its own track and another; a trim and a copy let go with their
+  line pending, as the ruler's is; the console reading whether undo
   and redo have a step; several clips selected by Ctrl with clicks, taken out again,
   and forgotten when the view no longer holds them, with the line removing them; a
   clip right-clicked keeping the selection it is in, or selected alone; a box
@@ -661,8 +700,9 @@ in CTest beside the purity check, on every platform.
   fader's floor, and that the session reads them; the volume and pan texts; a fader
   drag giving lines under one key, none for a move that rounds to the value sent, the
   moves made while a line runs as one line, the value let go sent last, a new key for
-  the next drag, nothing for a press let go where it stood, and a press refused while
-  the last drag still has a line to send; a meter's level, fill and readout while
+  the next drag, nothing for a press let go where it stood, a press refused while
+  the last drag still has a line to send or has not settled, and a drag let go
+  holding its value until it settles, or ending at once when it sent nothing; a meter's level, fill and readout while
   playing and at rest; which tracks are heard under mute and solo; and where the
   controls lie in a header and a strip.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
@@ -672,8 +712,10 @@ in CTest beside the purity check, on every platform.
   by beat and giving one `seek`, and Escape or a press off the ruler giving none; a
   handle taken only within its grip in the strip, the nearer of two; each handle
   dragged giving one `loop <start> <end>`, snapped, on and off, kept clear of the
-  other end and at a bar's grid; and a handle clicked, dragged back or cancelled
-  giving none. The frame (`tests/test_daw_gui_core.cpp`): the bottom pane's splitter
+  other end and at a bar's grid; a handle clicked, dragged back or cancelled
+  giving none; and the playhead or a handle let go with its line pending, its preview
+  kept and nothing moving, sending or cancelling it until it settles, and a press let
+  go with no line ending at once. The frame (`tests/test_daw_gui_core.cpp`): the bottom pane's splitter
   dragged up, down and past its limits, its height kept through a resize, folded and
   opened, and small windows. The piano roll
   (`tests/test_daw_gui_piano_roll.cpp`): keys and beats to pixels and back; the
@@ -689,8 +731,10 @@ in CTest beside the purity check, on every platform.
   fewest, start and most pixels per key, none overlapping; the miniature; and a drawn
   phrase moved, resized and removed in a real session by the lines the drags send; a
   right-click taking the note under it, its end included, and nothing on empty grid;
-  and a right drag taking each note the pointer passes over in one move, once each,
-  only those the grid shows, or none once cancelled.
+  a right drag taking each note the pointer passes over in one move, once each,
+  only those the grid shows, or none once cancelled; and a note move, a note drawn by
+  a click and a right drag let go with their line pending, as the ruler's is, a
+  click selecting a note ending at once.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -760,7 +804,18 @@ in CTest beside the purity check, on every platform.
   position drawn is inside the loop before the wrap and back near its start after it,
   then the end handle dragged in and **Loop** switched while it plays. The bottom
   pane: its splitter dragged up and down, the arrangement following; folded, without
-  the console's prompt, and opened by the arrow and by a tab, sending nothing.
+  the console's prompt, and opened by the arrow and by a tab, sending nothing; and
+  holding no more than it shows on each tab and folded. The wheel: each turn, down, up
+  and sideways, with Shift, Ctrl, Alt or none, over the piano roll's grid and keyboard
+  moving what it moves there (the keys, time, or the zoom of either) and scrolling no
+  toolkit window around the pointer, at the window's own size and with the pane made
+  to hold more than it shows (an empty item the test adds to it on each frame), over
+  the ruler moving nothing, and over the grid with a drag held, while a turn over the
+  pane beside the roll's bar scrolls it; over the arrangement's lanes, with rows
+  enough to scroll, moving what it moves there and nothing around it, its area made to
+  hold more than it shows or not; the console's log still scrolled up and down by the
+  wheel, and the mixer's strips sideways by Shift with the wheel and by a sideways
+  wheel, the pane staying put.
   The piano roll, opened on a clip by a click in the arrangement and its tab: a
   four-note phrase drawn in an empty clip by clicks and drags, read back by `notes`
   as the expected phrase, each note a step of undo; a note dragged, previewed with
@@ -793,8 +848,27 @@ in CTest beside the purity check, on every platform.
   the track renamed in Chinese in place and the project saved under a Chinese file
   name, each name drawn and the title naming the file; and, where Microsoft YaHei is
   installed, every character drawn with a glyph of its own. The tests set
-  the toolkit's clipboard to a string of their own, never the system's. It runs in
-  hosted CI.
+  the toolkit's clipboard to a string of their own, never the system's. A drag let go
+  ([Let go](#the-arrangements-gestures)), each with the console holding its line
+  (`Console::hold`, for tests) and the frames read from Dear ImGui's draw lists: the
+  playhead let go on the ruler, stopped, drawn at the beat sought in the arrangement
+  and the piano roll and on the counter, while dragged, on every frame while its seek
+  waits, and after it has run; the same while playing, with a device that queues
+  eight blocks and drops them when asked, the song stepped while the seek waits, and
+  the playhead staying at the beat sought until the device plays it; a loop handle let go, its band where it was
+  let go on every frame, stopped with the loop off and playing with it on; a clip
+  moved, trimmed and copied, and in the piano roll a note drawn, moved, resized and
+  erased, every frame from the release on drawing the clips or notes as the view data
+  draws them once the line has run; a header dragged keeping its landing line until
+  the rows change; a note moved onto another of its key, drawn moved while the line
+  waits and back where it was once the session refuses it; a note moved, and that
+  refusal, again while the song plays; a header's volume
+  fader clicked and dragged, showing the value let go at while its last line waits,
+  also when that line is sent only after the release; and, stopped and again while
+  playing, **Loop** switched on, a tempo and a velocity typed and ended with Enter, a
+  note moved with the velocity field reading its velocity, and a clip renamed in place,
+  each showing what it sent from the click or the key on, while its line waits and
+  after. It runs in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII

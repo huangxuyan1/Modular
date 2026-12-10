@@ -64,7 +64,8 @@ inline constexpr float kDragPixels = 4.0f;
 
 // A drag across the arrangement with the left button: a clip along its track,
 // or a track's header up or down. It is given the arrangement and the view data
-// as they stand at each event and keeps its own preview until the release.
+// as they stand at each event and keeps its own preview until the release, and
+// after it while its line is pending (RulerPress has the same rule).
 class Drag {
 public:
   enum class Kind { None, Clip, Header };
@@ -78,13 +79,21 @@ public:
   // under the pointer.
   void move(const ArrangementView& view, float x, float y);
   // The button let go: the drag's one line, or nothing when it moved nothing.
-  // The drag ends either way.
+  // With a line, the drag is pending: it keeps its preview, and nothing moves
+  // it, until settle(). With none, it ends.
   std::optional<std::string> release();
-  // Escape: the drag ends and sends nothing.
+  // Escape: a drag held ends and sends nothing. One pending stays.
   void cancel();
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending drag ends, so the view data shows.
+  void settle();
 
   Kind kind() const { return kind_; }
-  // Whether the pointer has moved far enough to be dragging.
+  // Whether the button holds it.
+  bool pressed() const { return kind_ != Kind::None && !pending_; }
+  // Whether it was let go with a line not yet read back.
+  bool pending() const { return pending_; }
+  // Whether the pointer has moved far enough to be dragging, held or pending.
   bool dragging() const { return dragging_; }
   modular::NodeId track() const { return track_; }
   modular::NodeId clip() const { return clip_; }
@@ -96,6 +105,7 @@ public:
 private:
   Kind kind_ = Kind::None;
   bool dragging_ = false;
+  bool pending_ = false;
   modular::NodeId track_ = modular::kNoNode;
   modular::NodeId clip_ = modular::kNoNode;
   float pressX_ = 0, pressY_ = 0;

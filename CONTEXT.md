@@ -316,7 +316,7 @@ of messages)
 **Audition**:
 Sounding one key on a track's instrument so the user hears it, as the piano roll's
 keyboard does. It changes nothing in the project and is no step of undo.
-_Avoid_: preview (the GUI's word for a drag shown before its command is sent)
+_Avoid_: preview (the GUI's word for what a drag shows until its command has run)
 
 **DAW session**:
 One open project together with what runs DAW commands on it, given as text. The command

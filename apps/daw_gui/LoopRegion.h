@@ -57,7 +57,8 @@ bool handleAt(const ArrangementView& view, const modular::daw::ViewData& data, f
 //   under the pointer at once and follows the pointer beat by beat; let go, it
 //   sends one `seek` there.
 // It is given the arrangement as it stands at each event and keeps its own
-// preview until the release.
+// preview until the release, and after it while its line is pending, so what it
+// moved never shows at its old place before the line has run.
 class RulerPress {
 public:
   enum class Kind { None, Playhead, LoopStart, LoopEnd };
@@ -68,15 +69,24 @@ public:
              float y);
   void move(const ArrangementView& view, float x, float y);
   // The button let go: the playhead's `seek`, a handle's `loop` range or
-  // nothing. The press ends either way.
+  // nothing. With a line, the press is pending: it keeps its preview, and
+  // nothing moves it, until settle(). With none, it ends.
   std::optional<std::string> release();
-  // Escape: the press ends and sends nothing.
-  void cancel() { *this = RulerPress{}; }
+  // Escape: a press held ends and sends nothing. One pending stays.
+  void cancel();
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending press ends, so the view data shows.
+  void settle();
 
   Kind kind() const { return kind_; }
-  bool pressed() const { return kind_ != Kind::None; }
-  bool holdsHandle() const { return kind_ == Kind::LoopStart || kind_ == Kind::LoopEnd; }
-  // Whether a handle has moved far enough to be dragging.
+  // Whether the button holds it.
+  bool pressed() const { return kind_ != Kind::None && !pending_; }
+  // Whether it was let go with a line not yet read back.
+  bool pending() const { return pending_; }
+  bool holdsHandle() const {
+    return pressed() && (kind_ == Kind::LoopStart || kind_ == Kind::LoopEnd);
+  }
+  // Whether a handle has moved far enough to be dragging, held or pending.
   bool dragging() const { return dragging_; }
   // The preview: the beat the playhead is drawn at while it is pressed, and the
   // range while a handle is.
@@ -87,6 +97,7 @@ public:
 private:
   Kind kind_ = Kind::None;
   bool dragging_ = false;
+  bool pending_ = false;
   float pressX_ = 0, pressY_ = 0;
   // How far the handle lay from the pointer when pressed, in beats.
   double grab_ = 0;

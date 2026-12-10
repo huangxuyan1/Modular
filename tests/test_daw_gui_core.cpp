@@ -700,7 +700,7 @@ TEST_CASE("a clip dragged and let go sends one clip move to the snapped start") 
   drag.move(view, timeline.x(25.1), keys + 30);
   CHECK(drag.start() == 23);
   CHECK(drag.release() == "clip move #12 #9 6:4");
-  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+  CHECK_FALSE(drag.pressed());
   CHECK_FALSE(drag.release());
 
   // Never before the song's start.
@@ -1047,4 +1047,53 @@ TEST_CASE("while playing, the window sends stop before new, open and bounce") {
         Lines{"stop", "new", "new"});
   CHECK_FALSE(console.view().transport.playing);
   CHECK_FALSE(console.unsaved());
+}
+
+TEST_CASE("a clip or header drag let go with a line keeps its preview, pending") {
+  const auto data = twoTracks();
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  const auto& timeline = view.timeline;
+  const float keys = middleOf(daw_gui::rowArea(view, 1));
+  daw_gui::Drag drag;
+
+  // Keys' clip, from beat 18 to 23: let go, it stays at 23 while its move is
+  // pending, and nothing moves it, sends it again or cancels it.
+  drag.press(view, data, timeline.x(20.3), keys);
+  CHECK(drag.pressed());
+  drag.move(view, timeline.x(25.1), keys);
+  CHECK(drag.release() == "clip move #12 #9 6:4");
+  CHECK(drag.pending());
+  CHECK_FALSE(drag.pressed());
+  CHECK(drag.kind() == daw_gui::Drag::Kind::Clip);
+  CHECK(drag.dragging());
+  CHECK(drag.clip() == 9);
+  CHECK(drag.start() == 23);
+  drag.move(view, timeline.x(40), keys);
+  CHECK(drag.start() == 23);
+  CHECK_FALSE(drag.release());
+  drag.cancel();
+  CHECK(drag.pending());
+  drag.settle();
+  CHECK_FALSE(drag.pending());
+  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+
+  // A header's place, likewise.
+  const float x = view.frame.headers.x + 5;
+  drag.press(view, data, x, middleOf(daw_gui::rowArea(view, 0)));
+  drag.move(view, x, keys);
+  CHECK(drag.release() == "track move #8 2");
+  CHECK(drag.pending());
+  CHECK(drag.kind() == daw_gui::Drag::Kind::Header);
+  CHECK(drag.place() == 2);
+  drag.settle();
+  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
+
+  // Let go with no line, it ends at once; held, it does not settle.
+  drag.press(view, data, timeline.x(20.3), keys);
+  drag.settle();
+  CHECK(drag.pressed());
+  CHECK_FALSE(drag.release());
+  CHECK_FALSE(drag.pending());
+  CHECK(drag.kind() == daw_gui::Drag::Kind::None);
 }
