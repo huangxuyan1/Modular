@@ -2,17 +2,16 @@
 
 #include <d3d11.h>
 #include <shellapi.h>
-#include <shlobj.h>
 #include <shobjidl.h>
 
 #include <filesystem>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <vector>
 
 #include "Console.h"
 #include "FileMenu.h"
+#include "Fonts.h"
 #include "Pacer.h"
 #include "Session.h"
 #include "Window.h"
@@ -205,26 +204,6 @@ daw_gui::FileChoosers systemChoosers(HWND owner) {
       }};
 }
 
-// Text is drawn in the system's own interface font, read from the Windows fonts
-// folder at run time; the repository ships no font. Without it the toolkit's
-// built-in font stands in.
-void loadFont(float scale) {
-  ImGuiIO& io = ImGui::GetIO();
-  PWSTR folder = nullptr;
-  if (SHGetKnownFolderPath(FOLDERID_Fonts, 0, nullptr, &folder) == S_OK) {
-    const std::filesystem::path file = std::filesystem::path(folder) / L"segoeui.ttf";
-    CoTaskMemFree(folder);
-    std::error_code error;
-    if (std::filesystem::is_regular_file(file, error) &&
-        io.Fonts->AddFontFromFileTTF(utf8(file).c_str(), kFontSize * scale)) {
-      return;
-    }
-  } else {
-    CoTaskMemFree(folder);
-  }
-  io.Fonts->AddFontDefault();
-}
-
 int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project) {
   ImGui_ImplWin32_EnableDpiAwareness();
   const float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(
@@ -258,7 +237,10 @@ int run(HINSTANCE instance, const std::optional<std::filesystem::path>& project)
   io.ConfigInputTextCursorBlink = false;
   ImGui::StyleColorsDark();
   ImGui::GetStyle().ScaleAllSizes(scale);
-  loadFont(scale);
+  // Text is drawn in the system's own fonts, read from the Windows fonts folder at run
+  // time; the repository ships no font. They stay mapped until the context is gone.
+  const daw_gui::FontFiles fonts =
+      daw_gui::addWindowFont(*io.Fonts, daw_gui::systemFontFolder(), kFontSize * scale);
   ImGui_ImplWin32_Init(window);
   ImGui_ImplDX11_Init(graphics.device, graphics.context);
 

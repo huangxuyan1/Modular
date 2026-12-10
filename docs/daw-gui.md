@@ -470,13 +470,42 @@ The window draws when a message arrives, such as input, a resize or the window b
 uncovered, and for two more frames after it, then rests until the next message. While
 it is live, as while the song plays or a line runs, it draws a frame at least every 10
 milliseconds besides, so the playhead moves. The
-text caret does not blink, since that would need frames while the window rests. Text
-is drawn in Segoe UI, read from the Windows fonts folder at run time; without it, Dear
-ImGui's built-in font stands in. The repository ships no font. Since every message
-wakes it, not only input, the window also draws for a timer or a repaint; and since a
-resting window draws nothing, Dear ImGui's timed effects, such as a tooltip's delay,
-wait for the next message. The interface is scaled once, for the primary monitor's
-DPI at start; a window moved to a monitor of another DPI is not rescaled yet.
+text caret does not blink, since that would need frames while the window rests. Since
+every message wakes it, not only input, the window also draws for a timer or a
+repaint; and since a resting window draws nothing, Dear ImGui's timed effects, such
+as a tooltip's delay, wait for the next message. The interface is scaled once, for the
+primary monitor's DPI at start; a window moved to a monitor of another DPI is not
+rescaled yet.
+
+### Text
+
+Names, paths and every line are UTF-8, as the DAW keeps them, so a track, a clip or a
+file may be named in any language. Text is drawn in Segoe UI, read from the Windows
+fonts folder at run time; without it, Dear ImGui's built-in font stands in. A
+character the font lacks is drawn from a font merged behind it: Microsoft YaHei
+(`msyh.ttc`) for Chinese, Yu Gothic UI (from the first of `YuGothM.ttc`,
+`YuGothR.ttc`, `YuGothL.ttc` and `YuGothB.ttc` found) for Japanese kana and Malgun
+Gothic (`malgun.ttf`) for Hangul, each where its file is in the folder. Kana are Yu
+Gothic UI's where it is found, and Microsoft YaHei's otherwise; Latin text stays
+Segoe UI's. Of the faces in a collection, the window takes
+the one whose characters come out the size of Segoe UI's, since Dear ImGui sizes a
+face by its ascent and descent: Microsoft YaHei rather than YaHei UI, and Yu Gothic
+UI rather than Yu Gothic. A character no font has is drawn as the font's mark for a
+missing one, and so is any character past U+FFFF in a name the project already holds,
+such as an emoji: Dear ImGui is built with 16-bit characters. Typed into a field, such
+a character becomes U+FFFD, the replacement character, in the text itself. The
+repository ships no font.
+
+The font files are mapped into memory rather than read, and Dear ImGui's dynamic font
+atlas (the Direct3D 11 backend sets `ImGuiBackendFlags_RendererHasTextures`) makes a
+glyph when it is first drawn, so a fallback costs nothing until a character of its
+script is shown, and no glyphs are made ahead.
+
+Text typed through a Windows input method, such as Microsoft Pinyin, reaches the
+console's prompt and the name fields as characters through the Win32 backend; Dear
+ImGui's own Windows handler places the input method's composition and candidate
+windows at the field's caret. The window is drawn only on Windows, so there is no
+web build of it, nor of its fonts.
 
 ## The claim
 
@@ -526,7 +555,7 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
-| The drawing code | `Window`, `WindowEdits`, `MixerView`, `PianoRollView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| The drawing code and the window's font | `Window`, `WindowEdits`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -758,18 +787,35 @@ in CTest beside the purity check, on every platform.
   block, with no `stop` sent. **Copy lines**: disabled with nothing sent; after a
   typed line that fails, a typed line and gestures that save and bounce, the clipboard
   holds the console's script without the failed line, and `daw_cli --script` on it
-  exits 0 and gives the window's project file and bounce byte for byte. The tests set
+  exits 0 and gives the window's project file and bounce byte for byte. Chinese text,
+  with the window's own font made from the system's fonts folder: a track named in
+  Chinese at the prompt, a MIDI file with a made-up Chinese name dropped on its lane,
+  the track renamed in Chinese in place and the project saved under a Chinese file
+  name, each name drawn and the title naming the file; and, where Microsoft YaHei is
+  installed, every character drawn with a glyph of its own. The tests set
   the toolkit's clipboard to a string of their own, never the system's. It runs in
   hosted CI.
+
+  The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
+  the program's own function: from the system's fonts folder, every printable ASCII
+  character is Segoe UI's, and Chinese, the full-width brackets included, Microsoft
+  YaHei's, kana Yu Gothic UI's and Hangul Malgun Gothic's, none falling back; from a
+  folder of the test's own holding copies of some of those files, with none the
+  built-in font alone, with Segoe UI alone no fallback, without Segoe UI the fallbacks
+  behind the built-in font with kana Microsoft YaHei's, and Yu Gothic UI taken from
+  `YuGothR.ttc` when `YuGothM.ttc` does not hold it. A test whose fonts are not
+  installed says so and passes.
 - `daw_gui_sources` and `daw_gui_check`, above.
 
 Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`): that
-it opens, rests, resizes, loads the font, sets its title, shows the system's file
-choosers and ends on close or `quit`. Those were checked by starting the program: it
-opened titled `Untitled - daw_gui`, used no processor time while left alone and ended
-with status 0 when told to close; started with a saved project, its title named the
-file. Nobody has looked at the window or used the file choosers by hand; how it looks
-is not checked by a test.
+it opens, rests, resizes, sets its title, shows the system's file choosers and ends on
+close or `quit`. Those were checked by starting the program: it opened titled
+`Untitled - daw_gui`, used no processor time while left alone and ended with status 0
+when told to close; started with a saved project, its title named the file. Nobody
+has looked at the window or used the file choosers by hand; how it looks is not
+checked by a test. Nor is a Windows input method: the tests type characters into Dear
+ImGui's queue as the Win32 backend would, so where the input method's windows open
+waits for a check by hand.
 
 The spec asks for Dear ImGui's test engine to perform the input. It is not used here;
 its licence differs from Dear ImGui's, and the user has not approved fetching it. The
