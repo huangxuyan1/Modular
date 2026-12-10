@@ -582,7 +582,8 @@ checked:
 
 The user writes a short song in the window by hand, once, and judges how it looks,
 feels and sounds; that, not a test, closes the claim in the
-[roadmap](roadmap.md).
+[roadmap](roadmap.md). It closed on 2026-12-09, after four rounds of the user's tries
+whose findings became tickets 21 to 31.
 
 ## Layers
 
