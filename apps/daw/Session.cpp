@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "ControlCommands.h"
 #include "ControllerCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
@@ -139,6 +140,8 @@ constexpr HelpLine kHelp[] = {
     {kTrackPanUsage, "sets the track's pan, from -1, full left, to 1, full right"},
     {kTrackMuteUsage, "mutes the track, or unmutes it"},
     {kTrackSoloUsage, "solos the track, or takes its solo off"},
+    {kControlsUsage, "lists the track's controls and their hand-set values"},
+    {kSetUsage, "moves the track's control by hand"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
@@ -1168,6 +1171,11 @@ std::string Session::batched(const Words& words) {
     throw std::invalid_argument(std::string("usage: ") + kNoteUsage);
   }
   if (command == "notes") return notesList(project_, view(), words);
+  const auto finder = [this](const std::string& word) {
+    return findTrack(project_, word);
+  };
+  if (command == "controls") return listControls(view(), words, finder);
+  if (command == "set") return setCommand(project_, words, finder);
   if (command == "controllers") return controllersList(project_, view(), words);
   if (command == "controller") return controllerEdit(project_, words);
   if (command == "tracks") {
