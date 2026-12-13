@@ -20,6 +20,12 @@ using Entry = ClipNode::Entry;
 // The pitch bend's centre: a value is its 14 bits less this.
 constexpr int kBendCentre = 8192;
 
+// Where a controller is counted among them all: cc0 to cc127 by their numbers,
+// then the pitch bend, then the channel pressure.
+constexpr std::size_t kPitchBendPlace = 128;
+constexpr std::size_t kPressurePlace = 129;
+constexpr std::size_t kPlaces = 130;
+
 // The controller the message sets, if any.
 std::optional<Controller> controllerOf(const MidiMsg& message) {
   switch (message.status & 0xf0) {
@@ -30,20 +36,18 @@ std::optional<Controller> controllerOf(const MidiMsg& message) {
   }
 }
 
-// Where the controller is counted among them all: cc0 to cc127, then the pitch
-// bend, then the channel pressure.
 std::size_t place(Controller controller) {
   switch (controller.kind) {
   case Controller::Kind::Change: return static_cast<std::size_t>(controller.number);
-  case Controller::Kind::PitchBend: return 128;
-  case Controller::Kind::Pressure: return 129;
+  case Controller::Kind::PitchBend: return kPitchBendPlace;
+  case Controller::Kind::Pressure: return kPressurePlace;
   }
   return 0;
 }
 
 Controller controllerAt(std::size_t place) {
-  if (place == 128) return {Controller::Kind::PitchBend};
-  if (place == 129) return {Controller::Kind::Pressure};
+  if (place == kPitchBendPlace) return {Controller::Kind::PitchBend};
+  if (place == kPressurePlace) return {Controller::Kind::Pressure};
   return {Controller::Kind::Change, static_cast<int>(place)};
 }
 
@@ -62,8 +66,8 @@ MidiMsg midiOf(Controller controller, const ControllerMessage& message) {
   switch (controller.kind) {
   case Controller::Kind::PitchBend: {
     const int bits = message.value + kBendCentre;
-    return {static_cast<std::uint8_t>(0xe0 | channel), static_cast<std::uint8_t>(bits & 0x7f),
-            static_cast<std::uint8_t>(bits >> 7)};
+    return {static_cast<std::uint8_t>(0xe0 | channel),
+            static_cast<std::uint8_t>(bits & 0x7f), static_cast<std::uint8_t>(bits >> 7)};
   }
   case Controller::Kind::Pressure:
     return {static_cast<std::uint8_t>(0xd0 | channel),
@@ -179,7 +183,7 @@ std::vector<ControllerMessage> readControllerMessages(const ClipNode& clip,
 
 std::vector<std::pair<Controller, std::vector<ControllerMessage>>>
 readControllers(const ClipNode& clip) {
-  std::array<std::vector<ControllerMessage>, 130> byPlace;
+  std::array<std::vector<ControllerMessage>, kPlaces> byPlace;
   for (const auto& entry : clip.entries())
     if (const auto controller = controllerOf(entry.message))
       byPlace[place(*controller)].push_back(messageOf(entry));
@@ -193,7 +197,7 @@ void addControllerMessages(Workspace& project, NodeId track, NodeId clip,
                            Controller controller,
                            std::span<const ControllerMessage> messages) {
   for (const auto& message : messages) checkWritable(controller, message);
-  auto entries = clipContent(project, track, clip).entries();
+  auto entries = clipNodeOf(project, track, clip).entries();
   for (const auto& message : messages)
     insertAfter(entries, {message.beat, midiOf(controller, message)});
   writeClipContent(project, track, clip, std::move(entries));
@@ -202,13 +206,16 @@ void addControllerMessages(Workspace& project, NodeId track, NodeId clip,
 void moveControllerMessages(Workspace& project, NodeId track, NodeId clip,
                             Controller controller, std::span<const std::size_t> numbers,
                             double beat, std::optional<int> value) {
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto indices = indicesOf(node, controller);
-  const auto picked = named(indices, numbers);
+  // In the content's order, whatever the order typed, so messages that share a
+  // beat keep their order there.
+  auto picked = named(indices, numbers);
+  std::sort(picked.begin(), picked.end());
   if (value) checkValue(controller, *value);
-  // The first by number leads; the others keep their distance from it.
-  const auto lead =
-      messageOf(node.entries()[indices[*std::min_element(numbers.begin(), numbers.end()) - 1]]);
+  // The first by number, which is the earliest, leads; the others keep their
+  // distance from it.
+  const auto lead = messageOf(node.entries()[picked.front()]);
   std::vector<ControllerMessage> moved;
   bool changes = false;
   for (const auto index : picked) {
@@ -222,16 +229,17 @@ void moveControllerMessages(Workspace& project, NodeId track, NodeId clip,
   }
   if (!changes) return;
   auto entries = without(node.entries(), picked);
-  for (const auto& each : moved) insertAfter(entries, {each.beat, midiOf(controller, each)});
+  for (const auto& each : moved)
+    insertAfter(entries, {each.beat, midiOf(controller, each)});
   writeClipContent(project, track, clip, std::move(entries));
 }
 
 void removeControllerMessages(Workspace& project, NodeId track, NodeId clip,
                               Controller controller,
                               std::span<const std::size_t> numbers) {
-  const auto& node = clipContent(project, track, clip);
-  writeClipContent(project, track, clip,
-                   without(node.entries(), named(indicesOf(node, controller), numbers)));
+  const auto& node = clipNodeOf(project, track, clip);
+  const auto dropped = named(indicesOf(node, controller), numbers);
+  writeClipContent(project, track, clip, without(node.entries(), dropped));
 }
 
 } // namespace modular::daw

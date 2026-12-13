@@ -52,10 +52,11 @@ struct ClipTarget {
   std::string name; // "riff on Bass"
 };
 
-// Runs `controller add`, `move` or `remove` with its words on the clip, and
-// returns its reply. Positions are typed as `note add` types them: a bar and
-// beat on the timeline, from where the clip's content begins. Messages are
-// named by their numbers in `controllers`: "3", "1,4", "2-5" or a mix.
+// Runs `controller add`, `move` or `remove` with its words, which
+// checkControllerWords has passed, on the clip, and returns its reply.
+// Positions are typed as `note add` types them: a bar and beat on the
+// timeline, from where the clip's content begins. Messages are named by their
+// numbers in `controllers`: "3", "1,4", "2-5" or a mix.
 std::string runController(Workspace& project, const ClipTarget& target,
                           const std::vector<std::string>& words);
 

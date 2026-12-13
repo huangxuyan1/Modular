@@ -193,7 +193,8 @@ target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.c
 # The level a soundfont instrument plays its preset at.
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
 # A clip's controllers and their commands.
-target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp apps/daw/ControllerCommands.cpp)
+target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp
+  apps/daw/ControllerCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)

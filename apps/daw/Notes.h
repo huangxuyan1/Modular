@@ -87,7 +87,7 @@ void removeNotes(Workspace& project, NodeId track, NodeId clip,
 
 // The track's clip node. Throws for a track that is no supernode, or a clip
 // that is no clip node inside it.
-const nodes::ClipNode& clipContent(Workspace& project, NodeId track, NodeId clip);
+const nodes::ClipNode& clipNodeOf(Workspace& project, NodeId track, NodeId clip);
 
 // Writes the clip's content whole as one setting change. Content equal to the
 // clip's changes nothing and records nothing. When the window ended at the

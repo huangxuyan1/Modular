@@ -339,13 +339,22 @@ TEST_CASE("controller move moves messages together, each keeping its channel and
   // The first named by number leads; the value moves the others with it.
   CHECK(part.run("controller move Keys played cc1 2,1 5:2 30") ==
         "moved 2 cc1 messages of played on Keys to 5:2, value 30\n");
-  CHECK(part.run("controllers Keys played cc1") == "cc1: 2 messages\n"
-                                                   "   1. bar 5:2, value 30, channel 1\n"
-                                                   "   2. bar 5:3.5, value 100, channel 1\n");
+  CHECK(part.run("controllers Keys played cc1") ==
+        "cc1: 2 messages\n"
+        "   1. bar 5:2, value 30, channel 1\n"
+        "   2. bar 5:3.5, value 100, channel 1\n");
   CHECK(part.run("controller move Keys played pitch-bend 1 5 -8192") ==
         "moved pitch-bend message 1 of played on Keys to 5:1, value -8192\n");
   CHECK(part.run("controllers Keys played pitch-bend") ==
         "pitch-bend: 1 message\n   1. bar 5:1, value -8192, channel 2\n");
+  // Two messages on one beat, named in either order, keep their order there:
+  // the press stays before the release.
+  part.run("controller add Keys empty cc64 9:2 127 9:2 0");
+  part.run("controller move Keys empty cc64 2,1 9:3");
+  CHECK(part.run("controllers Keys empty cc64") ==
+        "cc64: 2 messages\n"
+        "   1. bar 9:3, value 127, channel 1\n"
+        "   2. bar 9:3, value 0, channel 1\n");
 }
 
 TEST_CASE("controller remove removes the messages") {
@@ -393,19 +402,22 @@ TEST_CASE("each controller refusal changes nothing") {
        "controller move Keys played cc64 1,1 5", "controller move Keys played cc64 2-1 5",
        "controller move Keys played cc64 x 5", "controller move Keys played cc64 1, 5",
        "controller move Keys played cc64 1 4", "controller move Keys played cc64 1 5 128",
-       "controller move Keys played cc1 1,2 5 100", "controller move Keys played cc1 2,1 5 60",
+       "controller move Keys played cc1 1,2 5 100",
+       "controller move Keys played cc1 2,1 5 60",
        "controller move Keys played cc64 1 5 0 x", "controller move Keys played cc7 1 5",
        "controller move Keys played pitch-bend 1 5 8192",
        "controller move Keys played cc128 1 5", "controller remove Keys played cc64",
        "controller remove Keys played cc64 4", "controller remove Keys played cc64 1 2",
        "controller remove Keys played cc64 1,1", "controller remove Keys played cc7 1",
        "controller remove Keys played cc64,cc1 1"});
-  CHECK(part.session.run("controller fly") == "error: usage: controller add|move|remove ...\n");
+  CHECK(part.session.run("controller fly") ==
+        "error: usage: controller add|move|remove ...\n");
   CHECK(part.session.run("controller add Keys played cc64 5") ==
         "error: usage: controller add <track> <clip> <controller> <position> <value> "
         "[<position> <value>]...\n");
-  CHECK(part.session.run("controller add Keys played cc128 5 0") ==
-        "error: controller: a controller is cc0 to cc127, pitch-bend or pressure: cc128\n");
+  constexpr char kNoController[] =
+      "error: controller: a controller is cc0 to cc127, pitch-bend or pressure: cc128\n";
+  CHECK(part.session.run("controller add Keys played cc128 5 0") == kNoController);
   CHECK(part.session.run("controller add Keys played cc64 5 128") ==
         "error: value: must be from 0 to 127: 128\n");
   CHECK(part.session.run("controller add Keys played pitch-bend 5 8192") ==
@@ -421,8 +433,7 @@ TEST_CASE("each controller refusal changes nothing") {
         "error: controller: messages are numbers such as 3, 1,4 or 2-5: x\n");
   CHECK(part.session.run("controller move Keys played cc1 1,2 5 100") ==
         "error: controller: a value must be from 0 to 127\n");
-  CHECK(part.session.run("controllers Keys played cc128") ==
-        "error: controller: a controller is cc0 to cc127, pitch-bend or pressure: cc128\n");
+  CHECK(part.session.run("controllers Keys played cc128") == kNoController);
 }
 
 TEST_CASE("undo gives back the views, the saved bytes and the bounce from before each "
@@ -460,7 +471,8 @@ TEST_CASE("today's soundfont node ignores controllers: no controller command cha
   for (const auto& command : std::vector<std::string>{
            "controller add Keys played cc64 5:2 127 5:3.5 0",
            "controller add Keys empty pitch-bend 9 8191 9:2 -8192",
-           "controller add Keys empty cc7 9 0", "controller move Keys played cc1 1,2 5:2 10",
+           "controller add Keys empty cc7 9 0",
+           "controller move Keys played cc1 1,2 5:2 10",
            "controller remove Keys played cc64 1-5"}) {
     CAPTURE(command);
     part.run(command);

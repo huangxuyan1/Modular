@@ -51,9 +51,9 @@ double contentBeat(const ClipView& clip, const std::string& typed) {
 
 // How many messages of the controller the clip's view data holds.
 std::size_t countOf(const ClipView& clip, const std::string& controller) {
-  return static_cast<std::size_t>(
-      std::count_if(clip.controllers.begin(), clip.controllers.end(),
-                    [&](const ControllerView& each) { return each.controller == controller; }));
+  return static_cast<std::size_t>(std::count_if(
+      clip.controllers.begin(), clip.controllers.end(),
+      [&](const ControllerView& each) { return each.controller == controller; }));
 }
 
 // Message numbers as `controllers` prints them: "3", "1,4" or "2-5", and any
@@ -151,7 +151,6 @@ void checkControllerWords(const Words& words) {
 
 std::string runController(Workspace& project, const ClipTarget& target,
                           const Words& words) {
-  checkControllerWords(words);
   const auto controller = parseController(words[4]);
   const auto name = controllerName(controller);
   const auto& sub = words[1];

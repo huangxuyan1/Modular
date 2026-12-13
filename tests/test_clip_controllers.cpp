@@ -236,17 +236,23 @@ TEST_CASE("a seek chases from its new beat after releasing what is held, and a t
   }
 }
 
-TEST_CASE("a clip chases from past its window's end, and only what its window holds") {
+TEST_CASE("a clip chases only what its window holds, and only from a beat in its "
+          "window") {
   // The window is content beats 1 to 3, on the timeline from beat 4 to 6.
   const std::vector<ClipNode::Entry> entries{
       {0.5, cc(1, 11)},  {1.0, cc(1, 22)},  {2.0, on(60)},     {2.5, cc(7, 33)},
       {3.0, cc(7, 44)},  {3.5, cc(7, 55)},  {3.5, off(60)}};
   for (const std::uint32_t block : kBlocks) {
     CAPTURE(block);
-    // Past the end: the window's last of each, the one on its end included,
-    // and no note.
+    // Past the end the window has ended: nothing, as for its notes.
     CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 10.0, 133.0}}, 20000,
-                   block) == std::vector<Sent>{sent(977, cc(1, 22)), sent(977, cc(7, 44))});
+                   block)
+              .empty());
+    // On its end: what is set before it, then the message on the end itself.
+    CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 6.0, 133.0}}, 20000,
+                   block) ==
+          std::vector<Sent>{sent(977, cc(1, 22)), sent(977, cc(7, 33)),
+                            sent(977, cc(7, 44))});
     // Inside: nothing from before the window's start.
     const auto end = due(977, 5.0, 133.0, 6.0);
     CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 5.0, 133.0}}, 40000,
@@ -287,9 +293,10 @@ TEST_CASE("each pass of a loop starts with the controllers set before the loop's
     const auto second = due(first, kStart, kTempo, kEnd);
     const auto third = due(second, kStart, kTempo, kEnd);
     render(engine, third, block);
-    REQUIRE(anchors->seen == std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, kTempo},
-                                                    {first, Kind::PlayFrom, kStart, kTempo},
-                                                    {second, Kind::PlayFrom, kStart, kTempo}});
+    REQUIRE(anchors->seen ==
+            std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, kTempo},
+                                   {first, Kind::PlayFrom, kStart, kTempo},
+                                   {second, Kind::PlayFrom, kStart, kTempo}});
     std::vector<Sent> expected;
     for (const auto& entry : entries)
       if (entry.beat < kEnd) expected.push_back(sent(due(101, 0.0, kTempo, entry.beat),
@@ -312,10 +319,11 @@ TEST_CASE("where two clips of a track chase one controller, the merge's input or
       CAPTURE(swapped);
       CAPTURE(block);
       Graph graph;
-      const auto transport =
-          place<AnchorsAt>(graph, std::vector<AnchorRec>{{977, Kind::PlayFrom, 1.0, 133.0}});
+      const auto transport = place<AnchorsAt>(
+          graph, std::vector<AnchorRec>{{977, Kind::PlayFrom, 1.0, 133.0}});
       const auto first = place<ClipNode>(
-          graph, 0.0, 4.0, std::vector<ClipNode::Entry>{{0.5, cc(1, 10)}, {2.0, cc(1, 11)}});
+          graph, 0.0, 4.0,
+          std::vector<ClipNode::Entry>{{0.5, cc(1, 10)}, {2.0, cc(1, 11)}});
       const auto second = place<ClipNode>(
           graph, 0.0, 4.0, std::vector<ClipNode::Entry>{{0.25, cc(1, 99)}});
       const auto merge = place<EventMergeNode>(graph, subtype::Midi, 2);
@@ -351,7 +359,8 @@ TEST_CASE("a place anchor starts a clip that follows nothing with a chase, and m
     const auto plain = playClip(0.0, 8.0, 0.0, performance(),
                                 {{101, Kind::PlayFrom, 0.0, kTempo}}, 80000, block);
     CHECK(playClip(0.0, 8.0, 0.0, performance(),
-                   {{101, Kind::PlayFrom, 0.0, kTempo}, {30011, Kind::Place, 1.5, kTempo}},
+                   {{101, Kind::PlayFrom, 0.0, kTempo},
+                    {30011, Kind::Place, 1.5, kTempo}},
                    80000, block) == plain);
   }
 }

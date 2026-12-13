@@ -190,12 +190,13 @@ private:
 // - stop: release what is held.
 // - place: a clip that follows nothing starts as at a play-from, with nothing
 //   held to release. One that follows keeps its anchor, and so its frames.
-// - the chase: a clip that starts from a beat, at a play-from or a place,
-//   first sends on the anchor's frame the last message of each controller and
-//   channel in its window before that beat, in the content's order: a control
-//   change by its number, the pitch bend and the channel pressure. So a passage
-//   reached by Play, a seek or a loop's wrap hears what is set before it. From
-//   beat 0 nothing is before, and nothing more is sent.
+// - the chase: a clip that starts playing from a beat inside its window, at a
+//   play-from or a place, first sends on the anchor's frame the last message
+//   of each controller and channel in its window before that beat, in the
+//   content's order: a control change by its number, the pitch bend and the
+//   channel pressure. So a passage reached by Play, a seek or a loop's wrap
+//   hears what is set before it. A window that has ended, or not begun, sends
+//   nothing; from beat 0 nothing is before, and nothing more is sent.
 //
 // A clip is edited between blocks, as every node is. One whose start, window
 // or content changed while it follows finds its place from its anchor at its
@@ -510,38 +511,37 @@ private:
   // Per channel, the 128 control changes, the pitch bend and the channel
   // pressure.
   static constexpr std::size_t kControllers = 130;
-  static constexpr std::size_t kChased = 16 * kControllers;
+  static constexpr std::size_t kChaseSlots = 16 * kControllers;
 
-  // Which controller and channel the message sets, counted as kChased counts
-  // them, or kChased for a message that sets none.
+  // Which controller and channel the message sets, counted as kChaseSlots counts
+  // them, or kChaseSlots for a message that sets none.
   static std::size_t chasedSlot(const MidiMsg& message) {
     const std::size_t channel = message.status & 15;
     switch (message.status & 0xf0) {
     case 0xb0: return channel * kControllers + message.data1;
     case 0xe0: return channel * kControllers + 128;
     case 0xd0: return channel * kControllers + 129;
-    default: return kChased;
+    default: return kChaseSlots;
     }
   }
 
-  // Room for every message one chase can send, made between blocks, so the
-  // chase itself never allocates.
+  // Room for every message one chase can send, made between blocks, so
+  // finding what to chase never allocates.
   void sizeChase() {
     chase_.clear();
-    chase_.reserve(std::min(entries_.size(), kChased));
+    chase_.reserve(std::min(entries_.size(), kChaseSlots));
   }
 
   // Sends, at `offset`, the last message of each controller and channel in
-  // the window before the cursor, in the content's order. Read backwards, the
-  // first of each found is its last.
+  // the window before the cursor, in the content's order, unless the window
+  // has ended. Read backwards, the first of each found is its last.
   void chase(EventBuffer& out, std::uint32_t offset) {
-    const std::size_t first = firstInWindow();
-    const std::size_t end = std::min(cursor_, endOfWindow());
-    std::bitset<kChased> found;
+    if (ended_) return;
+    std::bitset<kChaseSlots> found;
     chase_.clear();
-    for (std::size_t i = end; i > first; --i) {
+    for (std::size_t i = cursor_, first = firstInWindow(); i > first; --i) {
       const std::size_t slot = chasedSlot(entries_[i - 1].message);
-      if (slot == kChased || found[slot]) continue;
+      if (slot == kChaseSlots || found[slot]) continue;
       found.set(slot);
       chase_.push_back(i - 1);
     }

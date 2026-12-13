@@ -182,7 +182,7 @@ bool sameEntries(const std::vector<Entry>& a, const std::vector<Entry>& b) {
 
 } // namespace
 
-const ClipNode& clipContent(Workspace& project, NodeId track, NodeId clip) {
+const ClipNode& clipNodeOf(Workspace& project, NodeId track, NodeId clip) {
   auto* supernode = dynamic_cast<Supernode*>(&project.graph().node(track));
   if (!supernode) throw std::invalid_argument("track: not a supernode");
   auto* found = dynamic_cast<ClipNode*>(&supernode->inner().node(clip));
@@ -192,7 +192,7 @@ const ClipNode& clipContent(Workspace& project, NodeId track, NodeId clip) {
 
 void writeClipContent(Workspace& project, NodeId track, NodeId clip,
                       std::vector<Entry> entries) {
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto& old = node.entries();
   if (sameEntries(entries, old)) return; // no change, so no step of undo
   const double windowEnd = node.offset() + node.length();
@@ -223,7 +223,7 @@ ClipNotes readNotes(const ClipNode& clip) {
 
 void addNote(Workspace& project, NodeId track, NodeId clip, const Note& note) {
   checkWritable(note);
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   checkApart(pairUp(node), {}, {note});
   auto entries = node.entries();
   insertOn(entries, {note.start, noteOn(note)});
@@ -234,7 +234,7 @@ void addNote(Workspace& project, NodeId track, NodeId clip, const Note& note) {
 void moveNotes(Workspace& project, NodeId track, NodeId clip,
                std::span<const std::size_t> numbers, double start,
                std::optional<int> key) {
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto notes = pairUp(node);
   const auto picked = named(notes, numbers);
   // The first by number leads; the others keep their distance from it.
@@ -271,7 +271,7 @@ void moveNotes(Workspace& project, NodeId track, NodeId clip,
 
 void resizeNotes(Workspace& project, NodeId track, NodeId clip,
                  std::span<const std::size_t> numbers, double length, bool change) {
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto notes = pairUp(node);
   const auto picked = named(notes, numbers);
   std::vector<std::size_t> dropped;
@@ -295,7 +295,7 @@ void resizeNotes(Workspace& project, NodeId track, NodeId clip,
 void setNoteVelocity(Workspace& project, NodeId track, NodeId clip,
                      std::span<const std::size_t> numbers, int velocity) {
   checkVelocity(velocity);
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto notes = pairUp(node);
   auto entries = node.entries();
   for (const auto* each : named(notes, numbers))
@@ -305,7 +305,7 @@ void setNoteVelocity(Workspace& project, NodeId track, NodeId clip,
 
 void removeNotes(Workspace& project, NodeId track, NodeId clip,
                  std::span<const std::size_t> numbers) {
-  const auto& node = clipContent(project, track, clip);
+  const auto& node = clipNodeOf(project, track, clip);
   const auto notes = pairUp(node);
   std::vector<std::size_t> dropped;
   for (const auto* each : named(notes, numbers)) {

@@ -326,12 +326,14 @@ cc7: no messages
 - Every controller is kept and saved with the clip. Today's soundfont node ignores
   controllers in its MIDI, so no controller command changes a bounce.
 
-**The chase.** A clip that starts playing from a beat, at Play, a seek or a loop's
-wrap, first sends, on that frame and before its notes, the last message of each
-controller and channel in its window before the beat (see
+**The chase.** A clip that starts playing from a beat inside its window, at Play, a
+seek or a loop's wrap, first sends, on that frame and before its notes, the last message
+of each controller and channel in its window before the beat (see
 [ClipNode](node-io.md#clipnode)). So a passage reached by a jump hears the pedal and the
-controllers set before it, as when the song plays through. A bounce plays from beat 0,
-before which nothing lies, so it sends nothing more.
+controllers its clip set before it, as when the song plays through. A clip whose window
+has ended sends nothing, so a pedal one clip leaves pressed past its end, as the first
+half of a `clip split` across a held pedal does, is not heard after a jump past it. A
+bounce plays from beat 0, before which nothing lies, so it sends nothing more.
 
 ### Undo and redo
 
@@ -909,8 +911,8 @@ undid track add Pad sounds/pad.sf2
   note. The tests compare them with an uninterrupted run.
 - **A track or clip added** starts from the current place. After a structural edit the
   timer says its place again, in an anchor that does not jump the timeline; the nodes
-  already following ignore it, and a new clip starts following there. A note that began
-  before that is not sounded.
+  already following ignore it, and a new clip starts following there, chasing its
+  controllers as at Play. A note that began before that is not sounded.
 - **A clip removed** sends nothing from the next block, and the notes it held are
   released there, through the merge it fed, so none is left sounding in the instrument.
   A removed track is silent at once, its instrument with it.
@@ -919,8 +921,8 @@ undid track add Pad sounds/pad.sf2
   twice. A window whose end is already behind stays silent. A clip whose controllers
   are edited does the same, and does not chase them.
 - **A clip split** is trimmed to its first part, and the second part is a new clip that
-  starts from the current place: a note sounding across the cut is released, and
-  plays again only from its next note-on.
+  starts from the current place, and chases: a note sounding across the cut is released,
+  and plays again only from its next note-on.
 - **The mixer.** `track volume`, `pan`, `mute` and `solo` each set a value source the
   strip reads at its next block. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
