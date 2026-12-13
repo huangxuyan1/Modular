@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -476,6 +477,13 @@ TEST_CASE("a signature command that cannot run is refused, changes nothing and i
   // Without the 3/4 change, the 4/4 bars meet the 7/8 change at beat 44 on a bar
   // line: it is bar 12, after no short bar.
   CHECK(runOk(session, "signature remove 9") == "bar 1: 4/4\nbar 12: 7/8\n");
+  CHECK(runOk(session, "undo") == "undid signature remove 9\n");
+  CHECK(runOk(session, "signature") == "bar 1: 4/4\nbar 9: 3/4\nbar 13: 7/8\n");
+  CHECK(runOk(session, "undo") == "undid signature 13 7/8\n");
+  CHECK(daw::projectSnapshot(session.workspace()) == before);
+  CHECK(runOk(session, "redo") == "redid signature 13 7/8\n");
+  CHECK(runOk(session, "redo") == "redid signature remove 9\n");
+  CHECK(runOk(session, "signature") == "bar 1: 4/4\nbar 12: 7/8\n");
 }
 
 TEST_CASE("signature needs exactly one transport") {

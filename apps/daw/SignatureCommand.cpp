@@ -32,15 +32,13 @@ void usage(const char* text) {
 }
 
 // "3/4": a numerator from 1 to 64 over a denominator of 1, 2, 4, 8, 16 or 32.
-std::pair<std::uint32_t, std::uint32_t> parseMeter(const std::string& text) {
+std::pair<std::uint32_t, std::uint32_t> parseSignature(const std::string& text) {
   const auto slash = text.find('/');
   const auto numerator = wholeNumber<std::uint32_t>(text.substr(0, slash));
   const auto denominator = slash == std::string::npos
                                ? std::nullopt
                                : wholeNumber<std::uint32_t>(text.substr(slash + 1));
-  const bool power = denominator && *denominator >= 1 && *denominator <= 32 &&
-                     (*denominator & (*denominator - 1)) == 0;
-  if (!numerator || *numerator < 1 || *numerator > 64 || !power)
+  if (!numerator || !denominator || !nodes::isTimeSignature(*numerator, *denominator))
     throw std::invalid_argument("signature: a time signature is a numerator from 1 to 64 "
                                 "over a denominator of 1, 2, 4, 8, 16 or 32: " +
                                 text);
@@ -108,11 +106,8 @@ void runSignature(Workspace& project, const std::vector<std::string>& words) {
     next.erase(namedChange(next, bars, words[2], "removed"));
   } else if (words.size() != 1) {
     if (words.size() != 3) usage(kSignatureUsage);
-    const auto beat = parsePosition(words[1], bars);
-    const auto [numerator, denominator] = parseMeter(words[2]);
-    if (!bars.isBarLine(beat))
-      throw std::invalid_argument("signature: a change starts a bar, not inside one: " +
-                                  words[1]);
+    const auto beat = barLine(bars, words[1]);
+    const auto [numerator, denominator] = parseSignature(words[2]);
     if (const auto found = changeAt(next, beat); found != next.end()) {
       found->numerator = numerator;
       found->denominator = denominator;

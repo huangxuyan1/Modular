@@ -671,6 +671,7 @@ std::span<const NodeCodec> timelineCodecs() {
        return storedText(settings, text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       // The tempo, read as version 1 reads its SETTINGS alone.
        const auto tempo = setting<double>(NodeContent{content.settings, {}});
        ContentReader input(content);
        const auto count = input.count();

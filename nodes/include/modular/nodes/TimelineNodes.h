@@ -43,9 +43,16 @@ struct TimeSignature {
   std::uint32_t numerator = 4;
   std::uint32_t denominator = 4;
 
-  double barBeats() const { return numerator * 4.0 / denominator; }
+  constexpr double barBeats() const { return numerator * 4.0 / denominator; }
   bool operator==(const TimeSignature&) const = default;
 };
+
+// Whether a numerator and a denominator make a time signature: a numerator
+// from 1 to 64 and a denominator of 1, 2, 4, 8, 16 or 32.
+inline bool isTimeSignature(std::uint32_t numerator, std::uint32_t denominator) {
+  return numerator >= 1 && numerator <= 64 && denominator >= 1 && denominator <= 32 &&
+         (denominator & (denominator - 1)) == 0;
+}
 
 // Throws std::invalid_argument unless `signatures` is a list of time signature
 // changes: the first at beat 0; every numerator from 1 to 64 and denominator
@@ -60,15 +67,12 @@ inline void checkTimeSignatures(const std::vector<TimeSignature>& signatures) {
   constexpr double kLatestBeat = 1125899906842624.0; // 2^50
   double previous = -1.0;
   for (const auto& signature : signatures) {
-    if (signature.numerator < 1 || signature.numerator > 64)
-      throw std::invalid_argument("timer: a time signature's numerator is from 1 to 64");
-    const auto denominator = signature.denominator;
-    if (denominator < 1 || denominator > 32 || (denominator & (denominator - 1)) != 0)
-      throw std::invalid_argument(
-          "timer: a time signature's denominator is 1, 2, 4, 8, 16 or 32");
-    const double eighths = signature.beat * 8.0;
+    if (!isTimeSignature(signature.numerator, signature.denominator))
+      throw std::invalid_argument("timer: a time signature is a numerator from 1 to 64 "
+                                  "over a denominator of 1, 2, 4, 8, 16 or 32");
+    const double thirtySeconds = signature.beat * 8.0;
     if (!(signature.beat >= 0.0 && signature.beat < kLatestBeat) ||
-        eighths != std::floor(eighths))
+        thirtySeconds != std::floor(thirtySeconds))
       throw std::invalid_argument(
           "timer: a time signature starts on a whole 32nd note, from beat 0");
     if (!(signature.beat > previous))

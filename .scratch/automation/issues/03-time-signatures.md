@@ -105,3 +105,58 @@ header, where 04 changes the clip and 08 the loop node. The session's dispatch a
   too; `kBeatsPerBar` is gone. A caller in a branch cut before this one fails to compile
   until it passes `barsOf(project)` or `barsOf(view)`, so none reads 4/4 silently.
 
+## Delivery record
+
+**Built.** Branch `claude/auto-03-time-signatures-a9217a`, from `origin/main` at
+`d6715b9` (tickets 01 and 02 merged).
+
+- *Nodes.* `TimeSignature`, `isTimeSignature`, `checkTimeSignatures` and the timer's
+  list in `TimelineNodes.h`; `modular.timer/2` beside `/1` in `timelineCodecs()`.
+- *The DAW.* `Bars.h/.cpp` (the bars, `barsOf`, `parsePosition` and `formatPosition`,
+  moved from `Project.h`); `SignatureCommand.h/.cpp`; every position in `Session.cpp`,
+  `LoopCommand.cpp` and `Views.cpp` read through the bars; `SignatureView` in the view
+  data and `signature` records in `view`; `addTransport` and `upgradeTransport` carry
+  the list; the build check allows `SignatureView`.
+- *Docs.* `docs/daw.md` (Units, the command table, Time signatures, the views, the view
+  data, editing while playing, verification), `docs/graph-persistence.md` and
+  `docs/node-io.md` (the timer's list and its codec), ADR-0006's consequence on bars,
+  `docs/daw-gui.md` (the window still counts 4/4 until ticket 11), `docs/windows.md`,
+  and `CONTEXT.md` (**Bar** follows the signature; **Time signature** added).
+
+**Red and green.** The node, codec and session tests were written first and failed to
+compile against the old code; the node and codec tests then went green with the nodes
+layer, and the session tests with the DAW layer. Three session cases went red on the
+first green build for test-side reasons (a `view` compared with and without its
+signature records, and a playhead the test itself had moved). Two existing tests
+changed: `view`'s full text in `daw_tests` gained the `signature` record, and `2:5`
+there now gets the message that says how many beats bar 2 holds.
+
+**Checks.** `scripts/build_windows.ps1` (Debug, every target, the desktop tests
+included), 30 of 30; `check_docs.py`, `git diff --check`, `check_line_length.py
+origin/main HEAD` and `check_public_content.py`. The doc's `signature` example was run
+through `daw_cli` and prints as shown. Not run here: the `web` build (no Emscripten on
+this machine), which CI's `web` job runs, with `daw_signatures_tests` linking Node's raw
+file system as `daw_controls_tests` does. The window draws nothing new, so there is no
+by-hand check.
+
+## Review
+
+**2026-12-13, `/code-review`** over `git diff origin/main...HEAD`, Standards and Spec in
+parallel sub-agents.
+
+*Standards.* One breach: the parser of `3/4` was named `parseMeter`, a word the glossary
+now avoids for a time signature and the DAW already uses for level meters; it is
+`parseSignature`. Fixed judgement calls: "eighths" counting 32nd notes is now
+`thirtySeconds`; the set form calls `barLine` as the move does; the numerator and
+denominator rule is one `isTimeSignature` that the node and the command share;
+`kMostBeats` is `kMostBars × TimeSignature{}.barBeats()`; a broken line in `noteAdd`;
+a missing `<cmath>` in the test. Declined: reading the version 2 timer's tempo through
+`setting()` on a copy of its SETTINGS alone, now commented, rather than changing the
+helper every codec in that shared file uses.
+
+*Spec.* One partial proof: undo and redo were shown for set and move only; the test now
+undoes and redoes a removal and a change to an existing change. Noted and kept: the build
+check's `SignatureView` (ticket 11's item, harmless early); the new message for a beat past
+its bar's end, in 4/4 too; `kMostBeats` stays a cap on a note's length, 4/4's longest
+clip, not a count of bars. The window still counts 4/4 until ticket 11, as
+`docs/daw-gui.md` says.

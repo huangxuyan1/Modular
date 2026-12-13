@@ -16,11 +16,11 @@ namespace {
 
 using nodes::TimeSignature;
 
-// A bar's beats in 32nd notes, a whole number for every signature the timer
-// takes, as every change's beat is: the bars are counted exactly.
-std::int64_t eighths(double beats) { return std::llround(beats * 8.0); }
+// Beats as 32nd notes, a whole number for every change's beat and every bar
+// of a signature the timer takes: the bars are counted exactly.
+std::int64_t thirtySeconds(double beats) { return std::llround(beats * 8.0); }
 
-std::int64_t barEighths(const TimeSignature& signature) {
+std::int64_t barThirtySeconds(const TimeSignature& signature) {
   return static_cast<std::int64_t>(signature.numerator) * 32 / signature.denominator;
 }
 
@@ -32,8 +32,9 @@ Bars::Bars(std::vector<TimeSignature> signatures) : signatures_(std::move(signat
   nodes::checkTimeSignatures(signatures_);
   firstBars_.push_back(1);
   for (std::size_t i = 1; i < signatures_.size(); ++i) {
-    const auto gap = eighths(signatures_[i].beat) - eighths(signatures_[i - 1].beat);
-    const auto bar = barEighths(signatures_[i - 1]);
+    const auto gap =
+        thirtySeconds(signatures_[i].beat) - thirtySeconds(signatures_[i - 1].beat);
+    const auto bar = barThirtySeconds(signatures_[i - 1]);
     firstBars_.push_back(firstBars_.back() + (gap + bar - 1) / bar); // a short bar counts
   }
 }

@@ -637,7 +637,7 @@ std::string clipTrim(Workspace& project, const Words& words) {
 
 // The longest note, in beats: as long as the longest clip `clip new` makes in
 // 4/4.
-constexpr double kMostBeats = kMostBars * 4.0;
+constexpr double kMostBeats = kMostBars * nodes::TimeSignature{}.barBeats();
 
 // A number of beats more than zero, with a fraction if wanted. With `withSign`,
 // a leading + or - says to change by it: the sign is returned apart.
@@ -774,8 +774,7 @@ std::string noteAdd(Workspace& project, const Words& words) {
   addNote(project, target.track, target.clip, note);
   return "added a note to " + target.name + " at " +
          formatPosition(parsePosition(words[4], bars), bars) + ", key " +
-         std::to_string(note.key) +
-         '\n';
+         std::to_string(note.key) + '\n';
 }
 
 std::string noteMove(Workspace& project, const Words& words) {
