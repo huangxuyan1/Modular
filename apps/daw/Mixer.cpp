@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <typeinfo>
 
+#include "Controls.h"
 #include "Project.h"
 #include "Wiring.h"
 #include "modular/Supernode.h"
@@ -74,10 +74,11 @@ SettingStep setConstant(float value) {
   };
 }
 
-void setSource(Workspace& project, NodeId track, NodeId StripPlace::*which, float value) {
-  const auto place = stripOf(project, track);
-  if (!place) throw std::invalid_argument("track: it has no mixer strip");
-  setValueSource(project, {track}, (*place).*which, value);
+// The strip's control of that name, a row of the control table.
+const ControlKind& stripControl(const char* name) {
+  const auto* kind = controlKindNamed(name);
+  if (!kind) throw std::logic_error(std::string("mixer: no control named ") + name);
+  return *kind;
 }
 
 float flag(bool set) { return set ? 1.0f : 0.0f; }
@@ -144,11 +145,6 @@ PortId facePort(const Workspace& project, NodeId track, BoundaryDirection direct
   return portOf(inner, boundary);
 }
 
-double decibels(float gain) {
-  if (!(gain > 0.0f)) return -std::numeric_limits<double>::infinity();
-  return 20.0 * std::log10(static_cast<double>(gain));
-}
-
 float peakOf(std::span<const float> samples) {
   float most = 0.0f;
   for (const float sample : samples) most = std::max(most, std::abs(sample));
@@ -170,28 +166,28 @@ std::optional<StripPlace> stripOf(const Workspace& project, NodeId track) {
   const auto gate = feeder<MuteSoloGateNode>(inner, *gateGain, gateGainNode.gain());
   const auto pan = feeder<PanNode>(inner, *gateGain, gateGainNode.in());
   if (!gate || !pan) return std::nullopt;
-  const auto& panNode = nodeAs<PanNode>(inner, *pan);
-  const auto volume = feeder<GainNode>(inner, *pan, panNode.in());
-  const auto panSource = feeder<ConstFloatNode>(inner, *pan, panNode.pan());
-  if (!volume || !panSource) return std::nullopt;
-  const auto volumeSource =
-      feeder<ConstFloatNode>(inner, *volume, nodeAs<GainNode>(inner, *volume).gain());
-  const auto& gateNode = nodeAs<MuteSoloGateNode>(inner, *gate);
-  const auto mute = feeder<ConstFloatNode>(inner, *gate, gateNode.mute());
-  const auto solo = feeder<ConstFloatNode>(inner, *gate, gateNode.solo());
-  if (!volumeSource || !mute || !solo) return std::nullopt;
-  return StripPlace{*volumeSource, *panSource, *mute, *solo, *meter};
+  const auto volume = feeder<GainNode>(inner, *pan, nodeAs<PanNode>(inner, *pan).in());
+  const auto solo =
+      feeder<ConstFloatNode>(inner, *gate, nodeAs<MuteSoloGateNode>(inner, *gate).solo());
+  if (!volume || !solo) return std::nullopt;
+  return StripPlace{*volume, *pan, *gate, *solo, *meter};
 }
 
 StripValues stripValuesOf(const Workspace& project, NodeId track) {
   const auto place = stripOf(project, track);
   if (!place) return {};
-  const auto& inner = innerOf(project, track);
-  const auto value = [&](NodeId source) {
-    return nodeAs<ConstFloatNode>(inner, source).constant();
+  // A control the DAW cannot read shows its resting value here.
+  const auto value = [&](const char* name) {
+    const auto& kind = stripControl(name);
+    return controlOf(project, track, kind).value.value_or(kind.resting);
   };
-  return {decibels(value(place->volume)), value(place->pan),
-          nodes::flagIsSet(value(place->mute)), nodes::flagIsSet(value(place->solo))};
+  StripValues values;
+  values.volume = value("volume");
+  values.pan = value("pan");
+  values.mute = value("mute") >= 0.5;
+  const auto& inner = innerOf(project, track);
+  values.solo = nodes::flagIsSet(nodeAs<ConstFloatNode>(inner, place->solo).constant());
+  return values;
 }
 
 std::optional<NodeId> soloNodeOf(const Workspace& project) {
@@ -278,19 +274,21 @@ float gainOf(double decibels) {
 }
 
 void setVolume(Workspace& project, NodeId track, double decibels) {
-  setSource(project, track, &StripPlace::volume, gainOf(decibels));
+  setControl(project, track, stripControl("volume"), decibels);
 }
 
 void setPan(Workspace& project, NodeId track, double pan) {
-  setSource(project, track, &StripPlace::pan, static_cast<float>(pan));
+  setControl(project, track, stripControl("pan"), pan);
 }
 
 void setMute(Workspace& project, NodeId track, bool mute) {
-  setSource(project, track, &StripPlace::mute, flag(mute));
+  setControl(project, track, stripControl("mute"), mute ? 1.0 : 0.0);
 }
 
 void setSolo(Workspace& project, NodeId track, bool solo) {
-  setSource(project, track, &StripPlace::solo, flag(solo));
+  const auto place = stripOf(project, track);
+  if (!place) throw std::invalid_argument(kNoStrip);
+  setValueSource(project, {track}, place->solo, flag(solo));
 }
 
 void LevelMeters::find(Workspace& project) {

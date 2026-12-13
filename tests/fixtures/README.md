@@ -75,3 +75,33 @@ still open it.
 
 That `save` wrote it at commit `a440f19`, before any transport supernode existed, from
 a throwaway test case that was not kept. It is committed exactly as Save wrote it.
+
+`before-automation/` holds a DAW project saved before automation and modulation
+(`.scratch/automation/spec.md`), with what made it and what it played:
+
+- `project.modular`, 6,337 bytes, `MODULAR_GRAPH 3`, as `save` wrote it. Its transport
+  supernode runs at 200 beats per minute with its loop on, from bar 1 to bar 2. It holds
+  two tracks with mixer strips: Piano (preset 0:0, volume -4.5 dB, pan -0.25) with one
+  clip named phrase, imported from `phrase.mid`, and Pad (preset 0:33, volume -9 dB, pan
+  0.5) with one clip named hum, made by `clip new` and `note add`. Both soundfonts are
+  linked as `tone.sf2` beside the project. It holds node kinds, ids, settings, the
+  clips' messages and the DAW's annotations; it has no paths beyond that relative name,
+  and no personal data.
+- `tone.sf2`, 9,384 bytes, is the session tests' tone font, a looping sine on presets
+  0:0 and 0:33 (`toneFont()` in `tests/test_daw_session.cpp`).
+- `phrase.mid`, 86 bytes, is four notes a beat apart under a sustain pedal (controller
+  64) pressed on the first beat and let go on the fourth, and a mod wheel (controller 1)
+  at 0, 64 and 127 on the first three beats, written by `MidiTestFiles.h`. The clip
+  keeps the five controller messages as its other messages.
+- `script.txt` is the script that made the project and the bounce.
+- `bounce.wav`, 285,236 bytes, is what `bounce` wrote: 71,298 frames of 16-bit stereo
+  at 48,000 frames a second. The soundfont node ignored the controllers then, so the
+  pedal is not heard in it.
+
+`daw_cli --script script.txt`, built at commit `662646b`, before any ticket of the
+automation effort merged, ran in a folder holding `tone.sf2` and `phrase.mid`, which a
+throwaway test case that was not kept wrote with the test helpers. Every file is
+committed exactly as it was written, and `.gitattributes` exempts the folder from
+line-ending conversion. `daw_controls_tests` checks that the project opens here,
+bounces the same bytes and saves them again; the automation tickets test against it,
+and every later DAW must still open it.

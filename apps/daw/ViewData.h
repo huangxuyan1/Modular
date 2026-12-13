@@ -45,6 +45,18 @@ struct ClipView {
   std::size_t others = 0;
 };
 
+// A control of a track (Controls.h), in the order the table lists them: its
+// name in commands, its units as a value is printed after its number ("dB",
+// or empty; "flag" for a flag), and its hand-set value in those units: 1 or 0
+// for a flag, minus infinity for silence, none for a control the DAW cannot
+// read.
+struct ControlView {
+  std::string name;
+  std::string units;
+  bool flag = false;
+  std::optional<double> value;
+};
+
 // A track, in the order the views list them. `id` is its supernode's id at
 // the top level; `number` counts from 1. `instrument` describes what plays:
 // "soundfont bass.sf2, preset 0:33", "instrument" or "no instrument".
@@ -52,6 +64,9 @@ struct ClipView {
 // Its strip's values (Mixer.h), or the defaults for a track without one:
 // `volume` in decibels, minus infinity for silence; `pan` from -1, full
 // left, to 1, full right.
+//
+// `controls` are every control it has (Controls.h), a track without a strip
+// listing its strip's at their defaults.
 struct TrackView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -62,6 +77,7 @@ struct TrackView {
   double pan = 0.0;
   bool mute = false;
   bool solo = false;
+  std::vector<ControlView> controls;
 };
 
 // A top-level node the DAW does not recognize. `kind` is "supernode", "clip"
@@ -140,6 +156,9 @@ ViewData readView(const Workspace& project, bool playing,
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
+//     control name "volume" units "dB" value -6
+//     control name "pan" units "" value 0
+//     control name "mute" units "flag" value off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
 //   other #7 kind supernode name "Bass"
@@ -154,6 +173,9 @@ ViewData readView(const Workspace& project, bool playing,
 // (`loop none`) and a level while stopped are left out. A track's record is
 // one line; the example above wraps it. A later field is a new pair, so the
 // form only grows.
+//
+// A track's controls follow its record, each on a line of its own, and a
+// control's value the DAW cannot read is `none`.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

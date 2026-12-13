@@ -561,6 +561,31 @@ Windows editor has no presentation for them, so its Open refuses such a graph wi
 `open: unsupported node kind`, naming the kind. A client that saves a mixer passes
 `mixerCodecs()` beside the others.
 
+### Value representation
+
+`valueCodecs()` holds the codecs of the nodes in `ValueNodes.h` (see
+[Value nodes](node-io.md#value-nodes)), which a DAW control's chain is built from.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.select/1` | The switch: `0` picks the first input, `1` the second | Empty |
+| `modular.sum/1` | Empty | Empty |
+| `modular.decibels-to-gain/1` | Empty | Empty |
+
+The decibels-to-gain node is its ports. The sum's saved input list supplies its arity,
+order, ids and names, as the any-set node's does, so a sum whose middle input was
+removed reopens with the same gap in its ids, and zero inputs reopens writing 0. What
+the nodes pass is execution state and is not saved. Open fails, and the caller's
+graph stays as it was, on a switch that is missing, malformed, trailing or other than
+0 or 1; on settings or stored content where the kind has none, and stored content for
+a select; and on any saved port whose type is not the node's. Save refuses a node
+whose ports are not its own, and each codec matches the exact concrete type.
+
+The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
+Windows editor has no presentation for them, so its Open refuses such a graph with
+`open: unsupported node kind`, naming the kind. A client that saves them passes
+`valueCodecs()` beside the others, as the DAW does.
+
 ## Edit calls and the journal
 
 `Workspace` is also how an app changes a project (ADR-0010). Its edit calls cover

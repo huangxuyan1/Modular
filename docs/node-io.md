@@ -810,6 +810,72 @@ in the node, and a value change never needs a compile.
   soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#mixer-representation).
 
+## Value nodes
+
+Status: automation ticket 01 (`.scratch/automation/issues/01-controls-the-table-the-chain-controls-and-set.md`).
+
+Small nodes that work on value wires alone, in `modular/nodes/ValueNodes.h`, all
+header-only. An app puts them between a value source and the value input it feeds, so
+that something else can take the source's place, be added on top, or be written in
+other units, while the input reads one wire as before; the DAW builds a control's chain
+from them ([daw.md](daw.md#controls)). They know no DAW word. Each reads and writes one
+value a block, as every node does today.
+
+| Node | Ports | Behavior |
+| --- | --- | --- |
+| `SelectNode(graph, pick)` | `first`, `second` in; `out` | Passes the input its switch picks, byte for byte |
+| `SumNode(graph, inputCount)` | `in` ×n in; `out` | The first input, plus each other in input order |
+| `DecibelsToGainNode(graph)` | `decibels` in; `gain` out | 10^(dB / 20), held at +6 dB; minus infinity and a non-number give 0 |
+
+- **The select.** Its switch, `SelectNode::Pick::First` or `Second`, is a setting, set
+  between blocks with `setPick` as every edit is, and saved. The input it picks passes
+  byte for byte, minus zero and a non-number included; an unwired input passes as an
+  empty value, which reads as zero.
+- **The sum.** It starts from its first input as it is and adds the others in input
+  order, so one input passes bit for bit and the result never depends on block size.
+  With no inputs it writes 0, and an unwired input reads zero. Arity varies as the
+  any-set node's does: every input is named `in`, `appendInput()` adds one after the
+  others and `graph.removePort()` removes any one, a middle one included, unless it is
+  wired.
+- **Decibels to gain.** `DecibelsToGainNode::gainOf(decibels)` is what it writes:
+  `10^(dB / 20)` worked out in double and written as a float, with a level above +6 dB
+  held at +6 dB, and minus infinity, or a non-number, giving 0. An app that writes a
+  gain itself for a level in decibels calls the same function, so a gain fed straight
+  and one fed through the node are heard the same.
+- **Saving.** Their codecs are in `valueCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#value-representation).
+
+### The transport follower
+
+`modular/nodes/TransportFollower.h` is what a node that writes values over a timeline
+shares with a clip: it follows the anchors on a transport input as `ClipNode` does,
+and gives the beat at any frame and a grid of frames to step on. A node keeps one,
+calls `prepare(sampleRate)` from its own `prepare()`, and feeds it its transport
+input's events each block; it writes nothing itself and nothing of it is saved. The
+lane, the LFO, the envelope follower, the tempo lane and the controller node use it, so
+they step alike.
+
+- **Anchors.** A play-from anchor (Play, a seek, a loop's wrap) starts it from its beat,
+  on its frame. A place anchor starts one that follows nothing and is ignored by one
+  that follows, as a clip ignores it. A tempo anchor re-anchors one that follows,
+  without starting it. A stop stops it at its beat. An anchor naming no finite beat or
+  no positive tempo is ignored, but a stop. `take(anchor, frame)` takes one and says
+  whether it started the follower; `walk(events, blockStart, frames, run)` takes a
+  block's anchors in order and calls `run` for each stretch of the block between them,
+  with the follower as it stands there and whether an anchor started it on the
+  stretch's first frame.
+- **The beat.** `beatAt(frame)` comes from the last anchor alone, as a clip's frames
+  do; stopped, it is the beat it stopped at. `frameOf(beat)` is the frame a clip would
+  send a message at that beat: the anchor's frame plus the beats after it in frames,
+  rounded.
+- **The grid.** Every millisecond's worth of frames, the sample rate's frames in a
+  millisecond rounded (48 at 48 kHz, 44 at 44.1 kHz), counted from `startFrame()`, the
+  frame of the last anchor that started the follower, or frame 0 before any.
+  `gridAtOrAfter(frame)` is the first grid frame at or after a frame. A tempo anchor
+  does not move the grid. So where the grid falls never depends on how frames are cut
+  into blocks, and a passage played from the same anchor steps alike every time.
+
 ## MainOutputNode
 
 Include `modular/nodes/MainOutputNode.h`; the node is header-only. It is where a
