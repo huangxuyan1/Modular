@@ -487,12 +487,14 @@ TEST_CASE("points are typed and printed in bars through the time signatures, and
   CHECK(song.render(97) == before);
   CHECK(song.run("points Keys volume") ==
         "1. bar 1:1, 0 dB, straight\n2. bar 3:2, -6 dB, straight\n");
-  CHECK(song.run("view").find("      point number 2 beat 8 value -6 ") != std::string::npos);
+  CHECK(song.run("view").find("      point number 2 beat 8 value -6 ") !=
+        std::string::npos);
   CHECK(song.run("point add Keys volume 4 -12") ==
         "added point 3 to Keys volume at bar 4:1, -12 dB\n");
   CHECK(song.run("point move Keys volume 3 3:3 -9") ==
         "moved point 3 of Keys volume to bar 3:3, -9 dB\n");
-  CHECK(song.run("view").find("      point number 3 beat 9 value -9 ") != std::string::npos);
+  CHECK(song.run("view").find("      point number 3 beat 9 value -9 ") !=
+        std::string::npos);
   CHECK(song.run("points Keys volume") == "1. bar 1:1, 0 dB, straight\n"
                                           "2. bar 3:2, -6 dB, straight\n"
                                           "3. bar 3:3, -9 dB, straight\n");
