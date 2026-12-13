@@ -18,9 +18,11 @@ relevant linked contract instead of treating this summary as the complete design
   `docs/adr/` records durable trade-offs. Check both before changing behavior.
   A proposal, old code or provisional implementation is not an accepted decision.
 - **Roadmap:** `docs/roadmap.md` orders the falsifiable claims; read it before kernel
-  work. Latest closed: the DAW's window (ADR-0009) — `daw_gui` changes the project only
-  through command text, and its console log replays through `daw_cli --script` to the
-  same project and bounce. The walking skeleton's claim is still open.
+  work. Latest closed: the walking skeleton, on the user's window tries, after the DAW's
+  window (ADR-0009) — `daw_gui` changes the project only through command text, and its
+  console log replays through `daw_cli --script` to the same project and bounce. Next:
+  automation and modulation as one mechanism (ADR-0012), specified in
+  `.scratch/automation/spec.md` with sixteen tickets.
 - **Current Windows GUI:** Tickets 01–05 (authoring, playback, WAV takes,
   Save/Open) are implemented; Undo/Redo and supernode import remain deferred.
   Read `.scratch/graph-editor/spec.md` for agreed scope,
