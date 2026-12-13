@@ -104,11 +104,32 @@ std::string controlValueText(const ControlView& control) {
   return control.units.empty() ? number : number + ' ' + control.units;
 }
 
+namespace {
+
+// "modulators none", or each modulator by number with its kind and settings:
+// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms".
+std::string modulatorsText(const ControlView& control) {
+  if (control.modulators.empty()) return "modulators none";
+  std::string text = "modulators ";
+  for (const auto& modulator : control.modulators) {
+    if (modulator.number > 1) text += ", ";
+    text += "mod" + std::to_string(modulator.number) + ' ' + modulator.kind;
+    if (modulator.kind == "follower")
+      text += " attack " + formatNumber(modulator.attack) + " ms release " +
+              formatNumber(modulator.release) + " ms";
+    else
+      text += ' ' + modulator.wave;
+  }
+  return text;
+}
+
+} // namespace
+
 std::string controlsView(const TrackView& track) {
   std::string text;
   for (const auto& control : track.controls) {
     text += control.name + ": " + controlValueText(control);
-    text += control.value ? ", lane none, modulators none\n" : "\n";
+    text += control.value ? ", lane none, " + modulatorsText(control) + '\n' : "\n";
   }
   return text;
 }

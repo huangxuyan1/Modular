@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Controls.h"
+#include "Modulators.h"
 #include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
@@ -88,6 +89,44 @@ std::string quoted(const std::string& text) {
   return out + '"';
 }
 
+// --- modulators --------------------------------------------------------------
+
+std::vector<ModulatorView> modulatorViews(const Workspace& project, const Control& control) {
+  std::vector<ModulatorView> views;
+  for (const auto& modulator : modulatorsOf(project, control)) {
+    ModulatorView shown;
+    shown.number = modulator.number;
+    shown.kind = modulatorKindName(modulator.kind);
+    const auto name = control.name + ".mod" + std::to_string(modulator.number);
+    shown.depth = name + ".depth";
+    if (modulator.kind == ModulatorKind::Lfo) {
+      shown.wave = nodes::LfoNode::nameOf(modulator.wave);
+      shown.rate = name + ".rate";
+    } else {
+      shown.attack = modulator.attack;
+      shown.release = modulator.release;
+    }
+    views.push_back(std::move(shown));
+  }
+  return views;
+}
+
+std::string modulatorRecords(const ControlView& control) {
+  std::string text;
+  for (const auto& modulator : control.modulators) {
+    text += "    modulator number " + std::to_string(modulator.number) + " kind " +
+            modulator.kind;
+    if (!modulator.wave.empty()) text += " wave " + modulator.wave;
+    if (modulator.kind == "follower")
+      text += " attack " + number(modulator.attack) + " release " +
+              number(modulator.release);
+    text += " depth " + quoted(modulator.depth);
+    if (!modulator.rate.empty()) text += " rate " + quoted(modulator.rate);
+    text += '\n';
+  }
+  return text;
+}
+
 } // namespace
 
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
@@ -118,9 +157,11 @@ ViewData readView(const Workspace& project, bool playing,
     shown.pan = strip.pan;
     shown.mute = strip.mute;
     shown.solo = strip.solo;
-    for (const auto& control : controlsOf(project, track))
-      shown.controls.push_back({control.kind->name, control.kind->units,
-                                control.kind->flag, control.value});
+    for (const auto& control : controlsOf(project, track)) {
+      shown.controls.push_back({control.name, control.kind->units, control.kind->flag,
+                                control.value});
+      shown.controls.back().modulators = modulatorViews(project, control);
+    }
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
@@ -180,6 +221,7 @@ std::string serializeView(const ViewData& view) {
       if (control.flag && control.value) text += onOff(*control.value >= 0.5);
       else text += number(control.value);
       text += '\n';
+      text += modulatorRecords(control);
     }
     for (const auto& clip : track.clips) {
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +

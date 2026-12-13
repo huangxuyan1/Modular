@@ -45,16 +45,35 @@ struct ClipView {
   std::size_t others = 0;
 };
 
-// A control of a track (Controls.h), in the order the table lists them: its
-// name in commands, its units as a value is printed after its number ("dB",
-// or empty; "flag" for a flag), and its hand-set value in those units: 1 or 0
-// for a flag, minus infinity for silence, none for a control the DAW cannot
-// read.
+// A modulator of a control (Modulators.h), by its number among the control's
+// modulators, counted from 1. `kind` is "lfo" or "follower". Its settings: an
+// LFO's `wave` ("sine", "triangle", "square", "rising-saw" or "falling-saw",
+// empty for a follower), and a follower's `attack` and `release` in
+// milliseconds (0 for an LFO). Its own controls by their names, each listed
+// among the track's controls: `depth`, "pan.mod1.depth", and an LFO's `rate`,
+// "pan.mod1.rate" (empty for a follower).
+struct ModulatorView {
+  std::size_t number = 0;
+  std::string kind;
+  std::string wave;
+  double attack = 0.0;
+  double release = 0.0;
+  std::string depth;
+  std::string rate;
+};
+
+// A control of a track (Controls.h), in the order the table lists them, each
+// followed by its modulators' controls: its name in commands ("volume",
+// "pan.mod1.depth"), its units as a value is printed after its number ("dB",
+// "per beat", or empty; "flag" for a flag), and its hand-set value in those
+// units: 1 or 0 for a flag, minus infinity for silence, none for a control the
+// DAW cannot read. `modulators` are its modulators by number.
 struct ControlView {
   std::string name;
   std::string units;
   bool flag = false;
   std::optional<double> value;
+  std::vector<ModulatorView> modulators;
 };
 
 // A track, in the order the views list them. `id` is its supernode's id at
@@ -66,7 +85,8 @@ struct ControlView {
 // left, to 1, full right.
 //
 // `controls` are every control it has (Controls.h), a track without a strip
-// listing its strip's at their defaults.
+// listing its strip's at their defaults, each followed by its modulators'
+// controls.
 struct TrackView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -158,6 +178,13 @@ ViewData readView(const Workspace& project, bool playing,
 //     volume -6 pan 0 mute off solo off
 //     control name "volume" units "dB" value -6
 //     control name "pan" units "" value 0
+//       modulator number 1 kind lfo wave sine depth "pan.mod1.depth"
+//         rate "pan.mod1.rate"
+//       modulator number 2 kind follower attack 10 release 150
+//         depth "pan.mod2.depth"
+//     control name "pan.mod1.depth" units "" value 0.5
+//     control name "pan.mod1.rate" units "per beat" value 1
+//     control name "pan.mod2.depth" units "" value 0
 //     control name "mute" units "flag" value off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
@@ -175,7 +202,9 @@ ViewData readView(const Workspace& project, bool playing,
 // form only grows.
 //
 // A track's controls follow its record, each on a line of its own, and a
-// control's value the DAW cannot read is `none`.
+// control's value the DAW cannot read is `none`. A control's modulators follow
+// its record, each on a line of its own, and a modulator's own controls follow
+// as control records; a modulator's record is one line, as a track's is.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

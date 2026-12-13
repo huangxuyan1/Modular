@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ControlCommands.h"
+#include "ModulatorCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
 #include "LoopCommand.h"
@@ -141,6 +142,9 @@ constexpr HelpLine kHelp[] = {
     {kTrackSoloUsage, "solos the track, or takes its solo off"},
     {kControlsUsage, "lists the track's controls and their hand-set values"},
     {kSetUsage, "moves the track's control by hand"},
+    {kModAddUsage, "adds an LFO or an envelope follower to the control, at depth 0"},
+    {kModRemoveUsage, "removes the control's modulators and what is on their controls"},
+    {kModWaveUsage, "sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
@@ -1152,6 +1156,7 @@ std::string Session::batched(const Words& words) {
   };
   if (command == "controls") return listControls(view(), words, finder);
   if (command == "set") return setCommand(project_, words, finder);
+  if (command == "mod") return modCommand(project_, words, finder);
   if (command == "tracks") {
     expect(words, 1, 1, "tracks");
     return tracksView(view());

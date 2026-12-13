@@ -195,6 +195,8 @@ target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.c
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
 # A track's controls: the table, their chains and the commands on them.
 target_sources(modular_daw PRIVATE apps/daw/Controls.cpp apps/daw/ControlCommands.cpp)
+# A control's modulators, an LFO and an envelope follower, and the mod commands.
+target_sources(modular_daw PRIVATE apps/daw/Modulators.cpp apps/daw/ModulatorCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -403,6 +405,13 @@ target_link_libraries(daw_controls_tests PRIVATE modular_daw)
 target_compile_definitions(daw_controls_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_controls_tests COMMAND daw_controls_tests)
+# A control's modulators and the mod commands, by command text.
+add_executable(daw_modulators_tests tests/test_daw_modulators.cpp)
+target_include_directories(daw_modulators_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_modulators_tests PRIVATE modular_daw)
+target_compile_definitions(daw_modulators_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_modulators_tests COMMAND daw_modulators_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -536,6 +545,8 @@ if(EMSCRIPTEN)
   endforeach()
   # The controls' tests read the project saved before automation from the fixtures.
   target_link_options(daw_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # The modulators' tests save and open projects in a folder of their own.
+  target_link_options(daw_modulators_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no

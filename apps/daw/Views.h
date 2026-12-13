@@ -50,15 +50,20 @@ std::string notesView(const ClipView& clip);
 // full right. A track without a strip shows the defaults.
 std::string mixerView(const ViewData& view);
 
-// A track's controls, one line each, in the table's order:
+// A track's controls, one line each, in the table's order, each followed by
+// its modulators' controls:
 //
 //   volume: -6 dB, lane none, modulators none
-//   pan: -0.5, lane none, modulators none
+//   pan: -0.5, lane none, modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms
+//   pan.mod1.depth: 0.5, lane none, modulators none
+//   pan.mod1.rate: 0.25 per beat, lane none, modulators none
+//   pan.mod2.depth: 0.25, lane none, modulators none
 //   mute: off, lane none, modulators none
 //   volume: unknown
 //
-// Each with its hand-set value, then its lane and its modulators. A control
-// the DAW cannot read is unknown, and says nothing more.
+// Each with its hand-set value, then its lane and its modulators, by number
+// with their kind and settings. A control the DAW cannot read is unknown, and
+// says nothing more.
 std::string controlsView(const TrackView& track);
 
 // A control's hand-set value as the views print it: "-6 dB", "-inf dB",
