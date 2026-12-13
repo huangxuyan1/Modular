@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -35,6 +36,53 @@ inline double framesPerBeat(double sampleRate, double tempo) {
   return sampleRate * 60.0 / tempo;
 }
 
+// A time signature change: from `beat` on, bars of `numerator` notes of
+// 1/`denominator`. A beat stays a quarter note (ADR-0006), so a bar is
+// numerator × 4 / denominator beats: 3 for 6/8, 3.5 for 7/8.
+struct TimeSignature {
+  double beat = 0.0;
+  std::uint32_t numerator = 4;
+  std::uint32_t denominator = 4;
+
+  constexpr double barBeats() const { return numerator * 4.0 / denominator; }
+  bool operator==(const TimeSignature&) const = default;
+};
+
+// Whether a numerator and a denominator make a time signature: a numerator
+// from 1 to 64 and a denominator of 1, 2, 4, 8, 16 or 32.
+inline bool isTimeSignature(std::uint32_t numerator, std::uint32_t denominator) {
+  return numerator >= 1 && numerator <= 64 && denominator >= 1 && denominator <= 32 &&
+         (denominator & (denominator - 1)) == 0;
+}
+
+// Throws std::invalid_argument unless `signatures` is a list of time signature
+// changes: the first at beat 0; every numerator from 1 to 64 and denominator
+// 1, 2, 4, 8, 16 or 32; every beat a whole number of 32nd notes, which every
+// bar line is, below 2^50 beats, where 32nd notes stop being exact doubles;
+// and the beats in order, one change to a beat. A change need not fall on a
+// bar line of the one before it: an earlier change edited later may leave a
+// short bar before it.
+inline void checkTimeSignatures(const std::vector<TimeSignature>& signatures) {
+  if (signatures.empty() || signatures.front().beat != 0.0)
+    throw std::invalid_argument("timer: the first time signature must be at beat 0");
+  constexpr double kLatestBeat = 1125899906842624.0; // 2^50
+  double previous = -1.0;
+  for (const auto& signature : signatures) {
+    if (!isTimeSignature(signature.numerator, signature.denominator))
+      throw std::invalid_argument("timer: a time signature is a numerator from 1 to 64 "
+                                  "over a denominator of 1, 2, 4, 8, 16 or 32");
+    const double thirtySeconds = signature.beat * 8.0;
+    if (!(signature.beat >= 0.0 && signature.beat < kLatestBeat) ||
+        thirtySeconds != std::floor(thirtySeconds))
+      throw std::invalid_argument(
+          "timer: a time signature starts on a whole 32nd note, from beat 0");
+    if (!(signature.beat > previous))
+      throw std::invalid_argument(
+          "timer: time signatures are in order of beat, one to a beat");
+    previous = signature.beat;
+  }
+}
+
 // The transport: holds the timeline position in beats and the tempo, and sends
 // an anchor when either is changed or playback starts or stops.
 //
@@ -45,7 +93,8 @@ inline double framesPerBeat(double sampleRate, double tempo) {
 // nothing, and a seek made with a tempo change is one play-from anchor.
 //
 // The position is where the user is. It survives Stop and a rebuilt Engine,
-// and so does a wanted Play. The tempo is authored data.
+// and so does a wanted Play. The tempo is authored data, and so are the time
+// signatures it holds for the app's bars, which change nothing it sends.
 class TimerNode : public Node {
 public:
   explicit TimerNode(Graph& graph, double tempo = 120.0)
@@ -75,6 +124,16 @@ public:
   // the beat reached, so the timeline does not jump.
   void setTempo(double tempo) { tempo_.store(checkedTempo(tempo)); }
   double tempo() const noexcept { return tempo_.load(); }
+
+  // The time signatures, a list checkTimeSignatures takes: 4/4 from beat 0
+  // until set. Authored data, saved; nothing the timer sends depends on them,
+  // so process() never reads them, and they are set and read on the app's side
+  // only. A list refused throws and leaves the one held.
+  void setSignatures(std::vector<TimeSignature> signatures) {
+    checkTimeSignatures(signatures);
+    signatures_ = std::move(signatures);
+  }
+  const std::vector<TimeSignature>& signatures() const noexcept { return signatures_; }
 
   // Says where the timeline is again, for a follower that joined late: a node
   // added while this one plays (ADR-0011). While playing, the next block sends
@@ -157,6 +216,7 @@ private:
   std::atomic<double> seek_{kNoSeek}; // a position waiting for the next block
   std::atomic<bool> playing_{false};
   std::atomic<bool> announce_{false}; // a place anchor is wanted
+  std::vector<TimeSignature> signatures_{TimeSignature{}};
   // Written by process() and kept across Engines.
   std::atomic<double> position_{0.0};
   // The last anchor sent, while running.
@@ -176,8 +236,9 @@ private:
 //
 // The clip never knows a tempo: it follows the anchors on its transport input.
 //
-// - the window: a message before the offset is not sent, so a note begun
-//   before the window is not sounded. At the window's end, the messages there
+// - the window: a message before the offset is not sent on its beat, so a
+//   note begun before the window is not sounded; the controllers set there
+//   are chased at its start (below). At the window's end, the messages there
 //   are sent but a note-on, and then every note still held is released.
 //   Messages past the end are not sent. Trimming moves an edge of the window
 //   and keeps every message.
@@ -189,6 +250,18 @@ private:
 // - stop: release what is held.
 // - place: a clip that follows nothing starts as at a play-from, with nothing
 //   held to release. One that follows keeps its anchor, and so its frames.
+// - the chase: a clip that starts playing from a beat inside its window, at a
+//   play-from or a place, first sends on the anchor's frame the last message
+//   of each controller and channel its content sets before that beat, in the
+//   content's order: a control change by its number, the pitch bend and the
+//   channel pressure. So a passage reached by Play, a seek or a loop's wrap
+//   hears what is set before it. The content before the window counts: a
+//   clip trimmed at its start, or the second half of a split, keeps the
+//   values set there in force at its start, and sends them on reaching that
+//   start too, on its frame and before the messages there. A window that has
+//   ended sends nothing; one not yet begun sends at its start. With no
+//   content before the beat nothing is sent: a clip played from its start,
+//   untrimmed, sends nothing more.
 //
 // A clip is edited between blocks, as every node is. One whose start, window
 // or content changed while it follows finds its place from its anchor at its
@@ -208,6 +281,7 @@ public:
   ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
            double offset = 0.0)
       : Node(graph), entries_(checkedEntries(std::move(entries))) {
+    sizeChase();
     setWindow(start, length, offset);
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
@@ -267,6 +341,7 @@ public:
   // next block. Throws, changing nothing, for entries a new clip refuses.
   void setEntries(std::vector<Entry> entries) {
     entries_ = checkedEntries(std::move(entries));
+    sizeChase();
     edited_ = true;
   }
 
@@ -278,6 +353,7 @@ public:
     edited_ = false;
     cursor_ = 0;
     ended_ = false;
+    begun_ = false;
     held_ = {};
   }
 
@@ -299,6 +375,7 @@ public:
                                    }) -
               entries_.begin()));
       ended_ = framesAfterAnchor(offset_ + length_) < due;
+      begun_ = framesAfterAnchor(offset_) < due;
     }
 
     for (const Event& event : ctx.eventsIn(transport_)) {
@@ -314,11 +391,13 @@ public:
         releaseHeld(out, event.offset);
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Place:
         if (!usable || following_) break;
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Tempo:
         if (!usable || !following_) break;
@@ -376,8 +455,8 @@ private:
   }
 
   // Where a clip that starts following at the timeline beat goes on from: the
-  // first entry in the window at or after it, and whether the window's end is
-  // already behind.
+  // first entry in the window at or after it, and whether the window's start
+  // and end are already behind.
   void startFrom(double beat) {
     cursor_ = std::max(
         firstInWindow(),
@@ -388,6 +467,7 @@ private:
                                  }) -
             entries_.begin()));
     ended_ = timelineBeat(offset_ + length_) < beat;
+    begun_ = timelineBeat(offset_) <= beat;
   }
 
   static MidiMsg noteOff(std::size_t channel, std::size_t key) {
@@ -426,6 +506,11 @@ private:
   void emitDueBefore(EventBuffer& out, std::uint64_t end) {
     if (!following_) return;
     const double limit = static_cast<double>(end - anchor_frame_);
+    if (!begun_) {
+      const double start = framesAfterAnchor(offset_);
+      if (!(start < limit)) return; // nothing in the window is due either
+      begin(out, start, end);
+    }
     const auto last = endOfWindow();
     while (cursor_ < last) {
       const double after = framesAfterAnchor(entries_[cursor_].beat);
@@ -441,6 +526,8 @@ private:
   // `end`, and the window's end if it is before `beat`: what a tempo anchor at
   // that beat and frame leaves to the old tempo.
   void emitBeatsBefore(EventBuffer& out, double beat, std::uint64_t end) {
+    if (!begun_ && timelineBeat(offset_) < beat)
+      begin(out, framesAfterAnchor(offset_), end);
     const auto last = endOfWindow();
     while (cursor_ < last && timelineBeat(entries_[cursor_].beat) < beat) {
       emit(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_].beat), end);
@@ -454,6 +541,13 @@ private:
   void endWindow(EventBuffer& out, double framesAfter, std::uint64_t latest) {
     releaseHeld(out, offsetOf(framesAfter, latest));
     ended_ = true;
+  }
+
+  // Reaches the window's start, played into from before it: the chase, on the
+  // start's frame, before the messages there.
+  void begin(EventBuffer& out, double framesAfter, std::uint64_t latest) {
+    begun_ = true;
+    chase(out, offsetOf(framesAfter, latest));
   }
 
   // The offset in this block of a frame `framesAfter` the anchor. An offset
@@ -494,6 +588,50 @@ private:
           out.push(Event::make(offset, noteOff(channel, key)));
   }
 
+  // --- the chase ------------------------------------------------------------
+
+  // Per channel, the 128 control changes, the pitch bend and the channel
+  // pressure.
+  static constexpr std::size_t kControllers = 130;
+  static constexpr std::size_t kChaseSlots = 16 * kControllers;
+
+  // Which controller and channel the message sets, counted as kChaseSlots counts
+  // them, or kChaseSlots for a message that sets none.
+  static std::size_t chasedSlot(const MidiMsg& message) {
+    const std::size_t channel = message.status & 15;
+    switch (message.status & 0xf0) {
+    case 0xb0: return channel * kControllers + message.data1;
+    case 0xe0: return channel * kControllers + 128;
+    case 0xd0: return channel * kControllers + 129;
+    default: return kChaseSlots;
+    }
+  }
+
+  // Room for every message one chase can send, made between blocks, so
+  // finding what to chase never allocates.
+  void sizeChase() {
+    chase_.clear();
+    chase_.reserve(std::min(entries_.size(), kChaseSlots));
+  }
+
+  // Sends, at `offset`, the last message of each controller and channel in
+  // the content before the cursor, the part before the window included, in
+  // the content's order, once the window has begun and unless it has ended.
+  // Read backwards, the first of each found is its last.
+  void chase(EventBuffer& out, std::uint32_t offset) {
+    if (ended_ || !begun_) return;
+    std::bitset<kChaseSlots> found;
+    chase_.clear();
+    for (std::size_t i = cursor_; i > 0; --i) {
+      const std::size_t slot = chasedSlot(entries_[i - 1].message);
+      if (slot == kChaseSlots || found[slot]) continue;
+      found.set(slot);
+      chase_.push_back(i - 1);
+    }
+    for (auto each = chase_.rbegin(); each != chase_.rend(); ++each)
+      out.push(Event::make(offset, entries_[*each].message));
+  }
+
   PortId transport_ = kNoPort, midi_ = kNoPort;
   double start_ = 0.0;
   double length_ = 0.0;
@@ -508,8 +646,10 @@ private:
   double frames_per_beat_ = 0.0;
   std::size_t cursor_ = 0; // the next entry to send
   bool ended_ = false;     // the window's end has released what it held
+  bool begun_ = false;     // the window's start is reached, or was passed
   std::uint64_t block_start_ = 0;
   std::array<std::array<std::uint16_t, 128>, 16> held_{};
+  std::vector<std::size_t> chase_; // the entries one chase sends, last first
 };
 
 // Sends the timeline round a range of beats. It sits between a timer and the

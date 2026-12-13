@@ -26,6 +26,9 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   // The value nodes a control's chain is built from (Controls.h).
   const auto values = nodes::valueCodecs();
   codecs.insert(codecs.end(), values.begin(), values.end());
+  // A control's lane (Lanes.h).
+  const auto lines = nodes::lineCodecs();
+  codecs.insert(codecs.end(), lines.begin(), lines.end());
   // The modulators that feed a control's chain (Modulators.h).
   const auto modulators = nodes::modulatorCodecs();
   codecs.insert(codecs.end(), modulators.begin(), modulators.end());

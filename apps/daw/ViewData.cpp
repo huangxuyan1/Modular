@@ -5,7 +5,10 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Bars.h"
 #include "Controls.h"
+#include "Controllers.h"
+#include "Lanes.h"
 #include "Modulators.h"
 #include "Notes.h"
 #include "Mixer.h"
@@ -89,6 +92,53 @@ std::string quoted(const std::string& text) {
   return out + '"';
 }
 
+// --- lanes (Lanes.h) ----------------------------------------------------------
+
+LanePointView::Shape shapeOf(nodes::LineShape shape) {
+  switch (shape) {
+  case nodes::LineShape::Straight: return LanePointView::Shape::Straight;
+  case nodes::LineShape::Hold: return LanePointView::Shape::Hold;
+  case nodes::LineShape::Curve: return LanePointView::Shape::Curve;
+  }
+  return LanePointView::Shape::Straight;
+}
+
+nodes::LineShape lineShapeOf(LanePointView::Shape shape) {
+  switch (shape) {
+  case LanePointView::Shape::Straight: return nodes::LineShape::Straight;
+  case LanePointView::Shape::Hold: return nodes::LineShape::Hold;
+  case LanePointView::Shape::Curve: return nodes::LineShape::Curve;
+  }
+  return nodes::LineShape::Straight;
+}
+
+std::optional<LaneView> laneViewOf(const Workspace& project, const Control& control) {
+  const auto lane = laneOf(project, control);
+  if (!lane) return std::nullopt;
+  LaneView shown{lane->overridden, lane->floor, {}};
+  for (std::size_t i = 0; i < lane->points.size(); ++i) {
+    const auto& point = lane->points[i];
+    shown.points.push_back(
+        {i + 1, point.beat, point.value, shapeOf(point.shape), point.tension});
+  }
+  return shown;
+}
+
+// The control's lane and its points as records, or nothing.
+std::string laneRecords(const ControlView& control) {
+  if (!control.lane) return {};
+  const auto& lane = *control.lane;
+  std::string text = std::string("    lane state ") +
+                     (lane.overridden ? "overridden" : "on") + " floor " +
+                     number(lane.floor) + '\n';
+  for (const auto& point : lane.points)
+    text += "      point number " + std::to_string(point.number) + " beat " +
+            number(point.beat) + " value " +
+            (control.flag ? onOff(point.value >= 0.5) : number(point.value)) + " shape " +
+            shapeWord(point.shape) + " tension " + number(point.tension) + '\n';
+  return text;
+}
+
 // --- modulators --------------------------------------------------------------
 
 std::vector<ModulatorView> modulatorViews(const Workspace& project,
@@ -132,6 +182,18 @@ std::string modulatorRecords(const ControlView& control) {
 
 } // namespace
 
+const char* shapeWord(LanePointView::Shape shape) {
+  return shapeWord(lineShapeOf(shape));
+}
+
+double laneValueAt(const LaneView& lane, double beat) {
+  std::vector<nodes::LinePoint> points;
+  for (const auto& point : lane.points)
+    points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
+  if (points.empty()) return 0.0;
+  return nodes::lineValueAt(points, beat, lane.floor);
+}
+
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
 const char* kindWord(ProblemView::Kind kind) {
@@ -147,6 +209,14 @@ ViewData readView(const Workspace& project, bool playing,
     view.transport.position = heardPosition(project, *transport, playing);
     if (const auto* loop = loopAt(project, *transport))
       view.transport.loop = LoopView{loop->start(), loop->end(), loop->on()};
+    const Bars bars(timerAt(project, *transport).signatures());
+    for (std::size_t i = 0; i < bars.signatures().size(); ++i) {
+      const auto& signature = bars.signatures()[i];
+      view.transport.signatures.push_back({static_cast<std::size_t>(bars.firstBar(i)),
+                                           signature.beat,
+                                           static_cast<int>(signature.numerator),
+                                           static_cast<int>(signature.denominator)});
+    }
   }
   view.transport.playing = playing;
 
@@ -163,6 +233,7 @@ ViewData readView(const Workspace& project, bool playing,
     for (const auto& control : controlsOf(project, track)) {
       shown.controls.push_back({control.name, control.kind->units, control.kind->flag,
                                 control.value});
+      shown.controls.back().lane = laneViewOf(project, control);
       shown.controls.back().modulators = modulatorViews(project, control);
     }
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
@@ -178,6 +249,11 @@ ViewData readView(const Workspace& project, bool playing,
             {n + 1, note.start, note.length, note.key, note.velocity, note.channel});
       }
       shownClip.others = read.others;
+      for (const auto& [controller, messages] : readControllers(clip))
+        for (std::size_t m = 0; m < messages.size(); ++m)
+          shownClip.controllers.push_back({m + 1, controllerName(controller),
+                                           messages[m].beat, messages[m].value,
+                                           messages[m].channel});
       shown.clips.push_back(std::move(shownClip));
     }
     view.tracks.push_back(std::move(shown));
@@ -211,6 +287,10 @@ std::string serializeView(const ViewData& view) {
     text += " loop none";
   if (view.transport.level) text += " level " + number(*view.transport.level);
   text += '\n';
+  for (const auto& signature : view.transport.signatures)
+    text += "signature bar " + std::to_string(signature.bar) + " beat " +
+            number(signature.beat) + " numerator " + std::to_string(signature.numerator) +
+            " denominator " + std::to_string(signature.denominator) + '\n';
   for (const auto& meter : view.transport.levels)
     text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {
@@ -224,6 +304,7 @@ std::string serializeView(const ViewData& view) {
       if (control.flag && control.value) text += onOff(*control.value >= 0.5);
       else text += number(control.value);
       text += '\n';
+      text += laneRecords(control);
       text += modulatorRecords(control);
     }
     for (const auto& clip : track.clips) {
@@ -236,6 +317,11 @@ std::string serializeView(const ViewData& view) {
                 number(note.start) + " length " + number(note.length) + " key " +
                 std::to_string(note.key) + " velocity " + std::to_string(note.velocity) +
                 " channel " + std::to_string(note.channel) + '\n';
+      for (const auto& message : clip.controllers)
+        text += "    controller name " + message.controller + " number " +
+                std::to_string(message.number) + " beat " + number(message.beat) +
+                " value " + std::to_string(message.value) + " channel " +
+                std::to_string(message.channel) + '\n';
     }
   }
   for (const auto& other : view.others) {

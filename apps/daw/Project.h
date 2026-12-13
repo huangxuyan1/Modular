@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "Bars.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/SoundFont.h"
@@ -186,15 +187,9 @@ std::optional<NodeId> mainOutputOf(const Workspace& project);
 
 // --- musical time --------------------------------------------------------------
 
-// Four beats to a bar, in views and in what the user types only. Nothing
-// saved holds a bar.
-inline constexpr double kBeatsPerBar = 4.0;
+// Bars and positions, typed and printed through the time signatures, are in
+// Bars.h, which this header includes.
 
-// "9" or "9:3", counted from 1; the beat may have a fraction and lies in
-// [1, 5). Throws on anything else.
-double parsePosition(const std::string& text);
-// "9:1", or "9:2.5"; the beat to a thousandth.
-std::string formatPosition(double beat);
 // A number to a thousandth with trailing zeros dropped: "128", "1.5".
 std::string formatNumber(double value);
 // A number with exactly three decimals: "15.000".

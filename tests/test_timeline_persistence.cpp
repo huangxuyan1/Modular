@@ -303,6 +303,91 @@ TEST_CASE("malformed saved timer content fails open and keeps the current graph"
   }
 }
 
+// --- the timer's time signatures (modular.timer/2) ----------------------------
+
+TEST_CASE("a timer with time signatures saves version 2 holding them, and they reopen "
+          "exactly; one in 4/4 alone still saves version 1") {
+  TimelineGraph authored;
+  const std::vector<TimeSignature> list{
+      {0.0, 7, 8}, {10.5, 3, 4}, {37.125, 64, 32}, {200.0, 1, 1}};
+  authored.timerNode().setSignatures(list);
+  const auto text = saved(authored.workspace);
+  CHECK(text.find("NODE " + std::to_string(authored.timer) + " \"modular.timer/2\"\n") !=
+        std::string::npos);
+  const auto [settings, content] = contentOf(text, authored.timer);
+  CHECK(settings == "33.333333333333336");
+  CHECK(content == "4\n0 7 8\n10.5 3 4\n37.125 64 32\n200 1 1\n");
+  auto reopened = reopen(text);
+  const auto& timer =
+      static_cast<const TimerNode&>(reopened.graph().node(authored.timer));
+  REQUIRE(typeid(timer) == typeid(TimerNode));
+  CHECK(timer.tempo() == kTempo);
+  CHECK(timer.signatures() == list);
+  CHECK(saved(reopened) == text);
+
+  // Changed back to 4/4 alone, it saves the bytes it saved before it had any.
+  const auto before = saved(TimelineGraph{}.workspace);
+  authored.timerNode().setSignatures({{0.0, 4, 4}});
+  CHECK(saved(authored.workspace) == before);
+  // A first signature other than 4/4 is a list to save.
+  authored.timerNode().setSignatures({{0.0, 3, 4}});
+  CHECK(contentOf(saved(authored.workspace), authored.timer).second == "1\n0 3 4\n");
+}
+
+TEST_CASE("a timer saved as version 1 opens in 4/4") {
+  TimelineGraph authored;
+  const auto text = saved(authored.workspace);
+  REQUIRE(text.find("\"modular.timer/1\"") != std::string::npos);
+  const auto reopened = reopen(text);
+  const auto& timer =
+      static_cast<const TimerNode&>(reopened.graph().node(authored.timer));
+  CHECK(timer.tempo() == kTempo);
+  CHECK(timer.signatures() == std::vector<TimeSignature>{{0.0, 4, 4}});
+}
+
+TEST_CASE("malformed saved time signatures fail open and keep the current graph") {
+  TimelineGraph authored;
+  authored.timerNode().setSignatures({{0.0, 4, 4}, {8.0, 3, 4}});
+  const auto text = saved(authored.workspace);
+  REQUIRE(text.find("\"modular.timer/2\"") != std::string::npos);
+  {
+    std::istringstream input(withContent(text, authored.timer, "90", "1\n0 6 8\n"));
+    const auto reopened = openGraph(input, savingCodecs());
+    const auto& timer =
+        static_cast<const TimerNode&>(reopened.graph().node(authored.timer));
+    CHECK(timer.tempo() == 90);
+    CHECK(timer.signatures() == std::vector<TimeSignature>{{0.0, 6, 8}});
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       // The tempo, as version 1 refuses it.
+       {"", "1\n0 4 4\n"}, {"x", "1\n0 4 4\n"}, {"0", "1\n0 4 4\n"},
+       {"-120", "1\n0 4 4\n"}, {"nan", "1\n0 4 4\n"}, {"120 ", "1\n0 4 4\n"},
+       // The count, and counts the changes do not fill.
+       {"120", ""}, {"120", "x"}, {"120", "-1"}, {"120", "0"},
+       {"120", "99999999999\n0 4 4\n"}, {"120", "2\n0 4 4\n"},
+       {"120", "1\n0 4 4\n8 3 4\n"}, {"120", "1\n0 4\n"},
+       // Malformed numbers.
+       {"120", "1\nx 4 4\n"}, {"120", "1\n0 x 4\n"}, {"120", "1\n0 4 x\n"},
+       {"120", "1\n0 4.5 4\n"}, {"120", "1\n0 -4 4\n"}, {"120", "1\n0 4 1e1\n"},
+       // A list the timer refuses: the first not at beat 0, the limits, the order,
+       // the 32nd notes.
+       {"120", "1\n4 4 4\n"}, {"120", "1\n0 0 4\n"}, {"120", "1\n0 65 4\n"},
+       {"120", "1\n0 4 3\n"}, {"120", "1\n0 4 64\n"}, {"120", "1\n0 4 0\n"},
+       {"120", "2\n0 4 4\n0 3 4\n"}, {"120", "3\n0 4 4\n8 3 4\n6 3 4\n"},
+       {"120", "2\n0 4 4\n-8 3 4\n"}, {"120", "2\n0 4 4\nnan 3 4\n"},
+       {"120", "2\n0 4 4\ninf 3 4\n"}, {"120", "2\n0 4 4\n8.01 3 4\n"},
+       {"120", "2\n0 4 4\n1e300 3 4\n"}}) {
+    CAPTURE(settings);
+    CAPTURE(content);
+    std::istringstream input(withContent(text, authored.timer, settings, content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+}
+
 TEST_CASE("malformed saved clip content fails open and keeps the current graph") {
   TimelineGraph authored;
   const auto text = saved(authored.workspace);

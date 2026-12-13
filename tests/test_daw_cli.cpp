@@ -272,8 +272,9 @@ TEST_CASE("daw_cli --script with a project file opens the project, then runs the
 TEST_CASE("the view data a script prints is printed again, byte for byte, by a fresh "
           "daw_cli that opens the saved project") {
   Folder folder;
-  // The song is built, its notes written and edited, saved and bounced, given a
-  // loop and saved again, and its view data printed last.
+  // The song is built, its notes written and edited, its controls given lanes,
+  // one of them overridden by a hand, saved and bounced, given a loop and time
+  // signatures and saved again, and its view data printed last.
   const std::string notes = "clip new Lead 6 1 written\n"
                             "note add Lead written 6 1 64 90\n"
                             "note add Lead written 6:2 0.5 67 80 2\n"
@@ -282,8 +283,21 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                             "note resize Lead written 3 +0.5\n"
                             "note velocity Lead written 1 33\n"
                             "note remove Bass 1 2\n"
+                            "clip new Bass 9 1 drawn\n"
+                            "controller add Bass drawn pitch-bend 9:2 -2048 9:3 0\n"
+                            "controller add Bass drawn cc64 9 127 10 0\n"
+                            "controller move Bass drawn cc64 2 9:4.5\n"
+                            "controller remove Bass drawn pitch-bend 2\n"
                             "clip import Keys " +
-                            folder.quoted("pedal.mid") + " 7\n";
+                            folder.quoted("pedal.mid") + " 7\n"
+                            "lane add Lead volume\n"
+                            "point add Lead volume 2 -12 curve 0.25\n"
+                            "point add Lead volume 3 -inf hold\n"
+                            "lane add Bass mute\n"
+                            "point add Bass mute 2:3 on\n"
+                            "lane add Keys pan\n"
+                            "point add Keys pan 4 0.5\n"
+                            "track pan Keys -0.25\n";
   // Modulators on a control, on another's depth and on an LFO's rate, with
   // their depths, rates and waves set.
   const std::string modulators = "mod add Keys pan lfo\n"
@@ -299,8 +313,11 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   folder.write("pedal.mid", miditest::midiFile({{0, {0xb0, 64, 127}},
                                                  miditest::noteOn(240, 60, 100)},
                                                 960));
+  // 6/8 from bar 5, beat 16, in bars of 3 beats; 7/8 set at bar 9, beat 28, and
+  // moved to bar 10, beat 31.
   folder.write("song.txt", songScript(folder, notes + modulators) +
-                               "loop 2 4:3 on\nsave\nview\n");
+                               "loop 2 4:3 on\nsignature 5 6/8\nsignature 9 7/8\n"
+                               "signature move 9 10\nsave\nview\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
   const auto at = built.find("tempo 132\ntransport ");
@@ -314,10 +331,39 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   CHECK(printed.find(" name \"pedal\" start 24 length 2 offset 0 others 1\n"
                      "    note number 1 start 0.5 length 1.5 key 60 velocity 100 "
                      "channel 1\n") != std::string::npos);
-  CHECK(printed.find(" loop on start 4 end 14\n") != std::string::npos);
-  CHECK(printed.find("  control name \"pan\" units \"\" value 0\n"
-                     "    modulator number 1 kind lfo wave square "
-                     "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\"\n") !=
+  CHECK(printed.find(" loop on start 4 end 14\n"
+                     "signature bar 1 beat 0 numerator 4 denominator 4\n"
+                     "signature bar 5 beat 16 numerator 6 denominator 8\n"
+                     "signature bar 10 beat 31 numerator 7 denominator 8\n") !=
+        std::string::npos);
+  // A clip's controller messages, written and imported.
+  CHECK(printed.find(" name \"drawn\" start 32 length 4 offset 0 others 3\n"
+                     "    controller name cc64 number 1 beat 0 value 127 channel 1\n"
+                     "    controller name cc64 number 2 beat 3.5 value 0 channel 1\n"
+                     "    controller name pitch-bend number 1 beat 1 value -2048 "
+                     "channel 1\n") != std::string::npos);
+  CHECK(printed.find(" name \"pedal\" start 24 length 2 offset 0 others 1\n"
+                     "    note number 1 start 0.5 length 1.5 key 60 velocity 100 "
+                     "channel 1\n"
+                     "    controller name cc64 number 1 beat 0 value 127 channel 1\n") !=
+        std::string::npos);
+  CHECK(printed.find("  control name \"volume\" units \"dB\" value 0\n"
+                     "    lane state on floor -96\n"
+                     "      point number 1 beat 0 value 0 shape straight tension 0\n"
+                     "      point number 2 beat 4 value -12 shape curve tension 0.25\n"
+                     "      point number 3 beat 8 value -inf shape hold tension 0\n") !=
+        std::string::npos);
+  CHECK(printed.find("  control name \"mute\" units \"flag\" value off\n"
+                     "    lane state on floor 0\n"
+                     "      point number 1 beat 0 value off shape hold tension 0\n"
+                     "      point number 2 beat 6 value on shape hold tension 0\n") !=
+        std::string::npos);
+  CHECK(printed.find("  control name \"pan\" units \"\" value -0.25\n"
+                     "    lane state overridden floor -1\n") != std::string::npos);
+  // Pan's modulator follows its lane, and its own controls follow it.
+  CHECK(printed.find("    modulator number 1 kind lfo wave square "
+                     "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\"\n"
+                     "  control name \"pan.mod1.depth\" units \"\" value 0.25\n") !=
         std::string::npos);
   CHECK(printed.find("  control name \"pan.mod1.rate\" units \"per beat\" value 0.5\n"
                      "    modulator number 1 kind lfo wave sine "

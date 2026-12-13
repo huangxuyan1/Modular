@@ -20,14 +20,16 @@
 //
 //   hand-set value --> select --> sum --> [unit node] --> control input
 //                        ^         ^
-//            (a lane, later)   (modulators, later)
+//    a lane (Lanes.h)   (modulators, later)
 //
 // The select's switch picks the hand-set value until a lane is wired to its
 // second input, and the sum has the base as its first input; so a chain with
-// neither passes the hand-set value bit for bit. Modulators (Modulators.h)
-// feed the sum's other inputs, and a modulator's depth and an LFO's rate are
-// controls of their own, named after the control they modulate:
-// `pan.mod1.depth`. Both shapes are found by node
+// neither passes the hand-set value bit for bit. A hand moving the control
+// puts the switch back on the hand-set value: it overrides the lane. The
+// select's second input is unwired or fed by one lane. Modulators
+// (Modulators.h) feed the sum's other inputs, and a modulator's depth and an
+// LFO's rate are controls of their own, named after the control they
+// modulate: `pan.mod1.depth`. Both shapes are found by node
 // types and wires alone, read upstream from the input, never by an
 // annotation. Anything else feeding the input is a shape the DAW cannot read.
 namespace modular::daw {
@@ -102,6 +104,9 @@ struct Control {
   NodeId select = kNoNode;
   NodeId sum = kNoNode;
   NodeId unit = kNoNode;
+  // Chained: its lane's line node, feeding the select's second input, or
+  // kNoNode when it has no lane (Lanes.h).
+  NodeId lane = kNoNode;
   // The hand-set value in the control's units: 1 or 0 for a flag, minus
   // infinity for silence. None when Unknown.
   std::optional<double> value;

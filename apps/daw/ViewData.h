@@ -29,11 +29,27 @@ struct NoteView {
   int channel = 1;
 };
 
+// A controller message of a clip (Controllers.h), by its number among its
+// controller's messages, counted from 1 by beat. `controller` is the name
+// commands take: "cc64", "pitch-bend" or "pressure". `beat` is in the clip's
+// content beats, as a note's start is. `value` is 0 to 127, or -8192 to 8191
+// for the pitch bend; `channel` counts from 1.
+struct ControllerView {
+  std::size_t number = 0;
+  std::string controller;
+  double beat = 0.0;
+  int value = 0;
+  int channel = 1;
+};
+
 // A clip, by its place in its track. `id` is the clip node's id inside the
 // track's graph; `number` counts from 1 by start. The window it plays, in
 // beats: from `offset` into its content, `length` long, at `start` on the
 // timeline. `notes` are all its notes, inside the window or not, and `others`
 // counts its messages that are no part of a note.
+// `controllers` are all its controller messages, inside the window or not, in
+// the controllers' order, cc0 to cc127, pitch-bend and pressure, and each
+// controller's by number; they are counted among the others too.
 struct ClipView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -43,6 +59,29 @@ struct ClipView {
   double offset = 0.0;
   std::vector<NoteView> notes;
   std::size_t others = 0;
+  std::vector<ControllerView> controllers;
+};
+
+// A point of a control's lane (Lanes.h), by its number, counted from 1 in beat
+// order: its beat on the timeline, its value in the control's units (1 or 0
+// for a flag, minus infinity for silence), and the shape of the segment that
+// leaves it, with a curve's tension from -1 to 1 and 0 for the others.
+struct LanePointView {
+  enum class Shape { Straight, Hold, Curve };
+  std::size_t number = 0;
+  double beat = 0.0;
+  double value = 0.0;
+  Shape shape = Shape::Straight;
+  double tension = 0.0;
+};
+
+// A control's lane: whether a hand moved the control and so overrides it, the
+// value a point at minus infinity counts as inside a ramp, and its points, at
+// least one.
+struct LaneView {
+  bool overridden = false;
+  double floor = 0.0;
+  std::vector<LanePointView> points;
 };
 
 // A modulator of a control (Modulators.h), by its number among the control's
@@ -67,14 +106,22 @@ struct ModulatorView {
 // "pan.mod1.depth"), its units as a value is printed after its number ("dB",
 // "per beat", or empty; "flag" for a flag), and its hand-set value in those
 // units: 1 or 0 for a flag, minus infinity for silence, none for a control the
-// DAW cannot read. `modulators` are its modulators by number.
+// DAW cannot read. `lane` is its lane, if it has one, and `modulators` are its
+// modulators by number.
 struct ControlView {
   std::string name;
   std::string units;
   bool flag = false;
   std::optional<double> value;
+  std::optional<LaneView> lane;
   std::vector<ModulatorView> modulators;
 };
+
+// The lane's value at a beat, as its line node gives it at that beat
+// (Line.h): what a window draws a lane's line and a control's place with.
+// While playing, the lane steps on a grid of about a millisecond, so what is
+// heard reaches this value at the grid's frames.
+double laneValueAt(const LaneView& lane, double beat);
 
 // A track, in the order the views list them. `id` is its supernode's id at
 // the top level; `number` counts from 1. `instrument` describes what plays:
@@ -132,18 +179,31 @@ struct MeterView {
   double level = 0.0;
 };
 
+// A time signature change (Bars.h): from `beat` on, bars of `numerator` notes
+// of 1/`denominator`, each numerator × 4 / denominator beats; `bar` is the bar
+// it starts, counted from 1. The bar before it may be short: its bars run from
+// the change before it, and need not reach this one exactly.
+struct SignatureView {
+  std::size_t bar = 1;
+  double beat = 0.0;
+  int numerator = 4;
+  int denominator = 4;
+};
+
 // Whether the song plays, and the position heard in beats: the loop node's
 // while playing, the timer's otherwise (Transport.h). No position without
 // exactly one transport; no loop for a bare timer. While playing, `level` is
 // the song's and `levels` each track's with a strip, in the order of the
 // tracks: the largest sample magnitude of the last block played. Stopped,
-// there are none.
+// there are none. `signatures` are the timer's time signatures, by beat, the
+// first at bar 1; none without exactly one transport.
 struct TransportView {
   bool playing = false;
   std::optional<double> position;
   std::optional<LoopView> loop;
   std::optional<double> level;
   std::vector<MeterView> levels;
+  std::vector<SignatureView> signatures;
 };
 
 struct ViewData {
@@ -159,6 +219,10 @@ struct ViewData {
 // "#12": a node's id as the views print it and commands take it.
 std::string idText(NodeId node);
 
+// "straight", "hold" or "curve", as commands take a shape and the views print
+// it.
+const char* shapeWord(LanePointView::Shape shape);
+
 // "violation" or "warning".
 const char* kindWord(ProblemView::Kind kind);
 
@@ -173,6 +237,8 @@ ViewData readView(const Workspace& project, bool playing,
 //   tempo 128
 //   transport stopped position 0 loop off start 0 end 16
 //   transport playing position 4.5 loop on start 16 end 32 level 0.25
+//   signature bar 1 beat 0 numerator 4 denominator 4
+//   signature bar 9 beat 32 numerator 7 denominator 8
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
@@ -188,6 +254,7 @@ ViewData readView(const Workspace& project, bool playing,
 //     control name "mute" units "flag" value off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
+//       controller name cc64 number 1 beat 0 value 127 channel 1
 //   other #7 kind supernode name "Bass"
 //   violation track #7 text "Bass: track: needs exactly one audio output, has 0"
 //   warning text "..."
@@ -202,9 +269,21 @@ ViewData readView(const Workspace& project, bool playing,
 // form only grows.
 //
 // A track's controls follow its record, each on a line of its own, and a
-// control's value the DAW cannot read is `none`. A control's modulators follow
-// its record, each on a line of its own, and a modulator's own controls follow
-// as control records; a modulator's record is one line, as a track's is.
+// control's value the DAW cannot read is `none`. The time signatures follow
+// the transport's record, one record each, by beat. A control's lane follows
+// it, and the lane's points follow the lane, a point's value as its control's
+// is written:
+//
+//     control name "volume" units "dB" value -6
+//       lane state on floor -96
+//         point number 1 beat 0 value -6 shape straight tension 0
+//         point number 2 beat 16 value -inf shape curve tension 0.5
+//
+// A lane's state is on, or overridden while a hand moved its control.
+//
+// A control's modulators follow its lane, each on a line of its own, and a
+// modulator's own controls follow as control records; a modulator's record is
+// one line, as a track's is.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw
