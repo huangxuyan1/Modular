@@ -191,6 +191,14 @@ edit outside a batch, an empty loop range, a dangling reference to the view data
 one existing test that went red was `view`'s full text in `daw_tests`, which now holds
 the control records the ticket adds. No behaviour went red and then green on its own.
 
+**Checks.** `scripts/build_windows.ps1` (Debug, every target, the desktop tests
+included), 29 of 29, on the branch after the review fixes; `value_node_tests` and
+`daw_controls_tests` in Release too; `check_docs.py`, `git diff --check`,
+`check_public_content.py` and `check_line_length.py origin/main HEAD`. Not run here: the
+`web` build (no Emscripten on this machine), which CI's `web` job runs, with
+`daw_controls_tests` linking Node's raw file system to read the fixture. The window
+draws nothing new, so there is no by-hand check.
+
 ## Review
 
 **2026-12-12, `/code-review`** over `git diff origin/main...HEAD` plus the uncommitted
