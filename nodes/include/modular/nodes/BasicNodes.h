@@ -14,6 +14,7 @@
 #include "modular/Node.h"
 #include "Payloads.h"
 #include "ValueRamp.h"
+#include "ValueRuns.h"
 
 // The medium-agnostic half of the node library: sources, level, summing, and
 // a sink. Nothing here knows what it is carrying — grep this file for "midi"
@@ -87,9 +88,10 @@ private:
 
 // --- processors ----------------------------------------------------------
 
-// out = in * gain. Gain is a value input, read through the valueAt() contract.
-// A change of gain is smoothed over ValueRamp's few milliseconds from the frame
-// it lands on, so moving it never clicks; an Engine starts it at its value.
+// out = in * gain. Gain is a value input, read with its steps (Buffers.h). A
+// change of gain is smoothed over ValueRamp's few milliseconds from the frame
+// it lands on, a step's frame inside a block included, so moving it never
+// clicks; an Engine starts it at its value.
 class GainNode : public Node {
 public:
   GainNode(Graph& graph, std::uint32_t channels) : Node(graph), channels_(channels) {
@@ -120,12 +122,15 @@ public:
   void process(ProcessContext& ctx) override {
     const auto in = ctx.audioIn(in_);
     const auto out = ctx.audioOut(out_);
-    ramp_.target(ctx.valueIn(gain_).valueAt<float>(0));
-    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i) {
-      const float g = ramp_.next();
-      for (std::uint32_t c = 0; c < channels_; ++c)
-        out.channels[c][i] = in.channels[c][i] * g;
-    }
+    const ValueView gain = ctx.valueIn(gain_);
+    forEachRun(ctx, {gain_}, [&](std::uint32_t from, std::uint32_t to) {
+      ramp_.target(gain.valueAt<float>(from));
+      for (std::uint32_t i = from; i < to; ++i) {
+        const float g = ramp_.next();
+        for (std::uint32_t c = 0; c < channels_; ++c)
+          out.channels[c][i] = in.channels[c][i] * g;
+      }
+    });
   }
 
 private:

@@ -39,6 +39,7 @@ endif()
 
 # --- kernel: pure graph runtime, no framework dependencies ---
 add_library(modular_kernel
+  kernel/src/Buffers.cpp
   kernel/src/Node.cpp
   kernel/src/Graph.cpp
   kernel/src/Engine.cpp

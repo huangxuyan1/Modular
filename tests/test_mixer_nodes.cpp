@@ -70,6 +70,57 @@ public:
   std::vector<float> seen;
 };
 
+// A value's changes, each from its own stream frame on, in frame order.
+using Changes = std::vector<std::pair<std::uint64_t, float>>;
+
+// How a render's changes reach the value wire: set on a value source between
+// two blocks cut at the change's frame, or written as steps by a StepSource,
+// wherever the frame falls in a block.
+enum class Arrive { BetweenBlocks, AsSteps };
+
+// A float value source that starts at `start` and steps to each change's
+// value on its own stream frame. Every block it writes the value the block
+// starts with, then the steps inside the block.
+class StepSource : public Node {
+public:
+  StepSource(Graph& graph, float start, Changes changes)
+      : Node(graph), start_(start), changes_(std::move(changes)) {
+    out = addOutput(PortType::value(subtype::Float), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t begin = ctx.blockStartFrame();
+    const std::uint64_t end = begin + ctx.numFrames();
+    ValueSlot& slot = ctx.valueOut(out);
+    float held = start_;
+    for (const auto& [frame, value] : changes_)
+      if (frame <= begin) held = value;
+    slot.set(held);
+    for (const auto& [frame, value] : changes_)
+      if (frame > begin && frame < end)
+        slot.step(static_cast<std::uint32_t>(frame - begin), value);
+  }
+  PortId out;
+
+private:
+  float start_;
+  Changes changes_;
+};
+
+// Records the value on its input at every frame.
+class ValueTrace : public Node {
+public:
+  explicit ValueTrace(Graph& graph) : Node(graph) {
+    in = addInput(PortType::value(subtype::Float), "in");
+  }
+  void process(ProcessContext& ctx) override {
+    const ValueView value = ctx.valueIn(in);
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+      seen.push_back(value.valueAt<float>(i));
+  }
+  PortId in;
+  std::vector<float> seen;
+};
+
 template <class T> T& nodeAt(Graph& graph, NodeId id) {
   return static_cast<T&>(graph.node(id));
 }
@@ -90,53 +141,70 @@ struct Chain {
   CaptureSinkNode& sink() { return nodeAt<CaptureSinkNode>(graph, capture); }
 };
 
-// The source through a gain fed by a value source starting at `start`. Each
-// change sets the value source to its value between blocks at its frame.
-std::vector<float> renderGain(std::uint32_t block, float start,
-                              const std::vector<std::pair<std::uint64_t, float>>& changes,
-                              std::uint64_t end, std::uint32_t channels = 1) {
+// A value wire into `node`'s `input` that starts at `start` and takes each
+// change on its frame, and the way to run the render that makes it so.
+struct Driven {
+  Graph& graph;
+  NodeId value = kNoNode; // a ConstFloatNode when changes arrive between blocks
+  Changes changes;
+
+  Driven(Graph& graph, NodeId node, PortId input, float start, Changes changes,
+         Arrive arrive)
+      : graph(graph) {
+    if (arrive == Arrive::AsSteps) {
+      const auto steps = graph.addNode<StepSource>(start, std::move(changes));
+      graph.connect(steps, nodeAt<StepSource>(graph, steps).out, node, input);
+      return;
+    }
+    this->changes = std::move(changes);
+    value = graph.addNode<ConstFloatNode>(start);
+    graph.connect(value, nodeAt<ConstFloatNode>(graph, value).value(), node, input);
+  }
+
+  void run(Engine& engine, std::uint32_t block, std::uint64_t end) {
+    for (const auto& [frame, to] : changes) {
+      runTo(engine, block, frame);
+      nodeAt<ConstFloatNode>(graph, value).setConstant(to);
+    }
+    runTo(engine, block, end);
+  }
+};
+
+// The source through a gain whose `gain` input starts at `start` and takes
+// each change on its frame.
+std::vector<float> renderGain(std::uint32_t block, float start, const Changes& changes,
+                              std::uint64_t end, std::uint32_t channels = 1,
+                              Arrive arrive = Arrive::BetweenBlocks) {
   Chain chain;
   auto& graph = chain.graph;
   chain.source = graph.addNode<SignalSource>(channels);
   const auto gain = graph.addNode<GainNode>(channels);
-  const auto value = graph.addNode<ConstFloatNode>(start);
   chain.capture = graph.addNode<CaptureSinkNode>(channels);
   graph.connect(chain.source, nodeAt<SignalSource>(graph, chain.source).out, gain,
                 nodeAt<GainNode>(graph, gain).in());
-  graph.connect(value, nodeAt<ConstFloatNode>(graph, value).value(), gain,
-                nodeAt<GainNode>(graph, gain).gain());
   graph.connect(gain, nodeAt<GainNode>(graph, gain).out(), chain.capture,
                 chain.sink().in());
+  Driven driven(graph, gain, nodeAt<GainNode>(graph, gain).gain(), start, changes,
+                arrive);
   Engine engine(graph, kRate, block);
-  for (const auto& [frame, to] : changes) {
-    runTo(engine, block, frame);
-    nodeAt<ConstFloatNode>(graph, value).setConstant(to);
-  }
-  runTo(engine, block, end);
+  driven.run(engine, block, end);
   return chain.sink().samples();
 }
 
-// The stereo source through a pan node fed by a value source, as renderGain.
-std::vector<float> renderPan(std::uint32_t block, float start,
-                             const std::vector<std::pair<std::uint64_t, float>>& changes,
-                             std::uint64_t end) {
+// The stereo source through a pan node, its `pan` input driven as renderGain's.
+std::vector<float> renderPan(std::uint32_t block, float start, const Changes& changes,
+                             std::uint64_t end, Arrive arrive = Arrive::BetweenBlocks) {
   Chain chain;
   auto& graph = chain.graph;
   chain.source = graph.addNode<SignalSource>(2);
   const auto pan = graph.addNode<PanNode>();
-  const auto value = graph.addNode<ConstFloatNode>(start);
   chain.capture = graph.addNode<CaptureSinkNode>(2);
   graph.connect(chain.source, nodeAt<SignalSource>(graph, chain.source).out, pan,
                 nodeAt<PanNode>(graph, pan).in());
-  graph.connect(value, nodeAt<ConstFloatNode>(graph, value).value(), pan,
-                nodeAt<PanNode>(graph, pan).pan());
   graph.connect(pan, nodeAt<PanNode>(graph, pan).out(), chain.capture, chain.sink().in());
+  Driven driven(graph, pan, nodeAt<PanNode>(graph, pan).pan(), start, changes, arrive);
   Engine engine(graph, kRate, block);
-  for (const auto& [frame, to] : changes) {
-    runTo(engine, block, frame);
-    nodeAt<ConstFloatNode>(graph, value).setConstant(to);
-  }
-  runTo(engine, block, end);
+  driven.run(engine, block, end);
   return chain.sink().samples();
 }
 
@@ -229,13 +297,35 @@ TEST_CASE("a gain changed again mid-ramp ramps from where it is to the new value
 }
 
 TEST_CASE("the gain's smoothing is identical at four block sizes") {
-  const std::vector<std::pair<std::uint64_t, float>> changes{
+  const Changes changes{
       {97, 0.0f}, {211, 1.5f}, {1009, 0.25f}, {1013, 0.75f}, {2003, 0.75f}};
   const auto reference = renderGain(kBlocks[0], 1.0f, changes, 2503, 2);
   REQUIRE(reference.size() == 2 * 2503);
   for (const auto block : kBlocks) {
     CAPTURE(block);
     CHECK(renderGain(block, 1.0f, changes, 2503, 2) == reference);
+  }
+}
+
+TEST_CASE("a gain step inside a block starts its ramp on the step's frame") {
+  // Frame 97 lies inside the second block of 64.
+  const auto out =
+      renderGain(64, 1.0f, {{97, 0.0f}}, 97 + kRamp + 50, 1, Arrive::AsSteps);
+  for (std::uint64_t i = 0; i < 97; ++i) CHECK(out[i] == wave(i, 0));
+  CHECK(out[97] / wave(97, 0) == doctest::Approx(1.0 - 1.0 / kRamp).epsilon(1e-5));
+  for (std::uint64_t i = 97 + kRamp - 1; i < out.size(); ++i) CHECK(out[i] == 0.0f);
+  // Bit for bit what the same change gives between two blocks cut at its frame.
+  CHECK(out == renderGain(64, 1.0f, {{97, 0.0f}}, 97 + kRamp + 50));
+}
+
+TEST_CASE("the gain follows steps identically at five block sizes") {
+  const Changes changes{
+      {97, 0.0f}, {211, 1.5f}, {1009, 0.25f}, {1013, 0.75f}, {2003, 0.75f}};
+  const auto reference = renderGain(1, 1.0f, changes, 2503, 2);
+  REQUIRE(reference.size() == 2 * 2503);
+  for (const std::uint32_t block : {1u, 7u, 64u, 509u, 4096u}) {
+    CAPTURE(block);
+    CHECK(renderGain(block, 1.0f, changes, 2503, 2, Arrive::AsSteps) == reference);
   }
 }
 
@@ -341,13 +431,34 @@ TEST_CASE("a pan change is smoothed like the gain, from the frame it lands on") 
 }
 
 TEST_CASE("the pan node's smoothing is identical at four block sizes") {
-  const std::vector<std::pair<std::uint64_t, float>> changes{
-      {97, -1.0f}, {211, 0.5f}, {1009, 1.0f}, {1013, -0.25f}};
+  const Changes changes{{97, -1.0f}, {211, 0.5f}, {1009, 1.0f}, {1013, -0.25f}};
   const auto reference = renderPan(kBlocks[0], 0.0f, changes, 2003);
   REQUIRE(reference.size() == 2 * 2003);
   for (const auto block : kBlocks) {
     CAPTURE(block);
     CHECK(renderPan(block, 0.0f, changes, 2003) == reference);
+  }
+}
+
+TEST_CASE("a pan step inside a block starts its ramp on the step's frame") {
+  const auto out = renderPan(64, 0.0f, {{97, 1.0f}}, 97 + kRamp + 20, Arrive::AsSteps);
+  for (std::uint64_t i = 0; i < 97; ++i) CHECK(out[i * 2] == wave(i, 0));
+  CHECK(out[97 * 2] / wave(97, 0) == doctest::Approx(1.0 - 1.0 / kRamp).epsilon(1e-5));
+  for (std::uint64_t i = 97 + kRamp - 1; i < 97 + kRamp + 20; ++i)
+    CHECK(out[i * 2] == 0.0f);
+  // Bit for bit what the same change gives between two blocks cut at its frame.
+  CHECK(out == renderPan(64, 0.0f, {{97, 1.0f}}, 97 + kRamp + 20));
+}
+
+TEST_CASE("the pan node follows steps identically at five block sizes") {
+  // The last two lie past the ends, where the node holds them.
+  const Changes changes{{97, -1.0f}, {211, 0.5f},  {1009, 1.0f},
+                        {1013, -0.25f}, {1499, 3.0f}, {1777, -7.0f}};
+  const auto reference = renderPan(1, 0.0f, changes, 2003);
+  REQUIRE(reference.size() == 2 * 2003);
+  for (const std::uint32_t block : {1u, 7u, 64u, 509u, 4096u}) {
+    CAPTURE(block);
+    CHECK(renderPan(block, 0.0f, changes, 2003, Arrive::AsSteps) == reference);
   }
 }
 
@@ -434,6 +545,50 @@ TEST_CASE("the any-set node says whether any of its inputs is set, at several ar
   CHECK(anySet({0.49f, -1.0f}) == 0.0f);
 }
 
+namespace {
+
+constexpr std::array<std::uint32_t, 5> kStepBlocks{1, 7, 64, 509, 4096};
+
+// `node`'s `output` at every frame of a render of `end` frames. Each of
+// `inputs` starts unset and takes its changes as steps.
+std::vector<float> traceFlags(Graph& graph, NodeId node, PortId output,
+                              const std::vector<std::pair<PortId, Changes>>& inputs,
+                              std::uint32_t block, std::uint64_t end) {
+  for (const auto& [port, changes] : inputs) {
+    const auto steps = graph.addNode<StepSource>(0.0f, changes);
+    graph.connect(steps, nodeAt<StepSource>(graph, steps).out, node, port);
+  }
+  const auto trace = graph.addNode<ValueTrace>();
+  graph.connect(node, output, trace, nodeAt<ValueTrace>(graph, trace).in);
+  Engine engine(graph, kRate, block);
+  runTo(engine, block, end);
+  return nodeAt<ValueTrace>(graph, trace).seen;
+}
+
+} // namespace
+
+TEST_CASE("the any-set node's output steps on the frames its inputs step") {
+  // The first input is set over [97, 211) and [1201, 1301), the second over
+  // [151, 1009), and the third is unwired.
+  const auto expected = [](std::uint64_t frame) {
+    return (frame >= 97 && frame < 1009) || (frame >= 1201 && frame < 1301) ? 1.0f : 0.0f;
+  };
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto any = graph.addNode<AnySetNode>(3);
+    auto& node = nodeAt<AnySetNode>(graph, any);
+    const auto trace = traceFlags(
+        graph, any, node.out(),
+        {{node.in(0), {{97, 1.0f}, {211, 0.0f}, {1201, 0.75f}, {1301, 0.25f}}},
+         {node.in(1), {{151, 1.0f}, {1009, 0.0f}}}},
+        block, 1500);
+    REQUIRE(trace.size() == 1500);
+    for (std::uint64_t i = 0; i < 1500; ++i)
+      if (trace[i] != expected(i)) FAIL_CHECK("frame " << i << " read " << trace[i]);
+  }
+}
+
 TEST_CASE("the any-set node grows by one input and loses any one of them") {
   Graph graph;
   const auto any = graph.addNode<AnySetNode>(3);
@@ -480,6 +635,31 @@ TEST_CASE("the gate sounds when not muted and nothing or this is soloed") {
       }
 }
 
+TEST_CASE("the gate's output steps on the frames its inputs step") {
+  // Muted over [97, 211), something soloed over [307, 1009), and this strip
+  // soloed over [401, 499).
+  const auto expected = [](std::uint64_t frame) {
+    const bool silent =
+        (frame >= 97 && frame < 211) || (frame >= 307 && frame < 401) ||
+        (frame >= 499 && frame < 1009);
+    return silent ? 0.0f : 1.0f;
+  };
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto gate = graph.addNode<MuteSoloGateNode>();
+    auto& node = nodeAt<MuteSoloGateNode>(graph, gate);
+    const auto trace = traceFlags(graph, gate, node.sounds(),
+                                  {{node.mute(), {{97, 1.0f}, {211, 0.0f}}},
+                                   {node.anySolo(), {{307, 1.0f}, {1009, 0.0f}}},
+                                   {node.solo(), {{401, 1.0f}, {499, 0.0f}}}},
+                                  block, 1200);
+    REQUIRE(trace.size() == 1200);
+    for (std::uint64_t i = 0; i < 1200; ++i)
+      if (trace[i] != expected(i)) FAIL_CHECK("frame " << i << " read " << trace[i]);
+  }
+}
+
 TEST_CASE("an unwired gate sounds, and its value feeds a gain") {
   Graph graph;
   const auto source = graph.addNode<SignalSource>(2);
@@ -505,6 +685,46 @@ TEST_CASE("an unwired gate sounds, and its value feeds a gain") {
   CHECK(out[64 * 2] != 0.0f);
   for (std::uint64_t i = 64 + kRamp - 1; i < 64 + kRamp + 64; ++i)
     CHECK(out[i * 2] == 0.0f);
+}
+
+namespace {
+
+// The stereo source through a gain whose `gain` is a gate's `sounds`, the
+// gate's `mute` driven as renderGain's value is.
+std::vector<float> renderMute(std::uint32_t block, const Changes& changes,
+                              std::uint64_t end, Arrive arrive) {
+  Chain chain;
+  auto& graph = chain.graph;
+  chain.source = graph.addNode<SignalSource>(2);
+  const auto gate = graph.addNode<MuteSoloGateNode>();
+  const auto gain = graph.addNode<GainNode>(2);
+  chain.capture = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(gate, nodeAt<MuteSoloGateNode>(graph, gate).sounds(), gain,
+                nodeAt<GainNode>(graph, gain).gain());
+  graph.connect(chain.source, nodeAt<SignalSource>(graph, chain.source).out, gain,
+                nodeAt<GainNode>(graph, gain).in());
+  graph.connect(gain, nodeAt<GainNode>(graph, gain).out(), chain.capture,
+                chain.sink().in());
+  Driven driven(graph, gate, nodeAt<MuteSoloGateNode>(graph, gate).mute(), 0.0f, changes,
+                arrive);
+  Engine engine(graph, kRate, block);
+  driven.run(engine, block, end);
+  return chain.sink().samples();
+}
+
+} // namespace
+
+TEST_CASE("a mute step inside a block fades from its own frame at every block size") {
+  const Changes changes{{97, 1.0f}, {211, 0.0f}, {1009, 1.0f}, {1013, 0.0f}};
+  const auto reference = renderMute(1, changes, 1500, Arrive::BetweenBlocks);
+  REQUIRE(reference.size() == 2 * 1500);
+  // The fade starts on the mute's frame and not before it.
+  CHECK(reference[96 * 2] == wave(96, 0));
+  CHECK(reference[97 * 2] != wave(97, 0));
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    CHECK(renderMute(block, changes, 1500, Arrive::AsSteps) == reference);
+  }
 }
 
 // --- the level meter -------------------------------------------------------

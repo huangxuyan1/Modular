@@ -10,6 +10,7 @@
 #include "modular/Graph.h"
 #include "modular/Node.h"
 #include "Payloads.h"
+#include "ValueRuns.h"
 
 // Small nodes that work on value wires alone: a select, a sum, and a node that
 // turns decibels into a gain. An app puts them between a value source and the
@@ -17,14 +18,17 @@
 // be added on top, or be written in other units, while the input reads one
 // wire as before. Nothing here knows who feeds them or why.
 //
-// Each reads and writes values as every node does: one value a block.
+// Each follows the steps on its inputs in runs (ValueRuns.h) and writes its
+// output's steps on the frames they fall on, so a step passes through a chain
+// of them on its own frame.
 
 namespace modular::nodes {
 
 // Passes one of its two value inputs, `first` or `second`, to `out`, as its
 // switch, a setting, picks. The value picked passes byte for byte, whatever it
-// holds; an unwired input passes as an empty value, which reads as zero. The
-// switch is set between blocks, as every setting is.
+// holds, and so does each of its steps, on its frame; an unwired input passes
+// as an empty value, which reads as zero. The switch is set between blocks, as
+// every setting is.
 class SelectNode : public Node {
 public:
   enum class Pick : std::uint8_t { First, Second };
@@ -43,8 +47,13 @@ public:
   void setPick(Pick pick) { pick_ = pick; }
 
   void process(ProcessContext& ctx) override {
-    const auto in = ctx.valueIn(pick_ == Pick::First ? first_ : second_);
-    ctx.valueOut(out_).setBytes(in.data(), in.size());
+    const PortId picked = pick_ == Pick::First ? first_ : second_;
+    const ValueView in = ctx.valueIn(picked);
+    ValueSlot& out = ctx.valueOut(out_);
+    forEachRun(ctx, {picked}, [&](std::uint32_t from, std::uint32_t) {
+      const auto bytes = in.bytesAt(from);
+      out.stepBytes(from, bytes.data(), bytes.size());
+    });
   }
 
 private:
@@ -54,10 +63,10 @@ private:
 
 // Adds its value inputs into `out`: the first as it is, then each of the
 // others in input order, so one input passes bit for bit, and a node with no
-// inputs writes 0. Arity varies as the any-set node's does: inputs are a
-// homogeneous set all named `in`, appendInput() adds one after the others, and
-// graph.removePort() removes any one, a middle one included, unless it is
-// wired. An unwired input reads zero.
+// inputs writes 0. It steps wherever an input steps. Arity varies as the
+// any-set node's does: inputs are a homogeneous set all named `in`,
+// appendInput() adds one after the others, and graph.removePort() removes any
+// one, a middle one included, unless it is wired. An unwired input reads zero.
 class SumNode : public Node {
 public:
   SumNode(Graph& graph, std::uint32_t inputCount) : Node(graph) {
@@ -81,12 +90,15 @@ public:
   }
 
   void process(ProcessContext& ctx) override {
-    float total = 0.0f;
-    for (std::size_t i = 0; i < ins_.size(); ++i) {
-      const float value = ctx.valueIn(ins_[i]).valueAt<float>(0);
-      total = i == 0 ? value : total + value;
-    }
-    ctx.valueOut(out_).set(total);
+    ValueSlot& out = ctx.valueOut(out_);
+    forEachRun(ctx, ins_, [&](std::uint32_t from, std::uint32_t) {
+      float total = 0.0f;
+      for (std::size_t i = 0; i < ins_.size(); ++i) {
+        const float value = ctx.valueIn(ins_[i]).valueAt<float>(from);
+        total = i == 0 ? value : total + value;
+      }
+      out.step(from, total);
+    });
   }
 
 private:
@@ -107,7 +119,7 @@ private:
 // Turns a level in decibels on `decibels` into the factor a gain multiplies by,
 // on `gain`: 10^(dB / 20), worked out in double and written as a float. It
 // holds +6 dB at most, so a louder value gives +6 dB's factor. Minus infinity,
-// and a non-number, give 0: silence.
+// and a non-number, give 0: silence. It turns each step on the step's frame.
 class DecibelsToGainNode : public Node {
 public:
   // The loudest level the node passes, in decibels.
@@ -130,7 +142,11 @@ public:
   }
 
   void process(ProcessContext& ctx) override {
-    ctx.valueOut(gain_).set(gainOf(ctx.valueIn(decibels_).valueAt<float>(0)));
+    const ValueView decibels = ctx.valueIn(decibels_);
+    ValueSlot& gain = ctx.valueOut(gain_);
+    forEachRun(ctx, {decibels_}, [&](std::uint32_t from, std::uint32_t) {
+      gain.step(from, gainOf(decibels.valueAt<float>(from)));
+    });
   }
 
 private:
