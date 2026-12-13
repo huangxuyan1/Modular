@@ -374,6 +374,17 @@ content each fail Open with an explicit error, and the caller's graph stays as i
 was. Like the other codecs, it matches the exact concrete type and saves only the
 node's own ports, `midi` (`event<midi>`) in and `out` (`audio<2>`).
 
+**Two versions.** `modular.soundfont/1` is a node without
+[control inputs](node-io.md#control-inputs), and `modular.soundfont/2` a node with
+them. Their settings and content are the same; they differ in the node's ports
+alone. Version 2's saved input list holds the seven control inputs after `midi`,
+`value<float>` each, with their ids and names, so their wires reopen. A node saves as
+the version it is: one without control inputs still writes `/1`, so a project saved
+before the inputs existed saves the same bytes again, and `/1` still opens, as a node
+without them. A record whose ports do not fit its version fails Open: `/1` with
+control inputs, or `/2` with an input missing, of another type or with none.
+`soundFontCodecs()` holds both, `/1` first.
+
 **A separate accessor.** The codec is not in `primitiveCodecs()`. If it were, the
 Windows editor's Open would accept a soundfont graph and then fail while drawing
 it, since the editor has no presentation for the node. So the editor, which passes
@@ -450,6 +461,11 @@ absolute, on a drive or written with a backslash
 (`open: soundfont link is not a relative path`), on a voice limit outside 1 to
 65535 and on stored content. The codec matches the exact concrete type and saves
 only the node's own ports, as the owned form does.
+
+**Two versions**, as the owned form has: `modular.soundfont-link/1` is a node without
+control inputs and `modular.soundfont-link/2` one with them, the same settings with
+the seven inputs in the saved port list. `soundFontLinkCodecs(...)` returns both, and
+a node saves as the version it is.
 
 Not built: collecting linked files into the graph's folder, searching for a file
 that moved, noticing that a file's contents changed, and sharing one loaded

@@ -164,8 +164,8 @@ private:
   const char* error_;
 };
 
-// modular.soundfont/1 SETTINGS: "loaded bank program voiceLimit", or "empty
-// voiceLimit" for a node with no soundfont, in classic-locale decimal.
+// modular.soundfont/1 and /2 SETTINGS: "loaded bank program voiceLimit", or
+// "empty voiceLimit" for a node with no soundfont, in classic-locale decimal.
 struct SoundFontSettings {
   std::optional<SoundFont::PresetNumber> preset; // none for an empty node
   std::uint32_t voiceLimit = 0;
@@ -187,10 +187,11 @@ SoundFontSettings soundFontSettings(const std::string& text) {
   return settings;
 }
 
-// modular.soundfont-link/1 SETTINGS: `linked "path" bank program voiceLimit`,
-// or `empty voiceLimit` for a node never given a file. The path is the linked
-// file's, relative to the graph file's folder, in UTF-8 with forward slashes
-// and std::quoted escaping; the numbers are classic-locale decimal.
+// modular.soundfont-link/1 and /2 SETTINGS: `linked "path" bank program
+// voiceLimit`, or `empty voiceLimit` for a node never given a file. The path
+// is the linked file's, relative to the graph file's folder, in UTF-8 with
+// forward slashes and std::quoted escaping; the numbers are classic-locale
+// decimal.
 struct SoundFontLinkSettings {
   std::optional<std::string> link; // none for an empty node
   SoundFont::PresetNumber preset;
@@ -259,10 +260,102 @@ std::string relativeLink(const std::filesystem::path& file,
   return link;
 }
 
-void requireSoundFontPorts(const Node& node) {
-  const std::array inputs{PortType::event(subtype::Midi)};
+// A soundfont node's own ports: `midi`, then its seven control inputs if it
+// has them, and `out`.
+void requireSoundFontPorts(const SoundFontNode& node) {
+  std::vector inputs{PortType::event(subtype::Midi)};
+  if (node.hasControlInputs())
+    inputs.insert(inputs.end(), SoundFontNode::kControlCount,
+                  PortType::value(subtype::Float));
   const std::array outputs{PortType::audio(2)};
   requirePorts(node, inputs, outputs);
+}
+
+// Each soundfont codec has two versions, which differ in the node's ports
+// alone: version 1 is a node without control inputs and version 2 one with
+// them, its saved input list holding the seven. A node saves as the version
+// it is, so a project saved before control inputs existed saves the same
+// bytes again.
+using SoundFontControls = SoundFontNode::Controls;
+
+bool isSoundFontNode(const Node& node, SoundFontControls controls) {
+  return typeid(node) == typeid(SoundFontNode) &&
+         static_cast<const SoundFontNode&>(node).hasControlInputs() ==
+             (controls == SoundFontControls::kInputs);
+}
+
+NodeContent saveWholeSoundFont(const Node& n) {
+  const auto& node = static_cast<const SoundFontNode&>(n);
+  requireSoundFontPorts(node);
+  // "empty" would drop the link and the preset the node still remembers.
+  if (!node.ready() && node.linked())
+    throw std::invalid_argument("save: linked soundfont file cannot be played");
+  std::ostringstream settings;
+  settings.imbue(std::locale::classic());
+  if (!node.ready()) {
+    settings << "empty " << node.voiceLimit();
+    return NodeContent{settings.str(), {}};
+  }
+  settings << "loaded " << node.bank() << ' ' << node.program() << ' '
+           << node.voiceLimit();
+  const auto bytes = std::as_bytes(node.soundFont().bytes());
+  return NodeContent{settings.str(), std::vector<std::byte>(bytes.begin(), bytes.end())};
+}
+
+NodeId restoreWholeSoundFont(Graph& g, NodeId id, const NodePorts& ports,
+                             const NodeContent& content, SoundFontControls controls) {
+  const auto settings = soundFontSettings(content.settings);
+  if (!settings.preset) {
+    if (!content.stored.empty())
+      throw std::invalid_argument("open: empty soundfont node has content");
+    g.restoreNode<SoundFontNode>(id, ports, controls);
+  } else {
+    std::vector<std::uint8_t> bytes(content.stored.size());
+    std::transform(content.stored.begin(), content.stored.end(), bytes.begin(),
+                   [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
+    // The same parser as a load, so a file that no longer parses fails here.
+    g.restoreNode<SoundFontNode>(id, ports, SoundFont::parse(bytes), controls);
+    static_cast<SoundFontNode&>(g.node(id))
+        .setPreset(settings.preset->bank, settings.preset->program);
+  }
+  static_cast<SoundFontNode&>(g.node(id)).setVoiceLimit(settings.voiceLimit);
+  return id;
+}
+
+NodeContent saveLinkedSoundFont(const Node& n, const std::filesystem::path& folder) {
+  const auto& node = static_cast<const SoundFontNode&>(n);
+  requireSoundFontPorts(node);
+  std::ostringstream settings;
+  settings.imbue(std::locale::classic());
+  if (node.linked()) {
+    // The link and the wanted preset, also while the file cannot be played.
+    settings << "linked " << std::quoted(relativeLink(node.linkedFile(), folder)) << ' '
+             << node.bank() << ' ' << node.program() << ' ' << node.voiceLimit();
+  } else if (node.ready()) {
+    throw std::invalid_argument("save: soundfont node has no linked file");
+  } else {
+    settings << "empty " << node.voiceLimit();
+  }
+  return NodeContent{settings.str(), {}};
+}
+
+NodeId restoreLinkedSoundFont(Graph& g, NodeId id, const NodePorts& ports,
+                              const NodeContent& content, const LinkedFiles& files,
+                              SoundFontControls controls) {
+  const auto settings = soundFontLinkSettings(content.settings);
+  if (!content.stored.empty())
+    throw std::invalid_argument("open: soundfont link has stored content");
+  g.restoreNode<SoundFontNode>(id, ports, controls);
+  auto& node = static_cast<SoundFontNode&>(g.node(id));
+  if (settings.link) {
+    const auto bytes = files.load(*settings.link);
+    node.restoreLink(
+        (files.folder / std::filesystem::u8path(*settings.link)).lexically_normal(),
+        bytes ? std::optional<std::span<const std::uint8_t>>(*bytes) : std::nullopt,
+        settings.preset.bank, settings.preset.program);
+  }
+  node.setVoiceLimit(settings.voiceLimit);
+  return id;
 }
 
 } // namespace
@@ -471,45 +564,18 @@ std::span<const NodeCodec> primitiveCodecs() {
 }
 
 std::span<const NodeCodec> soundFontCodecs() {
+  const auto codec = [](const char* kind, SoundFontControls controls) {
+    return NodeCodec{
+        kind, [controls](const Node& n) { return isSoundFontNode(n, controls); },
+        saveWholeSoundFont,
+        [controls](Graph& g, NodeId id, const NodePorts& ports,
+                   const NodeContent& content) {
+          return restoreWholeSoundFont(g, id, ports, content, controls);
+        }};
+  };
   static const NodeCodec codecs[]{
-    {"modular.soundfont/1",
-     [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const SoundFontNode&>(n);
-       requireSoundFontPorts(node);
-       // "empty" would drop the link and the preset the node still remembers.
-       if (!node.ready() && node.linked())
-         throw std::invalid_argument("save: linked soundfont file cannot be played");
-       std::ostringstream settings;
-       settings.imbue(std::locale::classic());
-       if (!node.ready()) {
-         settings << "empty " << node.voiceLimit();
-         return NodeContent{settings.str(), {}};
-       }
-       settings << "loaded " << node.bank() << ' ' << node.program() << ' '
-                << node.voiceLimit();
-       const auto bytes = std::as_bytes(node.soundFont().bytes());
-       return NodeContent{settings.str(),
-                          std::vector<std::byte>(bytes.begin(), bytes.end())};
-     },
-     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       const auto settings = soundFontSettings(content.settings);
-       if (!settings.preset) {
-         if (!content.stored.empty())
-           throw std::invalid_argument("open: empty soundfont node has content");
-         g.restoreNode<SoundFontNode>(id, ports);
-       } else {
-         std::vector<std::uint8_t> bytes(content.stored.size());
-         std::transform(content.stored.begin(), content.stored.end(), bytes.begin(),
-                        [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
-         // The same parser as a load, so a file that no longer parses fails here.
-         g.restoreNode<SoundFontNode>(id, ports, SoundFont::parse(bytes));
-         static_cast<SoundFontNode&>(g.node(id))
-             .setPreset(settings.preset->bank, settings.preset->program);
-       }
-       static_cast<SoundFontNode&>(g.node(id)).setVoiceLimit(settings.voiceLimit);
-       return id;
-     }},
+      codec("modular.soundfont/1", SoundFontControls::kHeld),
+      codec("modular.soundfont/2", SoundFontControls::kInputs),
   };
   return codecs;
 }
@@ -541,43 +607,17 @@ LinkedFiles linkedFilesBeside(const std::filesystem::path& graphFile) {
 std::vector<NodeCodec> soundFontLinkCodecs(LinkedFiles files) {
   if (!files.load)
     throw std::invalid_argument("persistence: a link codec needs a loader");
-  return {
-    {"modular.soundfont-link/1",
-     [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
-     [folder = files.folder](const Node& n) {
-       const auto& node = static_cast<const SoundFontNode&>(n);
-       requireSoundFontPorts(node);
-       std::ostringstream settings;
-       settings.imbue(std::locale::classic());
-       if (node.linked()) {
-         // The link and the wanted preset, also while the file cannot be played.
-         settings << "linked " << std::quoted(relativeLink(node.linkedFile(), folder))
-                  << ' ' << node.bank() << ' ' << node.program() << ' '
-                  << node.voiceLimit();
-       } else if (node.ready()) {
-         throw std::invalid_argument("save: soundfont node has no linked file");
-       } else {
-         settings << "empty " << node.voiceLimit();
-       }
-       return NodeContent{settings.str(), {}};
-     },
-     [files](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       const auto settings = soundFontLinkSettings(content.settings);
-       if (!content.stored.empty())
-         throw std::invalid_argument("open: soundfont link has stored content");
-       g.restoreNode<SoundFontNode>(id, ports);
-       auto& node = static_cast<SoundFontNode&>(g.node(id));
-       if (settings.link) {
-         const auto bytes = files.load(*settings.link);
-         node.restoreLink(
-             (files.folder / std::filesystem::u8path(*settings.link)).lexically_normal(),
-             bytes ? std::optional<std::span<const std::uint8_t>>(*bytes) : std::nullopt,
-             settings.preset.bank, settings.preset.program);
-       }
-       node.setVoiceLimit(settings.voiceLimit);
-       return id;
-     }},
+  const auto codec = [&files](const char* kind, SoundFontControls controls) {
+    return NodeCodec{
+        kind, [controls](const Node& n) { return isSoundFontNode(n, controls); },
+        [folder = files.folder](const Node& n) { return saveLinkedSoundFont(n, folder); },
+        [files, controls](Graph& g, NodeId id, const NodePorts& ports,
+                          const NodeContent& content) {
+          return restoreLinkedSoundFont(g, id, ports, content, files, controls);
+        }};
   };
+  return {codec("modular.soundfont-link/1", SoundFontControls::kHeld),
+          codec("modular.soundfont-link/2", SoundFontControls::kInputs)};
 }
 
 std::span<const NodeCodec> eventMergeCodecs() {
