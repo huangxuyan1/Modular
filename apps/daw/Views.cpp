@@ -110,7 +110,27 @@ std::string controlsView(const TrackView& track) {
   std::string text;
   for (const auto& control : track.controls) {
     text += control.name + ": " + controlValueText(control);
-    text += control.value ? ", lane none, modulators none\n" : "\n";
+    text += control.value ? ", " + laneText(control) + ", modulators none\n" : "\n";
+  }
+  return text;
+}
+
+std::string laneText(const ControlView& control) {
+  if (!control.lane) return "lane none";
+  return std::string("lane ") + (control.lane->overridden ? "overridden" : "on") +
+         " with " + counted(control.lane->points.size(), "point", "points");
+}
+
+std::string pointsView(const ControlView& control, const Bars& bars) {
+  std::string text;
+  if (!control.lane) return text;
+  for (const auto& point : control.lane->points) {
+    const ControlView at{control.name, control.units, control.flag, point.value};
+    text += std::to_string(point.number) + ". bar " + formatPosition(point.beat, bars) +
+            ", " + controlValueText(at) + ", " + shapeWord(point.shape);
+    if (point.shape == LanePointView::Shape::Curve)
+      text += ' ' + formatNumber(point.tension);
+    text += '\n';
   }
   return text;
 }

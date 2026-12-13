@@ -1023,6 +1023,72 @@ they step alike.
   does not move the grid. So where the grid falls never depends on how frames are cut
   into blocks, and a passage played from the same anchor steps alike every time.
 
+### The line node
+
+Status: automation ticket 06 (`.scratch/automation/issues/06-lanes-and-overrides.md`).
+
+A line drawn through points, and the node that plays one on a value wire as steps
+(ADR-0012). The DAW's lane is a line node ([daw.md](daw.md#lanes)); the words lane and
+automation are the DAW's, and the node knows nothing of what it feeds.
+
+| Header | What it holds |
+| --- | --- |
+| `modular/nodes/Line.h` | `LinePoint`, `LineShape`, `curveShare`, `segmentValue`, `lineValueAt`, `checkLine`: the line itself, shared by whoever plays or draws one |
+| `modular/nodes/LineNode.h` | `LineNode(graph, points, floor)`: `transport` event in; `out` value out (float) |
+
+- **Points.** A point has a beat, zero or later, a value, and the shape of the segment
+  that leaves it toward the next point: `Straight`, the default, `Hold`, or `Curve` with
+  a tension from -1 to 1 (0 for the other two). Points are kept in beat order, and
+  several may share a beat. A line has at least one. `checkLine(points, floor)` throws,
+  saying why, for anything else, and the node's constructor and `setPoints` refuse
+  what it refuses, changing nothing.
+- **The line's value at a beat** (`lineValueAt`). Before the first point, the first
+  point's value; after the last, the last one's; on a point's beat, its value, the last
+  one's where several share the beat. Between two points:
+  - straight: `a + (b - a) · x`, where `x` is how far along the segment the beat is, in
+    beats, from 0 to 1;
+  - held: `a`;
+  - curved: `a + (b - a) · share(x)`, where, for `k = 6 · tension`,
+
+    `share(x) = (1 - e^(-k·x)) / (1 - e^(-k))`, and `share(x) = x` for a tension of 0.
+
+    A positive tension moves fast at first and settles into the next value; a negative
+    one starts slowly and moves fast at the end. A tension and its negative mirror each
+    other about the segment's middle, `share_t(x) = 1 - share_-t(1 - x)`, and at the
+    middle `share(1/2) = 1 / (1 + e^(-3 · tension))`, about 0.95 for a tension of 1.
+    `curveShare` works it out with `expm1`.
+- **Minus infinity.** A point's value may be minus infinity, as a level in decibels may
+  be silence. It is minus infinity on its own beat and through a held segment, and
+  counts as the line's **floor**, a finite value the node holds as a setting, inside a
+  straight or curved segment, so a ramp to or from it is a ramp to or from the floor.
+  The DAW gives a volume lane a floor of -96 dB, and any other lane the bottom of its
+  control's range.
+- **Steps.** The node follows its transport input with a
+  [transport follower](#the-transport-follower). While it follows, every point's value
+  is a step on its own beat's frame, the frame a clip would send a message at that beat,
+  and the last of several points on one frame holds. A straight or curved segment adds
+  a step at each frame of the follower's grid strictly between its two points' frames,
+  at the line's value at that grid frame's beat; a held segment adds none. So the value
+  at a frame is the line's value at the later of the last grid frame and the last point
+  frame at or before it. The grid counts from the frame of the anchor that started the
+  follower, Play, a seek or a loop's wrap, so a play and a bounce from the same start
+  step alike, every pass of a loop steps alike, and nothing depends on how the frames
+  are cut into blocks. A tempo anchor moves the frames of the points after it with the
+  beat, and the beat of a grid frame is read from the anchor in force, so a tempo
+  anchor that lands between two grid frames, a tempo typed while playing, steps a ramp
+  there to its value under the new tempo. Tempo steps made on the grid land on grid
+  frames.
+- **Stopped**, or before any anchor, it writes the line's value at the beat the
+  follower stands at: beat 0 before Play, the beat it stopped at after a stop.
+- **Editing.** `setPoints` replaces the points whole, between blocks, as every setting
+  is set: no recompile. The next block works its value out again from the anchor it
+  follows, so a play edited part way through is, from that block on, the play of the
+  new points from the same start.
+- **Saving.** Its codec, `modular.line/1`, saves its floor and its points as drawn,
+  never the steps; it is in `lineCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#line-representation).
+
 ## MainOutputNode
 
 Include `modular/nodes/MainOutputNode.h`; the node is header-only. It is where a

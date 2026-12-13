@@ -130,6 +130,14 @@ and nothing is escaped, so a Windows path reads as typed.
 | `mixer` | Lists every track's volume, pan, mute and solo |
 | `controls <track>` | Lists the track's controls and their hand-set values (see [Controls](#controls)) |
 | `set <track> <control> <value>` | Moves the track's control by hand, as `track volume` moves its volume |
+| `lane add <track> <control>` | Adds a lane to the control, at its hand-set value (see [Lanes](#lanes)) |
+| `lane remove <track> <control>` | Removes the control's lane; the control keeps its hand-set value |
+| `lane enable <track> <control>`, `lane enable all` | Plays a lane a hand overrode again, or every such lane (see [Override](#override)) |
+| `points <track> <control>` | Lists the lane's points by number |
+| `point add <track> <control> <position> <value> [straight\|hold\|curve [tension]]` | Adds a point to the lane |
+| `point move <track> <control> <points> <position> [value]` | Moves the points together, the first to the position and value |
+| `point shape <track> <control> <points> straight\|hold\|curve [tension]` | Sets the shape of the segments leaving the points |
+| `point remove <track> <control> <points>` | Removes the points; a lane keeps at least one |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
@@ -551,8 +559,8 @@ unchanged; level is a gain node's job.
 
 ## Controls
 
-A **control** is a value input the DAW lets a user move by hand, and later automate and
-modulate: a track's volume, pan and mute so far. The kernel and the workspace see a
+A **control** is a value input the DAW lets a user move by hand, automate with a
+[lane](#lanes), and later modulate: a track's volume, pan and mute so far. The kernel and the workspace see a
 value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
 control once: its name in commands, how its input is found (by node types, wires and
 ports, never by an annotation), its units, its range, its resting value, whether it is
@@ -569,16 +577,21 @@ Solo is not a control: the DAW keeps it out of automation as a listening switch.
 
 ```
 daw> controls Keys
-volume: -6 dB, lane none, modulators none
+volume: -6 dB, lane on with 2 points, modulators none
 pan: 0, lane none, modulators none
 mute: off, lane none, modulators none
 daw> set Keys volume -9
 Keys volume -9 dB
+daw> controls Keys
+volume: -9 dB, lane overridden with 2 points, modulators none
+pan: 0, lane none, modulators none
+mute: off, lane none, modulators none
 ```
 
 - **`controls <track>`** lists the track's controls in the table's order, each with its
-  hand-set value, its lane and its modulators; every control has `lane none` and
-  `modulators none` until lanes and modulators arrive. A track made before strips
+  hand-set value, its lane and its modulators. Its lane is `lane none`, `lane on with
+  2 points`, or `lane overridden with 2 points` while a hand overrides it (see
+  [Lanes](#lanes)); every control has `modulators none` until modulators arrive. A track made before strips
   lists its strip's controls at their resting values, as the mixer view shows them.
 - **`set <track> <control> <value>`** moves the control by hand. It takes what the
   control's range allows: decibels up to 6 or `-inf` for a volume, -1 to 1 for a pan,
@@ -588,15 +601,16 @@ Keys volume -9 dB
   one step of undo.
   It replies with what the control now holds, as `track volume` does. `track volume`,
   `track pan` and `track mute` move the same controls the same way, and `set` lines
-  under one `gesture` key are one step of undo.
+  under one `gesture` key are one step of undo. Moving a control that has a lane
+  overrides the lane (see [Override](#override)).
 - **The wire into a control.** Moved by hand only, a control is wired as before: its
   value source feeds its input. Its **chain** puts three small nodes between them
   ([node-io.md](node-io.md#value-nodes)):
 
   ```
   hand-set value ──► select ──► sum ──► [unit node] ──► control input
-                       ▲         ▲
-              (a lane, later)  (modulators, later)
+  transport ──► lane ─▲         ▲
+                          (modulators, later)
   ```
 
   The select's switch picks the hand-set value until a lane is wired to its second
@@ -610,8 +624,9 @@ Keys volume -9 dB
   such number, so nothing heard changes. Every level typed into this DAW has one. A
   factor that no float number of decibels makes, which only a level that is not a
   float, typed into a DAW before controls, can have, and then only some quieter than
-  -8 dB, takes the nearest, a change of at most one float rounding of the factor. No
-  command builds a chain yet; the lane, modulator and controller commands will.
+  -8 dB, takes the nearest, a change of at most one float rounding of the factor.
+  `lane add` builds a control's chain when it has none; the modulator and controller
+  commands will too.
 - **Read the same either way.** `controls`, `set`, the mixer commands and the views read
   a control the same with a chain as without one, and moving a chained control sets
   its value source and its select's switch to the hand-set value in one batch, a value
@@ -620,10 +635,98 @@ Keys volume -9 dB
   node types and wires, so a project with every annotation stripped finds its chains
   and bounces the same bytes.
 - **A control the DAW cannot read**, because another tool rewired its input into a
-  shape the table does not know, lists as `volume: unknown`, and its view record's
-  value is `none`. `set` and the mixer command on it are refused with the reason and
-  change nothing: `error: control: Keys volume is wired in a way the DAW cannot read`.
-  The mixer view shows such a control at its resting value.
+  shape the table does not know, or fed its select's second input with anything but
+  one lane that feeds nothing else, lists as `volume: unknown`, and its view record's value is `none`. `set`,
+  the mixer command and the lane and point commands on it are refused with the reason
+  and change nothing: `error: control: Keys volume is wired in a way the DAW cannot
+  read`. The mixer view shows such a control at its resting value.
+
+## Lanes
+
+A **lane** is one automation of one control of a track, as the user draws it: points
+along the timeline in beats, each with a value in the control's units and the shape of
+the segment that leaves it. It belongs to its track and runs the whole song. Every
+control the [table](#controls) lists takes a lane the same way, and nothing knows a
+control by kind beyond the table. In the graph a lane is one line node
+([node-io.md](node-io.md#the-line-node)) in the track, following the track's transport
+input as clips do, so a loop, a seek and a tempo change reach it with no wiring of its
+own, and feeding its control's select, found by that node and its wires alone
+(`apps/daw/Lanes.h`):
+
+```
+hand-set value ──► select ──► sum ──► [unit node] ──► control input
+transport ──► lane ─▲
+```
+
+```
+daw> lane add Keys volume
+added a lane to Keys volume
+daw> point add Keys volume 5 -12
+added point 2 to Keys volume at bar 5:1, -12 dB
+daw> point shape Keys volume 1 curve -0.5
+set point 1 of Keys volume to curve -0.5
+daw> points Keys volume
+1. bar 1:1, -6 dB, curve -0.5
+2. bar 5:1, -12 dB, straight
+```
+
+- **A new lane** has one point at bar 1 holding the control's hand-set value, its
+  segment straight, or held for a flag, and its select switches to it, so nothing
+  heard changes. `lane add` builds the control's chain in the same batch when it has
+  none: a structural edit. On a track without a strip it gives every track without
+  one a strip, as `set` does. A control has at most one lane.
+- **Its line.** Before its first point a lane holds the first point's value, and after
+  its last the last one's. A segment is straight, held, or a curve with a tension from
+  -1 to 1, 0 being the straight line; [node-io.md](node-io.md#the-line-node) gives the
+  curve's formula. A positive tension moves fast at first and settles into the next
+  point; a negative one starts slowly. A **volume lane** is in decibels, so a ramp is
+  straight in decibels; a point may be `-inf`, silence on its own beat, and counts as
+  -96 dB inside a ramp. A **flag's lane** has points that are `on` or `off` and held
+  segments only: a straight or curved segment is refused,
+  `error: point: Keys mute is a flag: its lane holds only held segments`.
+- **What is heard.** Every point's value is a step on its own beat's frame, the frame a
+  clip would send a note at that beat. Between two points a straight or curved segment
+  steps at each frame of a grid of about a millisecond, 48 frames at 48 kHz, counted
+  from the frame Play, a seek or a loop's wrap started the lane from; a held segment
+  adds none. So a play and a bounce from the same start step alike, every pass of a
+  loop steps alike, and a song with lanes bounces the same bytes at every block size.
+  The volume gain and the pan node smooth each step over 5 ms, as they smooth a hand.
+  Points are in beats, so a tempo change moves them with the music.
+- **Points** are numbered in beat order, as notes are, and named `3`, `1,4` or `2-5`.
+  `points` lists them, each with its bar and beat, its value and the shape leaving it.
+  `point add` puts a point after any already on its beat, so it holds there, with the
+  segment leaving it straight, or held for a flag, unless told; `curve` with no tension
+  takes 0.5. `point move` moves the points together, as `note move` does: the first by
+  number to the position and, if given, the value; each other keeps its distance from
+  it in beats and in value. A distance in decibels counts `-inf` as -96 dB, and a point
+  at `-inf` stays there; of a flag's points, those equal to the first stay equal to it
+  and the others stay different. Moved points go after the others on a beat they
+  share, and a move that would put a value outside the control's range is refused.
+  `point shape` sets the segments leaving the points, and `point remove` removes them:
+  a lane keeps at least one point.
+- **Removing a lane** switches the select back to the hand-set value and removes the
+  line node, so the control keeps its hand-set value. The chain stays, and passes that
+  value bit for bit.
+- **Each command is one batch** and one step of undo. It refuses what it cannot do with
+  the reason, `error: lane: Keys mute has no lane`, and changes nothing then, and it is
+  no step of undo when it changes nothing, as `lane enable` on a lane already on.
+- **Saved** as the points drawn, never the steps: the line node's codec, `modular.line/1`
+  ([graph-persistence.md](graph-persistence.md#line-representation)). A project saved
+  before lanes opens and plays as it did, and its value sources stay until a lane is
+  added beside one.
+
+### Override
+
+- **A hand overrides a lane.** Moving a control by hand, with `set`, `track volume`,
+  `track pan` or `track mute`, sets its value source and switches its select to the
+  hand-set value in one batch, a value change. The lane is then off, **overridden**,
+  until `lane enable <track> <control>` switches it back (`Keys volume lane on`), or
+  `lane enable all` switches back every overridden lane of every track
+  (`enabled 2 lanes`, or `no lane is overridden`). Play does not enable a lane.
+- `controls` shows the lane `overridden`, and `mixer` prints the hand-set values.
+- The switch is a setting of the select node, so an override is saved, undone and
+  redone like any edit, and found by the node and its wires: a project with every
+  annotation stripped bounces the same bytes, overrides included.
 
 ## Save, Open and linked files
 
@@ -792,18 +895,20 @@ return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, the playhead in beats, the loop's range and switch and, while
 playing, the meter levels); each
 track with its id, number, name, instrument description, volume, pan, mute and solo,
-its [controls](#controls), each with its name, units and hand-set value, and
+its [controls](#controls), each with its name, units and hand-set value and its
+[lane](#lanes), if any: whether a hand overrides it, its floor and its points, each with
+its number, beat, value, shape and tension; and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats, its notes, each with its number, start in the content's beats, length, key,
 velocity and channel, the count of its other messages, and its controller messages,
 each with its controller, its number, its beat in the content's beats, its value and
 its channel; one entry for each top-level
 node the DAW does not recognize; and the violations and node warnings. `tracks`,
-`arrangement`, `mixer`, `controls`, `notes`, `controllers`, `status` and `problems`
-print it, and a window draws it; nothing else is read. It holds nothing the graph, its
-annotations, the timer and whether the session plays do not. The transport's part also
-holds the timer's [time signatures](#time-signatures), each with the bar it starts, its
-beat, its numerator and its denominator. Later fields are added as new members,
+`arrangement`, `mixer`, `controls`, `points`, `notes`, `controllers`, `status` and
+`problems` print it, and a window draws it; nothing else is read. It holds nothing the
+graph, its annotations, the timer and whether the session plays do not. The transport's
+part also holds the timer's [time signatures](#time-signatures), each with the bar it
+starts, its beat, its numerator and its denominator. Later fields are added as new members,
 so code reading the members it knows is unchanged.
 
 `view` prints it in one stable text form, a line per record, the same bytes for the same
@@ -817,6 +922,9 @@ signature bar 1 beat 0 numerator 4 denominator 4
 signature bar 9 beat 32 numerator 7 denominator 8
 track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
   control name "volume" units "dB" value -6
+    lane state on floor -96
+      point number 1 beat 0 value -6 shape straight tension 0
+      point number 2 beat 16 value -inf shape curve tension 0.5
   control name "pan" units "" value 0
   control name "mute" units "flag" value off
   clip #42 number 1 name "riff" start 0 length 16 offset 0 others 0
@@ -836,7 +944,10 @@ violation text "clip stray: outside any track"
 The time signatures follow the transport's line, one `signature` record each, by beat,
 the first at bar 1. A track's controls follow its line, in the table's order, each
 indented by two spaces;
-a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A clip's
+a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A control's
+lane follows it, indented by four spaces, its state `on` or `overridden` and its floor,
+the value a point at `-inf` counts as inside a ramp; the lane's points follow it, by
+number, each indented by six spaces, a flag's value as `on` or `off`. A clip's
 notes follow its line, by number, each indented by four spaces, and then its controller
 messages, in `controllers`' order, as `controller` records:
 `    controller name cc64 number 1 beat 0 value 127 channel 1`. Each record is
@@ -1014,12 +1125,13 @@ undid track add Pad sounds/pad.sf2
 - **Two pathways.** After each command the play loop compares the graph's shape, every
   node at every depth with its ports and every wire, with the shape its Engine was
   compiled for. A **value change** (`tempo`, `clip move`, `clip trim`, a note command,
-  a controller command, a rename, a track's place, its volume, pan, mute and solo, the
-  loop's range and switch, the time signatures) leaves the
+  a controller command, a rename, a track's place, its volume, pan, mute and solo, a
+  control set by hand, a lane's points and override, the loop's range and switch, the
+  time signatures) leaves the
   shape as it was: the node is set between two blocks and no Engine is built. A
-  **structural edit** (a track or a clip added, copied, split or removed, `track
-  sound`, the first `loop` on a project saved before the loop, and an `undo` or `redo`
-  of one) changes it: the next Engine is built from the edited graph
+  **structural edit** (a track or a clip added, copied, split or removed, a lane added
+  or removed, `track sound`, the first `loop` on a project saved before the loop, and
+  an `undo` or `redo` of one) changes it: the next Engine is built from the edited graph
   and the running one, so nodes in both keep their state and the stream clock counts
   on. The comparison is the whole test; the session keeps no list of which command is
   which, so a new command needs nothing to be safe while playing.
@@ -1043,7 +1155,11 @@ undid track add Pad sounds/pad.sf2
   starts from the current place, and chases, a pedal held across the cut included: a
   note sounding across the cut is released, and plays again only from its next note-on.
 - **The mixer.** `track volume`, `pan`, `mute` and `solo` each set a value source the
-  strip reads at its next block. A track added or removed is wired into or out of the
+  strip reads at its next block.
+- **Lanes.** A lane added starts following from the current place, as a new clip does,
+  so adding one changes no sample. A lane's points edited, or its override switched,
+  are set between two blocks and build no Engine; the lane works its value out again
+  at its next block, from the anchor it follows. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
 - **The first `loop` on a project saved before the loop** replaces the timer while it
   plays. The new timer plays on from the beat heard, which releases held notes once;
