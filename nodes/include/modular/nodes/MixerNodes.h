@@ -10,6 +10,7 @@
 #include "modular/Node.h"
 #include "Payloads.h"
 #include "ValueRamp.h"
+#include "ValueRuns.h"
 
 // The small nodes a mixer strip is built from, beside BasicNodes.h's gain and
 // value source: a stereo balance, the two pieces of a mute-and-solo gate, and a
@@ -46,13 +47,16 @@ public:
   void process(ProcessContext& ctx) override {
     const auto in = ctx.audioIn(in_);
     const auto out = ctx.audioOut(out_);
-    const float value = ctx.valueIn(pan_).valueAt<float>(0);
-    ramp_.target(std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f);
-    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i) {
-      const float p = ramp_.next();
-      out.channels[0][i] = in.channels[0][i] * (p > 0.0f ? 1.0f - p : 1.0f);
-      out.channels[1][i] = in.channels[1][i] * (p < 0.0f ? 1.0f + p : 1.0f);
-    }
+    const ValueView pan = ctx.valueIn(pan_);
+    forEachRun(ctx, {pan_}, [&](std::uint32_t from, std::uint32_t to) {
+      const float value = pan.valueAt<float>(from);
+      ramp_.target(std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f);
+      for (std::uint32_t i = from; i < to; ++i) {
+        const float p = ramp_.next();
+        out.channels[0][i] = in.channels[0][i] * (p > 0.0f ? 1.0f - p : 1.0f);
+        out.channels[1][i] = in.channels[1][i] * (p < 0.0f ? 1.0f + p : 1.0f);
+      }
+    });
   }
 
 private:
@@ -87,10 +91,13 @@ public:
   }
 
   void process(ProcessContext& ctx) override {
-    bool any = false;
-    for (const PortId port : ins_)
-      any = any || flagIsSet(ctx.valueIn(port).valueAt<float>(0));
-    ctx.valueOut(out_).set(any ? 1.0f : 0.0f);
+    ValueSlot& out = ctx.valueOut(out_);
+    forEachRun(ctx, ins_, [&](std::uint32_t from, std::uint32_t) {
+      bool any = false;
+      for (const PortId port : ins_)
+        any = any || flagIsSet(ctx.valueIn(port).valueAt<float>(from));
+      out.step(from, any ? 1.0f : 0.0f);
+    });
   }
 
 private:
@@ -128,11 +135,14 @@ public:
   PortId sounds() const { return sounds_; }
 
   void process(ProcessContext& ctx) override {
-    const auto flag = [&](PortId port) {
-      return flagIsSet(ctx.valueIn(port).valueAt<float>(0));
-    };
-    const bool sounds = !flag(mute_) && (!flag(anySolo_) || flag(solo_));
-    ctx.valueOut(sounds_).set(sounds ? 1.0f : 0.0f);
+    ValueSlot& out = ctx.valueOut(sounds_);
+    forEachRun(ctx, {mute_, solo_, anySolo_}, [&](std::uint32_t from, std::uint32_t) {
+      const auto flag = [&](PortId port) {
+        return flagIsSet(ctx.valueIn(port).valueAt<float>(from));
+      };
+      const bool sounds = !flag(mute_) && (!flag(anySolo_) || flag(solo_));
+      out.step(from, sounds ? 1.0f : 0.0f);
+    });
   }
 
 private:
