@@ -40,7 +40,8 @@
 // or from the floor.
 namespace modular::nodes {
 
-enum class LineShape : std::uint8_t { Straight, Hold, Curve };
+// The values are saved (modular.line/1), so they stay as they are.
+enum class LineShape : std::uint8_t { Straight = 0, Hold = 1, Curve = 2 };
 
 struct LinePoint {
   double beat = 0.0;

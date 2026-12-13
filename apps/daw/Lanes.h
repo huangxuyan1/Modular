@@ -49,9 +49,9 @@ const char* shapeWord(nodes::LineShape shape);
 std::optional<nodes::LineShape> shapeNamed(std::string_view word);
 
 // Part of reading a chain (Controls.cpp): the select's second input is unwired,
-// and the control has no lane, or fed by exactly one line node, its lane,
-// which is recorded in `control.lane`. False for anything else, a shape the
-// DAW cannot read.
+// and the control has no lane, or fed by exactly one line node that feeds
+// nothing else, its lane, which is recorded in `control.lane`. False for
+// anything else, a shape the DAW cannot read.
 bool readLane(const Graph& graph, NodeId select, Control& control);
 
 // A control's lane as the graph holds it.

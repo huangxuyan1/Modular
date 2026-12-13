@@ -946,7 +946,10 @@ automation are the DAW's, and the node knows nothing of what it feeds.
   follower, Play, a seek or a loop's wrap, so a play and a bounce from the same start
   step alike, every pass of a loop steps alike, and nothing depends on how the frames
   are cut into blocks. A tempo anchor moves the frames of the points after it with the
-  beat.
+  beat, and the beat of a grid frame is read from the anchor in force, so a tempo
+  anchor that lands between two grid frames, a tempo typed while playing, steps a ramp
+  there to its value under the new tempo. Tempo steps made on the grid land on grid
+  frames.
 - **Stopped**, or before any anchor, it writes the line's value at the beat the
   follower stands at: beat 0 before Play, the beat it stopped at after a stop.
 - **Editing.** `setPoints` replaces the points whole, between blocks, as every setting

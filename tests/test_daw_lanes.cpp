@@ -517,6 +517,8 @@ TEST_CASE("the lane and point commands refuse what they cannot do and change not
             "point: only a curve takes a tension"},
            {"point add Keys volume 3 -6 curve 1.5", "tension: must be from -1 to 1: 1.5"},
            {"point add Keys volume 3 -6 curve nan", "tension: must be from -1 to 1: nan"},
+           {"point add Keys volume 3 -6 curve 1e999",
+            "tension: must be from -1 to 1: 1e999"},
            {"point move Keys volume 3 2", "point: Keys volume has no point 3"},
            {"point move Keys volume 0 2", "point: Keys volume has no point 0"},
            {"point move Keys volume x 2",
@@ -647,6 +649,10 @@ TEST_CASE("moving a control by hand overrides its lane until it is enabled again
   CHECK(renderAtEveryBlock(song) == laned);
   song.run("set Keys mute on");
   CHECK(song.run("lane enable all") == "enabled 1 lane\n");
+  CHECK(song.run("track volume Keys -6") == "Keys volume -6 dB\n");
+  CHECK(song.run("controls Keys").rfind("volume: -6 dB, lane overridden with 2 points, ",
+                                        0) == 0);
+  CHECK(song.run("lane enable all") == "enabled 1 lane\n");
 }
 
 TEST_CASE("Play does not enable an overridden lane again") {
@@ -754,10 +760,10 @@ TEST_CASE("view prints each lane and its points as new records after its control
   CHECK(lane.points[0].number == 1);
   CHECK(lane.points[0].beat == 0.0);
   CHECK(lane.points[0].value == 0.0);
-  CHECK(lane.points[0].shape == "curve");
+  CHECK(lane.points[0].shape == daw::LanePointView::Shape::Curve);
   CHECK(lane.points[0].tension == -0.25);
   CHECK(lane.points[1].value == -std::numeric_limits<double>::infinity());
-  CHECK(lane.points[1].shape == "hold");
+  CHECK(lane.points[1].shape == daw::LanePointView::Shape::Hold);
   CHECK(keys.at(2).lane->overridden);
   CHECK_FALSE(data.tracks.at(0).controls.at(0).lane);
   // Its value at a beat, as the lane plays it: what a window draws.
@@ -810,6 +816,21 @@ TEST_CASE("a lane wired in a way the DAW cannot read leaves its control unknown,
   CHECK(song.refused("point add Keys volume 2 -3") == unreadable);
   CHECK(song.refused("lane enable Keys volume") == unreadable);
   CHECK(song.run("lane enable all") == "no lane is overridden\n");
+
+  // A lane that also feeds something else is no lane the DAW made, and removing
+  // it would take that wire too.
+  song.run("lane add Keys pan");
+  const auto pan = daw::controlOf(project, keys, kindNamed("pan"));
+  REQUIRE(pan.lane != kNoNode);
+  project.beginBatch("share");
+  const auto& lane = static_cast<const LineNode&>(inner.node(pan.lane));
+  const auto extra = project.addNode<SumNode>({keys}, 1u);
+  project.connect({keys}, pan.lane, lane.out(), extra,
+                  static_cast<const SumNode&>(inner.node(extra)).in(0));
+  project.commitBatch();
+  CHECK(song.run("controls Keys").find("\npan: unknown\n") != std::string::npos);
+  CHECK(song.refused("lane remove Keys pan") ==
+        "error: control: Keys pan is wired in a way the DAW cannot read\n");
 }
 
 // --- editing while playing -------------------------------------------------------
@@ -907,6 +928,29 @@ TEST_CASE("while playing, a lane added builds one Engine and changes no sample, 
         std::vector<float>(laned.heard->left.begin() + 82 * 500,
                            laned.heard->left.end()));
   CHECK(edited.heard->right.size() == heard.size());
+}
+
+TEST_CASE("a song with lanes played from its start is heard as it bounces, sample for "
+          "sample") {
+  Player player;
+  player.run("lane add Keys volume");
+  player.run("point add Keys volume 1:3 -18 curve -0.6");
+  player.run("point add Keys volume 2:2 -inf hold");
+  player.run("lane add Bass pan");
+  player.run("point add Bass pan 2 -1");
+  player.run("lane add Bass mute");
+  player.run("point add Bass mute 2:3.5 on");
+  player.run("play");
+  player.steps(300);
+  player.run("stop");
+  const auto bounce = daw::renderSong(player.session.workspace()).interleaved;
+  const auto& heard = *player.heard;
+  REQUIRE(heard.left.size() == 150000);
+  REQUIRE(bounce.size() >= 2 * heard.left.size());
+  for (std::size_t f = 0; f < heard.left.size(); ++f) {
+    REQUIRE(heard.left[f] == bounce[2 * f]);
+    REQUIRE(heard.right[f] == bounce[2 * f + 1]);
+  }
 }
 
 // --- the project saved before automation -------------------------------------

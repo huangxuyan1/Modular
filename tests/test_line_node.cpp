@@ -420,6 +420,16 @@ TEST_CASE("a tempo change moves the points that follow it with the beat") {
   CHECK(changesOf(values) == std::vector<std::uint64_t>{frame});
 }
 
+TEST_CASE("a point too far off for any frame is never reached") {
+  for (const auto shape : {LineShape::Hold, LineShape::Straight}) {
+    Play play;
+    play.points = {point(0.0, 1.0, shape), point(1e300, 2.0)};
+    play.last = 3000;
+    const auto values = renderAtEveryBlock(play);
+    CHECK(std::all_of(values.begin(), values.end(), [](float v) { return v == 1.0f; }));
+  }
+}
+
 TEST_CASE("points set between two blocks are found again at the next block, from the "
           "same anchor") {
   constexpr double kTempo = 113.0;

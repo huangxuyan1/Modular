@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 #include "Controls.h"
@@ -108,8 +109,9 @@ double parseTension(const std::string& text) {
   const auto first = text.size() > 1 && text[0] == '-' ? 1u : 0u;
   double tension = 0;
   const auto end = text.data() + text.size();
+  const auto read = std::from_chars(text.data(), end, tension);
   const bool number = text.size() > first && text[first] >= '0' && text[first] <= '9' &&
-                      std::from_chars(text.data(), end, tension).ptr == end;
+                      read.ec == std::errc{} && read.ptr == end;
   if (!number || !(tension >= -1.0 && tension <= 1.0))
     throw std::invalid_argument("tension: must be from -1 to 1: " + text);
   return tension;

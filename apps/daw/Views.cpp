@@ -125,8 +125,9 @@ std::string pointsView(const ControlView& control) {
   for (const auto& point : control.lane->points) {
     const ControlView at{control.name, control.units, control.flag, point.value};
     text += std::to_string(point.number) + ". bar " + formatPosition(point.beat) + ", " +
-            controlValueText(at) + ", " + point.shape;
-    if (point.shape == "curve") text += ' ' + formatNumber(point.tension);
+            controlValueText(at) + ", " + shapeWord(point.shape);
+    if (point.shape == LanePointView::Shape::Curve)
+      text += ' ' + formatNumber(point.tension);
     text += '\n';
   }
   return text;

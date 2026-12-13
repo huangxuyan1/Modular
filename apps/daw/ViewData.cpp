@@ -91,6 +91,24 @@ std::string quoted(const std::string& text) {
 
 // --- lanes (Lanes.h) ----------------------------------------------------------
 
+LanePointView::Shape shapeOf(nodes::LineShape shape) {
+  switch (shape) {
+  case nodes::LineShape::Straight: return LanePointView::Shape::Straight;
+  case nodes::LineShape::Hold: return LanePointView::Shape::Hold;
+  case nodes::LineShape::Curve: return LanePointView::Shape::Curve;
+  }
+  return LanePointView::Shape::Straight;
+}
+
+nodes::LineShape lineShapeOf(LanePointView::Shape shape) {
+  switch (shape) {
+  case LanePointView::Shape::Straight: return nodes::LineShape::Straight;
+  case LanePointView::Shape::Hold: return nodes::LineShape::Hold;
+  case LanePointView::Shape::Curve: return nodes::LineShape::Curve;
+  }
+  return nodes::LineShape::Straight;
+}
+
 std::optional<LaneView> laneViewOf(const Workspace& project, const Control& control) {
   const auto lane = laneOf(project, control);
   if (!lane) return std::nullopt;
@@ -98,7 +116,7 @@ std::optional<LaneView> laneViewOf(const Workspace& project, const Control& cont
   for (std::size_t i = 0; i < lane->points.size(); ++i) {
     const auto& point = lane->points[i];
     shown.points.push_back(
-        {i + 1, point.beat, point.value, shapeWord(point.shape), point.tension});
+        {i + 1, point.beat, point.value, shapeOf(point.shape), point.tension});
   }
   return shown;
 }
@@ -114,18 +132,20 @@ std::string laneRecords(const ControlView& control) {
     text += "      point number " + std::to_string(point.number) + " beat " +
             number(point.beat) + " value " +
             (control.flag ? onOff(point.value >= 0.5) : number(point.value)) + " shape " +
-            point.shape + " tension " + number(point.tension) + '\n';
+            shapeWord(point.shape) + " tension " + number(point.tension) + '\n';
   return text;
 }
 
 } // namespace
 
+const char* shapeWord(LanePointView::Shape shape) {
+  return shapeWord(lineShapeOf(shape));
+}
+
 double laneValueAt(const LaneView& lane, double beat) {
   std::vector<nodes::LinePoint> points;
   for (const auto& point : lane.points)
-    points.push_back({point.beat, point.value,
-                      shapeNamed(point.shape).value_or(nodes::LineShape::Straight),
-                      point.tension});
+    points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
   if (points.empty()) return 0.0;
   return nodes::lineValueAt(points, beat, lane.floor);
 }

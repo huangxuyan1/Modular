@@ -29,6 +29,12 @@
 //   point frame at or before it, whichever is later, and where a play from the
 //   same anchor steps never depends on how frames are cut into blocks.
 //
+// A tempo anchor moves the frames of the points after it with the beat, and
+// the beat of a grid frame is read from the anchor in force: one that lands
+// between two grid frames, a tempo typed while playing, steps a ramp there to
+// its value under the new tempo. Tempo steps on the grid itself land on grid
+// frames.
+//
 // Stopped, or before any anchor starts it, it holds the line's value at the
 // beat the follower stands at. The points are set between two blocks, as
 // every setting is: no recompile, and the next block finds the value again.
@@ -74,6 +80,9 @@ public:
 
 private:
   static constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
+  // 2^63: past any stream frame a block reaches, and a double converts below it
+  // exactly.
+  static constexpr double kLastFrame = 9223372036854775808.0;
 
   static std::vector<LinePoint> checked(std::vector<LinePoint> points, double floor) {
     checkLine(points, floor);
@@ -126,7 +135,9 @@ private:
     if (!follower_.following()) return kNever;
     const auto by = pointsBy(frame);
     if (by == points_.size()) return kNever;
-    auto next = static_cast<std::uint64_t>(frameOf(points_[by]));
+    // A point too far off for a stream frame is never reached.
+    const double at = frameOf(points_[by]);
+    auto next = at < kLastFrame ? static_cast<std::uint64_t>(at) : kNever;
     if (by > 0 && points_[by - 1].shape != LineShape::Hold)
       next = std::min(next, follower_.gridAtOrAfter(frame + 1));
     return next;

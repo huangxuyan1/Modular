@@ -117,14 +117,21 @@ std::optional<LineShape> shapeNamed(std::string_view word) {
 }
 
 bool readLane(const Graph& graph, NodeId select, Control& control) {
-  const auto second = nodeAs<SelectNode>(graph, select).second();
+  const auto& selectNode = nodeAs<SelectNode>(graph, select);
+  const auto second = selectNode.second();
   bool wired = false;
   for (const auto& wire : graph.connectionsOf(select, second))
     wired = wired || (wire.dstNode == select && wire.dstPort == second);
   control.lane = kNoNode;
+  // No lane. A switch left on the unwired input reads zero until a hand moves
+  // the control, which puts it back.
   if (!wired) return true;
   const auto lane = feeder<LineNode>(graph, select, second);
   if (!lane) return false;
+  // A lane feeds its select and nothing else, so removing it takes no other
+  // wire with it.
+  const auto out = nodeAs<LineNode>(graph, *lane).out();
+  if (graph.connectionsOf(*lane, out).size() != 1) return false;
   control.lane = *lane;
   return true;
 }

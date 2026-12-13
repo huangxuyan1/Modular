@@ -555,7 +555,7 @@ mute: off, lane none, modulators none
   and bounces the same bytes.
 - **A control the DAW cannot read**, because another tool rewired its input into a
   shape the table does not know, or fed its select's second input with anything but
-  one lane, lists as `volume: unknown`, and its view record's value is `none`. `set`,
+  one lane that feeds nothing else, lists as `volume: unknown`, and its view record's value is `none`. `set`,
   the mixer command and the lane and point commands on it are refused with the reason
   and change nothing: `error: control: Keys volume is wired in a way the DAW cannot
   read`. The mixer view shows such a control at its resting value.

@@ -792,7 +792,7 @@ std::span<const NodeCodec> mixerCodecs() {
 
 namespace {
 
-// A double as the line codec writes it: 17 significant digits, or "-inf".
+// A double as the line codec writes it, at the stream's precision, or "-inf".
 void writeLineNumber(std::ostream& text, double value) {
   if (std::isinf(value) && value < 0) text << "-inf";
   else text << value;

@@ -48,13 +48,13 @@ struct ClipView {
 // A point of a control's lane (Lanes.h), by its number, counted from 1 in beat
 // order: its beat on the timeline, its value in the control's units (1 or 0
 // for a flag, minus infinity for silence), and the shape of the segment that
-// leaves it, "straight", "hold" or "curve", with a curve's tension from -1 to
-// 1 and 0 for the others.
+// leaves it, with a curve's tension from -1 to 1 and 0 for the others.
 struct LanePointView {
+  enum class Shape { Straight, Hold, Curve };
   std::size_t number = 0;
   double beat = 0.0;
   double value = 0.0;
-  std::string shape;
+  Shape shape = Shape::Straight;
   double tension = 0.0;
 };
 
@@ -167,6 +167,10 @@ struct ViewData {
 
 // "#12": a node's id as the views print it and commands take it.
 std::string idText(NodeId node);
+
+// "straight", "hold" or "curve", as commands take a shape and the views print
+// it.
+const char* shapeWord(LanePointView::Shape shape);
 
 // "violation" or "warning".
 const char* kindWord(ProblemView::Kind kind);
