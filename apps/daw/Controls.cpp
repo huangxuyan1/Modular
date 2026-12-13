@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <typeinfo>
 
+#include "Lanes.h"
 #include "Mixer.h"
 #include "Project.h"
 #include "Wiring.h"
@@ -131,6 +132,8 @@ bool readChain(const Graph& graph, const ControlInput& input, const ControlKind&
   const auto source =
       feeder<ConstFloatNode>(graph, *select, nodeAs<SelectNode>(graph, *select).first());
   if (!source) return false;
+  // The select's second input is the lane's.
+  if (!readLane(graph, *select, control)) return false;
   control.sum = *sum;
   control.select = *select;
   control.source = *source;

@@ -52,18 +52,33 @@ std::string mixerView(const ViewData& view);
 
 // A track's controls, one line each, in the table's order:
 //
-//   volume: -6 dB, lane none, modulators none
-//   pan: -0.5, lane none, modulators none
+//   volume: -6 dB, lane on with 3 points, modulators none
+//   pan: -0.5, lane overridden with 2 points, modulators none
 //   mute: off, lane none, modulators none
 //   volume: unknown
 //
-// Each with its hand-set value, then its lane and its modulators. A control
-// the DAW cannot read is unknown, and says nothing more.
+// Each with its hand-set value, then its lane (laneText) and its modulators.
+// A control the DAW cannot read is unknown, and says nothing more.
 std::string controlsView(const TrackView& track);
 
 // A control's hand-set value as the views print it: "-6 dB", "-inf dB",
 // "-0.5", "on", or "unknown" for none.
 std::string controlValueText(const ControlView& control);
+
+// A control's lane as `controls` prints it: "lane none", "lane on with 3
+// points", "lane overridden with 1 point".
+std::string laneText(const ControlView& control);
+
+// A control's lane's points, one line each, by number, in beat order:
+//
+//   1. bar 1:1, -6 dB, straight
+//   2. bar 5:1, -12 dB, curve 0.5
+//   3. bar 9:1, -inf dB, hold
+//
+// Each with its place as a bar and beat, its value as the control's is
+// printed and the shape of the segment leaving it, a curve with its tension.
+// Empty for a control without a lane.
+std::string pointsView(const ControlView& control);
 
 // A volume as the views print it: "-6 dB", "-inf dB".
 std::string volumeText(double decibels);

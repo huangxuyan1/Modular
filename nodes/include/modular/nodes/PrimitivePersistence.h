@@ -81,6 +81,13 @@ std::span<const NodeCodec> mainOutputCodecs();
 // strip also uses are primitives, saved by primitiveCodecs().
 std::span<const NodeCodec> mixerCodecs();
 
+// The line node's codec (LineNode.h), modular.line/1: its floor and its points,
+// each with its beat, value, shape and tension, as drawn; never the steps it
+// plays. It refuses content whose points or floor the node refuses. It stays
+// out of primitiveCodecs() for the soundfont codec's reason: the Windows editor
+// has no presentation for it.
+std::span<const NodeCodec> lineCodecs();
+
 // The value nodes' codecs (ValueNodes.h): modular.select/1 saves the select's
 // switch, modular.sum/1 its inputs through the saved port list, and
 // modular.decibels-to-gain/1 nothing but its ports. They stay out of

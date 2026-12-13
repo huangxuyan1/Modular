@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Controls.h"
+#include "Lanes.h"
 #include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
@@ -88,7 +89,46 @@ std::string quoted(const std::string& text) {
   return out + '"';
 }
 
+// --- lanes (Lanes.h) ----------------------------------------------------------
+
+std::optional<LaneView> laneViewOf(const Workspace& project, const Control& control) {
+  const auto lane = laneOf(project, control);
+  if (!lane) return std::nullopt;
+  LaneView shown{lane->overridden, lane->floor, {}};
+  for (std::size_t i = 0; i < lane->points.size(); ++i) {
+    const auto& point = lane->points[i];
+    shown.points.push_back(
+        {i + 1, point.beat, point.value, shapeWord(point.shape), point.tension});
+  }
+  return shown;
+}
+
+// The control's lane and its points as records, or nothing.
+std::string laneRecords(const ControlView& control) {
+  if (!control.lane) return {};
+  const auto& lane = *control.lane;
+  std::string text = std::string("    lane state ") +
+                     (lane.overridden ? "overridden" : "on") + " floor " +
+                     number(lane.floor) + '\n';
+  for (const auto& point : lane.points)
+    text += "      point number " + std::to_string(point.number) + " beat " +
+            number(point.beat) + " value " +
+            (control.flag ? onOff(point.value >= 0.5) : number(point.value)) + " shape " +
+            point.shape + " tension " + number(point.tension) + '\n';
+  return text;
+}
+
 } // namespace
+
+double laneValueAt(const LaneView& lane, double beat) {
+  std::vector<nodes::LinePoint> points;
+  for (const auto& point : lane.points)
+    points.push_back({point.beat, point.value,
+                      shapeNamed(point.shape).value_or(nodes::LineShape::Straight),
+                      point.tension});
+  if (points.empty()) return 0.0;
+  return nodes::lineValueAt(points, beat, lane.floor);
+}
 
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
@@ -118,9 +158,11 @@ ViewData readView(const Workspace& project, bool playing,
     shown.pan = strip.pan;
     shown.mute = strip.mute;
     shown.solo = strip.solo;
-    for (const auto& control : controlsOf(project, track))
+    for (const auto& control : controlsOf(project, track)) {
       shown.controls.push_back({control.kind->name, control.kind->units,
                                 control.kind->flag, control.value});
+      shown.controls.back().lane = laneViewOf(project, control);
+    }
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
@@ -180,6 +222,7 @@ std::string serializeView(const ViewData& view) {
       if (control.flag && control.value) text += onOff(*control.value >= 0.5);
       else text += number(control.value);
       text += '\n';
+      text += laneRecords(control);
     }
     for (const auto& clip : track.clips) {
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +

@@ -45,17 +45,46 @@ struct ClipView {
   std::size_t others = 0;
 };
 
+// A point of a control's lane (Lanes.h), by its number, counted from 1 in beat
+// order: its beat on the timeline, its value in the control's units (1 or 0
+// for a flag, minus infinity for silence), and the shape of the segment that
+// leaves it, "straight", "hold" or "curve", with a curve's tension from -1 to
+// 1 and 0 for the others.
+struct LanePointView {
+  std::size_t number = 0;
+  double beat = 0.0;
+  double value = 0.0;
+  std::string shape;
+  double tension = 0.0;
+};
+
+// A control's lane: whether a hand moved the control and so overrides it, the
+// value a point at minus infinity counts as inside a ramp, and its points, at
+// least one.
+struct LaneView {
+  bool overridden = false;
+  double floor = 0.0;
+  std::vector<LanePointView> points;
+};
+
 // A control of a track (Controls.h), in the order the table lists them: its
 // name in commands, its units as a value is printed after its number ("dB",
 // or empty; "flag" for a flag), and its hand-set value in those units: 1 or 0
 // for a flag, minus infinity for silence, none for a control the DAW cannot
-// read.
+// read. `lane` is its lane, if it has one.
 struct ControlView {
   std::string name;
   std::string units;
   bool flag = false;
   std::optional<double> value;
+  std::optional<LaneView> lane;
 };
+
+// The lane's value at a beat, as its line node gives it at that beat
+// (Line.h): what a window draws a lane's line and a control's place with.
+// While playing, the lane steps on a grid of about a millisecond, so what is
+// heard reaches this value at the grid's frames.
+double laneValueAt(const LaneView& lane, double beat);
 
 // A track, in the order the views list them. `id` is its supernode's id at
 // the top level; `number` counts from 1. `instrument` describes what plays:
@@ -175,7 +204,16 @@ ViewData readView(const Workspace& project, bool playing,
 // form only grows.
 //
 // A track's controls follow its record, each on a line of its own, and a
-// control's value the DAW cannot read is `none`.
+// control's value the DAW cannot read is `none`. A control's lane follows it,
+// and the lane's points follow the lane, a point's value as its control's is
+// written:
+//
+//     control name "volume" units "dB" value -6
+//       lane state on floor -96
+//         point number 1 beat 0 value -6 shape straight tension 0
+//         point number 2 beat 16 value -inf shape curve tension 0.5
+//
+// A lane's state is on, or overridden while a hand moved its control.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw
