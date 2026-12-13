@@ -165,7 +165,19 @@ Nothing is added up block by block, so timing does not depend on block size.
   refuses a sample rate that is not finite and positive.
 - **Not here.** No loop and no position output (ADR-0006). The loop is
   [its own node](#loopnode), after the timer.
-- **Saving.** `modular.timer/1` saves the tempo and not the position; see
+- **Time signatures.** `setSignatures(list)` and `signatures()` hold a list of
+  `TimeSignature` changes: a beat, a numerator and a denominator, a bar being
+  numerator × 4 / denominator beats (`barBeats()`). It is 4/4 from beat 0 until set.
+  `checkTimeSignatures` says what a list must be: the first at beat 0; numerators from
+  1 to 64 and denominators 1, 2, 4, 8, 16 or 32; each beat a whole number of 32nd notes,
+  as every bar line is, below 2^50; the beats in order, one change to a beat. A change
+  need not fall on a bar line of the one before it, so a short bar may come before it.
+  A list refused throws and leaves the one held. They are authored data for an app's
+  bars, and nothing the timer sends depends on them: `process()` never reads them (see
+  [Time signatures](daw.md#time-signatures)).
+- **Saving.** `modular.timer/1` saves the tempo and not the position;
+  `modular.timer/2` saves the time signatures too, and a timer in 4/4 alone still
+  saves version 1; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### ClipNode
@@ -184,11 +196,14 @@ Nothing is added up block by block, so timing does not depend on block size.
 
 Status of the window: DAW GUI ticket 11
 (`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
+Status of the chase: automation ticket 04
+(`.scratch/automation/issues/04-a-clips-controllers-by-command.md`).
 
 - **The window.** A clip plays a window of its content: from `offset()` into it, for
   `length()`, placed at `start()`. A message at content beat b has the timeline beat
   `start + b − offset`, which with no offset is `start + b` exactly. A message before
-  the offset is not sent, so a note begun before the window is not sounded. At the
+  the offset is not sent on its beat, so a note begun before the window is not sounded;
+  the controllers set there are chased at the window's start (below). At the
   window's end the messages there are sent, but not a note-on, which would end on its
   own frame; then every note still held is released on the end's frame, after them.
   Nothing past the end is sent. A clip made from a MIDI file has the whole file as
@@ -214,6 +229,26 @@ Status of the window: DAW GUI ticket 11
   whose timeline beat is at or after the anchor's beat. A message due on the anchor's
   own frame under the old anchor is not sent. From past the window's end it sends
   nothing.
+- **The chase.** A clip that starts playing from a beat in its window, at a `PlayFrom`
+  or, following nothing, at a `Place`, first sends on the anchor's frame, after the
+  note-offs that release what it held and before any message at the beat, the last
+  message of each controller and channel its content sets before that beat: each
+  control change by its number, the pitch bend and the channel pressure, in the
+  content's order. So a passage reached by Play, a seek or a loop's wrap hears what its
+  clips set before it, as when played through. A beat on the window's end counts as in
+  it. The content before the window counts too: a controller is a value, and a clip
+  trimmed at its start, or the second half of a `clip split`, which is a copy trimmed
+  there, keeps in force at its start what its content set before it (user, held-pedal
+  question). A clip played into from before its window sends that chase on reaching
+  the window's start, on the start's frame and before the messages there. A window
+  that has ended before the beat sends nothing, as for its notes; what a clip leaves
+  set past its end is not chased by it. With nothing set before the beat nothing more
+  is sent, so a clip with no content before its window, played from beat 0, sends what
+  it did. Where two clips chase one controller, the merge's input order decides, as
+  for any tie. An edit while following finds the clip's place again without a chase;
+  only a window's start still ahead of the playhead chases when it is reached. The
+  chase's room is made between blocks, when the content is set, so `process()` does
+  not allocate for it.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
   sounded, and its note-off is not sent. The count below decides that, so where two notes
   of one key overlap and only the second is sounded, the first note-off to come releases
@@ -224,7 +259,7 @@ Status of the window: DAW GUI ticket 11
   `PlayFrom`, or after a `Stop`, is ignored.
 - **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
 - **Place.** A clip that follows nothing starts as at a `PlayFrom` at that beat, with
-  nothing held to release. One that follows ignores it.
+  nothing held to release, and chases. One that follows ignores it.
 - **Held notes.** Counted per channel and key. A release sends one note-off per count,
   so two of one key are both released, by channel and then by key. A note-off with
   nothing to release is not sent, whatever the reason its note-on was not.

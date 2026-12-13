@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ControlCommands.h"
+#include "ControllerCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
 #include "LaneCommands.h"
@@ -26,6 +27,7 @@
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Rules.h"
+#include "SignatureCommand.h"
 #include "Transport.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
@@ -131,6 +133,9 @@ constexpr HelpLine kHelp[] = {
     {kDeviceUsage, "prints the sound device's setting, or keeps it on or not"},
     {"tempo [beats per minute]", "prints the tempo, or sets it"},
     {kLoopUsage, "prints the loop, or sets its range and switches it on or off"},
+    {kSignatureUsage, "prints the time signatures, or sets one from a bar"},
+    {kSignatureMoveUsage, "moves the time signature change at a bar to another bar"},
+    {kSignatureRemoveUsage, "removes the time signature change at a bar"},
     {kTrackAddUsage, "adds a track playing the soundfont"},
     {kTrackRenameUsage, "renames the track"},
     {kTrackMoveUsage, "puts the track at that place in the list"},
@@ -165,6 +170,10 @@ constexpr HelpLine kHelp[] = {
     {kNoteResizeUsage, "sets the notes' length in beats, or changes it by + or -"},
     {kNoteVelocityUsage, "sets the notes' velocity"},
     {kNoteRemoveUsage, "removes the notes"},
+    {kControllersUsage, "lists the clip's controller messages by number, or one's"},
+    {kControllerAddUsage, "adds the controller's messages on channel 1"},
+    {kControllerMoveUsage, "moves the messages together, the first to the position"},
+    {kControllerRemoveUsage, "removes the controller's messages"},
     {kAuditionUsage, "sounds the key on the track; changes nothing"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
@@ -326,7 +335,8 @@ Edit trackAdd(Workspace& project, const Words& words) {
 Edit clipImport(Workspace& project, const Words& words) {
   expect(words, 4, 6, kClipImportUsage);
   const auto track = findTrack(project, words[2]);
-  const double start = words.size() >= 5 ? parsePosition(words[4]) : 0.0;
+  const double start =
+      words.size() >= 5 ? parsePosition(words[4], barsOf(project)) : 0.0;
   const auto file =
       std::make_shared<const nodes::MidiFile>(nodes::MidiFile::parse(readFile(words[3])));
   std::string name;
@@ -340,7 +350,7 @@ Edit clipImport(Workspace& project, const Words& words) {
   return [&project, track, start, file, name] {
     importClip(project, track, start, *file, name);
     return "imported " + name + " onto " + nameOf(project, {}, track) + " at " +
-           formatPosition(start) + '\n';
+           formatPosition(start, barsOf(project)) + '\n';
   };
 }
 
@@ -413,10 +423,11 @@ std::string clipMove(Workspace& project, const Words& words) {
   expect(words, 5, 5, kClipMoveUsage);
   const auto track = findTrack(project, words[2]);
   const auto clip = findClip(project, track, words[3]);
-  const auto start = parsePosition(words[4]);
+  const auto bars = barsOf(project);
+  const auto start = parsePosition(words[4], bars);
   moveClip(project, track, clip, start);
   return "moved clip " + nameOf(project, {track}, clip) + " on " +
-         nameOf(project, {}, track) + " to " + formatPosition(start) + '\n';
+         nameOf(project, {}, track) + " to " + formatPosition(start, bars) + '\n';
 }
 
 // One clip or several, each named by its track and itself. Every one is found
@@ -555,12 +566,14 @@ const nodes::ClipNode& clipNode(const Workspace& project, NodeId track, NodeId c
 std::string clipNew(Workspace& project, const Words& words) {
   expect(words, 4, 6, kClipNewUsage);
   const auto track = findTrack(project, words[2]);
-  const auto start = parsePosition(words[3]);
-  const auto bars = words.size() >= 5 ? parseBars(words[4]) : 4.0;
+  const auto bars = barsOf(project);
+  const auto start = parsePosition(words[3], bars);
+  const auto count = words.size() >= 5 ? parseBars(words[4]) : 4.0;
   const std::string name = words.size() == 6 ? checkedName(words[5], "clip") : "clip";
-  addClip(project, track, start, bars * kBeatsPerBar, {}, 0.0, name);
+  // As many bars as the ruler counts from the start, through the signatures.
+  addClip(project, track, start, bars.beatsIn(start, count), {}, 0.0, name);
   return "added clip " + name + " to " + nameOf(project, {}, track) + " at " +
-         formatPosition(start) + ", " + barsText(bars) + '\n';
+         formatPosition(start, bars) + ", " + barsText(count) + '\n';
 }
 
 std::string clipRename(Workspace& project, const Words& words) {
@@ -578,28 +591,30 @@ std::string clipCopy(Workspace& project, const Words& words) {
   expect(words, 5, 6, kClipCopyUsage);
   const auto track = findTrack(project, words[2]);
   const auto clip = findClip(project, track, words[3]);
-  const auto start = parsePosition(words[4]);
+  const auto bars = barsOf(project);
+  const auto start = parsePosition(words[4], bars);
   const auto to = words.size() == 6 ? findTrack(project, words[5]) : track;
   copyClip(project, track, clip, to, start);
   return "copied clip " + nameOf(project, {track}, clip) + " on " +
          nameOf(project, {}, track) + " to " + nameOf(project, {}, to) + " at " +
-         formatPosition(start) + '\n';
+         formatPosition(start, bars) + '\n';
 }
 
 std::string clipSplit(Workspace& project, const Words& words) {
   expect(words, 5, 5, kClipSplitUsage);
   const auto track = findTrack(project, words[2]);
   const auto clip = findClip(project, track, words[3]);
-  const auto at = parsePosition(words[4]);
+  const auto bars = barsOf(project);
+  const auto at = parsePosition(words[4], bars);
   const auto& node = clipNode(project, track, clip);
   const auto end = node.start() + node.length();
   if (!(at > node.start() && at < end))
     throw std::invalid_argument("clip: a split must fall inside the clip, after " +
-                                formatPosition(node.start()) + " and before " +
-                                formatPosition(end) + ": " + words[4]);
+                                formatPosition(node.start(), bars) + " and before " +
+                                formatPosition(end, bars) + ": " + words[4]);
   splitClip(project, track, clip, at);
   return "split clip " + nameOf(project, {track}, clip) + " on " +
-         nameOf(project, {}, track) + " at " + formatPosition(at) + '\n';
+         nameOf(project, {}, track) + " at " + formatPosition(at, bars) + '\n';
 }
 
 std::string clipTrim(Workspace& project, const Words& words) {
@@ -609,33 +624,35 @@ std::string clipTrim(Workspace& project, const Words& words) {
   const auto& edgeWord = words[4];
   if (edgeWord != "start" && edgeWord != "end")
     throw std::invalid_argument(std::string("usage: ") + kClipTrimUsage);
-  const auto at = parsePosition(words[5]);
+  const auto bars = barsOf(project);
+  const auto at = parsePosition(words[5], bars);
   const auto& node = clipNode(project, track, clip);
   const auto end = node.start() + node.length();
   if (edgeWord == "start") {
     // Where the content begins: the earliest the start edge can go.
     const auto origin = node.start() - node.offset();
     if (!(at >= origin && at < end))
-      throw std::invalid_argument(
-          "clip: the start edge must be from " + formatPosition(std::max(origin, 0.0)) +
-          ", where its content begins, and before " + formatPosition(end) + ": " +
-          words[5]);
+      throw std::invalid_argument("clip: the start edge must be from " +
+                                  formatPosition(std::max(origin, 0.0), bars) +
+                                  ", where its content begins, and before " +
+                                  formatPosition(end, bars) + ": " + words[5]);
     trimClip(project, track, clip, ClipEdge::Start, at);
   } else {
     if (!(at > node.start()))
       throw std::invalid_argument("clip: the end edge must be after " +
-                                  formatPosition(node.start()) + ": " + words[5]);
+                                  formatPosition(node.start(), bars) + ": " + words[5]);
     trimClip(project, track, clip, ClipEdge::End, at);
   }
   return "trimmed clip " + nameOf(project, {track}, clip) + " on " +
-         nameOf(project, {}, track) + ": " + formatPosition(node.start()) + " to " +
-         formatPosition(node.start() + node.length()) + '\n';
+         nameOf(project, {}, track) + ": " + formatPosition(node.start(), bars) + " to " +
+         formatPosition(node.start() + node.length(), bars) + '\n';
 }
 
 // --- notes: the notes view and the note commands (Notes.h) ---------------------
 
-// The longest note, in beats: as long as the longest clip `clip new` makes.
-constexpr double kMostBeats = kMostBars * kBeatsPerBar;
+// The longest note, in beats: as long as the longest clip `clip new` makes in
+// 4/4.
+constexpr double kMostBeats = kMostBars * nodes::TimeSignature{}.barBeats();
 
 // A number of beats more than zero, with a fraction if wanted. With `withSign`,
 // a leading + or - says to change by it: the sign is returned apart.
@@ -719,14 +736,14 @@ std::string notesText(const std::vector<std::size_t>& numbers) {
                              : std::to_string(numbers.size()) + " notes";
 }
 
-// A typed timeline position as a beat of the clip's content, which must begin
-// there or earlier.
-double contentBeat(const ClipView& clip, const std::string& typed) {
-  const double at = parsePosition(typed);
+// A typed timeline position, read through `bars`, as a beat of the clip's
+// content, which must begin there or earlier.
+double contentBeat(const ClipView& clip, const std::string& typed, const Bars& bars) {
+  const double at = parsePosition(typed, bars);
   const double origin = clip.start - clip.offset;
   if (at < origin)
     throw std::invalid_argument("note: a note must start from " +
-                                formatPosition(origin) +
+                                formatPosition(origin, bars) +
                                 ", where the clip's content begins: " + typed);
   return at - origin;
 }
@@ -754,14 +771,15 @@ std::string notesList(const Workspace& project, const ViewData& view,
   expect(words, 3, 3, kNotesUsage);
   const auto track = findTrack(project, words[1]);
   const auto clip = findClip(project, track, words[2]);
-  return notesView(clipView(view, track, clip));
+  return notesView(clipView(view, track, clip), barsOf(view));
 }
 
 std::string noteAdd(Workspace& project, const Words& words) {
   expect(words, 7, 9, kNoteAddUsage);
   const auto target = noteTarget(project, words);
+  const auto bars = barsOf(project);
   Note note;
-  note.start = contentBeat(target.view, words[4]);
+  note.start = contentBeat(target.view, words[4], bars);
   note.length = parseBeats(words[5], false);
   note.key = static_cast<std::uint8_t>(parseInRange(words[6], 0, 127, "key"));
   note.velocity = static_cast<std::uint8_t>(
@@ -770,20 +788,21 @@ std::string noteAdd(Workspace& project, const Words& words) {
       words.size() == 9 ? parseInRange(words[8], 1, 16, "channel") : 1);
   addNote(project, target.track, target.clip, note);
   return "added a note to " + target.name + " at " +
-         formatPosition(parsePosition(words[4])) + ", key " + std::to_string(note.key) +
-         '\n';
+         formatPosition(parsePosition(words[4], bars), bars) + ", key " +
+         std::to_string(note.key) + '\n';
 }
 
 std::string noteMove(Workspace& project, const Words& words) {
   expect(words, 6, 7, kNoteMoveUsage);
   const auto target = noteTarget(project, words);
   const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
-  const auto start = contentBeat(target.view, words[5]);
+  const auto bars = barsOf(project);
+  const auto start = contentBeat(target.view, words[5], bars);
   std::optional<int> key;
   if (words.size() == 7) key = parseInRange(words[6], 0, 127, "key");
   moveNotes(project, target.track, target.clip, numbers, start, key);
   return "moved " + notesText(numbers) + " of " + target.name + " to " +
-         formatPosition(parsePosition(words[5])) +
+         formatPosition(parsePosition(words[5], bars), bars) +
          (key ? ", key " + std::to_string(*key) : std::string()) + '\n';
 }
 
@@ -814,6 +833,25 @@ std::string noteRemove(Workspace& project, const Words& words) {
   const auto numbers = parseNoteNumbers(words[4], target.view.notes.size(), target.name);
   removeNotes(project, target.track, target.clip, numbers);
   return "removed " + notesText(numbers) + " from " + target.name + '\n';
+}
+
+// --- a clip's controllers (ControllerCommands.h) ---------------------------------
+
+std::string controllersList(const Workspace& project, const ViewData& view,
+                            const Words& words) {
+  expect(words, 3, 4, kControllersUsage);
+  const auto track = findTrack(project, words[1]);
+  const auto clip = findClip(project, track, words[2]);
+  return controllersView(clipView(view, track, clip), barsOf(view),
+                         words.size() == 4 ? words[3] : std::string());
+}
+
+// The clip is found as for a note command, once the words are known to name one.
+std::string controllerEdit(Workspace& project, const Words& words) {
+  checkControllerWords(words);
+  const auto target = noteTarget(project, words);
+  return runController(project, {target.track, target.clip, target.view, target.name},
+                       words);
 }
 
 std::string help(const Words& words) {
@@ -895,11 +933,12 @@ std::string afterGesture(const std::string& line, const Words& words) {
 // takes the seek, publishes the new beat.
 std::string seek(Workspace& project, const Words& words, bool playing) {
   expect(words, 2, 2, "seek <position>");
-  const auto beat = parsePosition(words[1]);
+  const auto bars = barsOf(project);
+  const auto beat = parsePosition(words[1], bars);
   const auto place = transport(project, "seek");
   timerAt(project, place).setPosition(beat);
   if (auto* loop = loopAt(project, place); loop && playing) loop->setPosition(beat);
-  return "at bar " + formatPosition(beat) + '\n';
+  return "at bar " + formatPosition(beat, bars) + '\n';
 }
 
 std::string bounce(Workspace& project, const Words& words, std::uint32_t blockFrames) {
@@ -970,13 +1009,14 @@ std::string Session::play(const Words& words) {
   meters_.clear();
   meters_.find(project_);
   const auto from = playback_.start(project_, [this] { meters_.take(); });
-  return said + "playing from bar " + formatPosition(from) + '\n';
+  return said + "playing from bar " + formatPosition(from, barsOf(project_)) + '\n';
 }
 
 std::string Session::stop(const Words& words) {
   expect(words, 1, 1, "stop");
   playback_.stop();
-  return "stopped at bar " + formatPosition(timer(project_, "stop").position()) + '\n';
+  return "stopped at bar " +
+         formatPosition(timer(project_, "stop").position(), barsOf(project_)) + '\n';
 }
 
 // The sound device's one setting, the session's and not the project's: it is
@@ -1165,6 +1205,8 @@ std::string Session::batched(const Words& words) {
   if (command == "lane") return laneCommand(project_, words, finder);
   if (command == "points") return listPoints(project_, view(), words, finder);
   if (command == "point") return pointCommand(project_, words, finder);
+  if (command == "controllers") return controllersList(project_, view(), words);
+  if (command == "controller") return controllerEdit(project_, words);
   if (command == "tracks") {
     expect(words, 1, 1, "tracks");
     return tracksView(view());
@@ -1195,6 +1237,10 @@ std::string Session::batched(const Words& words) {
   if (command == "loop") {
     runLoop(project_, words);
     return loopView(view());
+  }
+  if (command == "signature") {
+    runSignature(project_, words);
+    return signatureView(view());
   }
   if (command == "status") {
     expect(words, 1, 1, "status");

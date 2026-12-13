@@ -30,11 +30,13 @@ inline constexpr double kNewLoopStart = 0.0;
 inline constexpr double kNewLoopEnd = 16.0;
 
 // Adds a transport supernode to `graph`: a timer at `tempo` set to
-// `position`, the loop node over the new loop switched off, and one transport
-// output, wired timer to loop node to output. Returns its id. It declares no
-// role; the caller writes it. Throws, adding nothing, for a tempo or a
-// position the timer refuses.
-NodeId addTransport(Graph& graph, double tempo, double position = 0.0);
+// `position`, holding `signatures`, the loop node over the new loop switched
+// off, and one transport output, wired timer to loop node to output. Returns
+// its id. It declares no role; the caller writes it. Throws, adding nothing,
+// for a tempo, a position or signatures the timer refuses.
+NodeId addTransport(Graph& graph, double tempo, double position = 0.0,
+                    std::vector<nodes::TimeSignature> signatures = {
+                        nodes::TimeSignature{}});
 
 // The top-level nodes that count as a transport, in the order they were
 // added: every bare timer and every supernode declaring the transport role,
@@ -82,13 +84,13 @@ std::optional<TransportNodes> transportNodes(Workspace& project);
 // is one; otherwise the timer's.
 double heardPosition(const Workspace& project, const TransportPlace& place, bool playing);
 
-// Replaces a bare timer with a transport supernode at the same tempo and
-// position, holding the new loop, and moves every wire the timer fed onto
-// the supernode's output. It goes through the workspace's edit calls, so
-// inside a batch it is one step of undo, which gives back the same timer.
-// The old timer's annotations leave with it. A transport that is already a
-// supernode is returned as it is. Throws, changing nothing, without exactly
-// one transport.
+// Replaces a bare timer with a transport supernode at the same tempo,
+// position and time signatures, holding the new loop, and moves every wire
+// the timer fed onto the supernode's output. It goes through the workspace's
+// edit calls, so inside a batch it is one step of undo, which gives back the
+// same timer. The old timer's annotations leave with it. A transport that is
+// already a supernode is returned as it is. Throws, changing nothing, without
+// exactly one transport.
 TransportPlace upgradeTransport(Workspace& project);
 
 } // namespace modular::daw

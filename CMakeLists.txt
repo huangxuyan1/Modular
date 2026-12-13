@@ -195,6 +195,11 @@ target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.c
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
 # A track's controls: the table, their chains and the commands on them.
 target_sources(modular_daw PRIVATE apps/daw/Controls.cpp apps/daw/ControlCommands.cpp)
+# A clip's controllers and their commands.
+target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp
+  apps/daw/ControllerCommands.cpp)
+# Bars through the time signatures, and the signature commands.
+target_sources(modular_daw PRIVATE apps/daw/Bars.cpp apps/daw/SignatureCommand.cpp)
 # A control's lanes and the commands on them.
 target_sources(modular_daw PRIVATE apps/daw/Lanes.cpp apps/daw/LaneCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
@@ -270,6 +275,8 @@ target_link_libraries(kernel_tests PRIVATE modular_nodes)
 add_test(NAME kernel_tests COMMAND kernel_tests)
 
 add_executable(node_tests tests/test_nodes.cpp)
+# A clip chasing its controllers (automation ticket 04).
+target_sources(node_tests PRIVATE tests/test_clip_controllers.cpp)
 target_include_directories(node_tests PRIVATE third_party/doctest)
 target_link_libraries(node_tests PRIVATE modular_nodes modular_recorder)
 set(node_excluded_cases "")
@@ -393,6 +400,16 @@ target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
 
+# A clip's controllers by command.
+add_executable(daw_controller_tests tests/test_daw_controllers.cpp)
+target_include_directories(daw_controller_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_controller_tests PRIVATE modular_daw)
+add_test(NAME daw_controller_tests COMMAND daw_controller_tests)
+if(EMSCRIPTEN)
+  # Under Node, as daw_tests: it bounces songs and writes files.
+  target_link_options(daw_controller_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+endif()
+
 add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_mixer_tests PRIVATE modular_daw)
@@ -405,6 +422,13 @@ target_link_libraries(daw_controls_tests PRIVATE modular_daw)
 target_compile_definitions(daw_controls_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_controls_tests COMMAND daw_controls_tests)
+# The time signatures: the signature commands, bars through them, and nothing moved.
+add_executable(daw_signatures_tests tests/test_daw_signatures.cpp)
+target_include_directories(daw_signatures_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_signatures_tests PRIVATE modular_daw)
+target_compile_definitions(daw_signatures_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_signatures_tests COMMAND daw_signatures_tests)
 # A control's lanes, overrides and the commands on them.
 add_executable(daw_lanes_tests tests/test_daw_lanes.cpp)
 target_include_directories(daw_lanes_tests PRIVATE third_party/doctest)
@@ -545,6 +569,8 @@ if(EMSCRIPTEN)
   endforeach()
   # The controls' tests read the project saved before automation from the fixtures.
   target_link_options(daw_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # So do the signatures' tests, which also save and reopen projects.
+  target_link_options(daw_signatures_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
   # So do the lanes' tests.
   target_link_options(daw_lanes_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()

@@ -486,7 +486,8 @@ and tempo is a `double` written with 17 significant digits, so it reopens exactl
 
 | Kind | Settings | Decoded CONTENT |
 | --- | --- | --- |
-| `modular.timer/1` | The tempo in beats per minute | Empty |
+| `modular.timer/2` | The tempo in beats per minute | `count`, then `beat numerator denominator` per time signature change |
+| `modular.timer/1` | The tempo in beats per minute | Empty: in 4/4 |
 | `modular.clip/2` | Empty | `start length offset count`, then `beat status data1 data2` per entry |
 | `modular.clip/1` | Empty | Opened only: `start length count`, then the entries; no offset |
 | `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
@@ -503,13 +504,23 @@ and cursors are execution state, so saving during Run writes the same bytes as s
 idle. A clip imported from a MIDI file is saved as its entries; the file is not named
 or needed again.
 
+A timer saves its time signatures in `modular.timer/2`, each change's beat with 17
+significant digits. A timer in 4/4 alone, from beat 0 with no other change, still saves
+`modular.timer/1`, the bytes it saved before it had time signatures, so a project in
+4/4 saves the bytes it did; Open reads version 1 as 4/4. The list holds beats, never a
+bar: a bar is worked out from it (see [Time signatures](daw.md#time-signatures)).
+
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length,
 an offset or a beat that is not finite or is below zero; entries out of beat order; a message that
-is not a MIDI channel message; and a loop range that does not start at a finite beat
-from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
+is not a MIDI channel message; a loop range that does not start at a finite beat
+from zero or is shorter than 1/16 beat; and time signatures that are not a list the
+timer takes: the first at beat 0, the beats in order and one change to a beat, each a
+whole number of 32nd notes below 2^50, each numerator from 1 to 64 and each
+denominator 1, 2, 4, 8, 16 or 32. A loop switch other than `0` or `1`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
-content on a timer and trailing content also fail. Each is an explicit error, and the
+content on a version 1 timer, a count of changes the content does not fill and
+trailing content also fail. Each is an explicit error, and the
 caller's graph stays as it was. Save matches the exact concrete type and refuses a node
 whose ports are not its own: the timer's `transport` output, the clip's `transport`
 input and `midi` output, and the loop's `transport` input and output.

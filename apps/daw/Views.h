@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "Bars.h"
 #include "ViewData.h"
 
 // The DAW's text views: printings of the structured view data (ViewData.h),
@@ -26,7 +27,9 @@ std::string tracksView(const ViewData& view);
 // A clip's start is its bar and beat, and the seconds it falls at under the
 // current tempo; its length is in bars. A window that does not begin at the
 // start of the clip's content says where it does begin, as a bar and beat
-// counted in the content.
+// counted in the content. Bars are read through the time signatures (Bars.h):
+// a length in bars as the ruler counts them from the clip's start, so a short
+// bar counts as one, and the content's bars as if it began at bar 1.
 std::string arrangementView(const ViewData& view);
 
 // A clip's notes, one line each, by number, then the count of its other
@@ -36,10 +39,10 @@ std::string arrangementView(const ViewData& view);
 //   2. bar 9:2, 1 beat, key 64, velocity 90, channel 2, not heard
 //   1 other message
 //
-// A note's place is its bar and beat on the timeline; its length is in
-// beats. A note that starts outside the clip's window is not heard. "no
-// notes" when there are none, and "no other messages".
-std::string notesView(const ClipView& clip);
+// A note's place is its bar and beat on the timeline, through `bars`; its
+// length is in beats. A note that starts outside the clip's window is not
+// heard. "no notes" when there are none, and "no other messages".
+std::string notesView(const ClipView& clip, const Bars& bars);
 
 // One line per track's strip, by number and id, or "no tracks":
 //
@@ -75,10 +78,10 @@ std::string laneText(const ControlView& control);
 //   2. bar 5:1, -12 dB, curve 0.5
 //   3. bar 9:1, -inf dB, hold
 //
-// Each with its place as a bar and beat, its value as the control's is
-// printed and the shape of the segment leaving it, a curve with its tension.
-// Empty for a control without a lane.
-std::string pointsView(const ControlView& control);
+// Each with its place as a bar and beat through `bars`, its value as the
+// control's is printed and the shape of the segment leaving it, a curve with
+// its tension. Empty for a control without a lane.
+std::string pointsView(const ControlView& control, const Bars& bars);
 
 // A volume as the views print it: "-6 dB", "-inf dB".
 std::string volumeText(double decibels);

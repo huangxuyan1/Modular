@@ -8,6 +8,7 @@
 #include <system_error>
 #include <utility>
 
+#include "Bars.h"
 #include "Controls.h"
 #include "Lanes.h"
 #include "Mixer.h"
@@ -175,8 +176,9 @@ std::string pointAdd(Workspace& project, const Words& words,
   expect(words, 6, 8, kPointAddUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
   auto points = pointsOf(project, target);
+  const auto bars = barsOf(project);
   LinePoint point = parseShape(*target.kind, words, 6);
-  point.beat = parsePosition(words[4]);
+  point.beat = parsePosition(words[4], bars);
   point.value = parseControlValue(*target.kind, words[5]);
   // After any point on its beat, so it holds there.
   const auto at = std::upper_bound(points.begin(), points.end(), point.beat,
@@ -187,7 +189,8 @@ std::string pointAdd(Workspace& project, const Words& words,
   points.insert(at, point);
   setLanePoints(project, target.track, *target.kind, std::move(points));
   return "added point " + std::to_string(number) + " to " + target.name + " at bar " +
-         formatPosition(point.beat) + ", " + valueText(*target.kind, point.value) + '\n';
+         formatPosition(point.beat, bars) + ", " + valueText(*target.kind, point.value) +
+         '\n';
 }
 
 std::string pointMove(Workspace& project, const Words& words,
@@ -199,7 +202,8 @@ std::string pointMove(Workspace& project, const Words& words,
   const auto lane = *laneOf(project, control);
   auto points = lane.points;
   const auto numbers = parsePointNumbers(words[4], points.size(), target.name);
-  const double beat = parsePosition(words[5]);
+  const auto bars = barsOf(project);
+  const double beat = parsePosition(words[5], bars);
   std::optional<double> value;
   if (words.size() == 7) value = parseControlValue(kind, words[6]);
 
@@ -232,7 +236,8 @@ std::string pointMove(Workspace& project, const Words& words,
   for (const auto i : order) sorted.push_back(points[i]);
   setLanePoints(project, target.track, kind, std::move(sorted));
   return "moved " + pointsText(numbers) + " of " + target.name + " to bar " +
-         formatPosition(beat) + (value ? ", " + valueText(kind, *value) : std::string()) +
+         formatPosition(beat, bars) +
+         (value ? ", " + valueText(kind, *value) : std::string()) +
          '\n';
 }
 
@@ -288,7 +293,7 @@ std::string listPoints(const Workspace& project, const ViewData& view,
   for (const auto& track : view.tracks)
     if (track.id == target.track)
       for (const auto& control : track.controls)
-        if (control.name == target.kind->name) return pointsView(control);
+        if (control.name == target.kind->name) return pointsView(control, barsOf(view));
   throw std::logic_error("points: the lane is not in the view data");
 }
 
