@@ -282,6 +282,11 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                             "note resize Lead written 3 +0.5\n"
                             "note velocity Lead written 1 33\n"
                             "note remove Bass 1 2\n"
+                            "clip new Bass 9 1 drawn\n"
+                            "controller add Bass drawn pitch-bend 9:2 -2048 9:3 0\n"
+                            "controller add Bass drawn cc64 9 127 10 0\n"
+                            "controller move Bass drawn cc64 2 9:4.5\n"
+                            "controller remove Bass drawn pitch-bend 2\n"
                             "clip import Keys " +
                             folder.quoted("pedal.mid") + " 7\n";
   // A pedal, and a note-on with no note-off: others and a note to the end.
@@ -310,6 +315,17 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                      "signature bar 1 beat 0 numerator 4 denominator 4\n"
                      "signature bar 5 beat 16 numerator 6 denominator 8\n"
                      "signature bar 10 beat 31 numerator 7 denominator 8\n") !=
+        std::string::npos);
+  // A clip's controller messages, written and imported.
+  CHECK(printed.find(" name \"drawn\" start 32 length 4 offset 0 others 3\n"
+                     "    controller name cc64 number 1 beat 0 value 127 channel 1\n"
+                     "    controller name cc64 number 2 beat 3.5 value 0 channel 1\n"
+                     "    controller name pitch-bend number 1 beat 1 value -2048 "
+                     "channel 1\n") != std::string::npos);
+  CHECK(printed.find(" name \"pedal\" start 24 length 2 offset 0 others 1\n"
+                     "    note number 1 start 0.5 length 1.5 key 60 velocity 100 "
+                     "channel 1\n"
+                     "    controller name cc64 number 1 beat 0 value 127 channel 1\n") !=
         std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));

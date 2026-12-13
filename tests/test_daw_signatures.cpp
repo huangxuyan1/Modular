@@ -323,6 +323,51 @@ TEST_CASE("every view prints bars through the signatures, its layout otherwise "
   CHECK(runOk(session, "status") == "bar 10:3, tempo 120, stopped\n");
 }
 
+TEST_CASE("a clip's controller messages are typed and listed through the signatures, "
+          "and a signature moves none") {
+  Folder folder;
+  Session session;
+  runOk(session, "track add Bass " + folder.write("tone.sf2", toneFont()) + " 33");
+  runOk(session, "signature 9 3/4");
+  // Bar 9 is beat 32, bar 10 is 35: the clip's content begins at beat 32.
+  runOk(session, "clip new Bass 9 2 hook");
+  CHECK(runOk(session, "controller add Bass hook cc64 10:2 127") ==
+        "added a cc64 message to hook on Bass at 10:2\n");
+  CHECK(runOk(session, "controller add Bass hook pitch-bend 9:3.5 -2048 10:3 0") ==
+        "added 2 pitch-bend messages to hook on Bass\n");
+  CHECK(runOk(session, "controller move Bass hook cc64 1 10:3.5 100") ==
+        "moved cc64 message 1 of hook on Bass to 10:3.5, value 100\n");
+  const auto beats = [&] {
+    std::vector<double> found;
+    const auto view = session.view();
+    for (const auto& message : view.tracks.at(0).clips.at(0).controllers)
+      found.push_back(message.beat);
+    return found;
+  };
+  // Beats 37.5, 34.5 and 37, from the content's start at 32.
+  CHECK(beats() == std::vector<double>{5.5, 2.5, 5.0});
+  CHECK(runOk(session, "controllers Bass hook") ==
+        "cc64: 1 message\n   1. bar 10:3.5, value 100, channel 1\n"
+        "pitch-bend: 2 messages\n   1. bar 9:3.5, value -2048, channel 1\n"
+        "   2. bar 10:3, value 0, channel 1\n");
+  CHECK(session.run("controller add Bass hook cc64 10:4 0") ==
+        "error: position: bar 10 holds beats from 1 to below 4: 10:4\n");
+  CHECK(session.run("controller add Bass hook cc64 8 0") ==
+        "error: controller: a message must be from 9:1, where the clip's content "
+        "begins: 8\n");
+
+  // 7/8 from bar 1: bars of 3.5 beats to a bar 10 of half a beat, from 31.5; the
+  // 3/4 change at beat 32 is bar 11, so beat 35 is bar 12.
+  const auto view = withoutSignatures(runOk(session, "view"));
+  runOk(session, "signature 1 7/8");
+  CHECK(beats() == std::vector<double>{5.5, 2.5, 5.0});
+  CHECK(withoutSignatures(runOk(session, "view")) == view);
+  CHECK(runOk(session, "controllers Bass hook") ==
+        "cc64: 1 message\n   1. bar 12:3.5, value 100, channel 1\n"
+        "pitch-bend: 2 messages\n   1. bar 11:3.5, value -2048, channel 1\n"
+        "   2. bar 12:3, value 0, channel 1\n");
+}
+
 // --- nothing moves -------------------------------------------------------------
 
 TEST_CASE("a change keeps its beat when an earlier one changes, and nothing on the "

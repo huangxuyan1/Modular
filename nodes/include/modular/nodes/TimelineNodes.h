@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -235,8 +236,9 @@ private:
 //
 // The clip never knows a tempo: it follows the anchors on its transport input.
 //
-// - the window: a message before the offset is not sent, so a note begun
-//   before the window is not sounded. At the window's end, the messages there
+// - the window: a message before the offset is not sent on its beat, so a
+//   note begun before the window is not sounded; the controllers set there
+//   are chased at its start (below). At the window's end, the messages there
 //   are sent but a note-on, and then every note still held is released.
 //   Messages past the end are not sent. Trimming moves an edge of the window
 //   and keeps every message.
@@ -248,6 +250,18 @@ private:
 // - stop: release what is held.
 // - place: a clip that follows nothing starts as at a play-from, with nothing
 //   held to release. One that follows keeps its anchor, and so its frames.
+// - the chase: a clip that starts playing from a beat inside its window, at a
+//   play-from or a place, first sends on the anchor's frame the last message
+//   of each controller and channel its content sets before that beat, in the
+//   content's order: a control change by its number, the pitch bend and the
+//   channel pressure. So a passage reached by Play, a seek or a loop's wrap
+//   hears what is set before it. The content before the window counts: a
+//   clip trimmed at its start, or the second half of a split, keeps the
+//   values set there in force at its start, and sends them on reaching that
+//   start too, on its frame and before the messages there. A window that has
+//   ended sends nothing; one not yet begun sends at its start. With no
+//   content before the beat nothing is sent: a clip played from its start,
+//   untrimmed, sends nothing more.
 //
 // A clip is edited between blocks, as every node is. One whose start, window
 // or content changed while it follows finds its place from its anchor at its
@@ -267,6 +281,7 @@ public:
   ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
            double offset = 0.0)
       : Node(graph), entries_(checkedEntries(std::move(entries))) {
+    sizeChase();
     setWindow(start, length, offset);
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
@@ -326,6 +341,7 @@ public:
   // next block. Throws, changing nothing, for entries a new clip refuses.
   void setEntries(std::vector<Entry> entries) {
     entries_ = checkedEntries(std::move(entries));
+    sizeChase();
     edited_ = true;
   }
 
@@ -337,6 +353,7 @@ public:
     edited_ = false;
     cursor_ = 0;
     ended_ = false;
+    begun_ = false;
     held_ = {};
   }
 
@@ -358,6 +375,7 @@ public:
                                    }) -
               entries_.begin()));
       ended_ = framesAfterAnchor(offset_ + length_) < due;
+      begun_ = framesAfterAnchor(offset_) < due;
     }
 
     for (const Event& event : ctx.eventsIn(transport_)) {
@@ -373,11 +391,13 @@ public:
         releaseHeld(out, event.offset);
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Place:
         if (!usable || following_) break;
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Tempo:
         if (!usable || !following_) break;
@@ -435,8 +455,8 @@ private:
   }
 
   // Where a clip that starts following at the timeline beat goes on from: the
-  // first entry in the window at or after it, and whether the window's end is
-  // already behind.
+  // first entry in the window at or after it, and whether the window's start
+  // and end are already behind.
   void startFrom(double beat) {
     cursor_ = std::max(
         firstInWindow(),
@@ -447,6 +467,7 @@ private:
                                  }) -
             entries_.begin()));
     ended_ = timelineBeat(offset_ + length_) < beat;
+    begun_ = timelineBeat(offset_) <= beat;
   }
 
   static MidiMsg noteOff(std::size_t channel, std::size_t key) {
@@ -485,6 +506,11 @@ private:
   void emitDueBefore(EventBuffer& out, std::uint64_t end) {
     if (!following_) return;
     const double limit = static_cast<double>(end - anchor_frame_);
+    if (!begun_) {
+      const double start = framesAfterAnchor(offset_);
+      if (!(start < limit)) return; // nothing in the window is due either
+      begin(out, start, end);
+    }
     const auto last = endOfWindow();
     while (cursor_ < last) {
       const double after = framesAfterAnchor(entries_[cursor_].beat);
@@ -500,6 +526,8 @@ private:
   // `end`, and the window's end if it is before `beat`: what a tempo anchor at
   // that beat and frame leaves to the old tempo.
   void emitBeatsBefore(EventBuffer& out, double beat, std::uint64_t end) {
+    if (!begun_ && timelineBeat(offset_) < beat)
+      begin(out, framesAfterAnchor(offset_), end);
     const auto last = endOfWindow();
     while (cursor_ < last && timelineBeat(entries_[cursor_].beat) < beat) {
       emit(out, entries_[cursor_], framesAfterAnchor(entries_[cursor_].beat), end);
@@ -513,6 +541,13 @@ private:
   void endWindow(EventBuffer& out, double framesAfter, std::uint64_t latest) {
     releaseHeld(out, offsetOf(framesAfter, latest));
     ended_ = true;
+  }
+
+  // Reaches the window's start, played into from before it: the chase, on the
+  // start's frame, before the messages there.
+  void begin(EventBuffer& out, double framesAfter, std::uint64_t latest) {
+    begun_ = true;
+    chase(out, offsetOf(framesAfter, latest));
   }
 
   // The offset in this block of a frame `framesAfter` the anchor. An offset
@@ -553,6 +588,50 @@ private:
           out.push(Event::make(offset, noteOff(channel, key)));
   }
 
+  // --- the chase ------------------------------------------------------------
+
+  // Per channel, the 128 control changes, the pitch bend and the channel
+  // pressure.
+  static constexpr std::size_t kControllers = 130;
+  static constexpr std::size_t kChaseSlots = 16 * kControllers;
+
+  // Which controller and channel the message sets, counted as kChaseSlots counts
+  // them, or kChaseSlots for a message that sets none.
+  static std::size_t chasedSlot(const MidiMsg& message) {
+    const std::size_t channel = message.status & 15;
+    switch (message.status & 0xf0) {
+    case 0xb0: return channel * kControllers + message.data1;
+    case 0xe0: return channel * kControllers + 128;
+    case 0xd0: return channel * kControllers + 129;
+    default: return kChaseSlots;
+    }
+  }
+
+  // Room for every message one chase can send, made between blocks, so
+  // finding what to chase never allocates.
+  void sizeChase() {
+    chase_.clear();
+    chase_.reserve(std::min(entries_.size(), kChaseSlots));
+  }
+
+  // Sends, at `offset`, the last message of each controller and channel in
+  // the content before the cursor, the part before the window included, in
+  // the content's order, once the window has begun and unless it has ended.
+  // Read backwards, the first of each found is its last.
+  void chase(EventBuffer& out, std::uint32_t offset) {
+    if (ended_ || !begun_) return;
+    std::bitset<kChaseSlots> found;
+    chase_.clear();
+    for (std::size_t i = cursor_; i > 0; --i) {
+      const std::size_t slot = chasedSlot(entries_[i - 1].message);
+      if (slot == kChaseSlots || found[slot]) continue;
+      found.set(slot);
+      chase_.push_back(i - 1);
+    }
+    for (auto each = chase_.rbegin(); each != chase_.rend(); ++each)
+      out.push(Event::make(offset, entries_[*each].message));
+  }
+
   PortId transport_ = kNoPort, midi_ = kNoPort;
   double start_ = 0.0;
   double length_ = 0.0;
@@ -567,8 +646,10 @@ private:
   double frames_per_beat_ = 0.0;
   std::size_t cursor_ = 0; // the next entry to send
   bool ended_ = false;     // the window's end has released what it held
+  bool begun_ = false;     // the window's start is reached, or was passed
   std::uint64_t block_start_ = 0;
   std::array<std::array<std::uint16_t, 128>, 16> held_{};
+  std::vector<std::size_t> chase_; // the entries one chase sends, last first
 };
 
 // Sends the timeline round a range of beats. It sits between a timer and the

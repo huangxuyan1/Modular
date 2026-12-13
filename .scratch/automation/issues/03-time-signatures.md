@@ -123,6 +123,11 @@ header, where 04 changes the clip and 08 the loop node. The session's dispatch a
   `docs/daw-gui.md` (the window still counts 4/4 until ticket 11), `docs/windows.md`,
   and `CONTEXT.md` (**Bar** follows the signature; **Time signature** added).
 
+*Merged with ticket 04.* `origin/main` at `5de4338` (automation 04, a clip's
+controllers) merged into the branch: its controller commands and the `controllers` view
+now type and print positions through the bars (`controllersView` takes them), with a
+session test that a signature moves no controller message.
+
 **Red and green.** The node, codec and session tests were written first and failed to
 compile against the old code; the node and codec tests then went green with the nodes
 layer, and the session tests with the DAW layer. Three session cases went red on the
