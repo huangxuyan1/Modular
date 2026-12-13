@@ -148,7 +148,7 @@ EventBuffer& ProcessContext::eventsOut(PortId port) {
 ValueView ProcessContext::valueIn(PortId port) const {
   const std::size_t p = wiring_->inLookup.find(port);
   assert(wiring_->node->inputs()[p].type.domain == Domain::Value);
-  return ValueView{wiring_->valueIns[p]};
+  return ValueView{wiring_->valueIns[p], numFrames_};
 }
 
 ValueSlot& ProcessContext::valueOut(PortId port) {
@@ -391,10 +391,13 @@ std::string Engine::errorMessage() const {
 void Engine::process(std::uint32_t numFrames) {
   assert(numFrames <= maxBlockFrames_);
   assert(!impl_->spent && "process(): this Engine was taken over by a recompile");
-  // Events are per-block; values persist across blocks.
-  for (auto& w : impl_->wiring)
+  // Events are per-block. A value persists across blocks; its steps do not.
+  for (auto& w : impl_->wiring) {
     for (auto& e : w.eventOuts)
       if (e) e->clear();
+    for (auto& v : w.valueOuts)
+      if (v) v->beginBlock(numFrames);
+  }
 
   for (std::size_t id : impl_->order) {
     ProcessContext ctx;
