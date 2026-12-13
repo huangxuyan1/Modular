@@ -169,28 +169,7 @@ public:
     stepBytes(frameOffset, bytes.data(), bytes.size());
   }
 
-  void stepBytes(std::uint32_t frameOffset, const std::byte* data, std::size_t size) {
-    const std::uint32_t latest = steps_.empty() ? 0 : steps_.back().frame;
-    assert(frameOffset >= latest && "value: a step before one already written");
-    assert((frameOffset == 0 || frameOffset < numFrames_) &&
-           "value: a step past its block's last frame");
-    // Where asserts are compiled out, a step out of order holds from the
-    // latest frame written.
-    const std::uint32_t frame = std::max(frameOffset, latest);
-    if (frame == 0) {
-      first_.assign(data, data + size);
-      return;
-    }
-    // Of several steps on one frame the last written holds.
-    if (!steps_.empty() && steps_.back().frame == frame) {
-      stepBytes_.resize(steps_.back().begin);
-      steps_.pop_back();
-    }
-    const std::span<const std::byte> held = bytesAt(frame);
-    if (held.size() == size && std::equal(held.begin(), held.end(), data)) return;
-    steps_.push_back({frame, stepBytes_.size()});
-    stepBytes_.insert(stepBytes_.end(), data, data + size);
-  }
+  void stepBytes(std::uint32_t frameOffset, const std::byte* data, std::size_t size);
 
 private:
   friend class Engine;
@@ -203,34 +182,14 @@ private:
 
   // Called by the Engine before each block. The steps of the block before
   // are behind it, and the value they left is what this block starts with.
-  void beginBlock(std::uint32_t numFrames) {
-    numFrames_ = numFrames;
-    if (steps_.empty()) return;
-    first_.assign(stepBytes_.begin() + static_cast<std::ptrdiff_t>(steps_.back().begin),
-                  stepBytes_.end());
-    steps_.clear();
-    stepBytes_.clear();
-  }
+  void beginBlock(std::uint32_t numFrames);
 
-  std::vector<Step>::const_iterator firstStepAfter(std::uint32_t frameOffset) const {
-    return std::upper_bound(
-        steps_.begin(), steps_.end(), frameOffset,
-        [](std::uint32_t frame, const Step& step) { return frame < step.frame; });
-  }
-
-  std::span<const std::byte> bytesAt(std::uint32_t frameOffset) const {
-    const auto after = firstStepAfter(frameOffset);
-    if (after == steps_.begin()) return {first_.data(), first_.size()};
-    const std::size_t begin = (after - 1)->begin;
-    const std::size_t end = after == steps_.end() ? stepBytes_.size() : after->begin;
-    return {stepBytes_.data() + begin, end - begin};
-  }
-
+  // What a ValueView reads: the bytes in force at a frame, and the frame of
+  // the first step after it, or kNoStep.
+  std::span<const std::byte> bytesAt(std::uint32_t frameOffset) const;
   static constexpr std::uint32_t kNoStep = UINT32_MAX;
-  std::uint32_t nextStep(std::uint32_t frameOffset) const {
-    const auto after = firstStepAfter(frameOffset);
-    return after == steps_.end() ? kNoStep : after->frame;
-  }
+  std::uint32_t nextStep(std::uint32_t frameOffset) const;
+  std::vector<Step>::const_iterator firstStepAfter(std::uint32_t frameOffset) const;
 
   std::vector<std::byte> first_;     // from the block's first frame; empty = unset
   std::vector<Step> steps_;          // inside the block, frames ascending
