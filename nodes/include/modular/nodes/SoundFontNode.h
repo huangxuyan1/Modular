@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,8 +23,8 @@ namespace modular::nodes {
 //
 // A voice is one sounding sample: every instrument zone a note matches plays
 // as its own mono voice, placed by its pan. Its generators are its zone's plus
-// its modulators' outputs (the default ones and the file's), evaluated once at
-// its note-on. A note-off starts a voice's release and frees nothing; a voice
+// its modulators' outputs (the default ones and the file's), evaluated at its
+// note-on. A note-off starts a voice's release and frees nothing; a voice
 // ends by itself, when its envelope has fallen 96 dB after its attack or its
 // sample has run out with no loop left. A note in an exclusive class ends
 // every other sounding voice of that class, each fading out over 6 ms. When
@@ -31,6 +32,31 @@ namespace modular::nodes {
 // and oldest first, each fading out the same way. A key struck again starts a
 // new note beside the old one, and its note-offs end its held notes oldest
 // first, whatever has become of their voices.
+//
+// Controls. A node follows no controller unless its builder asks for control
+// inputs: every controller is then held at General MIDI's power-on value, a
+// voice's modulators are fixed for its life, and the sustain pedal does
+// nothing. A node built with control inputs has seven value inputs, a sustain
+// pedal and six controllers (Control, below), and follows them, each step
+// from its own frame (Buffers.h):
+//
+//   - While the pedal is on, a note-off that finds a held note is held: the
+//     note keeps sounding, and counts as held when the pool takes notes. On
+//     the frame the pedal goes off every held note-off runs, in the order
+//     they came (SoundFont 2.04, section 9.2).
+//   - The six controllers are the sources of every modulator that reads them,
+//     the default ones and the file's. When one steps, each sounding voice
+//     whose modulators read it works its generators out again and plays on
+//     from them: its pitch, filter and depths from that frame, its level and
+//     its place over ValueRamp's 5 ms from that frame, as the mixer's gain
+//     moves. A stage of an envelope takes its time and level when it begins,
+//     so one already begun keeps them, and an LFO keeps its delay.
+//   - On one frame the controllers come first, then the pedal, then the
+//     MIDI, so a note-on or a note-off sees that frame's values.
+//
+// Such a node ignores controllers in its MIDI, as every node does: a
+// controller reaches it only through its inputs. An input left unwired reads
+// zero, as every value input does, which is silence for the volume.
 //
 // The node holds its file one of two ways. Loaded whole, the file is its stored
 // content. Linked, the node also remembers where the file is, and a graph saves
@@ -45,11 +71,35 @@ class SoundFontNode : public Node {
 public:
   static constexpr std::uint32_t kDefaultVoiceLimit = 256;
 
-  explicit SoundFontNode(Graph& graph);
-  SoundFontNode(Graph& graph, SoundFont soundFont);
+  // What a node does about the pedal and the controllers: hold each at its
+  // power-on value, or follow its control inputs.
+  enum class Controls : std::uint8_t { kHeld, kInputs };
+
+  // The control inputs, in their order among the node's inputs after `midi`.
+  // Each is a float value. A value past a controller's range is held at its
+  // end, a value need not be whole, and a non-number is the resting value.
+  enum class Control : std::uint8_t {
+    kSustain,    // `sustain`: a flag, on from one half
+    kModWheel,   // `mod-wheel`, CC1: 0 to 127, resting at 0
+    kVolume,     // `volume`, CC7: 0 to 127, resting at 100
+    kPan,        // `pan`, CC10: 0 to 127, resting at 64
+    kExpression, // `expression`, CC11: 0 to 127, resting at 127
+    kPitchBend,  // `pitch-bend`: -8192 to 8191, resting at 0
+    kPressure,   // `pressure`, channel pressure: 0 to 127, resting at 0
+  };
+  static constexpr std::size_t kControlCount = 7;
+
+  explicit SoundFontNode(Graph& graph, Controls controls = Controls::kHeld);
+  SoundFontNode(Graph& graph, SoundFont soundFont, Controls controls = Controls::kHeld);
 
   PortId midiIn() const { return midi_; }
   PortId out() const { return out_; }
+
+  bool hasControlInputs() const { return controls_ == Controls::kInputs; }
+  // A control's input, or kNoPort on a node without control inputs.
+  PortId controlIn(Control control) const {
+    return control_ins_[static_cast<std::size_t>(control)];
+  }
 
   bool ready() const { return sound_font_.has_value(); }
   // The loaded file, its bytes the node's stored content. Throws while empty.
@@ -166,18 +216,45 @@ private:
   struct PlayedZone {
     SoundFont::Zone zone;
     std::vector<SoundFont::Modulator> modulators;
+    std::uint8_t reads = 0; // the controllers its modulators read, a bit each
+  };
+
+  // A zone's generators for a note under the controllers in force: the
+  // zone's own plus its modulators' outputs, within their ranges. The pitch
+  // wheel's default modulator moves the pitch itself, which is no generator.
+  struct Generated {
+    SoundFont::Values generators{};
+    double pitch = 0; // cents
+  };
+
+  // A level that moves to a new value in a straight line, a frame at a time,
+  // and is that value exactly once there.
+  struct Glide {
+    double value = 0, target = 0, step = 0;
+    std::uint32_t left = 0; // frames still to move
+    void jump(double to);
+    void move(double to, std::uint32_t frames);
+    void advance();
   };
 
   // A sounding sample. Its note-on derives what it plays from its zone's
-  // generators plus its modulators' outputs for the note, fixed for its life.
+  // generators plus its modulators' outputs for the note. They are fixed for
+  // its life unless the node has control inputs and a controller they read
+  // steps (shape()).
   struct Voice {
     bool active = false;
     bool held = false;
+    bool sustained = false; // its note-off came and the pedal holds it
+    bool gliding = false;   // its gain or its place is on its way
     bool looping = false;
     std::uint64_t note = 0;    // its note-on's number in stream order
     std::uint64_t ordinal = 0; // which of its key's note-ons started it
-    std::uint64_t noteOff = 0; // its note-off's number, once released
+    std::uint64_t noteOff = 0; // its note-off's number, once it has come
     std::uint8_t channel = 0, key = 0;
+    // What its generators are worked out from: its zone among the preset's,
+    // and the key and velocity its modulators read.
+    std::uint32_t zone = 0;
+    std::uint8_t zoneKey = 0, zoneVelocity = 0;
     std::uint8_t exclusiveClass = 0; // 0 for none
     // An ended voice's frames left to fade out, its next frame's gain being
     // fadeLeft over the fade's length; 0 for a voice that is not fading.
@@ -188,7 +265,7 @@ private:
     std::size_t points = 0, loopStart = 0, loopEnd = 0;
     bool loopsInRelease = false; // its loop lasts through its release
     double rateRatio = 1;        // its sample's rate over the graph's
-    double panLeft = 0, panRight = 0;
+    Glide panLeft, panRight;
     double damping = 0; // the filter's 1 / Q
     double releaseFramesPerDb = 0, releaseFactor = 1;
     double modReleaseFrames = 0; // the modulation release's, for a full change
@@ -206,7 +283,7 @@ private:
     double position = 0, increment = 0;
     // The gain of its total attenuation (initialAttenuation plus its
     // modulators, clamped), times the filter's at DC.
-    double gain = 1;
+    Glide gain;
     // Cents: initialFilterFc plus its modulators, before the modulation
     // envelope and LFO.
     double baseCutoff = 0;
@@ -235,13 +312,16 @@ private:
   };
 
   void adopt(SoundFont soundFont);
-  static Selection prepareSelection(std::vector<SoundFont::Zone> zones);
+  Selection prepareSelection(std::vector<SoundFont::Zone> zones) const;
   void select(SoundFont::PresetNumber preset, Selection&& selection) noexcept;
+  void follow(const ProcessContext& ctx, std::uint32_t frame);
   void noteOn(std::uint8_t channel, std::uint8_t key, std::uint8_t velocity);
   void noteOff(std::uint8_t channel, std::uint8_t key);
-  void start(Voice& voice, const PlayedZone& played, std::uint8_t key,
+  void start(Voice& voice, std::uint32_t zone, std::uint8_t key,
              std::uint8_t velocity) const;
-  void scaleToKey(Voice& voice, const SoundFont::Values& generators, int key) const;
+  Generated generate(const PlayedZone& played, int key, int velocity) const;
+  void shape(Voice& voice, const PlayedZone& played, const Generated& generated,
+             bool sounding) const;
   std::size_t takeNote();
   void fadeOut(Slot& slot) const;
   static void startRelease(Voice& voice);
@@ -252,6 +332,8 @@ private:
   static double modulation(const Voice& voice);
 
   PortId midi_ = kNoPort, out_ = kNoPort;
+  Controls controls_ = Controls::kHeld;
+  std::array<PortId, kControlCount> control_ins_{}; // kNoPort without inputs
   // Where a linked node's file is and, while it cannot be played, why not.
   struct Link {
     std::filesystem::path file;
@@ -267,7 +349,13 @@ private:
 
   // Execution state, built by prepare().
   double rate_ = 0;
-  std::uint32_t fade_frames_ = 1; // an ended voice's fade, 6 ms
+  std::uint32_t fade_frames_ = 1;  // an ended voice's fade, 6 ms
+  std::uint32_t glide_frames_ = 1; // a sounding voice's way to a new level, 5 ms
+  // The controllers in force, in Control's order after the pedal: General
+  // MIDI's power-on values until an input says otherwise. The pitch wheel's
+  // is counted from 0 to 16383, as a modulator reads it.
+  std::array<double, kControlCount - 1> controllers_{};
+  bool pedal_ = false;
   std::vector<Slot> slots_;    // the pool, one slot per voice of the limit
   std::vector<Voice> starting_; // a note's voices before they take slots
   std::vector<KeyNotes> keys_; // 16 channels of 128 keys

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <new>
 #include <optional>
 #include <string>
@@ -3473,6 +3474,775 @@ TEST_CASE("process allocates nothing") {
     const auto sink = graph.addNode<CaptureSinkNode>(2);
     auto& capture = static_cast<CaptureSinkNode&>(graph.node(sink));
     graph.connect(source, static_cast<MidiAt&>(graph.node(source)).out, synth, node.midiIn());
+    graph.connect(synth, node.out(), sink, capture.in());
+    Engine engine(graph, 48000, block);
+    allocations = 0;
+    while (engine.streamTime() < 20000) engine.process(block);
+    CHECK(allocations == 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The control inputs: a sustain pedal and six controllers on value wires
+// (automation ticket 05).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using Control = SoundFontNode::Control;
+
+// Each control in its input's order, with its input's name and the value it
+// rests at: General MIDI's power-on value, which a node without control
+// inputs holds.
+struct Resting {
+  Control control;
+  const char* name;
+  float value;
+};
+
+const std::vector<Resting> kControls{
+    {Control::kSustain, "sustain", 0},         {Control::kModWheel, "mod-wheel", 0},
+    {Control::kVolume, "volume", 100},         {Control::kPan, "pan", 64},
+    {Control::kExpression, "expression", 127}, {Control::kPitchBend, "pitch-bend", 0},
+    {Control::kPressure, "pressure", 0}};
+
+struct Change {
+  std::uint64_t frame;
+  float value;
+};
+
+// A float value that starts at `start` and steps to each change's value on
+// its own stream frame, wherever that falls in a block.
+class ValueAt : public Node {
+public:
+  ValueAt(Graph& graph, float start, std::vector<Change> changes)
+      : Node(graph), start_(start), changes_(std::move(changes)) {
+    out = addOutput(PortType::value(subtype::Float), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t begin = ctx.blockStartFrame();
+    const std::uint64_t end = begin + ctx.numFrames();
+    ValueSlot& slot = ctx.valueOut(out);
+    float held = start_;
+    for (const auto& [frame, value] : changes_)
+      if (frame <= begin) held = value;
+    slot.set(held);
+    for (const auto& [frame, value] : changes_)
+      if (frame > begin && frame < end)
+        slot.step(static_cast<std::uint32_t>(frame - begin), value);
+  }
+  PortId out;
+
+private:
+  float start_;
+  std::vector<Change> changes_;
+};
+
+// A control a test moves: the value it starts at and its changes.
+struct Moved {
+  Control control;
+  float start;
+  std::vector<Change> changes = {};
+};
+
+// Feeds each control input of `synth` from a value of its own: at rest,
+// unless `moved` names the control.
+void wireControls(Graph& graph, NodeId synth, const std::vector<Moved>& moved) {
+  const auto& node = static_cast<const SoundFontNode&>(graph.node(synth));
+  for (const auto& resting : kControls) {
+    Moved value{resting.control, resting.value};
+    for (const auto& move : moved)
+      if (move.control == resting.control) value = move;
+    const auto source = graph.addNode<ValueAt>(value.start, value.changes);
+    graph.connect(source, static_cast<ValueAt&>(graph.node(source)).out, synth,
+                  node.controlIn(resting.control));
+  }
+}
+
+// One Engine's run of `graph`, as `sink` captured it.
+Stereo captured(Graph& graph, NodeId sink, Run run) {
+  Engine engine(graph, run.rate, run.block);
+  while (engine.streamTime() < run.frames)
+    engine.process(static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(run.block, run.frames - engine.streamTime())));
+  Stereo result;
+  const auto& samples = static_cast<CaptureSinkNode&>(graph.node(sink)).samples();
+  for (std::size_t i = 0; i + 1 < samples.size(); i += 2) {
+    result.left.push_back(samples[i]);
+    result.right.push_back(samples[i + 1]);
+  }
+  return result;
+}
+
+// Renders a fresh graph whose soundfont node, holding `font`, has its control
+// inputs, each fed by a value at rest unless `moved` names it.
+Stereo playControlled(const Bytes& font, const std::vector<Timed>& midi,
+                      const std::vector<Moved>& moved = {}, Run run = {},
+                      const std::function<void(SoundFontNode&)>& setup = {}) {
+  Graph graph;
+  const auto source = graph.addNode<MidiAt>(midi);
+  const auto synth = graph.addNode<SoundFontNode>(SoundFont::parse(font),
+                                                  SoundFontNode::Controls::kInputs);
+  auto& node = static_cast<SoundFontNode&>(graph.node(synth));
+  if (setup) setup(node);
+  wireControls(graph, synth, moved);
+  const auto sink = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(source, static_cast<MidiAt&>(graph.node(source)).out, synth,
+                node.midiIn());
+  graph.connect(synth, node.out(), sink,
+                static_cast<CaptureSinkNode&>(graph.node(sink)).in());
+  return captured(graph, sink, run);
+}
+
+bool same(const Stereo& a, const Stereo& b) {
+  return a.left == b.left && a.right == b.right;
+}
+
+// The first frame on which two renders differ in either channel, or their
+// length if they agree throughout.
+std::size_t firstDifference(const Stereo& a, const Stereo& b) {
+  return std::min(firstDifference(a.left, b.left, a.left.size()),
+                  firstDifference(a.right, b.right, a.right.size()));
+}
+
+// The block sizes a render with steps is compared at: one frame, primes, a
+// power of two and one longer than the render's early events.
+const std::vector<std::uint32_t> kBlocks{1, 7, 64, 509, 4096};
+
+// How long a sounding voice takes to reach a new level or place: the mixer's
+// 5 ms, 240 frames at 48 kHz.
+constexpr std::size_t kGlide = 240;
+
+// A full-left steady zone whose release falls 100 dB in 0.125 s, so a
+// released note ends 5760 frames after its note-off at 48 kHz.
+Bytes pedalFont() { return envelopeFont({set(gen::kReleaseVolEnv, -3600)}); }
+constexpr std::size_t kPedalRelease = 5760;
+
+// What the pedal makes of a clip, written from SoundFont 2.04 section 9.2:
+// a note-off that finds a held note on its key while the pedal is on moves
+// to the frame the pedal goes off, behind the note-offs held before it and
+// ahead of that frame's own MIDI. `pedal` holds the frames the pedal goes on
+// and off, in turn; a change counts before the MIDI on its frame.
+std::vector<Timed> pedalled(const std::vector<Timed>& clip,
+                            const std::vector<std::uint64_t>& pedal) {
+  std::vector<Timed> result, held;
+  std::vector<int> sounding(16 * 128, 0); // each key's notes with no note-off yet
+  std::size_t changes = 0;
+  const auto changeTo = [&](std::uint64_t frame) {
+    for (; changes < pedal.size() && pedal[changes] <= frame; ++changes) {
+      if (changes % 2 == 0) continue; // going on
+      for (auto& off : held) result.push_back({pedal[changes], off.message});
+      held.clear();
+    }
+  };
+  for (const auto& event : clip) {
+    changeTo(event.frame);
+    const auto& message = event.message;
+    auto& notes = sounding[(message.status & 0x0f) * 128 + message.data1];
+    if (message.isNoteOn()) ++notes;
+    const bool on = changes % 2 == 1;
+    if (message.isNoteOff() && notes > 0) {
+      --notes;
+      if (on) {
+        held.push_back(event);
+        continue;
+      }
+    }
+    result.push_back(event);
+  }
+  changeTo(UINT64_MAX);
+  return result;
+}
+
+} // namespace
+
+TEST_CASE("a soundfont node has its seven control inputs only when its builder asks") {
+  Graph graph;
+  const auto& plain =
+      static_cast<const SoundFontNode&>(graph.node(graph.addNode<SoundFontNode>()));
+  CHECK(!plain.hasControlInputs());
+  CHECK(plain.inputs().size() == 1);
+  for (const auto& resting : kControls)
+    CHECK(plain.controlIn(resting.control) == kNoPort);
+
+  const auto font = SoundFont::parse(pedalFont());
+  for (const bool loaded : {false, true}) {
+    CAPTURE(loaded);
+    const auto id =
+        loaded ? graph.addNode<SoundFontNode>(font, SoundFontNode::Controls::kInputs)
+               : graph.addNode<SoundFontNode>(SoundFontNode::Controls::kInputs);
+    const auto& node = static_cast<const SoundFontNode&>(graph.node(id));
+    CHECK(node.hasControlInputs());
+    CHECK(node.ready() == loaded);
+    const auto inputs = node.inputs();
+    REQUIRE(inputs.size() == 1 + kControls.size());
+    CHECK(inputs[0].id == node.midiIn());
+    CHECK(inputs[0].name == "midi");
+    for (std::size_t i = 0; i < kControls.size(); ++i) {
+      CAPTURE(kControls[i].name);
+      CHECK(inputs[i + 1].id == node.controlIn(kControls[i].control));
+      CHECK(inputs[i + 1].name == kControls[i].name);
+      CHECK(inputs[i + 1].type == PortType::value(subtype::Float));
+    }
+    REQUIRE(node.outputs().size() == 1);
+    CHECK(node.outputs()[0].id == node.out());
+  }
+}
+
+TEST_CASE("a node whose control inputs rest renders as a node without them") {
+  // The pool turning over, file modulators that read controllers among its
+  // voices, and each golden clip, which between them take every maths path.
+  for (const std::uint32_t limit : {4u, 10u})
+    for (const double rate : {44100.0, 48000.0}) {
+      CAPTURE(limit);
+      CAPTURE(rate);
+      const Run run{rate, 127, 20000};
+      CHECK(same(playControlled(busyFont(), kBusy, {}, run, voiceLimit(limit)),
+                 play(busyFont(), kBusy, run, voiceLimit(limit))));
+    }
+  const std::vector<std::vector<Timed> (*)(double)> clips{
+      everyPathClip, restOfTheVoiceClip, modulatorsClip};
+  for (std::uint16_t program = 0; program < clips.size(); ++program) {
+    CAPTURE(program);
+    const auto pool = [&](SoundFontNode& node) {
+      node.setPreset(0, program);
+      node.setVoiceLimit(6);
+    };
+    const Run run{44100, 97, 44100};
+    const auto without = play(everyPathFont(), clips[program](run.rate), run, pool);
+    CHECK(firstSounding(without.left) < without.left.size());
+    CHECK(same(playControlled(everyPathFont(), clips[program](run.rate), {}, run, pool),
+               without));
+  }
+}
+
+TEST_CASE("an unconnected control input reads zero, as every value input does") {
+  // Volume and expression at 0 leave the voice at the 144 dB most attenuation
+  // gives, and pan at 0 puts it on the left.
+  Graph graph;
+  const auto source =
+      graph.addNode<MidiAt>(std::vector<Timed>{{13, noteOn(0, 60, 127)}});
+  const auto synth = graph.addNode<SoundFontNode>(
+      SoundFont::parse(build(oneZone(steady(16384, 4000)))),
+      SoundFontNode::Controls::kInputs);
+  auto& node = static_cast<SoundFontNode&>(graph.node(synth));
+  const auto sink = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(source, static_cast<MidiAt&>(graph.node(source)).out, synth,
+                node.midiIn());
+  graph.connect(synth, node.out(), sink,
+                static_cast<CaptureSinkNode&>(graph.node(sink)).in());
+  const auto out = captured(graph, sink, {48000, 128, 1000});
+  CHECK(std::abs(db(out.left.at(500) / 0.5) + 144) <= 0.1);
+  CHECK(out.right.at(500) == 0);
+}
+
+TEST_CASE("a note-off while the pedal is on is held until the frame the pedal goes "
+          "off") {
+  const auto font = pedalFont();
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}, {1009, noteOff(0, 60)}};
+  const std::vector<Moved> pedal{{Control::kSustain, 0, {{307, 1}, {3001, 0}}}};
+  const Run run{48000, 128, 12000};
+  const auto out = playControlled(font, midi, pedal, run);
+  // The note sounds at full level up to the pedal's frame and its release,
+  // begun there, ends 96 dB later.
+  CHECK(level(out, 3000) == doctest::Approx(1));
+  CHECK(std::abs(static_cast<double>(lastSounding(out.left) + 1) -
+                 (3001.0 + kPedalRelease)) <= 1);
+  // It plays as a node without control inputs plays that note-off on the
+  // pedal's frame, and not as the note-off where it was.
+  CHECK(same(out, play(font, {{13, noteOn(0, 60, 100)}, {3001, noteOff(0, 60)}}, run)));
+  CHECK(!same(out, play(font, midi, run)));
+  for (const auto block : kBlocks) {
+    CAPTURE(block);
+    CHECK(same(playControlled(font, midi, pedal, {48000, block, 12000}), out));
+  }
+}
+
+TEST_CASE("a note-off on the frame the pedal goes on is held and one on the frame it "
+          "goes off is not") {
+  const auto font = pedalFont();
+  const Run run{48000, 128, 12000};
+  const auto out = playControlled(
+      font,
+      {{13, noteOn(0, 60, 100)}, {17, noteOn(0, 64, 100)}, {1009, noteOff(0, 60)},
+       {3001, noteOff(0, 64)}},
+      {{Control::kSustain, 0, {{1009, 1}, {3001, 0}}}}, run);
+  // Both notes release on frame 3001: the first held from the pedal's first
+  // frame, the second let through on its last.
+  CHECK(same(out, play(font,
+                       {{13, noteOn(0, 60, 100)}, {17, noteOn(0, 64, 100)},
+                        {3001, noteOff(0, 60)}, {3001, noteOff(0, 64)}},
+                       run)));
+  CHECK(std::abs(static_cast<double>(lastSounding(out.left) + 1) -
+                 (3001.0 + kPedalRelease)) <= 1);
+}
+
+TEST_CASE("the pedal holds only the note-offs that arrive while it is on") {
+  // A note released before the pedal goes on keeps releasing under it.
+  const auto font = pedalFont();
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}, {1009, noteOff(0, 60)}};
+  const Run run{48000, 128, 12000};
+  CHECK(same(playControlled(font, midi,
+                            {{Control::kSustain, 0, {{1511, 1}, {3001, 0}}}}, run),
+             play(font, midi, run)));
+}
+
+TEST_CASE("the pedal is on from one half, as a flag on a value wire is") {
+  const auto font = pedalFont();
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}, {1009, noteOff(0, 60)}};
+  const Run run{48000, 128, 9000};
+  const auto released = play(font, midi, run);
+  const auto held = play(font, {{13, noteOn(0, 60, 100)}}, run);
+  REQUIRE(!same(released, held));
+  struct Flag {
+    float value;
+    bool on;
+  };
+  for (const auto& [value, on] :
+       {Flag{0.49f, false}, Flag{0.5f, true}, Flag{1, true}, Flag{127, true},
+        Flag{-1, false}, Flag{std::nanf(""), false}}) {
+    CAPTURE(value);
+    const auto out =
+        playControlled(font, midi, {{Control::kSustain, 0, {{307, value}}}}, run);
+    CHECK(same(out, on ? held : released));
+  }
+}
+
+TEST_CASE("under the pedal each held note-off ends its own note when the pedal goes "
+          "off, whatever the pool has taken") {
+  // The busy clip under three pedals: a key struck again, a note-off in each
+  // spelling, a stray one that finds no held note, pedals that go off on a
+  // note-off's frame, and with four voices a pool that takes notes the pedal
+  // holds. Each render plays as a node without control inputs plays the clip
+  // with its held note-offs moved to the pedal's last frame.
+  const std::vector<std::uint64_t> frames{401, 2903, 4001, 9001, 10007, 15013};
+  std::vector<Change> changes;
+  for (std::size_t i = 0; i < frames.size(); ++i)
+    changes.push_back({frames[i], i % 2 == 0 ? 1.0f : 0.0f});
+  const std::vector<Moved> pedal{{Control::kSustain, 0, changes}};
+  const auto moved = pedalled(kBusy, frames);
+  REQUIRE(moved.size() == kBusy.size());
+  for (const std::uint32_t limit : {4u, 10u})
+    for (const double rate : {44100.0, 48000.0}) {
+      CAPTURE(limit);
+      CAPTURE(rate);
+      const Run run{rate, 512, 20000};
+      const auto reference = play(busyFont(), moved, run, voiceLimit(limit));
+      CHECK(!same(reference, play(busyFont(), kBusy, run, voiceLimit(limit))));
+      for (const std::uint32_t block : {1u, 7u, 127u, 512u}) {
+        CAPTURE(block);
+        CHECK(same(playControlled(busyFont(), kBusy, pedal, {rate, block, 20000},
+                                  voiceLimit(limit)),
+                   reference));
+      }
+    }
+}
+
+TEST_CASE("controllers in the MIDI move nothing on a node with control inputs") {
+  // A controller reaches the node only through its inputs: the same messages
+  // as for a node without them, the pedal held down through the note-off.
+  const auto font = envelopeFont({set(gen::kReleaseVolEnv, -1200)});
+  const Run run{48000, 128, 30000};
+  const auto plain =
+      playControlled(font, {{13, noteOn(0, 60, 127)}, {1511, noteOff(0, 60)}}, {}, run);
+  const auto moved = playControlled(font,
+                                    {{3, MidiMsg{0xb0, 7, 0}},
+                                     {3, MidiMsg{0xb0, 11, 0}},
+                                     {3, MidiMsg{0xb0, 10, 0}},
+                                     {3, MidiMsg{0xb0, 1, 127}},
+                                     {13, noteOn(0, 60, 127)},
+                                     {101, MidiMsg{0xb0, 64, 127}},
+                                     {307, MidiMsg{0xe0, 0, 0}},
+                                     {509, MidiMsg{0xd0, 127, 0}},
+                                     {1511, noteOff(0, 60)}},
+                                    {}, run);
+  CHECK(firstSounding(plain.left) < plain.left.size());
+  CHECK(same(moved, plain));
+}
+
+TEST_CASE("the pedal is no modulator source: CC64 stays at its power-on value") {
+  // 640 cB from CC64 as a file modulator's source adds nothing, pedal or not.
+  File file = quietZone();
+  file.instruments[0].zones[0].modulators = {
+      {0x00c0, gen::kInitialAttenuation, 640, 0, 0}};
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}};
+  const Run run{48000, 128, 1000};
+  const auto down = playControlled(build(file), midi, {{Control::kSustain, 1}}, run);
+  CHECK(down.left.at(500) != 0);
+  CHECK(same(down, playControlled(build(quietZone()), midi, {}, run)));
+}
+
+TEST_CASE("a note-on on a step's frame sees each control's new value") {
+  // A centred 1 kHz tone, on which every control is heard: the vibrato LFO
+  // runs from a millisecond after the note-on.
+  const auto font = loopingKilohertz({}, 48000);
+  const std::vector<Timed> midi{{1009, noteOn(0, 60, 100)}};
+  const Run run{48000, 128, 6000};
+  const auto rest = playControlled(font, midi, {}, run);
+  struct Step {
+    Control control;
+    float rest, value;
+  };
+  for (const auto& [control, resting, value] :
+       {Step{Control::kModWheel, 0, 127}, Step{Control::kVolume, 100, 30},
+        Step{Control::kPan, 64, 10}, Step{Control::kExpression, 127, 50},
+        Step{Control::kPitchBend, 0, -3000}, Step{Control::kPressure, 0, 90}}) {
+    CAPTURE(static_cast<int>(control));
+    const auto stepped =
+        playControlled(font, midi, {{control, resting, {{1009, value}}}}, run);
+    CHECK(same(stepped, playControlled(font, midi, {{control, value}}, run)));
+    CHECK(!same(stepped, rest));
+  }
+}
+
+TEST_CASE("volume, expression and pan move a sounding voice from a step's frame, "
+          "over 5 ms") {
+  // A centred steady zone, so each channel is the voice's level there.
+  const auto font = build(oneZone(steady(16384, 60000)));
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}};
+  const Run run{48000, 128, 4000};
+  const std::size_t at = 1009;
+  const auto rest = playControlled(font, midi, {}, run);
+  struct Step {
+    Control control;
+    float rest, value;
+  };
+  for (const auto& [control, resting, value] :
+       {Step{Control::kVolume, 100, 40}, Step{Control::kExpression, 127, 60},
+        Step{Control::kPan, 64, 20}, Step{Control::kPan, 64, 110}}) {
+    CAPTURE(static_cast<int>(control));
+    CAPTURE(value);
+    const std::vector<Moved> step{{control, resting, {{at, value}}}};
+    const auto stepped = playControlled(font, midi, step, run);
+    const auto held = playControlled(font, midi, {{control, value}}, run);
+    // Untouched before the step's frame and moving from it.
+    CHECK(firstDifference(stepped, rest) == at);
+    // In a straight line, to reach on its last frame what a voice struck
+    // under the new value plays, bit for bit.
+    for (const std::size_t k :
+         {std::size_t{0}, std::size_t{59}, std::size_t{120}, kGlide - 2}) {
+      CAPTURE(k);
+      const double share = static_cast<double>(k + 1) / kGlide;
+      for (const auto side : {&Stereo::left, &Stereo::right}) {
+        const double from = (rest.*side).at(at + k), to = (held.*side).at(at + k);
+        CHECK((stepped.*side).at(at + k) ==
+              doctest::Approx(from + (to - from) * share).epsilon(1e-5));
+      }
+    }
+    CHECK(!agreeFrom(stepped, held, at + kGlide - 2));
+    CHECK(agreeFrom(stepped, held, at + kGlide - 1));
+    for (const auto block : kBlocks) {
+      CAPTURE(block);
+      CHECK(same(playControlled(font, midi, step, {48000, block, 4000}), stepped));
+    }
+  }
+}
+
+TEST_CASE("volume and expression attenuate by 40 log10(value / 127) dB and pan "
+          "places a voice, in MIDI's units") {
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 127)}};
+  const Run run{48000, 128, 1000};
+  // On a full-left zone, against both at 127. A value need not be whole.
+  const auto font = envelopeFont({});
+  const auto heard = [&](float volume, float expression) {
+    const auto out = playControlled(
+        font, midi, {{Control::kVolume, volume}, {Control::kExpression, expression}},
+        run);
+    return db(out.left.at(500));
+  };
+  const double loudest = heard(127, 127);
+  CHECK(std::abs(db(0.5) - loudest) <= 0.001);
+  for (const float value : {100.0f, 64.0f, 32.5f, 1.0f}) {
+    CAPTURE(value);
+    const double gain = 40 * std::log10(value / 127.0);
+    CHECK(std::abs(heard(value, 127) - loudest - gain) <= 0.01);
+    CHECK(std::abs(heard(127, value) - loudest - gain) <= 0.01);
+    // Together they add, up to the 144 dB that is the most attenuation.
+    CHECK(std::abs(heard(value, value) - loudest - std::max(2 * gain, -144.0)) <= 0.01);
+  }
+  // On a centred zone: pan 0 is the left and 64 the centre, and each step of
+  // one is 1/128 of the way across, so 127 falls just short of the right.
+  const auto centred = build(oneZone(steady(16384, 4000)));
+  const auto placed = [&](float pan) {
+    return playControlled(centred, midi, {{Control::kPan, pan}}, run);
+  };
+  const double full = 0.5 * noteGain(127);
+  CHECK(placed(0).left.at(500) == doctest::Approx(full));
+  CHECK(placed(0).right.at(500) == 0);
+  CHECK(placed(64).left.at(500) == placed(64).right.at(500));
+  CHECK(placed(64).left.at(500) == doctest::Approx(full * std::sqrt(0.5)));
+  const double quarter = 3.14159265358979 / 2;
+  for (const float pan : {16.0f, 100.0f, 127.0f}) {
+    CAPTURE(pan);
+    const double position = (pan - 64) / 128.0; // of the way across, from -0.5
+    CHECK(placed(pan).left.at(500) ==
+          doctest::Approx(full * std::sin((0.5 - position) * quarter)));
+    CHECK(placed(pan).right.at(500) ==
+          doctest::Approx(full * std::sin((0.5 + position) * quarter)));
+  }
+}
+
+TEST_CASE("pitch bend bends a sounding voice from a step's frame by the wheel's two "
+          "semitones") {
+  // The default modulator's 12700 cents times the sensitivity's 2 / 128 is
+  // 198.4375 cents at the wheel's full travel down; its top, 8191, is one
+  // step of 8192 short of that.
+  const double rate = 48000;
+  const auto font = loopingKilohertz({}, rate);
+  const std::vector<Timed> midi{{3, noteOn(0, 60, 100)}};
+  const std::size_t at = 24001;
+  const Run run{rate, 128, 48000};
+  const auto rest = playControlled(font, midi, {}, run);
+  for (const float bend : {8191.0f, 4096.0f, -8192.0f}) {
+    CAPTURE(bend);
+    const std::vector<Moved> step{{Control::kPitchBend, 0, {{at, bend}}}};
+    const auto out = playControlled(font, midi, step, run);
+    // The frame's own sample is where the voice already was; the bend is in
+    // how far it moves on from there.
+    CHECK(firstDifference(out, rest) == at + 1);
+    CHECK(std::abs(cents(frequency(out.left, 2400, at, rate), 1000)) < 1);
+    CHECK(std::abs(cents(frequency(out.left, at + 240, out.left.size(), rate),
+                         above1k(198.4375 * bend / 8192))) < 1);
+    for (const auto block : kBlocks) {
+      CAPTURE(block);
+      CHECK(same(playControlled(font, midi, step, {rate, block, 48000}), out));
+    }
+  }
+}
+
+TEST_CASE("the mod wheel and channel pressure deepen a sounding voice's vibrato from "
+          "a step's frame") {
+  // Each default modulator adds 50 cents of vibrato depth at its controller's
+  // full range of 128. The vibrato LFO is the slow one: 0.5 s of delay, then
+  // a period of 1.957 s. The step lands as it rises; a quarter period after
+  // its delay it peaks, less what 40 ms averages away.
+  const double rate = 48000;
+  const auto font = loopingKilohertz(slowLfo(kVibratoLfo), rate);
+  const std::vector<Timed> midi{{3, noteOn(0, 60, 100)}};
+  const std::size_t at = 38401;
+  const Run run{rate, 128, static_cast<std::uint64_t>(1.2 * rate)};
+  const auto rest = playControlled(font, midi, {}, run);
+  CHECK(std::abs(cents(hertzAround(rest, kLfoDelay + kLfoPeriod / 4, rate), 1000)) < 1);
+  struct Step {
+    Control control;
+    float value;
+  };
+  for (const auto& [control, value] :
+       {Step{Control::kModWheel, 127}, Step{Control::kPressure, 64}}) {
+    CAPTURE(static_cast<int>(control));
+    const std::vector<Moved> step{{control, 0, {{at, value}}}};
+    const auto out = playControlled(font, midi, step, run);
+    CHECK(firstDifference(out, rest) == at + 1);
+    CHECK(std::abs(cents(hertzAround(out, 0.65, rate, 0.2), 1000)) < 1);
+    const double peak = 50 * value / 128 * (1 - 0.04 / kLfoPeriod);
+    CHECK(std::abs(cents(hertzAround(out, kLfoDelay + kLfoPeriod / 4, rate),
+                         above1k(peak))) < 1);
+    for (const auto block : kBlocks) {
+      CAPTURE(block);
+      CHECK(same(playControlled(font, midi, step,
+                                {rate, block, static_cast<std::uint64_t>(1.2 * rate)}),
+                 out));
+    }
+  }
+}
+
+TEST_CASE("a value past a control's range is held at its end and a non-number is its "
+          "resting value") {
+  const auto font = loopingKilohertz({}, 48000);
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 100)}};
+  const Run run{48000, 128, 6000};
+  const auto with = [&](Control control, float value) {
+    return playControlled(font, midi, {{control, value}}, run);
+  };
+  const float infinity = std::numeric_limits<float>::infinity();
+  for (const auto& resting : kControls) {
+    if (resting.control == Control::kSustain) continue;
+    CAPTURE(resting.name);
+    const bool bend = resting.control == Control::kPitchBend;
+    const float low = bend ? -8192.0f : 0.0f, high = bend ? 8191.0f : 127.0f;
+    const auto lowest = with(resting.control, low);
+    const auto highest = with(resting.control, high);
+    CHECK(!same(lowest, highest));
+    CHECK(same(with(resting.control, low - 3), lowest));
+    CHECK(same(with(resting.control, -infinity), lowest));
+    CHECK(same(with(resting.control, high + 0.5f), highest));
+    CHECK(same(with(resting.control, 20000), highest));
+    CHECK(same(with(resting.control, infinity), highest));
+    CHECK(same(with(resting.control, std::nanf("")),
+               with(resting.control, resting.value)));
+  }
+}
+
+TEST_CASE("a file's own modulator that reads a control follows it on a sounding "
+          "voice") {
+  const std::vector<Timed> midi{{13, noteOn(0, 64, 100)}};
+  const Run run{48000, 128, 4000};
+  const std::size_t at = 1009;
+  const auto zone = [](std::vector<Modulator> modulators) {
+    File file = oneZone(steady(16384, 60000), {set(gen::kPan, -500)});
+    file.instruments[0].zones[0].modulators = std::move(modulators);
+    return build(file);
+  };
+  struct Read {
+    Modulator modulator;
+    Control control;
+    float value;
+    double centibels; // what it adds at that value
+  };
+  for (const auto& [modulator, control, value, centibels] :
+       {// 480 cB from the mod wheel: half of it at 64.
+        Read{{0x0081, gen::kInitialAttenuation, 480, 0, 0}, Control::kModWheel, 64, 240},
+        // 480 cB from the key, 64 of 128, scaled by channel pressure.
+        Read{{kKeySource, gen::kInitialAttenuation, 480, 0x000d, 0}, Control::kPressure,
+             32, 60},
+        // 300 cB from the pitch wheel, bipolar: half of it half way up.
+        Read{{0x020e, gen::kInitialAttenuation, 300, 0, 0}, Control::kPitchBend, 4096,
+             150}}) {
+    CAPTURE(static_cast<int>(control));
+    const auto font = zone({modulator});
+    const auto rest = playControlled(font, midi, {}, run);
+    const auto stepped = playControlled(font, midi, {{control, 0, {{at, value}}}}, run);
+    CHECK(firstDifference(stepped.left, rest.left, rest.left.size()) == at);
+    CHECK(-200 * std::log10(stepped.left.at(3000) / rest.left.at(3000)) ==
+          doctest::Approx(centibels));
+    const auto held = playControlled(font, midi, {{control, value}}, run);
+    CHECK(std::equal(stepped.left.begin() + at + kGlide - 1, stepped.left.end(),
+                     held.left.begin() + at + kGlide - 1));
+  }
+}
+
+TEST_CASE("a file's modulator from a control to the cutoff moves a sounding voice's "
+          "filter") {
+  // A 4 kHz tone on the right beside a steady level on the left, through a
+  // cutoff of 9000 cents, 1480 Hz. Channel pressure adds 2400 cents at its
+  // full range, so 64 raises the cutoff an octave.
+  const double rate = 48000;
+  File file;
+  file.samples = {{"steady", steady(16000, 48000), 48000},
+                  {"tone", sine(4000 / rate, 48000), 48000}};
+  file.instruments.push_back(
+      {"pair",
+       {Zone{{set(gen::kInitialFilterFc, 9000)},
+             {{0x000d, gen::kInitialFilterFc, 2400, 0, 0}}},
+        Zone{{set(gen::kPan, -500), set(gen::kSampleId, 0)}},
+        Zone{{set(gen::kPan, 500), set(gen::kSampleId, 1)}}}});
+  file.presets.push_back({"preset", 0, 0, {{{set(gen::kInstrument, 0)}}}});
+  const auto font = build(file);
+  const std::vector<Timed> midi{{13, noteOn(0, 60, 127)}};
+  const Run run{rate, 128, 24000};
+  const std::size_t at = 12001;
+  const auto out =
+      playControlled(font, midi, {{Control::kPressure, 0, {{at, 64}}}}, run);
+  // Velocity 127 lowers the cutoff by the default modulator's 18.75 cents.
+  const auto cutoff = [](double cents) {
+    return 8.175798915643707 * std::exp2((cents - 18.75) / 1200);
+  };
+  CHECK(std::abs(toneGainDb(out, 6000, 11000) - butterworthDb(4000, cutoff(9000))) <= 1);
+  CHECK(std::abs(toneGainDb(out, 16000, 23000) - butterworthDb(4000, cutoff(10200))) <=
+        1);
+  // Once the filter has settled, it is the filter of a voice struck under
+  // that pressure.
+  const auto held = playControlled(font, midi, {{Control::kPressure, 64}}, run);
+  CHECK(std::abs(toneGainDb(out, 16000, 23000) - toneGainDb(held, 16000, 23000)) <=
+        0.01);
+  CHECK(firstDifference(out, playControlled(font, midi, {}, run)) == at);
+}
+
+TEST_CASE("a stage of an envelope takes its time when it begins: one begun keeps "
+          "it") {
+  const Run run{48000, 128, 20000};
+  // The mod wheel adds 2400 timecents at its full range, so 64 doubles a
+  // time. On the release, 96 dB then takes 11520 frames, not 5760.
+  File releasing = oneZone(steady(16384, 60000),
+                           {set(gen::kPan, -500), set(gen::kReleaseVolEnv, -3600)});
+  releasing.instruments[0].zones[0].modulators = {
+      {0x0081, gen::kReleaseVolEnv, 2400, 0, 0}};
+  const auto release = build(releasing);
+  const std::vector<Timed> note{{13, noteOn(0, 60, 100)}, {2003, noteOff(0, 60)}};
+  const auto wheelAt = [&](const Bytes& font, const std::vector<Timed>& midi,
+                           std::uint64_t frame) {
+    return playControlled(font, midi, {{Control::kModWheel, 0, {{frame, 64}}}}, run);
+  };
+  const auto slow = playControlled(release, note, {{Control::kModWheel, 64}}, run);
+  const auto fast = playControlled(release, note, {}, run);
+  CHECK(std::abs(static_cast<double>(lastSounding(slow.left) + 1) - (2003 + 11520)) <=
+        1);
+  CHECK(std::abs(static_cast<double>(lastSounding(fast.left) + 1) - (2003 + 5760)) <= 1);
+  // A step while the note is held: its release, begun later, is the long one.
+  CHECK(same(wheelAt(release, note, 1009), slow));
+  // A step on the note-off's frame is seen by it too.
+  CHECK(same(wheelAt(release, note, 2003), slow));
+  // A step once the release has begun leaves it as it was.
+  CHECK(same(wheelAt(release, note, 2503), fast));
+
+  // On the attack: a delay of 3000 frames, then 1500 frames of attack, or
+  // 3000 with the wheel at 64.
+  File attacking = oneZone(steady(16384, 60000),
+                           {set(gen::kPan, -500), set(gen::kDelayVolEnv, -4800),
+                            set(gen::kAttackVolEnv, -6000)});
+  attacking.instruments[0].zones[0].modulators = {
+      {0x0081, gen::kAttackVolEnv, 2400, 0, 0}};
+  const auto attack = build(attacking);
+  const std::vector<Timed> held{{13, noteOn(0, 60, 100)}};
+  const auto longer = playControlled(attack, held, {{Control::kModWheel, 64}}, run);
+  const auto shorter = playControlled(attack, held, {}, run);
+  CHECK(!same(longer, shorter));
+  CHECK(same(wheelAt(attack, held, 1009), longer));             // in the delay
+  CHECK(same(wheelAt(attack, held, 13 + 3000 + 501), shorter)); // in the attack
+}
+
+TEST_CASE("output is bit-identical at any block size while the pedal and the "
+          "controllers move") {
+  // Steps on the busy clip's own frames and beside them, two on neighbouring
+  // frames, values that are not whole and one past its range.
+  const std::vector<Moved> moved{
+      {Control::kSustain, 0,
+       {{401, 1}, {2903, 0}, {4001, 1}, {9001, 0}, {10007, 1}, {15013, 0}}},
+      {Control::kModWheel, 0, {{131, 40}, {3001, 127}, {9001, 0}}},
+      {Control::kVolume, 100, {{509, 64.5f}, {510, 80}, {6007, 127}, {12011, 30}}},
+      {Control::kPan, 64, {{3, 20}, {5003, 110}}},
+      {Control::kExpression, 127, {{1021, 90}, {1022, 91.25f}, {7919, 60}}},
+      {Control::kPitchBend, 0, {{2053, 3000}, {2054, -5000}, {9103, 9000}, {11003, 0}}},
+      {Control::kPressure, 0, {{4093, 100}, {17389, 5}}}};
+  for (const std::uint32_t limit : {4u, 10u})
+    for (const double rate : {44100.0, 48000.0}) {
+      CAPTURE(limit);
+      CAPTURE(rate);
+      const auto reference = playControlled(busyFont(), kBusy, moved, {rate, 512, 20000},
+                                            voiceLimit(limit));
+      CHECK(!same(reference, playControlled(busyFont(), kBusy, {}, {rate, 512, 20000},
+                                            voiceLimit(limit))));
+      for (const std::uint32_t block : {1u, 7u, 127u, 509u, 4096u}) {
+        CAPTURE(block);
+        CHECK(same(playControlled(busyFont(), kBusy, moved, {rate, block, 20000},
+                                  voiceLimit(limit)),
+                   reference));
+      }
+    }
+}
+
+TEST_CASE("process allocates nothing while its controls move") {
+  const std::vector<Moved> moved{
+      {Control::kSustain, 0, {{401, 1}, {9001, 0}}},
+      {Control::kModWheel, 0, {{131, 40}, {3001, 127}}},
+      {Control::kVolume, 100, {{509, 64.5f}, {6007, 127}}},
+      {Control::kPan, 64, {{3, 20}, {5003, 110}}},
+      {Control::kExpression, 127, {{1021, 90}, {7919, 60}}},
+      {Control::kPitchBend, 0, {{2053, 3000}, {9103, -8192}}},
+      {Control::kPressure, 0, {{4093, 100}}}};
+  for (const std::uint32_t block : {7u, 509u}) {
+    CAPTURE(block);
+    Graph graph;
+    const auto source = graph.addNode<MidiAt>(kBusy);
+    const auto synth = graph.addNode<CountingSoundFontNode>(
+        SoundFont::parse(busyFont()), SoundFontNode::Controls::kInputs);
+    auto& node = static_cast<SoundFontNode&>(graph.node(synth));
+    node.setVoiceLimit(4);
+    wireControls(graph, synth, moved);
+    const auto sink = graph.addNode<CaptureSinkNode>(2);
+    auto& capture = static_cast<CaptureSinkNode&>(graph.node(sink));
+    graph.connect(source, static_cast<MidiAt&>(graph.node(source)).out, synth,
+                  node.midiIn());
     graph.connect(synth, node.out(), sink, capture.in());
     Engine engine(graph, 48000, block);
     allocations = 0;
