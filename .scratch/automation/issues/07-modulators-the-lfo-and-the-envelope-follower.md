@@ -184,6 +184,8 @@ names: 34 of 35. The one failure is `graph_editor_app`, a desktop test that driv
 Windows graph editor by clicks on its window; it failed the same way built at plain
 `origin/main` (`3f3b596`) and at `d6715b9`, where it had passed twice earlier the same
 day, so it is this machine's desktop, not the code; hosted CI leaves desktop tests out.
+After merging ticket 05 (`origin/main` at `98b55ba`, no conflict): 34 of 35 again, the
+same `graph_editor_app` failure and nothing else.
 `python scripts/check_docs.py`, `git diff --check`, `python
 scripts/check_public_content.py` and `python scripts/check_line_length.py origin/main
 HEAD`. Not run here: the `web` build (no Emscripten on this machine), which CI's `web`
