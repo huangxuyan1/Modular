@@ -304,6 +304,46 @@ The one top-level node every mixer strip sends its solo flag to, which says whet
 track is soloed and sends that back into every strip's gate.
 _Avoid_: solo bus, solo group
 
+**Control** (DAW):
+A value input that the DAW lets a user automate or modulate, such as a track's volume or
+an instrument's sustain. One wire feeds it, and automation and modulation reach it as
+small nodes on that wire. A DAW word: the kernel and the workspace see a value input.
+_Avoid_: parameter; param (a plugin's own knob, which becomes a control only once its node
+exposes it as a port); knob (one way a view draws a control)
+
+**Automation** (DAW):
+An authored curve along the timeline that a project plays back: a control's value, the
+tempo or the time signature. Saved with the project and kept in beats, so a tempo change
+moves it with the music. A DAW word, like the three around it.
+_Avoid_: envelope, automation clip (other DAWs' words for it)
+
+**Lane** (DAW):
+One automation as the user draws it: points along the timeline and the shape of each
+segment between them, for one control of a track, the tempo or the time signature. The
+project holds the points; the steps heard are worked out from them as it plays.
+_Avoid_: envelope, automation clip, curve (the shape of one segment)
+
+**Override** (DAW):
+A lane switched off because the user moved its control by hand. The control holds the
+value set by hand until the lane is re-enabled. Saved with the project, since it changes
+what is heard.
+_Avoid_: bypass (a plugin's), disarm
+
+**Modulation** (DAW):
+A running signal combined with a control's value as an offset or a scale, such as an LFO
+moving a track's pan. How it is wired is saved; its output never is.
+_Avoid_: automation (authored and played back, where modulation is generated), CV
+
+**Modulator** (DAW):
+What makes modulation for a control: an LFO that follows the beat, an envelope follower
+on a track's own audio, or the controllers in a track's clips.
+_Avoid_: modulation source, mod
+
+**Controller** (DAW):
+A MIDI message, such as the sustain pedal, that the DAW turns into a control's value.
+_Avoid_: CC (one kind of controller message); controller in VST3's sense (a plugin's edit
+controller)
+
 **Note**:
 What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity
 and a channel. A clip keeps it as the MIDI messages that start and end it: a note-on

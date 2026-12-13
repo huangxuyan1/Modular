@@ -36,7 +36,7 @@ byte.
 without a GUI, through scripts and text views. The milestone needs both: the DAW system
 passing the task, and a GUI good enough for the user and others to make music in. The GUI is
 planned as its own effort, and which app carries it is decided there. The features arrive one
-claim at a time, starting with the walking skeleton, which is the next claim below. Ticket 05
+claim at a time, starting with the walking skeleton, now proven below. Ticket 05
 has the full answer.
 
 Two sharpenings, both from resolved map tickets. **"On Modular", not "on the engine"** —
@@ -83,6 +83,7 @@ requirements oracle** — the engine bends to plugins, not the reverse.
 | A wired, stateful node gains and loses ports mid-project without disturbing any other wire or its DSP state — the edit never replaces the node; state across a recompile is map ticket 10's, still open | 2026-11-20 | expensive |
 | An 80-band spectral stream and an 80-channel speaker bus cannot be connected to each other by mistake — and no file under `nodes/` changed to make that true; saved graphs moved to `MODULAR_GRAPH 2`, and version 1 still opens | 2026-11-28 | moderate |
 | A window drives the DAW system through command text alone and holds nothing the graph does not — its console log, replayed by `daw_cli --script`, gives the same project file and the same bounce | 2026-12-09 | moderate |
+| A project that is nothing but an authored graph holds a few tracks of MIDI clips on a timeline, plays and stops, and bounces to WAV through the soundfont node, driven from a command line with text views | 2026-12-12 | moderate |
 
 The third one is the smallest claim on this list and is kept because its *falsifier* did real
 work: "no file under `nodes/` changed" is what turned the moderate-class ruling from an
@@ -269,9 +270,9 @@ recompile carries running nodes over, and `Node`'s additions are defaulted hooks
 claim, with its own by-hand listening check (its ticket 12) still the user's; this close
 changes nothing there.
 
-## Next claim
-
-*Chosen 2026-12-04.* The walking skeleton, the DAW's first claim:
+The seventh claim, the walking skeleton, the DAW's first, headed the next-claim slot from
+2026-12-04 until it closed. It stays here as it was stated, with what its grilling
+settled and its close:
 
 > **Claim.** A project that is nothing but an authored graph holds a few tracks of MIDI
 > clips on a timeline, plays and stops, and bounces to WAV through the soundfont node,
@@ -301,6 +302,66 @@ grilling settled, in brief:
 
 The Windows editor behaves as before and does not open DAW projects yet; the user's
 direction is that it will open almost any graph later.
+
+*Closed 2026-12-12*, cut as `.scratch/walking-skeleton/` (spec and twelve tickets).
+Tickets 01 to 11 merged on 2026-12-04, and their checks run on every build: the
+media-word check covers the workspace as well as the kernel, and a track deleted through
+the plain graph calls leaves no trace in any view. Ticket 12, real sound on Windows, was
+the one check that needed a person. In the automation grilling the user ruled that it
+counts as done on their tries of the DAW's window, recorded above under the window's
+close; the window plays through the same session as `daw_cli` (ADR-0009). Its step
+"`track add` while playing answers `stop before editing`" is struck as superseded by
+ADR-0011: an edit while playing is now taken between two blocks. The class is moderate:
+the kernel's one addition is a defaulted call through which a node reports its own
+warnings (ADR-0008).
+
+## Next claim
+
+*Chosen 2026-12-12.* Automation and modulation as one mechanism:
+
+> **Claim.** Automation and modulation are one mechanism in the graph: a lane, a
+> controller in a clip, an LFO and a track's own audio all reach a control as steps on
+> its value wire, each on its own frame, so a song with automation bounces to the same
+> bytes at every block size.
+>
+> **Falsified by:** a song with a volume lane, a tempo curve, a pan LFO, a clip with a
+> sustain pedal and an envelope follower that bounces differently at two block sizes,
+> or a step heard on a frame other than the one its beat maps to; a controller that
+> reaches an instrument by a way a lane cannot also take; a lane, modulator, override or
+> time signature held anywhere but the graph, or lost or changed by save and reopen; a
+> time-signature change that moves a clip, a note or a saved position; an edit to a
+> lane's points that recompiles; a DAW word in the kernel or the workspace; a change to
+> `Node` or to `valueAt`'s signature; a control that needs code of its own, beyond
+> being declared a control, to take a lane or a modulator (a test puts a lane and a
+> modulator on every control the views list, through the same commands).
+>
+> **Class.** Moderate.
+
+The demo also runs against a kernel that ignores `valueAt`'s offset again, and must fail
+there. The spec is `.scratch/automation/spec.md`, with sixteen tickets beside it; the
+grilling's answers are `grilling.md` there and the survey of other DAWs behind them
+`research.md`. What the grilling settled, in brief:
+
+- **One mechanism.** Every control a DAW user sees is one value input fed by one wire,
+  and automation and modulation are small nodes on that wire. A lane plays the points the
+  user drew and replaces the control's base value; an LFO, an envelope follower and a
+  controller node, which reads the controllers in a track's clips, add on top. A control
+  moved by hand overrides its lane until the lane is re-enabled. One table declares the
+  controls, so every control takes a lane and a modulator the same way.
+- **Steps on value wires.** A value wire carries steps inside a block, each heard on its
+  own frame, and `valueAt` honours its offset; `Node` and `valueAt`'s signature do not
+  change (ADR-0012). A line the user draws is kept as points and played as steps on a
+  grid fixed in stream time.
+- **Tempo and time signature** join the claim as lanes in the DAW's words. The loop node,
+  which knows the beat heard, plays a tempo lane as ordinary tempo anchors; the timer
+  keeps the hand-set tempo and the time signatures, and a bar is numerator × 4 /
+  denominator beats.
+- **Controllers stay MIDI in clips.** The soundfont node gains a sustain input and six
+  controller inputs, which the controller node feeds through the same wire a lane takes,
+  and a clip chases its controllers when it starts playing mid-song.
+- **Proof.** Through `daw_cli` and text views alone; the window's views follow their
+  command lines as tickets of the same effort (ADR-0009). Recording automation,
+  per-voice modulation, clip lanes and modulating the tempo are out.
 
 ## Tail — ordered, unsized
 
@@ -345,7 +406,7 @@ unprobed, in the map's fog. The rate rule and its two constraints are now part o
 contract in `docs/project-foundations.md`.
 
 **Ticket 05 gave the DAW its first claim and an order for the rest.** The first DAW claim
-is the walking skeleton, which now stands under Next claim above. After it, each remaining
+is the walking skeleton, now proven above. After it, each remaining
 feature of the milestone's task is one claim, riskiest first: live editing (the command/edit
 API and the realtime probe), automation, sends and buses, plugin hosting, undo. The user sets
 the exact order claim by claim, so this entry orders the DAW claims among themselves.
@@ -376,6 +437,12 @@ carries running nodes over (ticket 10, ADR-0011). Live editing and undo therefor
 this tail. What stays in it from the milestone's task: plugin hosting, audio tracks and
 recording, automation, sends and buses, and the callback-driven backend that the
 milestone's latency bar needs.
+
+**Automation leaves the tail.** The user chose it as the next claim on 2026-12-12, with
+modulation in the same mechanism, and with tempo changes inside a song and time
+signatures, which the walking skeleton left for later. What stays in the tail from the
+milestone's task: plugin hosting, audio tracks and recording, sends and buses, and the
+callback-driven backend that the milestone's latency bar needs.
 
 ## Out of scope
 
