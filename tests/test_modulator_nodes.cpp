@@ -362,10 +362,12 @@ TEST_CASE("the LFO starts from the beat an anchor gives it, after a seek, at eve
       return expectedSignal(LfoNode::Wave::Sine, frame / perBeat * rate);
     });
     checkOnGrid(trace, kSeek, kLast, [&](std::uint64_t frame) {
-      return expectedSignal(LfoNode::Wave::Sine, (kTo + (frame - kSeek) / perBeat) * rate);
+      return expectedSignal(LfoNode::Wave::Sine,
+                            (kTo + (frame - kSeek) / perBeat) * rate);
     });
     if (rate == 1.0f) CHECK(trace[kSeek] == doctest::Approx(1.0)); // sine at 7.25 cycles
-    sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, kLast, seek); });
+    sameAtEveryBlockSize(
+        [&](std::uint32_t block) { return rig.run(block, kLast, seek); });
   }
 }
 
@@ -471,7 +473,8 @@ TEST_CASE("while stopped the LFO holds its last value, and Play starts it again"
   checkOnGrid(trace, kPlay, kLast, [&](std::uint64_t frame) {
     return -1 + 2 * (stopped + (frame - kPlay) / 24000.0);
   });
-  sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, kLast, changes); });
+  sameAtEveryBlockSize(
+      [&](std::uint32_t block) { return rig.run(block, kLast, changes); });
 }
 
 TEST_CASE("a wave set between blocks is taken from the next block's first frame, and an "
@@ -514,7 +517,8 @@ struct FollowerRig : Rig {
     auto& follower = nodeAt<EnvelopeFollowerNode>(graph, modulator);
     graph.connect(loop, transportOut(), modulator, follower.transport());
     const auto source = graph.addNode<AudioSource>(channels, std::move(audio));
-    graph.connect(source, nodeAt<AudioSource>(graph, source).out, modulator, follower.in());
+    graph.connect(source, nodeAt<AudioSource>(graph, source).out, modulator,
+                  follower.in());
     feed(follower.depth(), depth, std::move(depthSteps));
     traceOutput(follower.out());
   }
@@ -556,7 +560,8 @@ TEST_CASE("the envelope follower rises with its attack and falls with its releas
     const auto trace = rig.run(64, kLast);
     const auto expected = envelope([](std::uint64_t f) { return burst(0, f); }, 0, kLast,
                                    attack, release);
-    checkOnGrid(trace, 0, kLast, [&](std::uint64_t frame) { return 2 * expected[frame]; });
+    checkOnGrid(trace, 0, kLast,
+                [&](std::uint64_t frame) { return 2 * expected[frame]; });
     sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, 25013); });
   }
   // By ear: about ten milliseconds after the burst begins, on the grid frame
@@ -588,7 +593,8 @@ TEST_CASE("the envelope follower hears the largest magnitude across channels, a 
 TEST_CASE("the envelope follower starts at rest at each anchor that starts it") {
   constexpr std::uint64_t kSeek = 10007, kLast = 16000;
   FollowerRig rig(1, burst, 1.0f);
-  const std::vector<Change> seek{{kSeek, [](TimerNode& timer) { timer.setPosition(3.0); }}};
+  const std::vector<Change> seek{
+      {kSeek, [](TimerNode& timer) { timer.setPosition(3.0); }}};
   const auto trace = rig.run(97, kLast, seek);
   const auto magnitude = [](std::uint64_t f) { return double(burst(0, f)); };
   const auto before = envelope(magnitude, 0, kSeek, 10, 150);
@@ -622,7 +628,8 @@ TEST_CASE("the envelope follower refuses a time it cannot take, changing nothing
   CHECK_THROWS_AS(graph.addNode<EnvelopeFollowerNode>(2u, -1.0), std::invalid_argument);
   CHECK_THROWS_AS(graph.addNode<EnvelopeFollowerNode>(2u, 10.0, 10001.0),
                   std::invalid_argument);
-  auto& follower = nodeAt<EnvelopeFollowerNode>(graph, graph.addNode<EnvelopeFollowerNode>(2u));
+  auto& follower =
+      nodeAt<EnvelopeFollowerNode>(graph, graph.addNode<EnvelopeFollowerNode>(2u));
   CHECK(follower.attack() == 10.0);
   CHECK(follower.release() == 150.0);
   CHECK_THROWS_AS(follower.setAttack(std::numeric_limits<double>::quiet_NaN()),
@@ -778,9 +785,10 @@ TEST_CASE("a reopened LFO and follower play as the authored ones") {
     auto& graph = workspace.graph();
     const auto depth = graph.addNode<StepSource>(0.5f);
     const auto rate = graph.addNode<StepSource>(3.0f);
-    const auto audio = graph.addNode<AudioSource>(3u, [](std::uint32_t c, std::uint64_t f) {
-      return static_cast<float>(((f * (c + 3)) % 17)) / 17.0f;
-    });
+    const auto audio =
+        graph.addNode<AudioSource>(3u, [](std::uint32_t c, std::uint64_t f) {
+          return static_cast<float>(((f * (c + 3)) % 17)) / 17.0f;
+        });
     auto& lfo = nodeAt<LfoNode>(graph, ids.lfo);
     auto& follower = nodeAt<EnvelopeFollowerNode>(graph, ids.follower);
     const auto out = nodeAt<StepSource>(graph, depth).out;

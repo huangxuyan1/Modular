@@ -53,11 +53,13 @@ std::string mixerView(const ViewData& view);
 // A track's controls, one line each, in the table's order, each followed by
 // its modulators' controls:
 //
-//   volume: -6 dB, lane none, modulators none
-//   pan: -0.5, lane none, modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms
+//   volume: -6 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms
+//   volume.mod1.depth: -3 dB, lane none, modulators none
+//   pan: -0.5, lane none, modulators mod1 lfo sine, mod2 lfo square
 //   pan.mod1.depth: 0.5, lane none, modulators none
 //   pan.mod1.rate: 0.25 per beat, lane none, modulators none
 //   pan.mod2.depth: 0.25, lane none, modulators none
+//   pan.mod2.rate: 1 per beat, lane none, modulators none
 //   mute: off, lane none, modulators none
 //   volume: unknown
 //

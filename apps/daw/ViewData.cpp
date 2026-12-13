@@ -91,7 +91,8 @@ std::string quoted(const std::string& text) {
 
 // --- modulators --------------------------------------------------------------
 
-std::vector<ModulatorView> modulatorViews(const Workspace& project, const Control& control) {
+std::vector<ModulatorView> modulatorViews(const Workspace& project,
+                                          const Control& control) {
   std::vector<ModulatorView> views;
   for (const auto& modulator : modulatorsOf(project, control)) {
     ModulatorView shown;

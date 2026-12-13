@@ -55,7 +55,8 @@ inline float output(double signal, float depth) {
 // stepping on its follower's grid and on its value inputs' steps must look
 // at: the next grid frame, or the next frame one of `inputs` steps; `to` when
 // there is none.
-inline std::uint32_t nextLook(const ProcessContext& ctx, const TransportFollower& follower,
+inline std::uint32_t nextLook(const ProcessContext& ctx,
+                              const TransportFollower& follower,
                               std::initializer_list<PortId> inputs, std::uint32_t frame,
                               std::uint32_t to) {
   const std::uint64_t start = ctx.blockStartFrame();

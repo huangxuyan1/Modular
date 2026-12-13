@@ -895,6 +895,61 @@ they step alike.
   does not move the grid. So where the grid falls never depends on how frames are cut
   into blocks, and a passage played from the same anchor steps alike every time.
 
+## Modulator nodes
+
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+
+Nodes that move a value by themselves, in `modular/nodes/ModulatorNodes.h`, both
+header-only: an LFO that follows the beat and an envelope follower that hears audio. An
+app wires one's output into whatever value it moves, such as an input of a sum after a
+value source; the DAW makes them a control's modulators
+([daw.md](daw.md#modulators)). They know no DAW word.
+
+| Node | Ports | Behavior |
+| --- | --- | --- |
+| `LfoNode(graph, wave)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beat times the rate, times the depth |
+| `EnvelopeFollowerNode(graph, channels, attack, release)` | `transport` event, `in` audio, `depth` in; `out` | The envelope of the input's largest magnitude, times the depth |
+
+- **Following the transport.** Each keeps a [transport follower](#the-transport-follower)
+  on its `transport` input, as a clip follows the timer. While it follows, it writes a
+  step at each frame of the follower's grid, every millisecond counted from the anchor
+  that started it, and at each frame one of its value inputs steps, so a step of its
+  depth or its rate is taken on its own frame. A block's first value is the one it last
+  wrote, and a wave set between blocks is taken from the next block's first frame. So
+  where it steps never depends on how frames are cut into blocks. Before any anchor it
+  writes 0, and while stopped it holds what it last wrote. Its output is its signal
+  times its depth, written without the sign of a zero, so a modulator at depth 0 writes
+  +0 alone and a sum it feeds passes its other inputs bit for bit.
+- **The LFO's phase**, in cycles, is the beat times its rate. At an anchor that starts
+  it following (Play, a seek, a loop's wrap) it takes the beat the anchor gives times
+  the rate it reads there; from there it moves on by the beats that pass times the rate
+  it reads, so a rate that steps changes the speed from its frame, not the place in the
+  wave. A passage played from the same beat at the same rates moves alike every time,
+  and with a rate that never steps the phase is the beat times the rate exactly. A
+  tempo anchor changes how fast beats pass, not the phase.
+- **The LFO's waves**, at a phase `p` in the cycle (its fraction), from -1 to 1:
+  `sine` is sin(2πp); `triangle` rises from 0 to 1 at a quarter, falls to -1 at three
+  quarters and back to 0; `square` is 1 for the first half and -1 for the second;
+  `rising-saw` is 2p - 1 and `falling-saw` 1 - 2p. So at the start of each cycle a sine,
+  a triangle and a square are at 0, 0 and 1, and the saws jump there. Sine is the
+  default; the wave is a setting, `setWave` between blocks. `LfoNode::nameOf` and
+  `waveNamed` spell the waves as the codec and the DAW do.
+- **The LFO's rate** is in cycles per beat, held from 1/64 to 16 (`LfoNode::kSlowest`
+  and `kFastest`); a non-number reads as 1.
+- **The follower's envelope** follows the largest sample magnitude across the channels
+  of `in`, a louder sample than 1 counting as 1 and a non-number as silence, so the
+  signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
+  to that frame's magnitude: the attack's time toward a louder one, the release's toward
+  a quieter one, 10 ms and 150 ms by default and from 0 to 10000 ms, a time of 0 taking
+  it at once. They are settings, `setAttack` and `setRelease` between blocks; each
+  refuses a time out of range, changing nothing. At each anchor that starts it the
+  envelope starts at rest, 0, before that frame's sample, so a bounce does not depend
+  on what was played before it. While stopped it neither hears nor moves.
+- **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
+  the soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
+  the envelope and what they write are execution state and never saved.
+
 ## MainOutputNode
 
 Include `modular/nodes/MainOutputNode.h`; the node is header-only. It is where a

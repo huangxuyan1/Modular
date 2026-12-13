@@ -30,8 +30,8 @@ const T& nodeAs(const Graph& graph, NodeId node) {
   return static_cast<const T&>(graph.node(node));
 }
 
-const ControlKind kRate{"rate",           "per beat", LfoNode::kSlowest, LfoNode::kFastest,
-                        1.0,              false,      UnitNode::None,    nullptr};
+const ControlKind kRate{"rate", "per beat", LfoNode::kSlowest, LfoNode::kFastest, 1.0,
+                        false, UnitNode::None, nullptr};
 
 // A depth row for every units a control may have: each row of the table's
 // (a flag's as a plain number) and the rate's. Made once; never changed.
@@ -59,7 +59,8 @@ std::optional<ModulatorKind> kindOf(const Node& node) {
 }
 
 PortId outOf(const Graph& graph, NodeId node) {
-  if (typeid(graph.node(node)) == typeid(LfoNode)) return nodeAs<LfoNode>(graph, node).out();
+  if (typeid(graph.node(node)) == typeid(LfoNode))
+    return nodeAs<LfoNode>(graph, node).out();
   return nodeAs<EnvelopeFollowerNode>(graph, node).out();
 }
 
@@ -115,8 +116,9 @@ std::string modulatorName(const Control& control, std::size_t number) {
 const Modulator& numbered(const Workspace& project, NodeId track, const Control& control,
                           const std::vector<Modulator>& modulators, std::size_t number) {
   if (number < 1 || number > modulators.size())
-    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' + control.name +
-                                " has no modulator " + std::to_string(number));
+    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
+                                control.name + " has no modulator " +
+                                std::to_string(number));
   return modulators[number - 1];
 }
 
@@ -184,7 +186,8 @@ std::vector<Modulator> modulatorsOf(const Workspace& project, const Control& con
 }
 
 std::vector<Control> modulatorControls(const Workspace& project, NodeId track,
-                                       const Control& control, const Modulator& modulator) {
+                                       const Control& control,
+                                       const Modulator& modulator) {
   const auto& path = control.input.path;
   const auto& graph = project.graphAt(path);
   const auto name = modulatorName(control, modulator.number);
@@ -192,10 +195,10 @@ std::vector<Control> modulatorControls(const Workspace& project, NodeId track,
   std::vector<Control> controls;
   if (modulator.kind == ModulatorKind::Lfo) {
     const auto& lfo = nodeAs<LfoNode>(graph, modulator.node);
-    controls.push_back(
-        controlAt(project, track, depth, name + ".depth", {path, modulator.node, lfo.depth()}));
-    controls.push_back(
-        controlAt(project, track, kRate, name + ".rate", {path, modulator.node, lfo.rate()}));
+    controls.push_back(controlAt(project, track, depth, name + ".depth",
+                                 {path, modulator.node, lfo.depth()}));
+    controls.push_back(controlAt(project, track, kRate, name + ".rate",
+                                 {path, modulator.node, lfo.rate()}));
   } else {
     const auto& follower = nodeAs<EnvelopeFollowerNode>(graph, modulator.node);
     controls.push_back(controlAt(project, track, depth, name + ".depth",
@@ -252,8 +255,9 @@ std::size_t addModulator(Workspace& project, NodeId track, const Control& contro
   }
   const auto transport = transportInOf(project.graphAt(path));
   if (transport == kNoNode)
-    throw std::invalid_argument("mod: " + trackName + " needs exactly one transport input "
-                                "beside " + control.name);
+    throw std::invalid_argument("mod: " + trackName +
+                                " needs exactly one transport input beside " +
+                                control.name);
 
   buildChain(project, track, control);
   const auto chained = controlNamed(project, track, control.name);
@@ -267,7 +271,8 @@ std::size_t addModulator(Workspace& project, NodeId track, const Control& contro
   PortId out = kNoPort;
   if (kind == ModulatorKind::Lfo) {
     node = project.addNode<LfoNode>(path, LfoNode::Wave::Sine);
-    const auto rate = project.addNode<ConstFloatNode>(path, static_cast<float>(kRate.resting));
+    const auto rate =
+        project.addNode<ConstFloatNode>(path, static_cast<float>(kRate.resting));
     const auto& lfo = nodeAs<LfoNode>(graph, node);
     project.connect(path, transport, transportPort, node, lfo.transport());
     project.connect(path, rate, nodeAs<ConstFloatNode>(graph, rate).value(), node,

@@ -72,7 +72,8 @@ std::vector<Modulator> modulatorsOf(const Workspace& project, const Control& con
 
 // A modulator's own controls: its depth, then an LFO's rate.
 std::vector<Control> modulatorControls(const Workspace& project, NodeId track,
-                                       const Control& control, const Modulator& modulator);
+                                       const Control& control,
+                                       const Modulator& modulator);
 
 // Appends to `out` the controls of each of the control's modulators, each
 // followed by its own modulators' controls, depth first.

@@ -126,7 +126,8 @@ struct Song {
   Folder folder;
   std::shared_ptr<std::vector<float>> heard = std::make_shared<std::vector<float>>();
   Session session;
-  explicit Song(const std::string& tempo = "150", int beats = 8, std::uint32_t block = 500)
+  explicit Song(const std::string& tempo = "150", int beats = 8,
+                std::uint32_t block = 500)
       : session(Session::Options{
             block,
             [heard = heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
@@ -164,7 +165,8 @@ constexpr std::array<std::uint32_t, 4> kBlocks{17, 64, 97, 512};
 // One channel of an interleaved rendering.
 std::vector<float> channel(const std::vector<float>& interleaved, int which) {
   std::vector<float> samples;
-  for (std::size_t i = which; i < interleaved.size(); i += 2) samples.push_back(interleaved[i]);
+  for (std::size_t i = which; i < interleaved.size(); i += 2)
+    samples.push_back(interleaved[i]);
   return samples;
 }
 
@@ -214,7 +216,8 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   for (const auto block : kBlocks) before.push_back(song.render(block));
 
   CHECK(song.run("mod add Keys pan lfo") == "added lfo pan.mod1 to Keys\n");
-  CHECK(song.run("mod add Keys volume follower") == "added follower volume.mod1 to Keys\n");
+  CHECK(song.run("mod add Keys volume follower") ==
+        "added follower volume.mod1 to Keys\n");
   CHECK(song.run("mod add Keys pan follower") == "added follower pan.mod2 to Keys\n");
   CHECK(song.run("mod add Keys mute lfo") == "added lfo mute.mod1 to Keys\n");
   CHECK(song.run("controls Keys") ==
@@ -349,7 +352,8 @@ TEST_CASE("a depth is typed in decibels on volume and in pan units on pan, and m
   const auto quieter = DecibelsToGainNode::gainOf(-6.0f);
   for (const double beat : {0.25, 1.25, 2.4}) {
     CHECK(at(heard, 0, beat) == left.at(std::size_t(beat * 19200)) * louder);
-    CHECK(at(heard, 1, beat + 0.5) == right.at(std::size_t((beat + 0.5) * 19200)) * quieter);
+    CHECK(at(heard, 1, beat + 0.5) ==
+          right.at(std::size_t((beat + 0.5) * 19200)) * quieter);
   }
   // Around a hand-set -3 dB: +3 dB and -9 dB.
   song.run("set Keys volume -3");
@@ -387,12 +391,14 @@ TEST_CASE("a follower on volume hears the instrument before the strip, never its
   // Settled, the envelope is the note's own level, so the volume is that level
   // times -24 dB, below 0 dB. Had it heard the strip's output, it would settle
   // where its own result is its level.
-  const auto level = std::max(std::abs(plain.at(2 * 40000)), std::abs(plain.at(2 * 40000 + 1)));
+  const auto level =
+      std::max(std::abs(plain.at(2 * 40000)), std::abs(plain.at(2 * 40000 + 1)));
   REQUIRE(level > 0.05f);
   const auto expected = DecibelsToGainNode::gainOf(static_cast<float>(-24.0 * level));
   for (const std::size_t frame : {40000u, 50000u, 70001u}) {
     CAPTURE(frame);
-    CHECK(heard.at(2 * frame) == doctest::Approx(plain.at(2 * frame) * expected).epsilon(1e-5));
+    CHECK(heard.at(2 * frame) ==
+          doctest::Approx(plain.at(2 * frame) * expected).epsilon(1e-5));
   }
   // Its attack: it ducks within tens of milliseconds, not at once.
   CHECK(std::abs(heard.at(2 * 100)) > std::abs(plain.at(2 * 40000) * expected));
@@ -426,7 +432,8 @@ TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, an
   const double most = 0.5 * 2 * 3.14159265 * 1.5 / 19200 * 1.5;
   double largest = 0;
   for (std::size_t frame = 500; frame < 8 * 19200 - 500; ++frame)
-    largest = std::max(largest, double(std::abs(pan(stepping, frame) - pan(stepping, frame - 1))));
+    largest = std::max(
+        largest, double(std::abs(pan(stepping, frame) - pan(stepping, frame - 1))));
   CHECK(largest < most);
   CHECK(largest > 0.5 * 2 * 3.14159265 * 0.5 / 19200 * 0.5);
 
@@ -510,7 +517,8 @@ TEST_CASE("an LFO moves alike on every pass of a loop, as the bounce moves there
   double apart = 0;
   for (std::size_t frame = 4800; frame < pass; ++frame)
     for (std::size_t c = 0; c < 2; ++c)
-      apart = std::max(apart, double(std::abs(*(at(0, frame) + c) - *(at(1, frame) + c))));
+      apart = std::max(apart,
+                       double(std::abs(*(at(0, frame) + c) - *(at(1, frame) + c))));
   CHECK(apart < 1e-6);
   CHECK_FALSE(std::equal(at(0, 0), at(0, kRamp), at(1, 0)));
   song.run("stop");
@@ -610,7 +618,8 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
       {"mod add Keys solo lfo", "error: control: Keys has no control named solo\n"},
       {"mod add Keys pan.mod2.depth lfo",
        "error: control: Keys has no control named pan.mod2.depth\n"},
-      {"mod remove Keys pan", "error: usage: mod remove <track> <control> <modulators>\n"},
+      {"mod remove Keys pan",
+       "error: usage: mod remove <track> <control> <modulators>\n"},
       {"mod remove Keys pan 2", "error: mod: Keys pan has no modulator 2\n"},
       {"mod remove Keys mute 1", "error: mod: Keys mute has no modulator 1\n"},
       {"mod remove Keys pan 0", "error: mod: Keys pan has no modulator 0\n"},
@@ -619,20 +628,23 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
       {"mod remove Keys pan 1,1", "error: mod: modulator 1 is named twice\n"},
       {"mod wave Keys pan 1",
        "error: usage: mod wave <track> <control> <modulator> <wave>\n"},
-      {"mod wave Keys pan one sine", "error: mod: a modulator is a number such as 2: one\n"},
+      {"mod wave Keys pan one sine",
+       "error: mod: a modulator is a number such as 2: one\n"},
       {"mod wave Keys pan 2 sine", "error: mod: Keys pan has no modulator 2\n"},
       {"mod wave Keys pan 1 saw",
        "error: mod: a wave is sine, triangle, square, rising-saw or falling-saw: saw\n"},
       {"mod wave Keys volume 1 square",
        "error: mod: Keys volume.mod1 is a follower, which has no wave\n"},
-      {"set Keys pan.mod1.depth x", "error: pan.mod1.depth: must be a finite number: x\n"},
+      {"set Keys pan.mod1.depth x",
+       "error: pan.mod1.depth: must be a finite number: x\n"},
       {"set Keys pan.mod1.depth inf",
        "error: pan.mod1.depth: must be a finite number: inf\n"},
       {"set Keys pan.mod1.depth 1e39",
        "error: pan.mod1.depth: must be a finite number: 1e39\n"},
       {"set Keys pan.mod1.rate 0.01",
        "error: pan.mod1.rate: must be from 0.015625 to 16: 0.01\n"},
-      {"set Keys pan.mod1.rate 17", "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n"},
+      {"set Keys pan.mod1.rate 17",
+       "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n"},
       {"set Keys volume.mod1.rate 1",
        "error: control: Keys has no control named volume.mod1.rate\n"},
       {"set Keys pan.mod1 1", "error: control: Keys has no control named pan.mod1\n"},
@@ -647,7 +659,8 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
   CHECK(song.run("undo") == "undid mod add Keys volume follower\n");
   // Any finite depth, a negative one included, and the rate's two ends.
   CHECK(song.run("set Keys pan.mod1.depth -250.5") == "Keys pan.mod1.depth -250.5\n");
-  CHECK(song.run("set Keys pan.mod1.rate 0.015625") == "Keys pan.mod1.rate 0.016 per beat\n");
+  CHECK(song.run("set Keys pan.mod1.rate 0.015625") ==
+        "Keys pan.mod1.rate 0.016 per beat\n");
   CHECK(song.run("set Keys pan.mod1.rate 16") == "Keys pan.mod1.rate 16 per beat\n");
 }
 
@@ -677,7 +690,8 @@ TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by so
   const std::string refusal =
       "error: control: Keys pan is wired in a way the DAW cannot read\n";
   CHECK(song.refused("mod add Keys pan lfo") == refusal);
-  CHECK(song.refused("mod remove Keys pan 1") == "error: mod: Keys pan has no modulator 1\n");
+  CHECK(song.refused("mod remove Keys pan 1") ==
+        "error: mod: Keys pan has no modulator 1\n");
   CHECK(song.refused("set Keys pan.mod1.depth 1") ==
         "error: control: Keys has no control named pan.mod1.depth\n");
   CHECK(daw::projectSnapshot(project) == before);
@@ -825,7 +839,8 @@ TEST_CASE("mod add on a track without a strip gives every track one, in its step
   const auto bass = session.view().tracks.at(0).id;
   CHECK_FALSE(daw::stripOf(session.workspace(), bass));
   CHECK(runOk(session, "mod add Bass pan lfo") == "added lfo pan.mod1 to Bass\n");
-  for (const auto& track : session.view().tracks) CHECK(daw::stripOf(session.workspace(), track.id));
+  for (const auto& track : session.view().tracks)
+    CHECK(daw::stripOf(session.workspace(), track.id));
   CHECK(runOk(session, "undo") == "undid mod add Bass pan lfo\n");
   CHECK(daw::projectSnapshot(session.workspace()) == opened);
 }

@@ -120,6 +120,9 @@ and nothing is escaped, so a Windows path reads as typed.
 | `mixer` | Lists every track's volume, pan, mute and solo |
 | `controls <track>` | Lists the track's controls and their hand-set values (see [Controls](#controls)) |
 | `set <track> <control> <value>` | Moves the track's control by hand, as `track volume` moves its volume |
+| `mod add <track> <control> lfo\|follower` | Adds an LFO or an envelope follower to the control, at depth 0 (see [Modulators](#modulators)) |
+| `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
+| `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
@@ -470,8 +473,9 @@ unchanged; level is a gain node's job.
 
 ## Controls
 
-A **control** is a value input the DAW lets a user move by hand, and later automate and
-modulate: a track's volume, pan and mute so far. The kernel and the workspace see a
+A **control** is a value input the DAW lets a user move by hand, modulate, and later
+automate: a track's volume, pan and mute, and the depths and rates of their
+[modulators](#modulators), so far. The kernel and the workspace see a
 value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
 control once: its name in commands, how its input is found (by node types, wires and
 ports, never by an annotation), its units, its range, its resting value, whether it is
@@ -483,6 +487,11 @@ the views work from the table, and nothing else in the DAW knows a control by ki
 | A track's volume | `volume` | decibels, `-inf` to 6 | 0 | the strip's volume gain, `gain` | decibels to gain |
 | A track's pan | `pan` | -1, full left, to 1 | 0 | the strip's pan node, `pan` | none |
 | A track's mute | `mute` | a flag, `off` or `on` | `off` | the strip's mute-solo gate, `mute` | none |
+| A modulator's depth | `<control>.mod<n>.depth` | the modulated control's units, any finite number | 0 | the modulator's `depth` | none |
+| An LFO's rate | `<control>.mod<n>.rate` | cycles per beat (`per beat`), 1/64 to 16 | 1 | the LFO's `rate` | none |
+
+A modulator's controls are not rows of the table: they are read through their
+modulator, as the rows below them describe.
 
 Solo is not a control: the DAW keeps it out of automation as a listening switch.
 
@@ -496,15 +505,18 @@ Keys volume -9 dB
 ```
 
 - **`controls <track>`** lists the track's controls in the table's order, each with its
-  hand-set value, its lane and its modulators; every control has `lane none` and
-  `modulators none` until lanes and modulators arrive. A track made before strips
-  lists its strip's controls at their resting values, as the mixer view shows them.
+  hand-set value, its lane and its modulators, and each followed by its modulators'
+  controls, and theirs, depth first; every control has `lane none` until lanes arrive.
+  A track made before strips lists its strip's controls at their resting values, as
+  the mixer view shows them.
 - **`set <track> <control> <value>`** moves the control by hand. It takes what the
   control's range allows: decibels up to 6 or `-inf` for a volume, -1 to 1 for a pan,
   `on` or `off` for a flag. It refuses anything else, saying what it takes, and a
   control the track does not have, and changes nothing. On a track without a strip it
   gives every track without one a strip, as the mixer commands do, in the command's
   one step of undo.
+  It moves a modulator's depth or rate as it moves any control: `set Keys
+  pan.mod1.depth 0.5`. A depth takes any finite number, and a rate 1/64 to 16.
   It replies with what the control now holds, as `track volume` does. `track volume`,
   `track pan` and `track mute` move the same controls the same way, and `set` lines
   under one `gesture` key are one step of undo.
@@ -515,7 +527,7 @@ Keys volume -9 dB
   ```
   hand-set value ──► select ──► sum ──► [unit node] ──► control input
                        ▲         ▲
-              (a lane, later)  (modulators, later)
+              (a lane, later)  modulators
   ```
 
   The select's switch picks the hand-set value until a lane is wired to its second
@@ -529,8 +541,8 @@ Keys volume -9 dB
   such number, so nothing heard changes. Every level typed into this DAW has one. A
   factor that no float number of decibels makes, which only a level that is not a
   float, typed into a DAW before controls, can have, and then only some quieter than
-  -8 dB, takes the nearest, a change of at most one float rounding of the factor. No
-  command builds a chain yet; the lane, modulator and controller commands will.
+  -8 dB, takes the nearest, a change of at most one float rounding of the factor.
+  `mod add` builds a control's chain; the lane and controller commands will too.
 - **Read the same either way.** `controls`, `set`, the mixer commands and the views read
   a control the same with a chain as without one, and moving a chained control sets
   its value source and its select's switch to the hand-set value in one batch, a value
@@ -542,7 +554,93 @@ Keys volume -9 dB
   shape the table does not know, lists as `volume: unknown`, and its view record's
   value is `none`. `set` and the mixer command on it are refused with the reason and
   change nothing: `error: control: Keys volume is wired in a way the DAW cannot read`.
-  The mixer view shows such a control at its resting value.
+  The mixer view shows such a control at its resting value. A chain whose sum is fed
+  by anything but its base and its modulators is such a shape.
+
+### Modulators
+
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+
+A **modulator** moves a control by itself: an **LFO**, which follows the beat, or an
+**envelope follower**, which follows the track's own playing. It is a node in the
+control's track whose output feeds one input of the control's sum beside the base, so
+what it writes is added to the hand-set value
+([node-io.md](node-io.md#modulator-nodes), `apps/daw/Modulators.h`). One modulator
+modulates one control.
+
+```
+daw> mod add Keys pan lfo
+added lfo pan.mod1 to Keys
+daw> set Keys pan.mod1.depth 0.5
+Keys pan.mod1.depth 0.5
+daw> set Keys pan.mod1.rate 0.25
+Keys pan.mod1.rate 0.25 per beat
+daw> mod wave Keys pan 1 square
+Keys pan.mod1 wave square
+daw> mod add Keys volume follower
+added follower volume.mod1 to Keys
+daw> controls Keys
+volume: 0 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms
+volume.mod1.depth: 0 dB, lane none, modulators none
+pan: 0, lane none, modulators mod1 lfo square
+pan.mod1.depth: 0.5, lane none, modulators none
+pan.mod1.rate: 0.25 per beat, lane none, modulators none
+mute: off, lane none, modulators none
+```
+
+- **`mod add <track> <control> lfo|follower`** adds a modulator to any control the
+  track lists, a modulator's own included. It builds the control's chain in the same
+  step if the control has none. A new modulator's depth is 0, and a new LFO is a sine
+  at 1 cycle a beat, so nothing heard changes. On a track without a strip it gives
+  every track without one a strip, as `set` does.
+- **Numbers.** A modulator is numbered among its control's modulators from 1, in the
+  order the sum's inputs run, which is the order they were added: a new one is last,
+  and removing one numbers those after it one lower, as removing a note numbers the
+  notes after it.
+- **Its controls.** A modulator's depth and an LFO's rate are controls of their own,
+  named `<control>.mod<n>.depth` and `<control>.mod<n>.rate`: listed by `controls`
+  after the control they modulate, moved by `set`, and taking modulators through the
+  same commands, so `mod add Keys pan.mod1.rate lfo` makes a sway speed up and slow
+  down, and `mod add Keys pan.mod1.depth lfo` makes it swell.
+- **Depth.** A depth is typed in the modulated control's units: decibels for a volume
+  (`dB`), -1 to 1 for a pan, and a plain number for a mute, whose sum is set from 0.5;
+  a depth of a rate is in cycles per beat. It may be any finite number. The sum adds
+  each modulator's output before the unit node, so a volume's depth adds decibels and
+  the DAW converts nothing. What the sum makes is held to the control's range by the
+  node that reads it: a pan past full right stays full right, a volume above +6 dB
+  stays at +6 dB, and the LFO holds its rate from 1/64 to 16.
+- **The LFO** follows the track's transport input. Its phase is the beat times its
+  rate: at Play, a seek or a loop's wrap it starts from the beat there, and from there
+  it moves on at the rate it reads, so a rate that steps changes the speed without a
+  jump in the wave, and a passage played from the same beat sways alike every time,
+  each pass of a loop included. Its waves are `sine` (the default), `triangle`,
+  `square`, `rising-saw` and `falling-saw`, from -1 to 1; at the start of each cycle a
+  sine, a triangle and a square are at 0, 0 and 1, and the saws jump there. It steps
+  every millisecond, so a square's edge is heard on the first millisecond of the grid
+  at or after its beat.
+- **The envelope follower** hears the track's instrument output before the strip, so a
+  follower on the track's volume never hears its own result. Its signal, from 0 to 1,
+  full scale being 1, rises with an attack of 10 ms and falls with a release of 150 ms;
+  it starts at rest at Play, a seek and a loop's wrap, so a bounce does not depend on
+  what was played before. Its attack and release are settings, saved, that no command
+  sets yet. It is refused on any control whose wire leads into the instrument it hears,
+  saying why: `error: mod: a follower hears Keys's instrument, which instrument.pan
+  feeds`. No control of today's table does; the instrument's controls will.
+- **`mod remove <track> <control> <modulators>`** removes modulators, named by number
+  as notes are, `2`, `1,3` or `2-4`, each with its depth and rate and anything on them,
+  their own modulators included. The control keeps its chain, which passes the
+  hand-set value bit for bit.
+- **`mod wave <track> <control> <modulator> <wave>`** sets an LFO's wave, and is
+  refused for a follower, which has none.
+- Each command is one step of undo, refuses what it cannot do and changes nothing then,
+  and is no step of undo when it changes nothing, as a wave the LFO already has. While
+  playing, a depth, a rate and a wave are value changes and build no Engine; adding or
+  removing a modulator is a structural edit, and the next Engine carries the running
+  nodes over, the new modulator starting from the timer's place anchor
+  ([Editing while playing](#editing-while-playing)).
+- **Saved and not.** A modulator's wiring, depth, rate, wave, attack and release are
+  saved; what it writes never is. Modulators are found by node types and wires, so a
+  project with every annotation stripped finds them and bounces the same bytes.
 
 ## Save, Open and linked files
 
@@ -709,11 +807,14 @@ return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, the playhead in beats, the loop's range and switch and, while
 playing, the meter levels); each
 track with its id, number, name, instrument description, volume, pan, mute and solo,
-its [controls](#controls), each with its name, units and hand-set value, and
-below it each clip with its id, number, name and window: its start, length and offset in
-beats, its notes, each with its number, start in the content's beats, length, key,
-velocity and channel, and the count of its other messages; one entry for each top-level
-node the DAW does not recognize; and the violations and node warnings. `tracks`,
+its [controls](#controls), each with its name, units and hand-set value and its
+[modulators](#modulators), each with its number, kind, settings (an LFO's wave, a
+follower's attack and release) and the names of its own controls, which follow it among
+the track's controls, and below it each clip with its id, number, name and window: its
+start, length and offset in beats, its notes, each with its number, start in the
+content's beats, length, key, velocity and channel, and the count of its other
+messages; one entry for each top-level node the DAW does not recognize; and the
+violations and node warnings. `tracks`,
 `arrangement`, `mixer`, `controls`, `notes`, `status` and `problems` print it,
 and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
 the timer and whether the session plays do not. Later fields are added as new members,
@@ -738,14 +839,21 @@ track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volum
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
   control name "volume" units "dB" value 0
   control name "pan" units "" value 0
+    modulator number 1 kind lfo wave square depth "pan.mod1.depth" rate "pan.mod1.rate"
+  control name "pan.mod1.depth" units "" value 0.5
+  control name "pan.mod1.rate" units "per beat" value 0.25
   control name "mute" units "flag" value off
   clip #42 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
-A track's controls follow its line, in the table's order, each indented by two spaces;
-a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A clip's
+A track's controls follow its line, in the table's order, each indented by two spaces
+and followed by its modulators' controls, depth first; a flag's value is `on` or `off`,
+and a value the DAW cannot read is `none`. A control's modulators follow its line, by
+number, each indented by four spaces: `kind lfo wave square` or `kind follower attack
+10 release 150` (milliseconds), then `depth` and an LFO's `rate`, the names of its own
+controls. A clip's
 notes follow its line, by number, each indented by four spaces. Each record is
 a keyword and then pairs of a key and a value. Numbers are written in their shortest
 exact form, a silent volume as `-inf` and a flag as `on` or `off`; text is quoted, with
@@ -949,6 +1057,10 @@ undid track add Pad sounds/pad.sf2
 - **The mixer.** `track volume`, `pan`, `mute` and `solo` each set a value source the
   strip reads at its next block. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
+- **Modulators.** `set` on a depth or a rate and `mod wave` are value changes, taken at
+  the next block. `mod add` and `mod remove` are structural edits; a new modulator
+  starts following at the timer's place anchor, an LFO at the beat there times its
+  rate and a follower at rest, and steps on a grid counted from that anchor.
 - **The first `loop` on a project saved before the loop** replaces the timer while it
   plays. The new timer plays on from the beat heard, which releases held notes once;
   an `undo` gives the old timer back the same way.
