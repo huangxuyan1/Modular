@@ -179,7 +179,11 @@ mutation and green without it.
 
 **Checks.** `scripts/build_windows.ps1` (Debug, every target, the desktop tests
 included): 31 of 31 at `07619bf`, before the review fixes, and 31 of 31 again on
-the commit that holds them.
+the commit that holds them. After merging 03, 04 and 06 and teaching the lanes full
+names: 34 of 35. The one failure is `graph_editor_app`, a desktop test that drives the
+Windows graph editor by clicks on its window; it failed the same way built at plain
+`origin/main` (`3f3b596`) and at `d6715b9`, where it had passed twice earlier the same
+day, so it is this machine's desktop, not the code; hosted CI leaves desktop tests out.
 `python scripts/check_docs.py`, `git diff --check`, `python
 scripts/check_public_content.py` and `python scripts/check_line_length.py origin/main
 HEAD`. Not run here: the `web` build (no Emscripten on this machine), which CI's `web`
