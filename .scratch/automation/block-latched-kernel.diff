@@ -14,7 +14,7 @@ step tests and the claim's demo (ticket 15) fail, and take it back:
 diff --git a/kernel/include/modular/Buffers.h b/kernel/include/modular/Buffers.h
 --- a/kernel/include/modular/Buffers.h
 +++ b/kernel/include/modular/Buffers.h
-@@ -222,3 +222,4 @@ public:
+@@ -223,3 +223,4 @@ public:
      assert(slot_ != nullptr);
 -    return slot_->bytesAt(frameOffset);
 +    static_cast<void>(frameOffset); // block-latched again: the offset is ignored
