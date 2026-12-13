@@ -162,5 +162,11 @@ the existing node test line it had changed is back as it was.
 **Checks.** Debug, all targets: 27 of 28 tests passed in the first full run; the 28th,
 `graph_editor_app`, failed with "app did not close normally" while two other sessions
 built beside it, and passed when run again; it never uses a clip. After the review
-fixes: `node_tests`, `daw_tests`, `daw_controller_tests`, `daw_cli_tests` and
-`graph_editor_app` pass.
+fixes: Debug, all targets, 28 of 28 pass. The `web` preset, built here with emsdk under
+Node on this Windows host: `node_tests` passes, and `daw_controller_tests` passes but
+for its save-and-reopen case, which cannot find the linked soundfont again; `daw_tests`'
+own save-and-reopen case fails the same way on this host, on code this ticket does not
+touch, so it is Node on Windows, and CI runs the web job on Linux.
+`daw_controller_tests` links with memory growth and Node's raw file system, as
+`daw_tests` does. `check_docs.py`, `git diff --check`, `check_public_content.py` and
+`check_line_length.py origin/main HEAD` pass.

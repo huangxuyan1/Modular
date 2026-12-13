@@ -382,6 +382,10 @@ add_executable(daw_controller_tests tests/test_daw_controllers.cpp)
 target_include_directories(daw_controller_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_controller_tests PRIVATE modular_daw)
 add_test(NAME daw_controller_tests COMMAND daw_controller_tests)
+if(EMSCRIPTEN)
+  # Under Node, as daw_tests: it bounces songs and writes files.
+  target_link_options(daw_controller_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+endif()
 
 add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
