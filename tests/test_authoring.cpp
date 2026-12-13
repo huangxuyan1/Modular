@@ -676,20 +676,33 @@ sf2test::Bytes twoPresetSoundFont() {
 
 // Start -> a MIDI block of two overlapping notes -> a soundfont node, empty
 // until a test loads it. Every node has a codec, so the graph saves as authored.
+// A node with control inputs has its volume, pan and expression each fed by a
+// constant at rest, so it plays as a node without them: its other controls
+// rest at zero, which an unwired input reads.
 struct SoundFontGraph {
   Workspace workspace;
   NodeId start = kNoNode, notes = kNoNode, synth = kNoNode;
-  SoundFontGraph() {
+  explicit SoundFontGraph(
+      SoundFontNode::Controls controls = SoundFontNode::Controls::kHeld) {
     auto& graph = workspace.graph();
     start = graph.addNode<ManualTriggerNode>();
     notes = graph.addNode<MidiBlockNode>(std::vector<MidiBlockNode::Entry>{
         {7, {0x90, 60, 100}}, {13, {0x91, 67, 90}}, {1031, {0x80, 60, 0}},
         {1307, {0x81, 67, 0}}});
-    synth = graph.addNode<SoundFontNode>();
+    synth = graph.addNode<SoundFontNode>(controls);
     auto& midi = static_cast<MidiBlockNode&>(graph.node(notes));
     graph.connect(start, static_cast<ManualTriggerNode&>(graph.node(start)).trigger(),
                   notes, midi.trigger());
     graph.connect(notes, midi.midi(), synth, synthNode().midiIn());
+    if (!synthNode().hasControlInputs()) return;
+    using Control = SoundFontNode::Control;
+    for (const auto& [control, rest] :
+         {std::pair{Control::kVolume, 100.0f}, std::pair{Control::kPan, 64.0f},
+          std::pair{Control::kExpression, 127.0f}}) {
+      const auto source = graph.addNode<ConstFloatNode>(rest);
+      graph.connect(source, static_cast<ConstFloatNode&>(graph.node(source)).value(),
+                    synth, synthNode().controlIn(control));
+    }
   }
   SoundFontNode& synthNode() {
     return static_cast<SoundFontNode&>(workspace.graph().node(synth));
@@ -822,13 +835,48 @@ TEST_CASE("the primitive codecs alone refuse a graph holding a soundfont node") 
   CHECK(unsaved.str().empty());
 }
 
+namespace {
+
+const std::vector<std::pair<SoundFontNode::Control, std::string>> kControlInputs{
+    {SoundFontNode::Control::kSustain, "sustain"},
+    {SoundFontNode::Control::kModWheel, "mod-wheel"},
+    {SoundFontNode::Control::kVolume, "volume"},
+    {SoundFontNode::Control::kPan, "pan"},
+    {SoundFontNode::Control::kExpression, "expression"},
+    {SoundFontNode::Control::kPitchBend, "pitch-bend"},
+    {SoundFontNode::Control::kPressure, "pressure"}};
+
+// The head of a hand-written graph holding one soundfont record of `kind` at
+// `version`, node 3, up to its settings, and the inputs such a record lists:
+// `midi` and, from version 2, the seven controls, as graph version 1 writes
+// ports.
+std::string soundFontRecordHead(const std::string& kind, int version) {
+  return std::string("MODULAR_GRAPH 1\nNEXT ") + (version == 1 ? "4" : "11") +
+         "\nNODES 1\nNODE 3 \"" + kind + "/" + std::to_string(version) + "\"\n";
+}
+
+std::string soundFontRecordInputs(int version) {
+  if (version == 1) return "INPUTS 1\nPORT 1 2 2 \"midi\"\n";
+  std::string text = "INPUTS 8\nPORT 1 2 2 \"midi\"\n";
+  int id = 4;
+  for (const auto& [control, name] : kControlInputs)
+    text += "PORT " + std::to_string(id++) + " 1 3 \"" + name + "\"\n";
+  return text;
+}
+
+} // namespace
+
 TEST_CASE("corrupt saved soundfont content fails open without replacing the current graph") {
   using sf2test::Bytes;
-  const auto encoded = [](const std::string& settings, const Bytes& content,
-                          const std::string& out = "PORT 2 0 2 \"out\"") {
-    return "MODULAR_GRAPH 1\nNEXT 4\nNODES 1\nNODE 3 \"modular.soundfont/1\"\n"
+  // Either version of the codec: they share their settings and content.
+  int version = 0;
+  SUBCASE("version 1") { version = 1; }
+  SUBCASE("version 2") { version = 2; }
+  const auto encoded = [version](const std::string& settings, const Bytes& content,
+                                 const std::string& out = "PORT 2 0 2 \"out\"") {
+    return soundFontRecordHead("modular.soundfont", version) +
         "SETTINGS \"" + settings + "\"\nCONTENT \"" + bytesHex(content) + "\"\n"
-        "POSITION 0 0\nINPUTS 1\nPORT 1 2 2 \"midi\"\nOUTPUTS 1\n" + out +
+        "POSITION 0 0\n" + soundFontRecordInputs(version) + "OUTPUTS 1\n" + out +
         "\nWIRES 0\nEND\n";
   };
   const auto codecs = soundFontClientCodecs();
@@ -944,7 +992,8 @@ std::vector<NodeCodec> linkClientCodecs(std::shared_ptr<MemoryFiles> memory,
 // A graph whose soundfont node is linked to project/sounds/piano.sf2 and plays
 // the sine preset with one voice, so the second note meets a full pool.
 struct LinkedGraph : SoundFontGraph {
-  LinkedGraph() {
+  explicit LinkedGraph(SoundFontNode::Controls controls = SoundFontNode::Controls::kHeld)
+      : SoundFontGraph(controls) {
     synthNode().loadLinked("project/sounds/piano.sf2", twoPresetSoundFont());
     synthNode().setPreset(1, 5);
     synthNode().setVoiceLimit(1);
@@ -1173,12 +1222,17 @@ TEST_CASE("the whole-file codec refuses a linked soundfont whose file is missing
 }
 
 TEST_CASE("malformed soundfont link settings fail open and keep the current graph") {
-  const auto encoded = [](const std::string& settings, const std::string& content = "") {
+  // Either version of the codec: they share their settings.
+  int version = 0;
+  SUBCASE("version 1") { version = 1; }
+  SUBCASE("version 2") { version = 2; }
+  const auto encoded = [version](const std::string& settings,
+                                 const std::string& content = "") {
     std::ostringstream text;
-    text << "MODULAR_GRAPH 1\nNEXT 4\nNODES 1\nNODE 3 \"modular.soundfont-link/1\"\n"
-            "SETTINGS " << std::quoted(settings) << "\nCONTENT \"" << content << "\"\n"
-            "POSITION 0 0\nINPUTS 1\nPORT 1 2 2 \"midi\"\nOUTPUTS 1\nPORT 2 0 2 \"out\"\n"
-            "WIRES 0\nEND\n";
+    text << soundFontRecordHead("modular.soundfont-link", version)
+         << "SETTINGS " << std::quoted(settings) << "\nCONTENT \"" << content << "\"\n"
+            "POSITION 0 0\n" << soundFontRecordInputs(version)
+         << "OUTPUTS 1\nPORT 2 0 2 \"out\"\nWIRES 0\nEND\n";
     return text.str();
   };
   const auto memory = std::make_shared<MemoryFiles>();
@@ -1233,6 +1287,180 @@ TEST_CASE("malformed soundfont link settings fail open and keep the current grap
   }
   CHECK_THROWS_WITH_AS(soundFontLinkCodecs({"project", nullptr}),
                        "persistence: a link codec needs a loader", std::invalid_argument);
+}
+
+namespace {
+
+// A soundfont codec's two versions as a client passes them, whole or linked,
+// with the kind's name and how each saves the linked graph's node.
+struct SoundFontForm {
+  std::string kind;
+  std::vector<NodeCodec> codecs;
+  std::string content; // its SETTINGS and CONTENT lines
+};
+
+std::vector<SoundFontForm> soundFontForms(std::shared_ptr<MemoryFiles> memory) {
+  return {{"modular.soundfont", soundFontClientCodecs(),
+           "SETTINGS \"loaded 1 5 1\"\nCONTENT \"" + bytesHex(twoPresetSoundFont()) +
+               "\"\n"},
+          {"modular.soundfont-link", linkClientCodecs(std::move(memory)),
+           "SETTINGS \"linked \\\"sounds/piano.sf2\\\" 1 5 1\"\nCONTENT \"\"\n"}};
+}
+
+// `text` with its one `from` replaced by `to`.
+std::string swapped(std::string text, const std::string& from, const std::string& to) {
+  const auto at = text.find(from);
+  REQUIRE(at != std::string::npos);
+  REQUIRE(text.find(from, at + 1) == std::string::npos);
+  return text.replace(at, from.size(), to);
+}
+
+} // namespace
+
+TEST_CASE("a soundfont node with control inputs saves as version 2 of either codec "
+          "and reopens with them") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
+  // Its controls rest, so it renders what a node without them renders.
+  LinkedGraph plain;
+  const auto expected = renderSoundFont(plain.workspace, plain, 48000, 17);
+  REQUIRE(sounds(expected));
+  for (const auto& form : soundFontForms(memory)) {
+    CAPTURE(form.kind);
+    LinkedGraph authored(SoundFontNode::Controls::kInputs);
+    const auto text = authored.saved(form.codecs);
+    CHECK(text.find('"' + form.kind + "/2\"\n" + form.content + "INPUTS 8\n") !=
+          std::string::npos);
+    CHECK(text.find(form.kind + "/1") == std::string::npos);
+    std::istringstream file(text);
+    auto reopened = openGraph(file, form.codecs);
+    auto& node = static_cast<SoundFontNode&>(reopened.graph().node(authored.synth));
+    REQUIRE(node.ready());
+    REQUIRE(node.hasControlInputs());
+    // Its inputs keep their ids and names, and so their wires.
+    const auto inputs = node.inputs();
+    REQUIRE(inputs.size() == 1 + kControlInputs.size());
+    for (std::size_t i = 0; i < kControlInputs.size(); ++i) {
+      const auto& [control, name] = kControlInputs[i];
+      CAPTURE(name);
+      CHECK(node.controlIn(control) == authored.synthNode().controlIn(control));
+      CHECK(inputs[i + 1].id == node.controlIn(control));
+      CHECK(inputs[i + 1].name == name);
+    }
+    CHECK(node.bank() == 1);
+    CHECK(node.program() == 5);
+    CHECK(node.voiceLimit() == 1);
+    std::stringstream again;
+    saveGraph(reopened, again, form.codecs);
+    CHECK(again.str() == text);
+    for (const std::uint32_t block : {17u, 127u}) {
+      CAPTURE(block);
+      std::istringstream copy(text);
+      auto rendered = openGraph(copy, form.codecs);
+      CHECK(renderSoundFont(rendered, authored, 48000, block) == expected);
+    }
+  }
+  // An empty node keeps its inputs too.
+  SoundFontGraph empty(SoundFontNode::Controls::kInputs);
+  empty.synthNode().setVoiceLimit(9);
+  for (const auto& form : soundFontForms(memory)) {
+    CAPTURE(form.kind);
+    std::stringstream saved;
+    saveGraph(empty.workspace, saved, form.codecs);
+    CHECK(saved.str().find('"' + form.kind + "/2\"\nSETTINGS \"empty 9\"\n") !=
+          std::string::npos);
+    auto reopened = openGraph(saved, form.codecs);
+    const auto& node =
+        static_cast<const SoundFontNode&>(reopened.graph().node(empty.synth));
+    CHECK(!node.ready());
+    CHECK(node.hasControlInputs());
+    CHECK(node.voiceLimit() == 9);
+  }
+}
+
+TEST_CASE("version 1 of either soundfont codec opens as a node without control inputs "
+          "and saves as version 1 again") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
+  for (const auto& form : soundFontForms(memory)) {
+    CAPTURE(form.kind);
+    LinkedGraph authored;
+    const auto text = authored.saved(form.codecs);
+    CHECK(text.find('"' + form.kind + "/1\"\n" + form.content + "INPUTS 1\n") !=
+          std::string::npos);
+    std::istringstream file(text);
+    auto reopened = openGraph(file, form.codecs);
+    const auto& node =
+        static_cast<const SoundFontNode&>(reopened.graph().node(authored.synth));
+    CHECK(node.ready());
+    CHECK(!node.hasControlInputs());
+    CHECK(node.inputs().size() == 1);
+    std::stringstream again;
+    saveGraph(reopened, again, form.codecs);
+    CHECK(again.str() == text);
+  }
+}
+
+TEST_CASE("a soundfont record whose ports do not fit its version fails open and "
+          "keeps the current graph") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& form : soundFontForms(memory)) {
+    CAPTURE(form.kind);
+    const auto with = LinkedGraph(SoundFontNode::Controls::kInputs).saved(form.codecs);
+    const auto without = LinkedGraph().saved(form.codecs);
+    const auto one = '"' + form.kind + "/1\"", two = '"' + form.kind + "/2\"";
+    // The pressure input, which no wire names: its line in the saved list.
+    const auto pressureAt = with.find("\"pressure\"");
+    REQUIRE(pressureAt != std::string::npos);
+    const auto lineAt = with.rfind("PORT ", pressureAt);
+    const auto line = with.substr(lineAt, with.find('\n', pressureAt) + 1 - lineAt);
+    // The same port as an event<midi> input.
+    const auto midi = PortType::event(subtype::Midi);
+    std::ostringstream event;
+    event << line.substr(0, line.find(' ', 5)) << ' '
+          << static_cast<unsigned>(midi.domain) << ' ' << midi.sub << ' '
+          << midi.channels << " \"pressure\"\n";
+    struct Bad {
+      std::string what, text;
+    };
+    for (const auto& bad : std::vector<Bad>{
+             {"version 1 with control inputs", swapped(with, two, one)},
+             {"version 2 without them", swapped(without, one, two)},
+             {"version 2 an input short",
+              swapped(swapped(with, line, ""), "INPUTS 8\n", "INPUTS 7\n")},
+             {"version 2 with an event input for a control",
+              swapped(with, line, event.str())}}) {
+      CAPTURE(bad.what);
+      std::istringstream input(bad.text);
+      CHECK_THROWS_AS(current = openGraph(input, form.codecs), std::invalid_argument);
+      CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    }
+  }
+}
+
+TEST_CASE("a soundfont node with control inputs saves only with its own ports") {
+  const auto memory = std::make_shared<MemoryFiles>();
+  for (const auto& form : soundFontForms(memory)) {
+    CAPTURE(form.kind);
+    std::ostringstream output;
+    Workspace derived;
+    derived.graph().addNode<DerivedSoundFontNode>(SoundFontNode::Controls::kInputs);
+    CHECK_THROWS_WITH_AS(saveGraph(derived, output, form.codecs),
+                         "save: unsupported node kind; graph was not saved",
+                         std::invalid_argument);
+    Workspace short_;
+    const auto id =
+        short_.graph().addNode<SoundFontNode>(SoundFontNode::Controls::kInputs);
+    const auto& node = static_cast<const SoundFontNode&>(short_.graph().node(id));
+    short_.graph().removePort(id, node.controlIn(SoundFontNode::Control::kPan));
+    CHECK_THROWS_WITH_AS(saveGraph(short_, output, form.codecs),
+                         "save: unsupported primitive port configuration",
+                         std::invalid_argument);
+    CHECK(output.str().empty());
+  }
 }
 
 TEST_CASE("linked files beside a graph file are read from disk and a deleted one warns") {
