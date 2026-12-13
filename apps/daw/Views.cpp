@@ -96,6 +96,24 @@ std::string mixerView(const ViewData& view) {
   return text;
 }
 
+std::string controlsView(const TrackView& track) {
+  std::string text;
+  for (const auto& control : track.controls) {
+    text += control.name + ": ";
+    if (!control.value) {
+      text += "unknown\n";
+      continue;
+    }
+    if (control.flag) text += *control.value >= 0.5 ? "on" : "off";
+    else if (control.units == "dB") text += volumeText(*control.value);
+    else
+      text += formatNumber(*control.value) +
+              (control.units.empty() ? std::string() : ' ' + control.units);
+    text += ", lane none, modulators none\n";
+  }
+  return text;
+}
+
 std::string statusView(const ViewData& view) {
   if (!view.tempo || !view.transport.position)
     throw std::invalid_argument("status: the project needs exactly one transport");

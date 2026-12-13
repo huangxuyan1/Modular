@@ -27,9 +27,11 @@ class MainOutputNode;
 // and at the top level one any-set node, the solo node: every strip's solo
 // out feeds one of its inputs and its output feeds every strip's any solo in.
 // A strip is recognized by that chain alone, read upstream from the track's
-// audio output; nothing annotates it. A track made before strips existed has
-// none: it plays as it did, its values read as the defaults, and ensureStrips
-// gives it one.
+// audio output; nothing annotates it. Volume, pan and mute are controls
+// (Controls.h): what feeds their inputs, a value source or a control's chain,
+// is no part of the strip's shape, and they are read and set as controls. A
+// track made before strips existed has none: it plays as it did, its values
+// read as the defaults, and ensureStrips gives it one.
 namespace modular::daw {
 
 // What a strip holds, and what a track without one reads as. Volume in
@@ -44,16 +46,18 @@ struct StripValues {
 // The loudest volume a user may set, in decibels.
 inline constexpr double kLoudestVolume = 6.0;
 
-// The gain of a level in decibels, 0 for minus infinity: what a value source
-// feeding a gain node holds, 1 for 0 dB.
+// The gain of a level in decibels, 0 for minus infinity, 1 for 0 dB: what an
+// instrument's level stage holds.
 float gainOf(double decibels);
 
-// Where a track's strip is: the four value sources and the meter, all in the
-// track's own graph.
+// Where a track's strip is, all in the track's own graph: the volume gain,
+// whose gain input is the volume control; the pan node, whose pan input is the
+// pan control; the mute-solo gate, whose mute input is the mute control; the
+// solo flag's value source; and the meter.
 struct StripPlace {
   NodeId volume = kNoNode;
   NodeId pan = kNoNode;
-  NodeId mute = kNoNode;
+  NodeId gate = kNoNode;
   NodeId solo = kNoNode;
   NodeId meter = kNoNode;
 };
@@ -61,7 +65,9 @@ struct StripPlace {
 // The strip inside the track, if it has one.
 std::optional<StripPlace> stripOf(const Workspace& project, NodeId track);
 
-// The track's strip values, or the defaults when it has no strip.
+// The track's strip values, or the defaults when it has no strip. Volume,
+// pan and mute are their controls' hand-set values, and a control the DAW
+// cannot read reads as its default here.
 StripValues stripValuesOf(const Workspace& project, NodeId track);
 
 // The top level's one any-set node, or nothing when there is none or more
@@ -98,8 +104,10 @@ bool ensureStrips(Workspace& project);
 void setValueSource(Workspace& project, const GraphPath& path, NodeId source,
                     float value);
 
-// Set one value of the track's strip as a setting change of its value source,
-// as setValueSource does. Throws for a track without a strip.
+// Set one value of the track's strip as a setting change, as setValueSource
+// does: volume, pan and mute as their controls are moved by hand
+// (setControl), and solo on its value source. Throws for a track without a
+// strip, and for a control the DAW cannot read.
 void setVolume(Workspace& project, NodeId track, double decibels);
 void setPan(Workspace& project, NodeId track, double pan);
 void setMute(Workspace& project, NodeId track, bool mute);

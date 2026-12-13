@@ -192,6 +192,8 @@ add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 # The level a soundfont instrument plays its preset at.
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
+# A track's controls: the table, their chains and the commands on them.
+target_sources(modular_daw PRIVATE apps/daw/Controls.cpp apps/daw/ControlCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -384,6 +386,14 @@ add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_mixer_tests PRIVATE modular_daw)
 add_test(NAME daw_mixer_tests COMMAND daw_mixer_tests)
+# A track's controls, their chains and the commands on them, and the project saved
+# before automation.
+add_executable(daw_controls_tests tests/test_daw_controls.cpp)
+target_include_directories(daw_controls_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_controls_tests PRIVATE modular_daw)
+target_compile_definitions(daw_controls_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_controls_tests COMMAND daw_controls_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)

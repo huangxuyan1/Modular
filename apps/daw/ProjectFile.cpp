@@ -21,7 +21,8 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   std::vector<NodeCodec> codecs;
   for (const auto kinds : std::initializer_list<std::span<const NodeCodec>>{
            nodes::primitiveCodecs(), nodes::eventMergeCodecs(), nodes::timelineCodecs(),
-           nodes::mainOutputCodecs(), nodes::mixerCodecs(), soundFonts})
+           nodes::mainOutputCodecs(), nodes::mixerCodecs(),
+           nodes::valueCodecs(), soundFonts})
     codecs.insert(codecs.end(), kinds.begin(), kinds.end());
   return codecs;
 }

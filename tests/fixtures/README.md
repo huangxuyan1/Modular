@@ -102,6 +102,6 @@ a throwaway test case that was not kept. It is committed exactly as Save wrote i
 automation effort merged, ran in a folder holding `tone.sf2` and `phrase.mid`, which a
 throwaway test case that was not kept wrote with the test helpers. Every file is
 committed exactly as it was written, and `.gitattributes` exempts the folder from
-line-ending conversion. `daw_project_tests` checks that the project opens here and
-bounces the same bytes; the automation tickets test against it, and every later DAW
-must still open it.
+line-ending conversion. `daw_controls_tests` checks that the project opens here,
+bounces the same bytes and saves them again; the automation tickets test against it,
+and every later DAW must still open it.
