@@ -10,11 +10,11 @@ step tests and the claim's demo (ticket 15) fail, and take it back:
 
   git apply .scratch/automation/block-latched-kernel.diff
   git apply -R .scratch/automation/block-latched-kernel.diff
+
 diff --git a/kernel/include/modular/Buffers.h b/kernel/include/modular/Buffers.h
-index cc7e1cb..b052f17 100644
 --- a/kernel/include/modular/Buffers.h
 +++ b/kernel/include/modular/Buffers.h
-@@ -263,3 +263,4 @@ public:
+@@ -222,3 +222,4 @@ public:
      assert(slot_ != nullptr);
 -    return slot_->bytesAt(frameOffset);
 +    static_cast<void>(frameOffset); // block-latched again: the offset is ignored
