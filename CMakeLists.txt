@@ -325,6 +325,14 @@ target_link_libraries(value_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME value_node_tests COMMAND value_node_tests)
 
+# The modulators, an LFO and an envelope follower, and their codecs, behind
+# modulatorCodecs().
+add_executable(modulator_node_tests tests/test_modulator_nodes.cpp)
+target_include_directories(modulator_node_tests PRIVATE third_party/doctest)
+target_link_libraries(modulator_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME modulator_node_tests COMMAND modulator_node_tests)
+
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
 target_include_directories(main_output_tests PRIVATE third_party/doctest)

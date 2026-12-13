@@ -21,6 +21,7 @@
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/MixerNodes.h"
+#include "modular/nodes/ModulatorNodes.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -836,6 +837,63 @@ std::span<const NodeCodec> valueCodecs() {
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        requireEmpty(content);
        return g.restoreNode<DecibelsToGainNode>(id, ports);
+     }},
+  };
+  return codecs;
+}
+
+
+std::span<const NodeCodec> modulatorCodecs() {
+  static const NodeCodec codecs[]{
+    // SETTINGS is the wave's name: sine, triangle, square, rising-saw or
+    // falling-saw. Its rate and depth are value inputs, fed by whatever feeds
+    // them; the phase is execution state.
+    {"modular.lfo/1",
+     [](const Node& n) { return typeid(n) == typeid(LfoNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LfoNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{PortType::event(subtype::Transport), value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{LfoNode::nameOf(node.wave()), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto wave = LfoNode::waveNamed(content.settings);
+       if (!wave || !content.stored.empty())
+         throw std::invalid_argument("open: invalid lfo settings");
+       return g.restoreNode<LfoNode>(id, ports, *wave);
+     }},
+    // SETTINGS is "channels attack release", the times in milliseconds with 17
+    // significant digits. The envelope is execution state.
+    {"modular.envelope-follower/1",
+     [](const Node& n) { return typeid(n) == typeid(EnvelopeFollowerNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const EnvelopeFollowerNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{PortType::event(subtype::Transport),
+                               PortType::audio(node.channels()), value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.channels() << ' ' << node.attack() << ' ' << node.release();
+       return NodeContent{text.str(), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       SettingsReader input(content.settings, "open: invalid envelope follower settings");
+       std::uint32_t channels = 0;
+       double attack = 0.0, release = 0.0;
+       input.number(channels);
+       input.number(attack);
+       input.number(release);
+       input.end();
+       if (!content.stored.empty() || channels == 0 ||
+           !EnvelopeFollowerNode::validTime(attack) ||
+           !EnvelopeFollowerNode::validTime(release))
+         throw input.invalid();
+       return g.restoreNode<EnvelopeFollowerNode>(id, ports, channels, attack, release);
      }},
   };
   return codecs;

@@ -88,4 +88,11 @@ std::span<const NodeCodec> mixerCodecs();
 // presentation for them.
 std::span<const NodeCodec> valueCodecs();
 
+// The modulators' codecs (ModulatorNodes.h): modular.lfo/1 saves the LFO's
+// wave, and modular.envelope-follower/1 the follower's channel count, attack
+// and release. Neither saves what it writes: the phase, the envelope and the
+// last value are execution state. They stay out of primitiveCodecs() for the
+// soundfont codec's reason: the Windows editor has no presentation for them.
+std::span<const NodeCodec> modulatorCodecs();
+
 } // namespace modular::nodes
