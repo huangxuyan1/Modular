@@ -265,6 +265,8 @@ target_link_libraries(kernel_tests PRIVATE modular_nodes)
 add_test(NAME kernel_tests COMMAND kernel_tests)
 
 add_executable(node_tests tests/test_nodes.cpp)
+# A clip chasing its controllers (automation ticket 04).
+target_sources(node_tests PRIVATE tests/test_clip_controllers.cpp)
 target_include_directories(node_tests PRIVATE third_party/doctest)
 target_link_libraries(node_tests PRIVATE modular_nodes modular_recorder)
 set(node_excluded_cases "")

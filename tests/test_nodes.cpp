@@ -1039,10 +1039,10 @@ TEST_CASE("a clip plays only its window: nothing begun before it, and what is he
     CHECK(playClip(8.0, windowNotes(), {{977, Kind::PlayFrom, 9.75, 120.0}}, 100000,
                    block, 4.0, 2.0) ==
           std::vector<MidiRec>{{6977, 0xb0, 64}, {54977, 0xb0, 64}});
-    // Played from past the window: nothing.
+    // Played from past the window: no note, only the pedal its window left
+    // let go, which the clip chases (test_clip_controllers.cpp).
     CHECK(playClip(8.0, windowNotes(), {{977, Kind::PlayFrom, 12.5, 120.0}}, 100000,
-                   block, 4.0, 2.0)
-              .empty());
+                   block, 4.0, 2.0) == std::vector<MidiRec>{{977, 0xb0, 64}});
   }
 }
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -189,6 +190,12 @@ private:
 // - stop: release what is held.
 // - place: a clip that follows nothing starts as at a play-from, with nothing
 //   held to release. One that follows keeps its anchor, and so its frames.
+// - the chase: a clip that starts from a beat, at a play-from or a place,
+//   first sends on the anchor's frame the last message of each controller and
+//   channel in its window before that beat, in the content's order: a control
+//   change by its number, the pitch bend and the channel pressure. So a passage
+//   reached by Play, a seek or a loop's wrap hears what is set before it. From
+//   beat 0 nothing is before, and nothing more is sent.
 //
 // A clip is edited between blocks, as every node is. One whose start, window
 // or content changed while it follows finds its place from its anchor at its
@@ -208,6 +215,7 @@ public:
   ClipNode(Graph& graph, double start, double length, std::vector<Entry> entries,
            double offset = 0.0)
       : Node(graph), entries_(checkedEntries(std::move(entries))) {
+    sizeChase();
     setWindow(start, length, offset);
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     midi_ = addOutput(PortType::event(subtype::Midi), "midi");
@@ -267,6 +275,7 @@ public:
   // next block. Throws, changing nothing, for entries a new clip refuses.
   void setEntries(std::vector<Entry> entries) {
     entries_ = checkedEntries(std::move(entries));
+    sizeChase();
     edited_ = true;
   }
 
@@ -314,11 +323,13 @@ public:
         releaseHeld(out, event.offset);
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Place:
         if (!usable || following_) break;
         startFrom(anchor.beat);
         follow(at, anchor);
+        chase(out, event.offset);
         break;
       case TransportAnchor::Kind::Tempo:
         if (!usable || !following_) break;
@@ -494,6 +505,50 @@ private:
           out.push(Event::make(offset, noteOff(channel, key)));
   }
 
+  // --- the chase ------------------------------------------------------------
+
+  // Per channel, the 128 control changes, the pitch bend and the channel
+  // pressure.
+  static constexpr std::size_t kControllers = 130;
+  static constexpr std::size_t kChased = 16 * kControllers;
+
+  // Which controller and channel the message sets, counted as kChased counts
+  // them, or kChased for a message that sets none.
+  static std::size_t chasedSlot(const MidiMsg& message) {
+    const std::size_t channel = message.status & 15;
+    switch (message.status & 0xf0) {
+    case 0xb0: return channel * kControllers + message.data1;
+    case 0xe0: return channel * kControllers + 128;
+    case 0xd0: return channel * kControllers + 129;
+    default: return kChased;
+    }
+  }
+
+  // Room for every message one chase can send, made between blocks, so the
+  // chase itself never allocates.
+  void sizeChase() {
+    chase_.clear();
+    chase_.reserve(std::min(entries_.size(), kChased));
+  }
+
+  // Sends, at `offset`, the last message of each controller and channel in
+  // the window before the cursor, in the content's order. Read backwards, the
+  // first of each found is its last.
+  void chase(EventBuffer& out, std::uint32_t offset) {
+    const std::size_t first = firstInWindow();
+    const std::size_t end = std::min(cursor_, endOfWindow());
+    std::bitset<kChased> found;
+    chase_.clear();
+    for (std::size_t i = end; i > first; --i) {
+      const std::size_t slot = chasedSlot(entries_[i - 1].message);
+      if (slot == kChased || found[slot]) continue;
+      found.set(slot);
+      chase_.push_back(i - 1);
+    }
+    for (auto each = chase_.rbegin(); each != chase_.rend(); ++each)
+      out.push(Event::make(offset, entries_[*each].message));
+  }
+
   PortId transport_ = kNoPort, midi_ = kNoPort;
   double start_ = 0.0;
   double length_ = 0.0;
@@ -510,6 +565,7 @@ private:
   bool ended_ = false;     // the window's end has released what it held
   std::uint64_t block_start_ = 0;
   std::array<std::array<std::uint16_t, 128>, 16> held_{};
+  std::vector<std::size_t> chase_; // the entries one chase sends, last first
 };
 
 // Sends the timeline round a range of beats. It sits between a timer and the
