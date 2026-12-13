@@ -406,6 +406,24 @@ TEST_CASE("a rate that steps changes the LFO's speed from its frame, without a j
   sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, kLast); });
 }
 
+TEST_CASE("after its rate has stepped, an anchor starts the LFO again at the beat times "
+          "the rate, at every block size") {
+  constexpr double kTempo = 120.0, kPerBeat = 24000.0;
+  // The rate doubles at an odd frame; a seek later starts the phase afresh.
+  constexpr std::uint64_t kStep = 3001, kSeek = 9007, kLast = 15000;
+  constexpr double kTo = 1.3;
+  LfoRig rig(kTempo, LfoNode::Wave::RisingSaw, 1.0f, 1.0f, {{kStep, 2.0f}});
+  const std::vector<Change> seek{
+      {kSeek, [](TimerNode& timer) { timer.setPosition(kTo); }}};
+  const auto trace = rig.run(64, kLast, seek);
+  checkOnGrid(trace, kSeek, kLast, [&](std::uint64_t frame) {
+    return expectedSignal(LfoNode::Wave::RisingSaw,
+                          (kTo + (frame - kSeek) / kPerBeat) * 2);
+  });
+  sameAtEveryBlockSize(
+      [&](std::uint32_t block) { return rig.run(block, kLast, seek); });
+}
+
 TEST_CASE("the LFO holds its rate from 1/64 to 16 cycles a beat, and a non-number reads "
           "as 1") {
   const auto render = [](float rate) {

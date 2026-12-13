@@ -516,7 +516,8 @@ Keys volume -9 dB
   gives every track without one a strip, as the mixer commands do, in the command's
   one step of undo.
   It moves a modulator's depth or rate as it moves any control: `set Keys
-  pan.mod1.depth 0.5`. A depth takes any finite number, and a rate 1/64 to 16.
+  pan.mod1.depth 0.5`. A depth takes any finite number a float holds, and a rate
+  1/64 to 16.
   It replies with what the control now holds, as `track volume` does. `track volume`,
   `track pan` and `track mute` move the same controls the same way, and `set` lines
   under one `gesture` key are one step of undo.
@@ -604,7 +605,8 @@ mute: off, lane none, modulators none
   down, and `mod add Keys pan.mod1.depth lfo` makes it swell.
 - **Depth.** A depth is typed in the modulated control's units: decibels for a volume
   (`dB`), -1 to 1 for a pan, and a plain number for a mute, whose sum is set from 0.5;
-  a depth of a rate is in cycles per beat. It may be any finite number. The sum adds
+  a depth of a rate is in cycles per beat. It may be any finite number a float holds,
+  and `set` refuses another: `must be a number a float holds`. The sum adds
   each modulator's output before the unit node, so a volume's depth adds decibels and
   the DAW converts nothing. What the sum makes is held to the control's range by the
   node that reads it: a pan past full right stays full right, a volume above +6 dB

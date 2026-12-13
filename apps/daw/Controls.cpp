@@ -153,6 +153,12 @@ std::optional<double> decimal(const std::string& text) {
   return value;
 }
 
+// Whether a row takes any finite number, its range being every float's, as a
+// modulator's depth's is (Modulators.h).
+bool takesAnyFinite(const ControlKind& kind) {
+  return kind.low == -kHighestFloat && kind.high == kHighestFloat;
+}
+
 // An end of a range as a refusal says it: exactly, in the fewest digits,
 // "-1", "0.015625".
 std::string boundText(double value) {
@@ -254,8 +260,8 @@ double parseControlValue(const ControlKind& kind, const std::string& name,
   if (silence && text == "-inf") return kMinusInfinity;
   const auto value = decimal(text);
   if (value && *value <= kind.high && (silence || *value >= kind.low)) return *value;
-  if (kind.low == -kHighestFloat && kind.high == kHighestFloat)
-    throw std::invalid_argument(name + ": must be a finite number: " + text);
+  if (takesAnyFinite(kind))
+    throw std::invalid_argument(name + ": must be a number a float holds: " + text);
   if (silence) {
     const std::string what = kind.unitNode == UnitNode::DecibelsToGain ? "decibels " : "";
     throw std::invalid_argument(name + ": must be " + what + "up to " +

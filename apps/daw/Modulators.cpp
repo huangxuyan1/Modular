@@ -58,9 +58,11 @@ std::optional<ModulatorKind> kindOf(const Node& node) {
   return std::nullopt;
 }
 
+// The output of a node of a modulator kind.
 PortId outOf(const Graph& graph, NodeId node) {
-  if (typeid(graph.node(node)) == typeid(LfoNode))
-    return nodeAs<LfoNode>(graph, node).out();
+  const auto kind = kindOf(graph.node(node));
+  if (!kind) throw std::logic_error("mod: the node is no modulator");
+  if (*kind == ModulatorKind::Lfo) return nodeAs<LfoNode>(graph, node).out();
   return nodeAs<EnvelopeFollowerNode>(graph, node).out();
 }
 
@@ -109,10 +111,6 @@ std::optional<Heard> heardBy(const Workspace& project, NodeId track) {
   return std::nullopt;
 }
 
-std::string modulatorName(const Control& control, std::size_t number) {
-  return control.name + ".mod" + std::to_string(number);
-}
-
 const Modulator& numbered(const Workspace& project, NodeId track, const Control& control,
                           const std::vector<Modulator>& modulators, std::size_t number) {
   if (number < 1 || number > modulators.size())
@@ -123,6 +121,10 @@ const Modulator& numbered(const Workspace& project, NodeId track, const Control&
 }
 
 } // namespace
+
+std::string modulatorName(const Control& control, std::size_t number) {
+  return control.name + ".mod" + std::to_string(number);
+}
 
 const char* modulatorKindName(ModulatorKind kind) {
   return kind == ModulatorKind::Lfo ? "lfo" : "follower";

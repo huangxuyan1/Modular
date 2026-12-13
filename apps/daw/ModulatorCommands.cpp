@@ -73,8 +73,8 @@ std::string modAdd(Workspace& project, const std::vector<std::string>& words,
   ensureStrips(project);
   const auto control = controlFor(project, track, words[3]);
   const auto number = addModulator(project, track, control, *kind);
-  return std::string("added ") + modulatorKindName(*kind) + ' ' + control.name + ".mod" +
-         std::to_string(number) + " to " + nameOf(project, {}, track) + '\n';
+  return std::string("added ") + modulatorKindName(*kind) + ' ' +
+         modulatorName(control, number) + " to " + nameOf(project, {}, track) + '\n';
 }
 
 std::string modRemove(Workspace& project, const std::vector<std::string>& words,
@@ -87,7 +87,7 @@ std::string modRemove(Workspace& project, const std::vector<std::string>& words,
       words[4], modulatorsOf(project, control).size(), name + ' ' + control.name);
   removeModulators(project, track, control, numbers);
   const auto what = numbers.size() == 1
-                        ? control.name + ".mod" + std::to_string(numbers[0])
+                        ? modulatorName(control, numbers[0])
                         : std::to_string(numbers.size()) + " modulators of " +
                               control.name;
   return "removed " + what + " from " + name + '\n';
@@ -107,7 +107,7 @@ std::string modWave(Workspace& project, const std::vector<std::string>& words,
     throw std::invalid_argument(
         "mod: a wave is sine, triangle, square, rising-saw or falling-saw: " + words[5]);
   setWave(project, track, control, *number, *wave);
-  return name + ' ' + control.name + ".mod" + std::to_string(*number) + " wave " +
+  return name + ' ' + modulatorName(control, *number) + " wave " +
          LfoNode::nameOf(*wave) + '\n';
 }
 

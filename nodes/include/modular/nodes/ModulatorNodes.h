@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
-#include <limits>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -51,11 +50,11 @@ inline float output(double signal, float depth) {
   return static_cast<float>(signal * static_cast<double>(depth)) + 0.0f;
 }
 
-// The next frame of the block after `frame`, and before `to`, that a node
-// stepping on its follower's grid and on its value inputs' steps must look
-// at: the next grid frame, or the next frame one of `inputs` steps; `to` when
+// The next frame of the block after `frame`, and before `to`, on which a
+// node stepping on its follower's grid and on its value inputs' steps may
+// step: the next grid frame, or the next frame one of `inputs` steps; `to` when
 // there is none.
-inline std::uint32_t nextLook(const ProcessContext& ctx,
+inline std::uint32_t nextCandidate(const ProcessContext& ctx,
                               const TransportFollower& follower,
                               std::initializer_list<PortId> inputs, std::uint32_t frame,
                               std::uint32_t to) {
@@ -158,14 +157,14 @@ public:
 
   void prepare(const PrepareInfo& info) override {
     follower_.prepare(info.sampleRate);
-    held_ = 0.0f;
+    written_ = 0.0f;
     acted_ = false;
   }
 
   void process(ProcessContext& ctx) override {
     using namespace modulator_detail;
     ValueSlot& out = ctx.valueOut(out_);
-    out.set(held_);
+    out.set(written_);
     const ValueView rate = ctx.valueIn(rate_);
     const ValueView depth = ctx.valueIn(depth_);
     const std::uint64_t start = ctx.blockStartFrame();
@@ -173,27 +172,27 @@ public:
                    [&](TransportFollower::Stretch stretch) {
       if (!follower_.following()) return;
       for (auto f = stretch.from; f < stretch.to;
-           f = nextLook(ctx, follower_, {rate_, depth_}, f, stretch.to)) {
+           f = nextCandidate(ctx, follower_, {rate_, depth_}, f, stretch.to)) {
         const float r = rate.valueAt<float>(f);
         const float d = depth.valueAt<float>(f);
         const double beat = follower_.beatAt(start + f);
         if (stretch.started && f == stretch.from) {
           // Started: the phase is the beat times the rate, from here.
-          rateHeld_ = heldRate(r);
+          runningRate_ = heldRate(r);
           originBeat_ = beat;
-          originPhase_ = beat * rateHeld_;
+          originPhase_ = beat * runningRate_;
         } else if (!onGrid(follower_, start + f) && acted_ && sameBits(r, rateRead_) &&
                    sameBits(d, depthRead_) && wave_ == waveActed_) {
           continue; // nothing changed here, and it is no grid frame
-        } else if (heldRate(r) != rateHeld_) {
+        } else if (heldRate(r) != runningRate_) {
           // The rate steps: the phase reached goes on at the new rate.
-          originPhase_ += (beat - originBeat_) * rateHeld_;
+          originPhase_ += (beat - originBeat_) * runningRate_;
           originBeat_ = beat;
-          rateHeld_ = heldRate(r);
+          runningRate_ = heldRate(r);
         }
-        const double phase = originPhase_ + (beat - originBeat_) * rateHeld_;
-        held_ = output(signalOf(wave_, phase), d);
-        out.step(f, held_);
+        const double phase = originPhase_ + (beat - originBeat_) * runningRate_;
+        written_ = output(signalOf(wave_, phase), d);
+        out.step(f, written_);
         rateRead_ = r;
         depthRead_ = d;
         waveActed_ = wave_;
@@ -207,12 +206,12 @@ private:
   Wave wave_;
   // Execution state.
   TransportFollower follower_;
-  float held_ = 0.0f;           // what it last wrote
+  float written_ = 0.0f;           // what it last wrote
   bool acted_ = false;          // whether it has written since prepare()
   float rateRead_ = 0.0f;      // the rate and depth it last acted on, as read
   float depthRead_ = 0.0f;
   Wave waveActed_ = Wave::Sine; // and the wave
-  double rateHeld_ = 1.0;       // the rate it runs at, held
+  double runningRate_ = 1.0;       // the rate it runs at, held
   double originBeat_ = 0.0;     // the phase at a beat, from which it moves on
   double originPhase_ = 0.0;
 };
@@ -261,11 +260,11 @@ public:
   // 0 to kLongest milliseconds.
   void setAttack(double milliseconds) {
     attack_ = checkedTime(milliseconds, "attack");
-    coefficients();
+    updateShares();
   }
   void setRelease(double milliseconds) {
     release_ = checkedTime(milliseconds, "release");
-    coefficients();
+    updateShares();
   }
 
   // Whether an attack or release may be this many milliseconds: from 0 to
@@ -289,17 +288,17 @@ public:
 
   void prepare(const PrepareInfo& info) override {
     sampleRate_ = info.sampleRate;
-    coefficients();
+    updateShares();
     follower_.prepare(info.sampleRate);
     envelope_ = 0.0;
-    held_ = 0.0f;
+    written_ = 0.0f;
     acted_ = false;
   }
 
   void process(ProcessContext& ctx) override {
     using namespace modulator_detail;
     ValueSlot& out = ctx.valueOut(out_);
-    out.set(held_);
+    out.set(written_);
     const auto audio = ctx.audioIn(in_);
     const ValueView depth = ctx.valueIn(depth_);
     const std::uint64_t start = ctx.blockStartFrame();
@@ -307,22 +306,22 @@ public:
                    [&](TransportFollower::Stretch stretch) {
       if (!follower_.following()) return;
       if (stretch.started) envelope_ = 0.0;
-      std::uint32_t look = stretch.from;
+      std::uint32_t candidate = stretch.from;
       for (auto f = stretch.from; f < stretch.to; ++f) {
         double heard = 0.0;
         for (std::uint32_t c = 0; c < audio.numChannels; ++c)
           heard = std::max(heard, magnitudeOf(audio.channels[c][f]));
         envelope_ += (heard - envelope_) * (heard > envelope_ ? attackShare_
                                                                : releaseShare_);
-        if (f != look) continue;
-        look = nextLook(ctx, follower_, {depth_}, f, stretch.to);
+        if (f != candidate) continue;
+        candidate = nextCandidate(ctx, follower_, {depth_}, f, stretch.to);
         const float d = depth.valueAt<float>(f);
         const bool started = stretch.started && f == stretch.from;
         if (!started && acted_ && !onGrid(follower_, start + f) &&
             sameBits(d, depthRead_))
           continue;
-        held_ = output(envelope_, d);
-        out.step(f, held_);
+        written_ = output(envelope_, d);
+        out.step(f, written_);
         depthRead_ = d;
         acted_ = true;
       }
@@ -333,10 +332,11 @@ private:
   static double checkedTime(double milliseconds, const char* what) {
     if (!validTime(milliseconds))
       throw std::invalid_argument(std::string("envelope follower: ") + what +
-                                  " must be from 0 to 10000 ms");
+                                  " must be from 0 to " +
+                                  std::to_string(static_cast<int>(kLongest)) + " ms");
     return milliseconds;
   }
-  void coefficients() {
+  void updateShares() {
     attackShare_ = shareOf(attack_, sampleRate_);
     releaseShare_ = shareOf(release_, sampleRate_);
   }
@@ -349,7 +349,7 @@ private:
   double attackShare_ = 1.0, releaseShare_ = 1.0;
   TransportFollower follower_;
   double envelope_ = 0.0;
-  float held_ = 0.0f;
+  float written_ = 0.0f;
   bool acted_ = false;
   float depthRead_ = 0.0f;
 };

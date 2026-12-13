@@ -360,6 +360,7 @@ TEST_CASE("a depth is typed in decibels on volume and in pan units on pan, and m
   heard = song.keys();
   CHECK(at(heard, 0, 1.25) == left.at(24000) * DecibelsToGainNode::gainOf(3.0f));
   CHECK(at(heard, 0, 1.75) == left.at(33600) * DecibelsToGainNode::gainOf(-9.0f));
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
 
   // A square on pan at depth 0.5 around a hand-set 0.25: 0.75 and -0.25.
   song.run("set Keys volume 0");
@@ -482,46 +483,58 @@ TEST_CASE("every control the views list takes a modulator through the same comma
 
 // --- loops, Play and editing while playing ----------------------------------------
 
-TEST_CASE("an LFO moves alike on every pass of a loop, as the bounce moves there") {
+TEST_CASE("an LFO moves alike on every pass of a loop, as the bounce moves there, at "
+          "every block size") {
   // A note of two beats and a loop of 2.5 beats from bar 1, at 127 beats a
   // minute: no whole number of frames, and not a whole number of the LFO's
   // cycles at 0.75 a beat either, so an LFO that went on from where it was
-  // would sway otherwise on each pass.
-  Song song("127", 2, 441);
-  song.run("mod add Keys pan lfo");
-  song.run("mod wave Keys pan 1 triangle");
-  song.run("set Keys pan.mod1.depth 1");
-  song.run("set Keys pan.mod1.rate 0.75");
-  song.run("track mute Bass on");
-  song.run("loop 1 1:3.5 on");
-  const auto bounce = song.render();
-  song.run("play");
-  // Each wrap falls a pass on from the last: round(2.5 beats in frames).
+  // would sway otherwise on each pass. Its rate sways too, so its phase at a
+  // wrap is not the beat times the rate unless it starts again there.
   const auto pass = static_cast<std::size_t>(std::round(2.5 * framesPerBeat(127)));
-  REQUIRE(bounce.size() < 2 * pass);
-  while (song.heard->size() < 2 * 3 * pass) song.steps(1);
-  const auto& heard = *song.heard;
-  // The first pass is the bounce.
-  CHECK(std::equal(bounce.begin(), bounce.end(), heard.begin()));
-  // Every pass after the first is the next, sample for sample: each starts
-  // its LFO again at phase 0 on the wrap's frame.
-  const auto at = [&](std::size_t k, std::size_t frame) {
-    return heard.begin() + static_cast<std::ptrdiff_t>(2 * (k * pass + frame));
-  };
-  CHECK(std::equal(at(1, 0), at(2, 0), at(2, 0)));
-  // The first pass started still; the others start with the pan node's 5 ms
-  // ramps on their way from where the pass before left the pan. Its smoothing
-  // forgets that within a fraction of a second, and from then on the passes
-  // are the first, but for float rounding. An LFO that went on from where it
-  // was would be most of a cycle off throughout.
-  double apart = 0;
-  for (std::size_t frame = 4800; frame < pass; ++frame)
-    for (std::size_t c = 0; c < 2; ++c)
-      apart = std::max(apart,
-                       double(std::abs(*(at(0, frame) + c) - *(at(1, frame) + c))));
-  CHECK(apart < 1e-6);
-  CHECK_FALSE(std::equal(at(0, 0), at(0, kRamp), at(1, 0)));
-  song.run("stop");
+  std::vector<float> first;
+  for (const std::uint32_t block : {441u, 97u, 1024u}) {
+    CAPTURE(block);
+    Song song("127", 2, block);
+    song.run("mod add Keys pan lfo");
+    song.run("mod wave Keys pan 1 triangle");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("set Keys pan.mod1.rate 0.75");
+    song.run("mod add Keys pan.mod1.rate lfo");
+    song.run("set Keys pan.mod1.rate.mod1.depth 0.5");
+    song.run("track mute Bass on");
+    song.run("loop 1 1:3.5 on");
+    const auto bounce = song.render();
+    song.run("play");
+    // Each wrap falls a pass on from the last: round(2.5 beats in frames).
+    REQUIRE(bounce.size() < 2 * pass);
+    while (song.heard->size() < 2 * 3 * pass) song.steps(1);
+    song.run("stop");
+    auto heard = *song.heard;
+    heard.resize(2 * 3 * pass);
+    // The first pass is the bounce.
+    CHECK(std::equal(bounce.begin(), bounce.end(), heard.begin()));
+    // Every pass after the first is the next, sample for sample: each starts
+    // its LFO again at phase 0 on the wrap's frame.
+    const auto at = [&](std::size_t k, std::size_t frame) {
+      return heard.begin() + static_cast<std::ptrdiff_t>(2 * (k * pass + frame));
+    };
+    CHECK(std::equal(at(1, 0), at(2, 0), at(2, 0)));
+    // The first pass started still; the others start with the pan node's 5 ms
+    // ramps on their way from where the pass before left the pan. Its
+    // smoothing forgets that within a fraction of a second, and from then on
+    // the passes are the first, but for float rounding. An LFO that went on
+    // from where it was would be most of a cycle off throughout.
+    double apart = 0;
+    for (std::size_t frame = 4800; frame < pass; ++frame)
+      for (std::size_t c = 0; c < 2; ++c)
+        apart = std::max(apart,
+                         double(std::abs(*(at(0, frame) + c) - *(at(1, frame) + c))));
+    CHECK(apart < 1e-6);
+    CHECK_FALSE(std::equal(at(0, 0), at(0, kRamp), at(1, 0)));
+    // The same at every block size.
+    if (first.empty()) first = heard;
+    else CHECK(heard == first);
+  }
 }
 
 TEST_CASE("editing modulators while playing: a depth, rate or wave builds no Engine, a "
@@ -636,11 +649,11 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
       {"mod wave Keys volume 1 square",
        "error: mod: Keys volume.mod1 is a follower, which has no wave\n"},
       {"set Keys pan.mod1.depth x",
-       "error: pan.mod1.depth: must be a finite number: x\n"},
+       "error: pan.mod1.depth: must be a number a float holds: x\n"},
       {"set Keys pan.mod1.depth inf",
-       "error: pan.mod1.depth: must be a finite number: inf\n"},
+       "error: pan.mod1.depth: must be a number a float holds: inf\n"},
       {"set Keys pan.mod1.depth 1e39",
-       "error: pan.mod1.depth: must be a finite number: 1e39\n"},
+       "error: pan.mod1.depth: must be a number a float holds: 1e39\n"},
       {"set Keys pan.mod1.rate 0.01",
        "error: pan.mod1.rate: must be from 0.015625 to 16: 0.01\n"},
       {"set Keys pan.mod1.rate 17",
@@ -657,7 +670,7 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
   // A wave the LFO already has changes nothing and is no step of undo.
   CHECK(song.run("mod wave Keys pan 1 sine") == "Keys pan.mod1 wave sine\n");
   CHECK(song.run("undo") == "undid mod add Keys volume follower\n");
-  // Any finite depth, a negative one included, and the rate's two ends.
+  // Any depth a float holds, a negative one included, and the rate's two ends.
   CHECK(song.run("set Keys pan.mod1.depth -250.5") == "Keys pan.mod1.depth -250.5\n");
   CHECK(song.run("set Keys pan.mod1.rate 0.015625") ==
         "Keys pan.mod1.rate 0.016 per beat\n");

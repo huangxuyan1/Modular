@@ -98,7 +98,7 @@ std::vector<ModulatorView> modulatorViews(const Workspace& project,
     ModulatorView shown;
     shown.number = modulator.number;
     shown.kind = modulatorKindName(modulator.kind);
-    const auto name = control.name + ".mod" + std::to_string(modulator.number);
+    const auto name = modulatorName(control, modulator.number);
     shown.depth = name + ".depth";
     if (modulator.kind == ModulatorKind::Lfo) {
       shown.wave = nodes::LfoNode::nameOf(modulator.wave);
@@ -117,12 +117,14 @@ std::string modulatorRecords(const ControlView& control) {
   for (const auto& modulator : control.modulators) {
     text += "    modulator number " + std::to_string(modulator.number) + " kind " +
             modulator.kind;
-    if (!modulator.wave.empty()) text += " wave " + modulator.wave;
-    if (modulator.kind == "follower")
+    const bool lfo = modulator.kind == "lfo";
+    if (lfo)
+      text += " wave " + modulator.wave;
+    else
       text += " attack " + number(modulator.attack) + " release " +
               number(modulator.release);
     text += " depth " + quoted(modulator.depth);
-    if (!modulator.rate.empty()) text += " rate " + quoted(modulator.rate);
+    if (lfo) text += " rate " + quoted(modulator.rate);
     text += '\n';
   }
   return text;

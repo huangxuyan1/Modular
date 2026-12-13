@@ -128,9 +128,90 @@ session's dispatch and `help`, the view data, the text views and codec registrat
   (or `removed 2 modulators of pan from Keys`), `Keys pan.mod1 wave square`; `set` on a
   depth or rate replies as on any control. Refusals: `mod: a modulator is lfo or
   follower`, `mod: Keys pan has no modulator 2`, `mod: Keys volume.mod1 is a follower,
-  which has no wave`, `<control>: must be a finite number`, `<control>: must be from
+  which has no wave`, `<control>: must be a number a float holds`, `<control>: must be from
   0.015625 to 16`, and `control: Keys has no control named ...` as `set` says it. A
   range's ends in a refusal are now printed exactly (`0.015625`), which leaves the
   table's ends as they printed.
 - **Tests.** Two new executables, `modulator_node_tests` and `daw_modulators_tests`, and
   `daw_cli_tests`' fresh-process `view` comparison gained modulators.
+
+## Delivery record
+
+**Built.** Branch `claude/auto-07-modulators-b1b6ff`, from `origin/main` at `d6715b9`
+(tickets 01 and 02).
+
+- *Nodes* (`ModulatorNodes.h`, `modulatorCodecs()` in `PrimitivePersistence`), with
+  `modulator_node_tests`.
+- *The DAW* (`Modulators.h/.cpp`, `ModulatorCommands.h/.cpp`; `Controls` gained a
+  control's full name, `controlAt`, `controlNamed` and Control-based `setControl` and
+  `buildChain`; `set` looks a control up by its full name; `ViewData`, `Views`,
+  `Session` dispatch and help and `ProjectFile` codecs by added lines), with
+  `daw_modulators_tests` and modulators in `daw_cli_tests`' fresh-process `view`.
+- *Docs.* `docs/daw.md` (Controls, Modulators, the command table, the view data,
+  editing while playing), `docs/node-io.md` (Modulator nodes),
+  `docs/graph-persistence.md` (Modulator representation), `docs/windows.md` (the test
+  list).
+
+**Red and green.** The tests were written beside the code, not each before it, and went
+red on their first builds for test-side reasons: a sample frame off the grid, a reference
+into a temporary view, track ids looked up after stripping the annotations that name
+tracks, and a first loop pass compared bit for bit with later ones (the pan node's 5 ms
+ramps restart from where the last pass left them, so only passes after the first are
+identical; the first converges within a fraction of a second). Two mutations checked the
+two behaviours the brief singles out: a follower wired after the strip turned the
+follower test red; an LFO that kept its phase at a later anchor turned nothing red,
+because at a steady rate the phase is the beat times the rate either way, so a node test
+and the loop test now step the rate before the anchor, and both go red under that
+mutation and green without it.
+
+**Checks.** `scripts/build_windows.ps1` (Debug, every target, the desktop tests
+included): 31 of 31 at `07619bf`, before the review fixes, and 31 of 31 again on
+the commit that holds them.
+`python scripts/check_docs.py`, `git diff --check`, `python
+scripts/check_public_content.py` and `python scripts/check_line_length.py origin/main
+HEAD`. Not run here: the `web` build (no Emscripten on this machine), which CI's `web`
+job runs, and Release. The window draws nothing new, so there is no by-hand check.
+
+## Review
+
+**2026-12-13, `/code-review`** over `git diff origin/main...HEAD` at `07619bf`, Standards
+and Spec in parallel sub-agents. Neither found a behaviour bug.
+
+*Standards.* No breach of a layer rule: `kernel/` and `workspace/` are untouched,
+`process()` neither throws nor allocates, modulators are found by type and wires, and
+every edit goes through the workspace's calls. Fixed: the modulator's name
+(`pan.mod1`) was built in five places and is now `modulatorName` in `Modulators.h`;
+`outOf` took any node that is no LFO for a follower and now checks its kind; the view
+record tested an LFO two ways and now tests its kind once; the nodes' `held_`,
+`rateHeld_`, `coefficients()` and `nextLook` are now `written_`, `runningRate_`,
+`updateShares()` and `nextCandidate`; an unused include, a double blank line and a
+message that spelled out `kLongest`. The depth's range check in `parseControlValue`,
+the one modulator line in a function ticket 06 shares, is now a named rule,
+`takesAnyFinite`. Declined: `parseModulatorNumbers` repeats `Session.cpp`'s note-number
+parser, whose messages speak of notes, and `expect` repeats `ControlCommands.cpp`'s;
+folding them would rewrite `Session.cpp` lines that tickets 03, 04 and 06 work beside
+(a follow-up once they land). `nodeAs` and the highest float repeat per file as in
+`Controls.cpp` and `Mixer.cpp`. The kind strings in the view data are the view data's
+own words, as `OtherView`'s kind is. `setControl(project, track, control)`
+keeps the track its siblings take. `Controls.cpp` calling into `Modulators.h` while
+`Modulators.h` includes `Controls.h` is the table listing its modulators' controls,
+which the spec asks for.
+
+*Spec.* Fixed: a depth too large for a float, `1e39`, was refused as "must be a finite
+number", untrue of it; the refusal now says `must be a number a float holds`. The square
+on volume in decibels is now rendered at every block size too, not only the pan part.
+Recorded rather than changed: a modulator's controls are declared once, as rows beside
+the modulators that hold them in `Modulators.cpp` (`depthKindOf`, `rateKind`), not in
+`controlTable()`, whose rows find their inputs in the track; `controlsOf`,
+`controlNamed`, `set` and the views read them as any control, which is what the Q21 test
+needs. A modulator steps on its inputs' frames as well as the grid (above). A rate set by
+hand while playing changes the speed from the next block and keeps the phase, as the
+LFO's own rule says a rate that steps does; until the next anchor, the sway then differs
+from a bounce of the same passage, as any play from another start may (put to the user).
+The 0 to 10000 ms limit on the follower's times and a non-number rate reading as 1 are
+node policy, recorded above.
+
+**What stays open.** No command sets a follower's attack or release (put to the user).
+The follower's refusal on controls that lead into the instrument is tested through the
+library call with a control as ticket 09's will read; 09 adds the first such controls
+and tests the refusal through `mod add`.

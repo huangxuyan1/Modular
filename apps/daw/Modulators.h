@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -41,6 +42,10 @@ enum class ModulatorKind { Lfo, Follower };
 const char* modulatorKindName(ModulatorKind kind);
 std::optional<ModulatorKind> modulatorKindNamed(std::string_view word);
 
+// A modulator's name in commands: the control's with `.mod` and its number,
+// "pan.mod1". Its controls add `.depth` and `.rate`.
+std::string modulatorName(const Control& control, std::size_t number);
+
 // One modulator of a control, as its graph holds it.
 struct Modulator {
   ModulatorKind kind = ModulatorKind::Lfo;
@@ -56,9 +61,9 @@ struct Modulator {
 };
 
 // The rows a modulator's controls are read as: a depth, in the units of the
-// control it modulates (a flag's depth is a plain number), any finite number,
-// resting at 0; and an LFO's rate, in cycles per beat ("per beat"), from 1/64
-// to 16, resting at 1. Neither is in controlTable().
+// control it modulates (a flag's depth is a plain number), any finite number
+// a float holds, resting at 0; and an LFO's rate, in cycles per beat ("per
+// beat"), from 1/64 to 16, resting at 1. Neither is in controlTable().
 const ControlKind& depthKindOf(const ControlKind& modulated);
 const ControlKind& rateKind();
 

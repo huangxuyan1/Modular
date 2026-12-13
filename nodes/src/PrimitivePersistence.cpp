@@ -842,7 +842,6 @@ std::span<const NodeCodec> valueCodecs() {
   return codecs;
 }
 
-
 std::span<const NodeCodec> modulatorCodecs() {
   static const NodeCodec codecs[]{
     // SETTINGS is the wave's name: sine, triangle, square, rising-saw or
