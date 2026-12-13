@@ -82,8 +82,10 @@ overrides its lane. See the [spec](../spec.md): "Lanes", "Override", "Commands" 
       `point remove <lane> <points>` removes them, and the last one stays. Here `<lane>`
       is `<track> <control>`; 08 adds `tempo`.
       *`apps/daw/LaneCommands.cpp`; one function, `laneTarget`, reads `<track>
-      <control>`, where 08 adds `tempo`. `daw_lanes_tests`: "point add, move, shape and
-      remove edit the lane's points by number".*
+      <control>`, where 08 adds `tempo`. Positions are typed and printed through the
+      time signatures (03). `daw_lanes_tests`: "point add, move, shape and remove edit
+      the lane's points by number", "points are typed and printed in bars through the
+      time signatures, and a signature moves no point".*
 - [x] A flag control's lane has points that are `on` or `off` and only held segments; a
       straight or curved segment is refused for it. A volume lane is drawn in decibels,
       so a ramp is straight in decibels; a point may be `-inf`, which counts as -96 dB
@@ -142,7 +144,7 @@ overrides its lane. See the [spec](../spec.md): "Lanes", "Override", "Commands" 
       the grid; held and curved segments; flag lanes and volume lanes, `-inf` included;
       adding a lane changing no sample; each command's refusals, undo and redo; save and
       reopen. All at several block sizes, odd and prime among them.
-      *`tests/test_daw_lanes.cpp`, 20 cases, at block sizes 17, 64, 97, 509 and 512.*
+      *`tests/test_daw_lanes.cpp`, 21 cases, at block sizes 17, 64, 97, 509 and 512.*
 - [x] Override: moving a control overrides its lane, re-enabling plays it again, Play
       does not re-enable, and an override survives save and reopen.
       *The three override cases above.*
@@ -212,7 +214,9 @@ The ticket and the spec left these to this ticket, or did not say.
 ## Delivery record
 
 **Built.** Branch `claude/auto-06-lanes-33ba54`, from `origin/main` at `d6715b9`
-(tickets 01 and 02).
+(tickets 01 and 02), with `origin/main` at `90621a5` (tickets 03 and 04) merged in.
+After the merge the lane and point commands read and print positions through
+`barsOf(project)` and `points` through `barsOf(view)`, as 03 asks of every caller.
 
 - *Nodes.* `Line.h` and `LineNode.h` are new; `lineCodecs()` in
   `PrimitivePersistence.h/.cpp`, placed before `valueCodecs()`.
@@ -232,10 +236,12 @@ tests were written before `Lanes.cpp` and `LaneCommands.cpp`, and first run with
 place, all passing; no red run of them was seen. To show they hold the claim, the line
 node was made block-latched (no step inside a block) on the final tree: 9 of the 17 node
 cases and 9 of the 20 session cases then failed, every one that checks a step's frame, a
-ramp or a block size; the node was restored and both suites passed again.
+ramp or a block size; the node was restored and both suites passed again. That run was
+before the merge of 03 and 04, which added the signature case.
 
 **Checks.** On the final tree, `scripts/build_windows.ps1` in Debug, every target and
-every test, the `desktop` ones included: 31 of 31. Also passing: `check_docs.py`,
+every test, the `desktop` ones included: 31 of 31 before the merge of 03 and 04, and 33
+of 33 after it. Also passing: `check_docs.py`,
 `git diff --check`, `check_line_length.py origin/main HEAD` and
 `check_public_content.py`.
 
