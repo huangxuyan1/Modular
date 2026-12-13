@@ -132,6 +132,13 @@ session's dispatch and `help`, the view data, the text views and codec registrat
   0.015625 to 16`, and `control: Keys has no control named ...` as `set` says it. A
   range's ends in a refusal are now printed exactly (`0.015625`), which leaves the
   table's ends as they printed.
+- **Lanes on a modulator's controls**, after ticket 06 merged: the lane commands (`lane`,
+  `points`, `point`) find a control by its full name (`controlNamed`), and the lane
+  library's calls (`addLane`, `removeLane`, `enableLane`, `laneControl`,
+  `setLanePoints`) take the control's name rather than its row, so `lane add Keys
+  pan.mod1.depth` works as `lane add Keys volume` does. A depth's lane floor is its
+  range's low end, the lowest float, which a depth's points never reach. A modulator
+  removed takes the lanes on its controls with it, and `lane enable all` reaches them.
 - **Tests.** Two new executables, `modulator_node_tests` and `daw_modulators_tests`, and
   `daw_cli_tests`' fresh-process `view` comparison gained modulators.
 
@@ -151,6 +158,12 @@ session's dispatch and `help`, the view data, the text views and codec registrat
   editing while playing), `docs/node-io.md` (Modulator nodes),
   `docs/graph-persistence.md` (Modulator representation), `docs/windows.md` (the test
   list).
+
+**Merged with tickets 03, 04 and 06** (`origin/main` at `3f3b596`), keeping both sides
+in every shared line: a control's lane and its modulators side by side in `Control`,
+`ControlView`, the `controls` line (`lane ..., modulators ...`) and `view`'s records
+(the lane, then the modulators), the help, the dispatch, the codecs and the docs. Then
+the lane commands learned a control's full name (above), with a session test.
 
 **Red and green.** The tests were written beside the code, not each before it, and went
 red on their first builds for test-side reasons: a sample frame off the grid, a reference

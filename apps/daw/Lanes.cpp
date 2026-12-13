@@ -26,8 +26,18 @@ const T& nodeAs(const Graph& graph, NodeId node) {
 }
 
 // "Keys volume", as a refusal names a control.
-std::string controlName(const Workspace& project, NodeId track, const ControlKind& kind) {
-  return nameOf(project, {}, track) + ' ' + kind.name;
+std::string controlName(const Workspace& project, NodeId track, const std::string& name) {
+  return nameOf(project, {}, track) + ' ' + name;
+}
+
+// The track's control named so in commands, a modulator's included
+// (controlNamed), or a refusal as `set` says it.
+Control controlFor(const Workspace& project, NodeId track, const std::string& name) {
+  auto control = controlNamed(project, track, name);
+  if (!control)
+    throw std::invalid_argument("control: " + nameOf(project, {}, track) +
+                                " has no control named " + name);
+  return std::move(*control);
 }
 
 void requireReadable(const Control& control) {
@@ -144,28 +154,29 @@ std::optional<Lane> laneOf(const Workspace& project, const Control& control) {
               node.points(), node.floor()};
 }
 
-Control laneControl(const Workspace& project, NodeId track, const ControlKind& kind) {
-  auto control = controlOf(project, track, kind);
+Control laneControl(const Workspace& project, NodeId track, const std::string& name) {
+  auto control = controlFor(project, track, name);
   requireReadable(control);
   if (control.lane == kNoNode)
-    throw std::invalid_argument("lane: " + controlName(project, track, kind) +
+    throw std::invalid_argument("lane: " + controlName(project, track, name) +
                                 " has no lane");
   return control;
 }
 
-void addLane(Workspace& project, NodeId track, const ControlKind& kind) {
-  const auto control = controlOf(project, track, kind);
+void addLane(Workspace& project, NodeId track, const std::string& name) {
+  const auto control = controlFor(project, track, name);
   requireReadable(control);
+  const auto& kind = *control.kind;
   if (control.lane != kNoNode)
-    throw std::invalid_argument("lane: " + controlName(project, track, kind) +
+    throw std::invalid_argument("lane: " + controlName(project, track, name) +
                                 " already has a lane");
   const auto path = control.input.path;
   const auto transport = transportInput(project.graphAt(path));
   if (transport == kNoNode)
     throw std::invalid_argument("lane: " + nameOf(project, {}, track) +
                                 " needs exactly one transport input");
-  buildChain(project, track, kind);
-  const auto chained = controlOf(project, track, kind);
+  buildChain(project, track, control);
+  const auto chained = controlFor(project, track, name);
   const LinePoint first{0.0, *chained.value,
                         kind.flag ? LineShape::Hold : LineShape::Straight, 0.0};
   const auto line =
@@ -179,14 +190,14 @@ void addLane(Workspace& project, NodeId track, const ControlKind& kind) {
   switchTo(project, chained, SelectNode::Pick::Second);
 }
 
-void removeLane(Workspace& project, NodeId track, const ControlKind& kind) {
-  const auto control = laneControl(project, track, kind);
+void removeLane(Workspace& project, NodeId track, const std::string& name) {
+  const auto control = laneControl(project, track, name);
   switchTo(project, control, SelectNode::Pick::First);
   project.deleteNodeWithConnections(control.input.path, control.lane);
 }
 
-bool enableLane(Workspace& project, NodeId track, const ControlKind& kind) {
-  return switchTo(project, laneControl(project, track, kind), SelectNode::Pick::Second);
+bool enableLane(Workspace& project, NodeId track, const std::string& name) {
+  return switchTo(project, laneControl(project, track, name), SelectNode::Pick::Second);
 }
 
 std::size_t enableAllLanes(Workspace& project) {
@@ -199,12 +210,12 @@ std::size_t enableAllLanes(Workspace& project) {
   return enabled;
 }
 
-void setLanePoints(Workspace& project, NodeId track, const ControlKind& kind,
+void setLanePoints(Workspace& project, NodeId track, const std::string& name,
                    std::vector<LinePoint> points) {
-  const auto control = laneControl(project, track, kind);
+  const auto control = laneControl(project, track, name);
   const auto& node =
       nodeAs<LineNode>(project.graphAt(control.input.path), control.lane);
-  checkTaken(controlName(project, track, kind), kind, points);
+  checkTaken(controlName(project, track, name), *control.kind, points);
   nodes::checkLine(points, node.floor());
   if (points == node.points()) return; // no change, so no step of undo
   project.changeSetting(control.input.path, control.lane, pointsStep(std::move(points)),

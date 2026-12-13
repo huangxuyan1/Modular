@@ -660,8 +660,9 @@ mute: off, lane none, modulators none
 A **lane** is one automation of one control of a track, as the user draws it: points
 along the timeline in beats, each with a value in the control's units and the shape of
 the segment that leaves it. It belongs to its track and runs the whole song. Every
-control the [table](#controls) lists takes a lane the same way, and nothing knows a
-control by kind beyond the table. In the graph a lane is one line node
+control `controls` lists takes a lane the same way, a modulator's depth and rate
+included ([Modulators](#modulators)), and nothing knows a control by kind beyond the
+table. In the graph a lane is one line node
 ([node-io.md](node-io.md#the-line-node)) in the track, following the track's transport
 input as clips do, so a loop, a seek and a tempo change reach it with no wiring of its
 own, and feeding its control's select, found by that node and its wires alone
@@ -784,8 +785,8 @@ mute: off, lane none, modulators none
   notes after it.
 - **Its controls.** A modulator's depth and an LFO's rate are controls of their own,
   named `<control>.mod<n>.depth` and `<control>.mod<n>.rate`: listed by `controls`
-  after the control they modulate, moved by `set`, and taking modulators through the
-  same commands, so `mod add Keys pan.mod1.rate lfo` makes a sway speed up and slow
+  after the control they modulate, moved by `set`, and taking lanes and modulators
+  through the same commands, `lane add Keys pan.mod1.depth` included, so `mod add Keys pan.mod1.rate lfo` makes a sway speed up and slow
   down, and `mod add Keys pan.mod1.depth lfo` makes it swell.
 - **Depth.** A depth is typed in the modulated control's units: decibels for a volume
   (`dB`), -1 to 1 for a pan, and a plain number for a mute, whose sum is set from 0.5;

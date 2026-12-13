@@ -455,6 +455,85 @@ TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, an
   sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
 }
 
+TEST_CASE("a modulator's depth and rate take lanes through the same commands, a hand "
+          "overrides them, and removing the modulator takes them with it") {
+  Song song("150", 8);
+  const auto keys = song.track(0);
+  const auto plain = song.keys();
+  song.run("mod add Keys pan lfo");
+  song.run("mod wave Keys pan 1 square");
+  const auto chainOnly = nodesIn(song.session, keys) - 3;
+  // The depth held at 0 to bar 2, then 0.5: the sway starts on bar 2's frame.
+  CHECK(song.run("lane add Keys pan.mod1.depth") ==
+        "added a lane to Keys pan.mod1.depth\n");
+  song.run("point shape Keys pan.mod1.depth 1 hold");
+  CHECK(song.run("point add Keys pan.mod1.depth 2 0.5") ==
+        "added point 2 to Keys pan.mod1.depth at bar 2:1, 0.5\n");
+  // The rate doubles from bar 2's third beat.
+  CHECK(song.run("lane add Keys pan.mod1.rate") ==
+        "added a lane to Keys pan.mod1.rate\n");
+  song.run("point shape Keys pan.mod1.rate 1 hold");
+  CHECK(song.run("point add Keys pan.mod1.rate 2:3 2") ==
+        "added point 2 to Keys pan.mod1.rate at bar 2:3, 2 per beat\n");
+  CHECK(song.run("points Keys pan.mod1.rate") ==
+        "1. bar 1:1, 1 per beat, hold\n"
+        "2. bar 2:3, 2 per beat, straight\n");
+  CHECK(song.refused("point add Keys pan.mod1.rate 3 17") ==
+        "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n");
+  CHECK(song.run("controls Keys").find(
+            "pan: 0, lane none, modulators mod1 lfo square\n"
+            "pan.mod1.depth: 0, lane on with 2 points, modulators none\n"
+            "pan.mod1.rate: 1 per beat, lane on with 2 points, modulators none\n") !=
+        std::string::npos);
+
+  const auto heard = song.keys();
+  // Bar 2 is beat 4, frame 76800, a grid frame: before it, nothing moves; a
+  // quarter beat on, the square's +1 at depth 0.5 holds the pan at 0.5. From
+  // beat 6 the rate is 2: a quarter beat on is the second half of a cycle.
+  const auto frame = [](double beat) {
+    return 2 * std::size_t(std::llround(beat * 19200));
+  };
+  CHECK(std::equal(heard.begin(), heard.begin() + std::ptrdiff_t(frame(4)),
+                   plain.begin()));
+  CHECK(heard[frame(4.25)] == plain[frame(4.25)] * 0.5f);
+  CHECK(heard[frame(4.25) + 1] == plain[frame(4.25) + 1]);
+  CHECK(heard[frame(6.375)] == plain[frame(6.375)]);
+  CHECK(heard[frame(6.375) + 1] == plain[frame(6.375) + 1] * 0.5f);
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+
+  // A hand overrides a depth's lane, and enabling every lane reaches it.
+  CHECK(song.run("set Keys pan.mod1.depth 0.25") == "Keys pan.mod1.depth 0.25\n");
+  CHECK(song.run("controls Keys").find(
+            "pan.mod1.depth: 0.25, lane overridden with 2 points, modulators none\n") !=
+        std::string::npos);
+  CHECK(song.run("lane enable all") == "enabled 1 lane\n");
+  CHECK(song.keys() == heard);
+
+  // Saved and opened again, the lanes on a modulator's controls come back.
+  const auto view = song.run("view");
+  CHECK(view.find("  control name \"pan.mod1.depth\" units \"\" value 0.25\n"
+                  "    lane state on floor -3.4028234663852886e+38\n"
+                  "      point number 1 beat 0 value 0 shape hold tension 0\n"
+                  "      point number 2 beat 4 value 0.5 shape straight tension 0\n") !=
+        std::string::npos);
+  song.run("save " + song.folder.quoted("swells.modular"));
+  Session reopened;
+  runOk(reopened, "open " + song.folder.quoted("swells.modular"));
+  CHECK(runOk(reopened, "view") == view);
+  CHECK(daw::renderSong(reopened.workspace(), 97).interleaved == song.render(97));
+
+  // The modulator goes with its controls' lanes; undo brings them back.
+  const auto before = daw::projectSnapshot(song.project());
+  CHECK(song.run("mod remove Keys pan 1") == "removed pan.mod1 from Keys\n");
+  CHECK(nodesIn(song.session, keys) == chainOnly);
+  CHECK(song.run("controls Keys").find("pan: 0, lane none, modulators none\n") !=
+        std::string::npos);
+  CHECK(song.refused("points Keys pan.mod1.depth") ==
+        "error: control: Keys has no control named pan.mod1.depth\n");
+  CHECK(song.run("undo") == "undid mod remove Keys pan 1\n");
+  CHECK(daw::projectSnapshot(song.project()) == before);
+}
+
 TEST_CASE("every control the views list takes a modulator through the same commands") {
   Song song("150", 2);
   song.run("mod add Keys volume lfo");

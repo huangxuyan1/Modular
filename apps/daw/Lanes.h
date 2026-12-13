@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -67,10 +68,14 @@ struct Lane {
 // The lane of a control read by controlOf, or nothing when it has none.
 std::optional<Lane> laneOf(const Workspace& project, const Control& control);
 
+// Each call below names the control by its name in commands, "volume" or a
+// modulator's "pan.mod1.depth" (controlNamed), and refuses a name the track has
+// no control of: "control: Keys has no control named loudness".
+
 // The control of the track, read from the graph, when it has a lane. Throws,
 // saying why, for a control that is Absent or Unknown, with its refusal, and
 // for one with no lane: "lane: Keys volume has no lane".
-Control laneControl(const Workspace& project, NodeId track, const ControlKind& kind);
+Control laneControl(const Workspace& project, NodeId track, const std::string& control);
 
 // Adds a lane to the control through the workspace's edit calls, building its
 // chain first if it has none: a line node with one point at beat 0 holding the
@@ -79,17 +84,17 @@ Control laneControl(const Workspace& project, NodeId track, const ControlKind& k
 // switched to it, so nothing heard changes. A structural edit. Throws for a
 // control that is Absent or Unknown, that has a lane already, or whose graph
 // has not exactly one transport input.
-void addLane(Workspace& project, NodeId track, const ControlKind& kind);
+void addLane(Workspace& project, NodeId track, const std::string& control);
 
 // Removes the control's lane: the select back on the hand-set value, the line
 // node's wires and the node itself. The chain stays. A structural edit.
 // Throws as laneControl does.
-void removeLane(Workspace& project, NodeId track, const ControlKind& kind);
+void removeLane(Workspace& project, NodeId track, const std::string& control);
 
 // Plays an overridden lane again, switching its select back to it: a value
 // change. Returns whether it was overridden; a lane already on records
 // nothing. Throws as laneControl does.
-bool enableLane(Workspace& project, NodeId track, const ControlKind& kind);
+bool enableLane(Workspace& project, NodeId track, const std::string& control);
 
 // Enables every overridden lane of every track. Returns how many it enabled.
 // A control the DAW cannot read is passed over.
@@ -102,7 +107,7 @@ std::size_t enableAllLanes(Workspace& project);
 // infinity only where its range goes there, and for a flag 1 or 0 on held
 // segments only, refused with
 // "point: Keys mute is a flag: its lane holds only held segments".
-void setLanePoints(Workspace& project, NodeId track, const ControlKind& kind,
+void setLanePoints(Workspace& project, NodeId track, const std::string& control,
                    std::vector<nodes::LinePoint> points);
 
 } // namespace modular::daw
