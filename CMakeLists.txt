@@ -195,6 +195,9 @@ target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.c
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
 # A track's controls: the table, their chains and the commands on them.
 target_sources(modular_daw PRIVATE apps/daw/Controls.cpp apps/daw/ControlCommands.cpp)
+# A clip's controllers and their commands.
+target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp
+  apps/daw/ControllerCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -268,6 +271,8 @@ target_link_libraries(kernel_tests PRIVATE modular_nodes)
 add_test(NAME kernel_tests COMMAND kernel_tests)
 
 add_executable(node_tests tests/test_nodes.cpp)
+# A clip chasing its controllers (automation ticket 04).
+target_sources(node_tests PRIVATE tests/test_clip_controllers.cpp)
 target_include_directories(node_tests PRIVATE third_party/doctest)
 target_link_libraries(node_tests PRIVATE modular_nodes modular_recorder)
 set(node_excluded_cases "")
@@ -382,6 +387,16 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+
+# A clip's controllers by command.
+add_executable(daw_controller_tests tests/test_daw_controllers.cpp)
+target_include_directories(daw_controller_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_controller_tests PRIVATE modular_daw)
+add_test(NAME daw_controller_tests COMMAND daw_controller_tests)
+if(EMSCRIPTEN)
+  # Under Node, as daw_tests: it bounces songs and writes files.
+  target_link_options(daw_controller_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+endif()
 
 add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)

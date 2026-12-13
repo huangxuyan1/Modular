@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Controls.h"
+#include "Controllers.h"
 #include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
@@ -134,6 +135,11 @@ ViewData readView(const Workspace& project, bool playing,
             {n + 1, note.start, note.length, note.key, note.velocity, note.channel});
       }
       shownClip.others = read.others;
+      for (const auto& [controller, messages] : readControllers(clip))
+        for (std::size_t m = 0; m < messages.size(); ++m)
+          shownClip.controllers.push_back({m + 1, controllerName(controller),
+                                           messages[m].beat, messages[m].value,
+                                           messages[m].channel});
       shown.clips.push_back(std::move(shownClip));
     }
     view.tracks.push_back(std::move(shown));
@@ -191,6 +197,11 @@ std::string serializeView(const ViewData& view) {
                 number(note.start) + " length " + number(note.length) + " key " +
                 std::to_string(note.key) + " velocity " + std::to_string(note.velocity) +
                 " channel " + std::to_string(note.channel) + '\n';
+      for (const auto& message : clip.controllers)
+        text += "    controller name " + message.controller + " number " +
+                std::to_string(message.number) + " beat " + number(message.beat) +
+                " value " + std::to_string(message.value) + " channel " +
+                std::to_string(message.channel) + '\n';
     }
   }
   for (const auto& other : view.others) {
