@@ -87,9 +87,16 @@ so each command is recorded in the journal (see [Undo and redo](#undo-and-redo))
 ## Units
 
 A beat is a quarter note and a position is kept in beats. A bar exists only in the
-views and in what the user types, at four beats to a bar. A position is typed as a
-bar, `9`, or as a bar and a beat, `9:3`, both counted from 1; the beat may have a
-fraction, `9:2.5`, and lies from 1 to below 5.
+views and in what the user types, read through the project's
+[time signatures](#time-signatures); a new project is in 4/4, four beats to a bar. A
+position is typed as a bar, `9`, or as a bar and a beat, `9:3`, both counted from 1;
+the beat may have a fraction, `9:2.5`, and lies from 1 to below 1 plus the bar's
+beats: below 5 in 4/4, below 4 in 3/4 and 6/8, below 4.5 in 7/8, and below 3 in a
+short bar of 2 beats. The beat in a bar is the quarter note in every signature, the
+beat that positions, note lengths and the tempo count, so the eighth notes of a bar of
+6/8 are its beats 1, 1.5, 2 and on to 3.5. A beat past its bar's end is refused with
+the bar's beats: `error: position: bar 10 holds beats from 1 to below 4: 10:4`.
+Positions print the same way, to a thousandth of a beat.
 
 ## The session and the program
 
@@ -112,6 +119,9 @@ and nothing is escaped, so a Windows path reads as typed.
 | `quit` | Ends the program |
 | `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute |
 | `loop [<start> <end>] [on\|off]` | Prints the loop, or sets its range from one position up to another and switches it on or off (see [The transport and the loop](#the-transport-and-the-loop)) |
+| `signature [<position> <numerator>/<denominator>]` | Prints the time signatures, or sets one from a bar (see [Time signatures](#time-signatures)) |
+| `signature move <position> <position>` | Moves the time signature change at a bar to another bar |
+| `signature remove <position>` | Removes the time signature change at a bar |
 | `track add <name> <soundfont file> [preset]` | Adds a track playing the soundfont; the preset is `program` or `bank:program`, 0:0 by default |
 | `track volume <track> <decibels>` | Sets the track's volume, from `-inf`, silence, to 6 dB |
 | `track pan <track> <pan>` | Sets the track's pan, from -1, full left, through 0 to 1, full right |
@@ -130,7 +140,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track move <track> <place>` | Puts the track at that place, counted from 1, by rewriting every track's `daw.order` to its new place |
 | `track remove <track>` | Removes the track's supernode, its wires and every annotation on it or inside it, and frees its mix input |
 | `track sound <track> <soundfont file> [preset]` | Links the track's soundfont node to another file or preset, and sets the instrument's [level](#the-instruments-level) for it; with no preset, the track keeps the one it plays |
-| `clip new <track> <position> [bars] [name]` | Adds an empty clip, 4 bars long and named `clip` by default; bars may have a fraction, up to 1000000 |
+| `clip new <track> <position> [bars] [name]` | Adds an empty clip, 4 bars long and named `clip` by default; bars may have a fraction, up to 1000000, and are counted through the time signatures |
 | `clip move <track> <clip> <position>` | Sets the clip's start; its window and notes move with it |
 | `clip rename <track> <clip> <name>` | Changes the clip's name annotation; nothing heard changes |
 | `clip copy <track> <clip> <position> [to track]` | Adds a copy of the clip, its whole content, window and name, at the position, on its own track or the one named |
@@ -771,7 +781,9 @@ current tempo, to the millisecond; its length prints in bars. So a clip at bar 9
 128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
 start of its content says where it begins, counted in the content from 1:1:
 `2. #48 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
-by character.
+by character. Bars are read through the [time signatures](#time-signatures): a length in
+bars as the ruler counts them from the clip's start, and the content's bars as if the
+content began at bar 1.
 
 ### View data
 
@@ -788,8 +800,10 @@ each with its controller, its number, its beat in the content's beats, its value
 its channel; one entry for each top-level
 node the DAW does not recognize; and the violations and node warnings. `tracks`,
 `arrangement`, `mixer`, `controls`, `notes`, `controllers`, `status` and `problems`
-print it, and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
-the timer and whether the session plays do not. Later fields are added as new members,
+print it, and a window draws it; nothing else is read. It holds nothing the graph, its
+annotations, the timer and whether the session plays do not. The transport's part also
+holds the timer's [time signatures](#time-signatures), each with the bar it starts, its
+beat, its numerator and its denominator. Later fields are added as new members,
 so code reading the members it knows is unchanged.
 
 `view` prints it in one stable text form, a line per record, the same bytes for the same
@@ -799,6 +813,8 @@ project:
 daw> view
 tempo 128
 transport stopped position 0 loop off start 0 end 16
+signature bar 1 beat 0 numerator 4 denominator 4
+signature bar 9 beat 32 numerator 7 denominator 8
 track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
   control name "volume" units "dB" value -6
   control name "pan" units "" value 0
@@ -817,7 +833,9 @@ other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
-A track's controls follow its line, in the table's order, each indented by two spaces;
+The time signatures follow the transport's line, one `signature` record each, by beat,
+the first at bar 1. A track's controls follow its line, in the table's order, each
+indented by two spaces;
 a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A clip's
 notes follow its line, by number, each indented by four spaces, and then its controller
 messages, in `controllers`' order, as `controller` records:
@@ -996,7 +1014,8 @@ undid track add Pad sounds/pad.sf2
 - **Two pathways.** After each command the play loop compares the graph's shape, every
   node at every depth with its ports and every wire, with the shape its Engine was
   compiled for. A **value change** (`tempo`, `clip move`, `clip trim`, a note command,
-  a controller command, a rename, a track's place, its volume, pan, mute and solo, the loop's range and switch) leaves the
+  a controller command, a rename, a track's place, its volume, pan, mute and solo, the
+  loop's range and switch, the time signatures) leaves the
   shape as it was: the node is set between two blocks and no Engine is built. A
   **structural edit** (a track or a clip added, copied, split or removed, `track
   sound`, the first `loop` on a project saved before the loop, and an `undo` or `redo`
@@ -1089,8 +1108,8 @@ loop bar 2:3 to bar 3:1, off
 - **Bounce ignores the loop** and leaves it as it was (see [Bounce](#bounce)).
 - **Projects saved before it.** A project whose transport is a bare timer opens,
   plays and bounces as it did, and `loop` alone prints `no loop`. The first `loop` that
-  sets something replaces the bare timer with a transport supernode at the same tempo
-  and playhead, holding a new project's loop, moves every wire the timer fed onto the
+  sets something replaces the bare timer with a transport supernode at the same tempo,
+  playhead and time signatures, holding a new project's loop, moves every wire the timer fed onto the
   supernode's output, and then sets what it was asked, all in one batch: one `undo`
   gives back the bare timer, the same node, and the file saves as it was. The old
   timer's annotations, which the DAW never writes, leave with it.
@@ -1098,6 +1117,74 @@ loop bar 2:3 to bar 3:1, off
   role, because no annotation may change what is heard
   ([ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)): a
   project with every annotation stripped still bounces the same bytes.
+
+## Time signatures
+
+The timer holds the project's time signatures as a list of changes
+([node-io.md](node-io.md#timernode-and-clipnode)). Each change starts a bar, at a beat,
+with a numerator from 1 to 64 and a denominator of 1, 2, 4, 8, 16 or 32, and its bars
+run to the next change. A bar is numerator × 4 / denominator beats, since a beat stays
+a quarter note: 3 for 3/4 and 6/8, 3.5 for 7/8. The first change is at bar 1 and can be
+changed but not removed. A new project, and one saved before time signatures, is in
+4/4. `apps/daw/Bars.h` reads the list into bars; `SignatureCommand.h` holds the
+commands.
+
+```
+daw> signature
+bar 1: 4/4
+daw> signature 9 3/4
+bar 1: 4/4
+bar 9: 3/4
+daw> signature 13 6/8
+bar 1: 4/4
+bar 9: 3/4
+bar 13: 6/8
+daw> signature 1 7/8
+bar 1: 7/8
+bar 11: 3/4, after a short bar of 0.5 beats
+bar 15: 6/8
+daw> signature move 15 16
+bar 1: 7/8
+bar 11: 3/4, after a short bar of 0.5 beats
+bar 16: 6/8
+daw> signature remove 11
+bar 1: 7/8
+bar 15: 6/8, after a short bar of 1.5 beats
+```
+
+- **Each command prints the list**, one change a line, by bar. `signature <position>
+  <numerator>/<denominator>` sets the change at that bar: a new one, or the one already
+  there changed. `signature move <position> <position>` moves the change at the first
+  bar to the second; `signature remove <position>` removes it.
+- **A change starts a bar.** It is set or moved only to a bar line of the signatures
+  before it, so `signature 9:2 3/4` is refused. A move reads its second position as
+  the bars would be without the change it moves, so the change then starts the bar
+  typed; a bar another change starts is refused, and so is moving or removing the
+  first.
+- **A change keeps its beat** when an earlier one changes, and still starts a bar there.
+  The bars of the change before it may then not reach it exactly, and the last of them
+  is short: the list says so, and a position in a short bar holds only its beats. Above,
+  `signature 1 7/8` makes bars of 3.5 beats from bar 1, and the 3/4 change, still at
+  beat 32, now starts bar 11, after a bar 10 of half a beat. Nothing on the timeline
+  moves: clips, notes, the loop's range and the playhead are all kept in beats.
+- **Bars everywhere.** Every typed position and every view that prints one reads its bar
+  through the list, with the views' layouts otherwise unchanged: `status`, `seek`,
+  `arrangement`, `notes`, `controllers`, `loop`, the replies of the clip, note and
+  controller commands. A clip's
+  length in bars, in `arrangement` and in `clip new`, is counted as the ruler counts
+  bars from the clip's start: a short bar counts as one bar, and a bar of another
+  signature as one of its own, so `clip new Bass 8 2` before a change to 3/4 at bar 9
+  is 4 + 3 beats long. A clip's content offset reads through the list as if the
+  content began at bar 1.
+- **Nothing heard depends on a signature.** The timer never reads them as it plays: the
+  bounce is the same bytes, and the saved graph is the same but for the timer's list
+  (`modular.timer/2`, [graph-persistence.md](graph-persistence.md)). A timer in 4/4
+  alone still saves `modular.timer/1`, so a project in 4/4 saves the bytes it did.
+- **Each command is one batch**, and one step of undo when it changes something: a
+  refusal changes nothing, and so does what the list already holds. The list is a
+  setting of the timer, set between two blocks while playing, so it builds no Engine.
+- **The view data** carries the list on the transport, each change with the bar it
+  starts, and `view` prints one `signature` record each (see [View data](#view-data)).
 
 ## Verification
 
@@ -1259,5 +1346,15 @@ it saved as opened; its first `loop` that sets something upgrades it, bounces th
 bytes, saves and reopens, and one `undo` gives back the bare timer and those bytes. Its
 first mixer command and its first `loop` each upgrade it in their own step of undo, in
 either order.
+
+`daw_signatures_tests` (`tests/test_daw_signatures.cpp`) covers the time signatures:
+each `signature` command, each refusal changing nothing, undo and redo; typed positions
+and printed bars through changes to 3/4, 6/8 and 7/8, worked out by the test, a clip's
+controller messages among them; a change
+keeping its beat when an earlier one changes; no clip, note, loop range or playhead
+moving; the bounce and the saved graph, but for the timer's list, unchanged; save and
+reopen; a change while playing building no Engine; the project saved before automation
+opening in 4/4 and bouncing the bytes it did; and a bare timer's list kept through the
+loop's upgrade. `daw_cli_tests`' fresh-process comparison of `view` covers them too.
 `daw_rules_tests` covers the third rule in both shapes and each way of breaking it,
 and that a project with the transport role stripped still bounces the same bytes.

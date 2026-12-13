@@ -244,9 +244,16 @@ of the project, never an annotation.
 _Avoid_: BPM (as the concept's name), speed
 
 **Bar**:
-A group of beats that a view shows and a user types. Never stored: a position is kept in
-beats.
+A group of beats that a view shows and a user types, as many as the time signature in force
+gives it; the bar before a change may be short. Never stored: a position is kept in beats.
 _Avoid_: measure
+
+**Time signature**:
+How many beats a bar holds from a bar on: a numerator over a denominator, numerator × 4 /
+denominator beats, since a beat stays a quarter note. The timer holds them as a list of
+changes, each at a beat, which keeps its beat when an earlier one changes. Nothing heard
+depends on one.
+_Avoid_: meter
 
 **Transport**:
 The part of a project that says when the timeline runs and from where. It is ordinary nodes

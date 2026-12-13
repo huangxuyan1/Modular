@@ -20,7 +20,8 @@ inline constexpr char kLoopUsage[] = "loop [<start> <end>] [on|off]";
 //   loop 5 9         sets its range, from bar 5 up to bar 9: bars 5 to 8
 //   loop 5 9 on      sets its range and switches it, in one step of undo
 //
-// Positions are typed as everywhere else (parsePosition). A form that sets
+// Positions are typed as everywhere else, through the time signatures
+// (parsePosition, Bars.h). A form that sets
 // something first upgrades a bare timer to a transport supernode
 // (upgradeTransport), so on a project saved before the loop it is one step of
 // undo with the upgrade; setting what the loop already holds changes nothing

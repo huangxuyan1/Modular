@@ -5,6 +5,7 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Bars.h"
 #include "Controls.h"
 #include "Controllers.h"
 #include "Notes.h"
@@ -106,6 +107,14 @@ ViewData readView(const Workspace& project, bool playing,
     view.transport.position = heardPosition(project, *transport, playing);
     if (const auto* loop = loopAt(project, *transport))
       view.transport.loop = LoopView{loop->start(), loop->end(), loop->on()};
+    const Bars bars(timerAt(project, *transport).signatures());
+    for (std::size_t i = 0; i < bars.signatures().size(); ++i) {
+      const auto& signature = bars.signatures()[i];
+      view.transport.signatures.push_back({static_cast<std::size_t>(bars.firstBar(i)),
+                                           signature.beat,
+                                           static_cast<int>(signature.numerator),
+                                           static_cast<int>(signature.denominator)});
+    }
   }
   view.transport.playing = playing;
 
@@ -173,6 +182,10 @@ std::string serializeView(const ViewData& view) {
     text += " loop none";
   if (view.transport.level) text += " level " + number(*view.transport.level);
   text += '\n';
+  for (const auto& signature : view.transport.signatures)
+    text += "signature bar " + std::to_string(signature.bar) + " beat " +
+            number(signature.beat) + " numerator " + std::to_string(signature.numerator) +
+            " denominator " + std::to_string(signature.denominator) + '\n';
   for (const auto& meter : view.transport.levels)
     text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {

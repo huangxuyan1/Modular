@@ -432,38 +432,6 @@ std::optional<NodeId> mainOutputOf(const Workspace& project) {
   return onlyOne<MainOutputNode>(project.graph());
 }
 
-double parsePosition(const std::string& text) {
-  const auto refuse = [&]() -> double {
-    throw std::invalid_argument(
-        "position: must be a bar, or bar:beat, counted from 1: " + text);
-  };
-  const auto colon = text.find(':');
-  const auto barText = text.substr(0, colon);
-  const auto bar = wholeNumber<std::uint32_t>(barText);
-  if (!bar || *bar < 1 || *bar > 1000000) return refuse();
-  double beat = 1.0;
-  if (colon != std::string::npos) {
-    const auto beatText = text.substr(colon + 1);
-    // Digits first: no sign, no "nan", no "inf".
-    if (beatText.empty() || beatText[0] < '0' || beatText[0] > '9') return refuse();
-    const auto end = beatText.data() + beatText.size();
-    const auto result = std::from_chars(beatText.data(), end, beat);
-    if (result.ec != std::errc{} || result.ptr != end || !(beat >= 1.0) ||
-        !(beat < 1.0 + kBeatsPerBar))
-      return refuse();
-  }
-  return (*bar - 1) * kBeatsPerBar + (beat - 1.0);
-}
-
-std::string formatPosition(double beat) {
-  // To a thousandth of a beat before splitting, so 3.9999 reads 2:1, not 1:5.
-  const auto thousandths = std::llround(beat * 1000.0);
-  const auto perBar = static_cast<long long>(kBeatsPerBar) * 1000;
-  const auto bar = thousandths / perBar + 1;
-  return std::to_string(bar) + ':' +
-         formatNumber(static_cast<double>(thousandths % perBar + 1000) / 1000.0);
-}
-
 std::string formatNumber(double value) {
   const auto thousandths = std::llround(value * 1000.0);
   const auto whole = std::llabs(thousandths) / 1000;

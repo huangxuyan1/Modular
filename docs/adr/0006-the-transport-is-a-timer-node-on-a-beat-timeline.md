@@ -74,9 +74,12 @@ a transport supernode. Tracks see the same single wire either way.
   changes during playback, so no clip changes then. Gradual ramps and a carried sub-frame
   remainder are not designed; the anchor uses well under the event payload's 32 bytes.
 - **Time signatures are not locked out.** A bar exists only in views and in what a user
-  types, worked out from beats by one function that assumes four beats to a bar today. A
-  signature later is a list that views and a metronome read; no clip, anchor or saved
-  position changes.
+  types, worked out from beats. One function assumed four beats to a bar until the time
+  signatures came (automation ticket 03): it now reads the timer's list of changes
+  (`apps/daw/Bars.h`), and so does every place that counts bars. A change keeps its beat
+  when an earlier one changes, so the bar before it may come out short; no clip, anchor
+  or saved position changes, and nothing the timer sends reads the list. A metronome
+  would read it too.
 - A MIDI file's notes are imported at their beat positions and its own tempo is ignored. The
   existing MIDI file node keeps playing a file at the file's own tempo.
 - **Loop is still open.** The user's sketch has a loop node send a jump back to the timer,

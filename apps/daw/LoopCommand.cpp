@@ -37,8 +37,9 @@ std::string loopView(const ViewData& view) {
     throw std::invalid_argument("loop: the project needs exactly one transport");
   const auto& loop = view.transport.loop;
   if (!loop) return "no loop\n";
-  return "loop bar " + formatPosition(loop->start) + " to bar " +
-         formatPosition(loop->end) + (loop->on ? ", on\n" : ", off\n");
+  const auto bars = barsOf(view);
+  return "loop bar " + formatPosition(loop->start, bars) + " to bar " +
+         formatPosition(loop->end, bars) + (loop->on ? ", on\n" : ", off\n");
 }
 
 void runLoop(Workspace& project, const std::vector<std::string>& words) {
@@ -54,8 +55,9 @@ void runLoop(Workspace& project, const std::vector<std::string>& words) {
   }
   if (words.size() >= 3) {
     if (words.size() > 4 || switchWord(words[1])) refuse();
-    const double start = parsePosition(words[1]);
-    const double end = parsePosition(words[2]);
+    const auto bars = barsOf(project);
+    const double start = parsePosition(words[1], bars);
+    const double end = parsePosition(words[2], bars);
     if (!(end - start >= LoopNode::kShortestRange))
       throw std::invalid_argument("loop: the end must be at least 1/16 beat after the "
                                   "start: " + words[1] + " to " + words[2]);

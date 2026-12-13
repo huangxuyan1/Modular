@@ -621,26 +621,73 @@ NodeId restoreClip(Graph& g, NodeId id, const NodePorts& ports,
   return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries), offset);
 }
 
+// Whether the timer holds 4/4 from beat 0 and no other time signature: the
+// list a timer saved before time signatures opens with.
+bool inFourFourAlone(const Node& n) {
+  const auto& signatures = static_cast<const TimerNode&>(n).signatures();
+  return signatures.size() == 1 && signatures[0] == TimeSignature{};
+}
+
+// A timer's SETTINGS in either version: its tempo with 17 significant digits.
+std::string timerSettings(const Node& n) {
+  const auto& node = static_cast<const TimerNode&>(n);
+  const std::array outputs{PortType::event(subtype::Transport)};
+  requirePorts(node, {}, outputs);
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.tempo();
+  return text.str();
+}
+
 } // namespace
 
 std::span<const NodeCodec> timelineCodecs() {
   static const NodeCodec codecs[]{
     // SETTINGS is the tempo in beats per minute with 17 significant digits;
-    // the position is where the user is, not what they authored.
+    // the position is where the user is, not what they authored. A timer in
+    // 4/4 alone saves version 1, with no CONTENT, the bytes it saved before it
+    // had time signatures; any other list saves version 2.
     {"modular.timer/1",
-     [](const Node& n) { return typeid(n) == typeid(TimerNode); },
+     [](const Node& n) { return typeid(n) == typeid(TimerNode) && inFourFourAlone(n); },
+     [](const Node& n) { return NodeContent{timerSettings(n), {}}; },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
+     }},
+    // CONTENT is "count", then "beat numerator denominator" per time signature
+    // change, beats with 17 significant digits. The timer checks the list as
+    // it checks one from any caller.
+    {"modular.timer/2",
+     [](const Node& n) { return typeid(n) == typeid(TimerNode) && !inFourFourAlone(n); },
      [](const Node& n) {
        const auto& node = static_cast<const TimerNode&>(n);
-       const std::array outputs{PortType::event(subtype::Transport)};
-       requirePorts(node, {}, outputs);
+       const auto settings = timerSettings(node);
        std::ostringstream text;
        text.imbue(std::locale::classic());
        text << std::setprecision(std::numeric_limits<double>::max_digits10)
-            << node.tempo();
-       return NodeContent{text.str(), {}};
+            << node.signatures().size() << '\n';
+       for (const auto& signature : node.signatures())
+         text << signature.beat << ' ' << signature.numerator << ' '
+              << signature.denominator << '\n';
+       return storedText(settings, text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
+       // The tempo, read as version 1 reads its SETTINGS alone.
+       const auto tempo = setting<double>(NodeContent{content.settings, {}});
+       ContentReader input(content);
+       const auto count = input.count();
+       std::vector<TimeSignature> signatures;
+       for (std::size_t i = 0; i < count; ++i) {
+         TimeSignature signature;
+         signature.beat = input.number<double>();
+         signature.numerator = input.number<std::uint32_t>();
+         signature.denominator = input.number<std::uint32_t>();
+         signatures.push_back(signature);
+       }
+       input.end();
+       checkTimeSignatures(signatures); // before the node is in the graph
+       const auto restored = g.restoreNode<TimerNode>(id, ports, tempo);
+       static_cast<TimerNode&>(g.node(restored)).setSignatures(std::move(signatures));
+       return restored;
      }},
     // CONTENT is "start length offset count", then "beat status data1 data2"
     // per entry, beats with 17 significant digits. The clip's constructor

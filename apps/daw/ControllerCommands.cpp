@@ -38,14 +38,14 @@ int parseValue(const std::string& text, Controller controller) {
   return value;
 }
 
-// A typed timeline position as a beat of the clip's content, which must begin
-// there or earlier, as `note add` reads it.
-double contentBeat(const ClipView& clip, const std::string& typed) {
-  const double at = parsePosition(typed);
+// A typed timeline position, read through `bars`, as a beat of the clip's
+// content, which must begin there or earlier, as `note add` reads it.
+double contentBeat(const ClipView& clip, const std::string& typed, const Bars& bars) {
+  const double at = parsePosition(typed, bars);
   const double origin = clip.start - clip.offset;
   if (at < origin)
     throw std::invalid_argument("controller: a message must be from " +
-                                formatPosition(origin) +
+                                formatPosition(origin, bars) +
                                 ", where the clip's content begins: " + typed);
   return at - origin;
 }
@@ -105,14 +105,14 @@ std::string messagesText(std::size_t count, const std::string& controller,
 // "   2. bar 5:3, value 0, channel 1, not heard". `atStart` is a message
 // before the window that is in force at the clip's start.
 std::string messageLine(const ClipView& clip, const ControllerView& message,
-                        bool atStart) {
+                        bool atStart, const Bars& bars) {
   const double at = clip.start - clip.offset + message.beat;
   // What the clip node sends: a message inside its window, on its end too.
   const bool heard =
       message.beat >= clip.offset && message.beat <= clip.offset + clip.length;
   const char* mark = heard ? "" : atStart ? ", heard at the clip's start" : ", not heard";
   return "   " + std::to_string(message.number) + ". " +
-         (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at)) +
+         (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at, bars)) +
          ", value " + std::to_string(message.value) + ", channel " +
          std::to_string(message.channel) + mark + '\n';
 }
@@ -135,7 +135,8 @@ std::vector<bool> inForceAtStart(const ClipView& clip, std::size_t from,
 
 } // namespace
 
-std::string controllersView(const ClipView& clip, const std::string& controller) {
+std::string controllersView(const ClipView& clip, const Bars& bars,
+                            const std::string& controller) {
   const auto only = controller.empty() ? std::string()
                                        : controllerName(parseController(controller));
   std::string text;
@@ -150,7 +151,7 @@ std::string controllersView(const ClipView& clip, const std::string& controller)
               (count == 1 ? " message\n" : " messages\n");
       const auto atStart = inForceAtStart(clip, from, end);
       for (auto each = from; each < end; ++each)
-        text += messageLine(clip, all[each], atStart[each - from]);
+        text += messageLine(clip, all[each], atStart[each - from], bars);
     }
     from = end;
   }
@@ -176,16 +177,18 @@ std::string runController(Workspace& project, const ClipTarget& target,
   const auto controller = parseController(words[4]);
   const auto name = controllerName(controller);
   const auto& sub = words[1];
+  const auto bars = barsOf(project);
   if (sub == "add") {
     // Every position and value is read before the clip changes.
     std::vector<ControllerMessage> messages;
     for (std::size_t i = 5; i < words.size(); i += 2)
       messages.push_back(
-          {contentBeat(target.view, words[i]), parseValue(words[i + 1], controller), 1});
+          {contentBeat(target.view, words[i], bars), parseValue(words[i + 1], controller),
+           1});
     addControllerMessages(project, target.track, target.clip, controller, messages);
     if (messages.size() == 1)
       return "added a " + name + " message to " + target.name + " at " +
-             formatPosition(parsePosition(words[5])) + '\n';
+             formatPosition(parsePosition(words[5], bars), bars) + '\n';
     return "added " + std::to_string(messages.size()) + ' ' + name + " messages to " +
            target.name + '\n';
   }
@@ -193,13 +196,13 @@ std::string runController(Workspace& project, const ClipTarget& target,
       parseNumbers(words[5], countOf(target.view, name), target.name, name);
   const auto named = messagesText(numbers.size(), name, numbers[0]);
   if (sub == "move") {
-    const auto beat = contentBeat(target.view, words[6]);
+    const auto beat = contentBeat(target.view, words[6], bars);
     std::optional<int> value;
     if (words.size() == 8) value = parseValue(words[7], controller);
     moveControllerMessages(project, target.track, target.clip, controller, numbers, beat,
                            value);
     return "moved " + named + " of " + target.name + " to " +
-           formatPosition(parsePosition(words[6])) +
+           formatPosition(parsePosition(words[6], bars), bars) +
            (value ? ", value " + std::to_string(*value) : std::string()) + '\n';
   }
   removeControllerMessages(project, target.track, target.clip, controller, numbers);
