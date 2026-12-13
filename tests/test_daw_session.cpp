@@ -1267,17 +1267,21 @@ TEST_CASE("view prints the view data in one stable form") {
                " velocity 100 channel 1\n";
     return lines;
   };
+  // A track's controls at their resting values.
+  const std::string controls = "  control name \"volume\" units \"dB\" value 0\n"
+                               "  control name \"pan\" units \"\" value 0\n"
+                               "  control name \"mute\" units \"flag\" value off\n";
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"
         "track " + ids.bass + " number 1 name \"Bass\" instrument \"soundfont tone.sf2, "
-        "preset 0:33\" volume 0 pan 0 mute off solo off\n"
+        "preset 0:33\" volume 0 pan 0 mute off solo off\n" + controls +
         "  clip " + ids.riff + " number 1 name \"riff\" start 0 length 16 offset 0 "
         "others 0\n" + noteLines(16, 60) +
         "  clip " + ids.late + " number 2 name \"riff\" start 32 length 16 offset 0 "
         "others 0\n" + noteLines(16, 60) +
         "track " + ids.keys + " number 2 name \"Keys\" instrument \"soundfont tone.sf2, "
-        "preset 0:0\" volume 0 pan 0 mute off solo off\n"
+        "preset 0:0\" volume 0 pan 0 mute off solo off\n" + controls +
         "  clip " + ids.chorus +
             " number 1 name \"chorus\" start 18 length 6 offset 0 others 0\n" +
         noteLines(6, 67));

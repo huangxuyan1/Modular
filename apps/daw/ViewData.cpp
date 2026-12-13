@@ -5,6 +5,7 @@
 #include <typeinfo>
 #include <utility>
 
+#include "Controls.h"
 #include "Notes.h"
 #include "Mixer.h"
 #include "Project.h"
@@ -117,6 +118,9 @@ ViewData readView(const Workspace& project, bool playing,
     shown.pan = strip.pan;
     shown.mute = strip.mute;
     shown.solo = strip.solo;
+    for (const auto& control : controlsOf(project, track))
+      shown.controls.push_back({control.kind->name, control.kind->units,
+                                control.kind->flag, control.value});
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
     for (std::size_t c = 0; c < clips.size(); ++c) {
@@ -170,6 +174,13 @@ std::string serializeView(const ViewData& view) {
             " name " + quoted(track.name) + " instrument " + quoted(track.instrument) +
             " volume " + number(track.volume) + " pan " + number(track.pan) + " mute " +
             onOff(track.mute) + " solo " + onOff(track.solo) + '\n';
+    for (const auto& control : track.controls) {
+      text += "  control name " + quoted(control.name) + " units " +
+              quoted(control.units) + " value ";
+      if (control.flag && control.value) text += onOff(*control.value >= 0.5);
+      else text += number(control.value);
+      text += '\n';
+    }
     for (const auto& clip : track.clips) {
       text += "  clip " + idText(clip.id) + " number " + std::to_string(clip.number) +
               " name " + quoted(clip.name) + " start " + number(clip.start) +

@@ -24,6 +24,7 @@
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
+#include "modular/nodes/ValueNodes.h"
 #include "modular/nodes/WavRecorderNode.h"
 #ifdef _WIN32
 #include "modular/nodes/AudioOutputNode.h"
@@ -782,6 +783,59 @@ std::span<const NodeCodec> mixerCodecs() {
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        return g.restoreNode<LevelMeterNode>(id, ports, setting<std::uint32_t>(content));
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> valueCodecs() {
+  // The select's one setting is its switch, 0 for its first input and 1 for its
+  // second. The sum's saved input list supplies its arity, order, ids and
+  // names, as the any-set node's does. The decibels-to-gain node is its ports.
+  static const NodeCodec codecs[]{
+    {"modular.select/1",
+     [](const Node& n) { return typeid(n) == typeid(SelectNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const SelectNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{node.pick() == SelectNode::Pick::First ? "0" : "1", {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto pick = setting<unsigned>(content);
+       if (pick > 1) throw std::invalid_argument("open: a select's switch is 0 or 1");
+       return g.restoreNode<SelectNode>(
+           id, ports, pick == 0 ? SelectNode::Pick::First : SelectNode::Pick::Second);
+     }},
+    {"modular.sum/1",
+     [](const Node& n) { return typeid(n) == typeid(SumNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const SumNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::vector inputs(node.inputCount(), value);
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<SumNode>(id, ports,
+                                     static_cast<std::uint32_t>(ports.inputs.size()));
+     }},
+    {"modular.decibels-to-gain/1",
+     [](const Node& n) { return typeid(n) == typeid(DecibelsToGainNode); },
+     [](const Node& node) {
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<DecibelsToGainNode>(id, ports);
      }},
   };
   return codecs;

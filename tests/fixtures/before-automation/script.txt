@@ -1,0 +1,22 @@
+# The older-project fixture (tests/fixtures/README.md). daw_cli built at commit
+# 662646b ran it in this folder, beside tone.sf2 and phrase.mid, which the test
+# helpers wrote. Every name in it is made up.
+new
+tempo 200
+track add Piano tone.sf2
+track add Pad tone.sf2 33
+clip import Piano phrase.mid 1 phrase
+clip new Pad 1 1 hum
+note add Pad hum 1 2 55 90
+note add Pad hum 1:3 2 59 80 2
+track volume Piano -4.5
+track pan Piano -0.25
+track volume Pad -9
+track pan Pad 0.5
+loop 1 2 on
+arrangement
+notes Piano phrase
+mixer
+save project.modular
+bounce bounce.wav
+quit

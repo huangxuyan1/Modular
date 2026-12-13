@@ -285,9 +285,11 @@ _Avoid_: region, crop (the content is not cut); window alone (the DAW's window i
 
 **Mixer strip**:
 The small nodes a track holds between its instrument and its audio output: a volume gain,
-a pan node and a mute-and-solo gate, each fed down a value wire from a value source in the
-track, and a level meter. Known by that chain of wires alone. A track made before strips
-existed has none and plays as it did.
+a pan node and a mute-and-solo gate, each fed down a value wire, and a level meter. Known
+by that chain of wires alone, read from the audio output, and the solo flag's value
+source; volume, pan and mute are controls, so what feeds their inputs, a value source or
+a control's chain, is no part of it. A track made before strips existed has none and
+plays as it did.
 _Avoid_: channel (a MIDI word), fader (one control of it), bus
 
 **Level stage**:

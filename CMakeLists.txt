@@ -193,6 +193,8 @@ add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 # The level a soundfont instrument plays its preset at.
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
+# A track's controls: the table, their chains and the commands on them.
+target_sources(modular_daw PRIVATE apps/daw/Controls.cpp apps/daw/ControlCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -315,6 +317,14 @@ target_link_libraries(mixer_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME mixer_node_tests COMMAND mixer_node_tests)
 
+# The value nodes and their codecs, behind valueCodecs(), and the transport
+# follower that value nodes on a timeline share.
+add_executable(value_node_tests tests/test_value_nodes.cpp)
+target_include_directories(value_node_tests PRIVATE third_party/doctest)
+target_link_libraries(value_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME value_node_tests COMMAND value_node_tests)
+
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
 target_include_directories(main_output_tests PRIVATE third_party/doctest)
@@ -377,6 +387,14 @@ add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_mixer_tests PRIVATE modular_daw)
 add_test(NAME daw_mixer_tests COMMAND daw_mixer_tests)
+# A track's controls, their chains and the commands on them, and the project saved
+# before automation.
+add_executable(daw_controls_tests tests/test_daw_controls.cpp)
+target_include_directories(daw_controls_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_controls_tests PRIVATE modular_daw)
+target_compile_definitions(daw_controls_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_controls_tests COMMAND daw_controls_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -508,6 +526,8 @@ if(EMSCRIPTEN)
                  daw_project_tests daw_rules_tests daw_transport_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
+  # The controls' tests read the project saved before automation from the fixtures.
+  target_link_options(daw_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no
