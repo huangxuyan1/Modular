@@ -88,6 +88,7 @@ public:
     kPressure,   // `pressure`, channel pressure: 0 to 127, resting at 0
   };
   static constexpr std::size_t kControlCount = 7;
+  static_assert(static_cast<std::size_t>(Control::kPressure) + 1 == kControlCount);
 
   explicit SoundFontNode(Graph& graph, Controls controls = Controls::kHeld);
   SoundFontNode(Graph& graph, SoundFont soundFont, Controls controls = Controls::kHeld);
@@ -237,6 +238,19 @@ private:
     void advance();
   };
 
+  // A voice's gain and its place between the channels, which a controller
+  // moves together.
+  struct Mix {
+    // The gain of the voice's total attenuation (initialAttenuation plus its
+    // modulators, clamped), times the filter's at DC.
+    Glide gain;
+    Glide left, right;   // its pan's gain in each channel
+    bool moving = false; // one of them may be on its way
+    void jump(double toGain, double toLeft, double toRight);
+    void move(double toGain, double toLeft, double toRight, std::uint32_t frames);
+    void advance();
+  };
+
   // A sounding sample. Its note-on derives what it plays from its zone's
   // generators plus its modulators' outputs for the note. They are fixed for
   // its life unless the node has control inputs and a controller they read
@@ -245,15 +259,16 @@ private:
     bool active = false;
     bool held = false;
     bool sustained = false; // its note-off came and the pedal holds it
-    bool gliding = false;   // its gain or its place is on its way
     bool looping = false;
     std::uint64_t note = 0;    // its note-on's number in stream order
     std::uint64_t ordinal = 0; // which of its key's note-ons started it
     std::uint64_t noteOff = 0; // its note-off's number, once it has come
     std::uint8_t channel = 0, key = 0;
-    // What its generators are worked out from: its zone among the preset's,
-    // and the key and velocity its modulators read.
-    std::uint32_t zone = 0;
+    // What its generators are worked out from: its zone among those of the
+    // choice of preset it began under, and the key and velocity its
+    // modulators read.
+    std::size_t zone = 0;
+    std::uint32_t selection = 0;
     std::uint8_t zoneKey = 0, zoneVelocity = 0;
     std::uint8_t exclusiveClass = 0; // 0 for none
     // An ended voice's frames left to fade out, its next frame's gain being
@@ -265,7 +280,7 @@ private:
     std::size_t points = 0, loopStart = 0, loopEnd = 0;
     bool loopsInRelease = false; // its loop lasts through its release
     double rateRatio = 1;        // its sample's rate over the graph's
-    Glide panLeft, panRight;
+    Mix mix;
     double damping = 0; // the filter's 1 / Q
     double releaseFramesPerDb = 0, releaseFactor = 1;
     double modReleaseFrames = 0; // the modulation release's, for a full change
@@ -281,9 +296,6 @@ private:
     // Cents from the zone's root, scaled and tuned, before modulation.
     double pitch = 0;
     double position = 0, increment = 0;
-    // The gain of its total attenuation (initialAttenuation plus its
-    // modulators, clamped), times the filter's at DC.
-    Glide gain;
     // Cents: initialFilterFc plus its modulators, before the modulation
     // envelope and LFO.
     double baseCutoff = 0;
@@ -317,7 +329,7 @@ private:
   void follow(const ProcessContext& ctx, std::uint32_t frame);
   void noteOn(std::uint8_t channel, std::uint8_t key, std::uint8_t velocity);
   void noteOff(std::uint8_t channel, std::uint8_t key);
-  void start(Voice& voice, std::uint32_t zone, std::uint8_t key,
+  void start(Voice& voice, std::size_t zone, std::uint8_t key,
              std::uint8_t velocity) const;
   Generated generate(const PlayedZone& played, int key, int velocity) const;
   void shape(Voice& voice, const PlayedZone& played, const Generated& generated,
@@ -345,6 +357,10 @@ private:
   SoundFont::PresetNumber preset_;
   std::vector<PlayedZone> zones_;
   std::uint32_t voices_per_note_ = 0; // the most voices one note can start
+  // How many times a preset has been chosen. A voice keeps the count it began
+  // under, so a controller never works one out again from the zones of a
+  // preset chosen since.
+  std::uint32_t selections_ = 0;
   std::uint32_t voice_limit_ = kDefaultVoiceLimit;
 
   // Execution state, built by prepare().

@@ -823,8 +823,8 @@ included, is off.
 
 **An unwired input reads zero**, as every value input does. That is the resting
 value for the pedal, the mod wheel, the pitch bend and the pressure. For `volume` and
-`expression` it is silence, and for `pan` the left, so whoever builds the node wires
-those three, as the DAW wires every control.
+`expression` it is 96 dB down each, all but silence, and for `pan` the left, so whoever
+builds the node wires those three, as the DAW wires every control.
 
 **Steps.** Each input is read with its steps (Buffers.h), so a change is heard from
 its own frame at any block size. On one frame the controllers are taken first, then
@@ -864,7 +864,9 @@ order, and plays on from them:
   already begun and the LFOs' delays.
 
 Once its gain and place have arrived, a voice moved to a controller's value plays what
-a voice struck under that value plays.
+a voice struck under that value plays. A voice begun under a preset that `setPreset`
+or a load has since replaced, on a node that runs on, has no zone left to be worked
+out from: it plays on as the controllers last left it.
 Per-voice modulation is not followed: polyphonic pressure stays 0. The other
 controllers stay held, sostenuto, soft pedal and the effects sends among them.
 

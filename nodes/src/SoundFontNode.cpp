@@ -27,35 +27,43 @@ constexpr double kFadeSeconds = 0.006;
 using Modulator = SoundFont::Modulator;
 using Control = SoundFontNode::Control;
 
-// Each control's input name, the range its value is held within and the
-// value it rests at, General MIDI's power-on value, in Control's order. The
-// pedal is a flag, read as the mixer's are.
-struct ControlRange {
-  const char* name;
-  double low, high, rest;
-};
-constexpr ControlRange kControlRanges[SoundFontNode::kControlCount] = {
-    {"sustain", 0, 1, 0},         {"mod-wheel", 0, 127, 0}, {"volume", 0, 127, 100},
-    {"pan", 0, 127, 64},          {"expression", 0, 127, 127},
-    {"pitch-bend", -8192, 8191, 0}, {"pressure", 0, 127, 0},
-};
+// Each control's input name, in Control's order.
+constexpr const char* kControlNames[SoundFontNode::kControlCount] = {
+    "sustain", "mod-wheel", "volume", "pan", "expression", "pitch-bend", "pressure"};
 
-// The controllers a modulator's source can read, each by its value: the six
-// controls after the pedal, in Control's order. The pitch wheel's is counted
-// from 0 to 16383, its centre at 8192.
-using Controllers = std::array<double, SoundFontNode::kControlCount - 1>;
-constexpr std::size_t kWheelCentre = 8192;
+// The controllers: the controls a modulator's source can read, which is every
+// one but the pedal, a flag read as the mixer's are. The node keeps each by
+// its value in this order, and a set of them as a bit each in this order.
+constexpr Control kControllers[] = {Control::kModWheel,  Control::kVolume,
+                                    Control::kPan,       Control::kExpression,
+                                    Control::kPitchBend, Control::kPressure};
+using Controllers = std::array<double, std::size(kControllers)>;
+static_assert(std::size(kControllers) + 1 == SoundFontNode::kControlCount);
 
-constexpr std::size_t held(Control control) {
+// A controller's place in that order: the pedal comes before them all.
+constexpr std::size_t controllerOf(Control control) {
   return static_cast<std::size_t>(control) - 1;
 }
+
+// The range each controller's input is held within and the value it rests
+// at, General MIDI's power-on value, in the controllers' order.
+struct ControllerRange {
+  double low, high, rest;
+};
+constexpr ControllerRange kControllerRanges[std::size(kControllers)] = {
+    {0, 127, 0}, {0, 127, 100}, {0, 127, 64}, {0, 127, 127}, {-8192, 8191, 0},
+    {0, 127, 0}};
+
+// The pitch wheel is kept as a modulator's source reads it, counted from 0 to
+// 16383: its input's 0 is the centre, 8192.
+constexpr double kWheelCentre = 8192;
 
 // General MIDI's power-on values, which a node without control inputs holds
 // for good.
 constexpr Controllers kPowerOn = [] {
   Controllers values{};
-  for (std::size_t i = 0; i < values.size(); ++i) values[i] = kControlRanges[i + 1].rest;
-  values[held(Control::kPitchBend)] += kWheelCentre;
+  for (std::size_t i = 0; i < values.size(); ++i) values[i] = kControllerRanges[i].rest;
+  values[controllerOf(Control::kPitchBend)] += kWheelCentre;
   return values;
 }();
 
@@ -123,7 +131,7 @@ double belowFull(double fraction) {
 // ones. Every other controller is held at 0, the sustain pedal included.
 const double* followed(std::uint16_t source, const Controllers& controllers) {
   const int index = source & 0x7f;
-  const auto at = [&](Control control) { return &controllers[held(control)]; };
+  const auto at = [&](Control control) { return &controllers[controllerOf(control)]; };
   if ((source & 0x80) != 0) {
     if (index == 1) return at(Control::kModWheel);
     if (index == 7) return at(Control::kVolume);
@@ -245,9 +253,8 @@ SoundFontNode::SoundFontNode(Graph& graph, Controls controls)
   midi_ = addInput(PortType::event(subtype::Midi), "midi");
   if (hasControlInputs())
     for (std::size_t i = 0; i < kControlCount; ++i)
-      control_ins_[i] = addInput(PortType::value(subtype::Float), kControlRanges[i].name);
+      control_ins_[i] = addInput(PortType::value(subtype::Float), kControlNames[i]);
   out_ = addOutput(PortType::audio(2), "out");
-  controllers_ = kPowerOn;
 }
 
 SoundFontNode::SoundFontNode(Graph& graph, SoundFont soundFont, Controls controls)
@@ -396,6 +403,7 @@ void SoundFontNode::select(SoundFont::PresetNumber preset, Selection&& selection
   preset_ = preset;
   zones_ = std::move(selection.zones);
   voices_per_note_ = selection.voicesPerNote;
+  ++selections_;
 }
 
 void SoundFontNode::prepare(const PrepareInfo& info) {
@@ -412,9 +420,7 @@ void SoundFontNode::prepare(const PrepareInfo& info) {
   rate_ = rate;
   fade_frames_ = static_cast<std::uint32_t>(
       std::max<long long>(1, std::llround(kFadeSeconds * rate)));
-  // The mixer's ramp, to the frame (ValueRamp.h).
-  glide_frames_ =
-      static_cast<std::uint32_t>(std::max(1.0, std::round(rate * ValueRamp::kSeconds)));
+  glide_frames_ = ValueRamp::framesAt(rate); // the mixer's ramp, to the frame
   controllers_ = kPowerOn;
   pedal_ = false;
   slots_.assign(voice_limit_, Slot{});
@@ -476,24 +482,26 @@ void SoundFontNode::process(ProcessContext& ctx) {
 // see the new values, as the frame's MIDI does. It acts on the values, not on
 // the steps, since a block's first frame carries no step (Buffers.h).
 void SoundFontNode::follow(const ProcessContext& ctx, std::uint32_t frame) {
-  const auto in = [&](std::size_t control) {
-    return ctx.valueIn(control_ins_[control]).valueAt<float>(frame);
+  const auto in = [&](Control control) {
+    return ctx.valueIn(controlIn(control)).valueAt<float>(frame);
   };
   std::uint8_t changed = 0;
-  for (std::size_t i = 1; i < kControlCount; ++i) {
-    const auto& range = kControlRanges[i];
-    const float read = in(i);
+  for (const Control control : kControllers) {
+    const std::size_t at = controllerOf(control);
+    const auto& range = kControllerRanges[at];
+    const float read = in(control);
     double value = std::isnan(read) ? range.rest
                                     : std::clamp<double>(read, range.low, range.high);
-    if (i - 1 == held(Control::kPitchBend)) value += kWheelCentre;
-    if (value == controllers_[i - 1]) continue;
-    controllers_[i - 1] = value;
-    changed = static_cast<std::uint8_t>(changed | (1u << (i - 1)));
+    if (control == Control::kPitchBend) value += kWheelCentre;
+    if (value == controllers_[at]) continue;
+    controllers_[at] = value;
+    changed = static_cast<std::uint8_t>(changed | (1u << at));
   }
   if (changed != 0) {
     const auto again = [&](Voice& voice) {
-      // A voice of a preset chosen since it began is left as it is.
-      if (!voice.active || voice.zone >= zones_.size()) return;
+      // A voice begun under an earlier choice of preset has no zone among
+      // these: it plays on as the controllers last left it.
+      if (!voice.active || voice.selection != selections_) return;
       const auto& played = zones_[voice.zone];
       if ((played.reads & changed) == 0) return;
       shape(voice, played, generate(played, voice.zoneKey, voice.zoneVelocity), true);
@@ -503,7 +511,7 @@ void SoundFontNode::follow(const ProcessContext& ctx, std::uint32_t frame) {
       again(slot.tail);
     }
   }
-  const bool pedal = flagIsSet(in(0));
+  const bool pedal = flagIsSet(in(Control::kSustain));
   if (pedal == pedal_) return;
   pedal_ = pedal;
   if (pedal) return;
@@ -525,7 +533,7 @@ void SoundFontNode::noteOn(std::uint8_t channel, std::uint8_t key, std::uint8_t 
   // slot. prepare() made room for the most one note starts.
   std::bitset<128> classes;
   std::size_t needed = 0;
-  for (std::uint32_t zone = 0; zone < zones_.size(); ++zone) {
+  for (std::size_t zone = 0; zone < zones_.size(); ++zone) {
     if (!matches(zones_[zone].zone, key, velocity)) continue;
     auto& voice = starting_[needed];
     start(voice, zone, key, velocity);
@@ -583,7 +591,7 @@ SoundFontNode::Generated SoundFontNode::generate(const PlayedZone& played, int k
 // modulator's output for the note; from them it derives what it plays at the
 // graph's rate. On a node without control inputs every modulator is a fixed
 // offset for the voice's life.
-void SoundFontNode::start(Voice& voice, std::uint32_t index, std::uint8_t key,
+void SoundFontNode::start(Voice& voice, std::size_t index, std::uint8_t key,
                           std::uint8_t velocity) const {
   const auto& played = zones_[index];
   const auto& zone = played.zone;
@@ -599,6 +607,7 @@ void SoundFontNode::start(Voice& voice, std::uint32_t index, std::uint8_t key,
   voice = Voice{};
   voice.active = voice.held = true;
   voice.zone = index;
+  voice.selection = selections_;
   voice.zoneKey = static_cast<std::uint8_t>(zoneKey);
   voice.zoneVelocity = static_cast<std::uint8_t>(zoneVelocity);
   voice.exclusiveClass = static_cast<std::uint8_t>(g[SoundFont::kExclusiveClass]);
@@ -671,17 +680,8 @@ void SoundFontNode::shape(Voice& voice, const PlayedZone& played,
   const double damping = std::numbers::sqrt2 * maths::exp10(-resonanceDb / 20);
   const double gain = maths::exp10(-g[SoundFont::kInitialAttenuation] / 200) *
                       maths::exp10(-resonanceDb / 40);
-  if (sounding) {
-    voice.gain.move(gain, glide_frames_);
-    voice.panLeft.move(panLeft, glide_frames_);
-    voice.panRight.move(panRight, glide_frames_);
-    voice.gliding =
-        voice.gain.left > 0 || voice.panLeft.left > 0 || voice.panRight.left > 0;
-  } else {
-    voice.gain.jump(gain);
-    voice.panLeft.jump(panLeft);
-    voice.panRight.jump(panRight);
-  }
+  if (sounding) voice.mix.move(gain, panLeft, panRight, glide_frames_);
+  else voice.mix.jump(gain, panLeft, panRight);
   if (damping != voice.damping) {
     voice.damping = damping;
     voice.filter.cents.reset(); // its coefficients are for the old resonance
@@ -776,6 +776,29 @@ void SoundFontNode::Glide::move(double to, std::uint32_t frames) {
 void SoundFontNode::Glide::advance() {
   if (left == 0) return;
   value = --left == 0 ? target : value + step;
+}
+
+void SoundFontNode::Mix::jump(double toGain, double toLeft, double toRight) {
+  gain.jump(toGain);
+  left.jump(toLeft);
+  right.jump(toRight);
+  moving = false;
+}
+
+void SoundFontNode::Mix::move(double toGain, double toLeft, double toRight,
+                              std::uint32_t frames) {
+  gain.move(toGain, frames);
+  left.move(toLeft, frames);
+  right.move(toRight, frames);
+  moving = true; // advance() finds out whether anything is
+}
+
+void SoundFontNode::Mix::advance() {
+  if (!moving) return;
+  gain.advance();
+  left.advance();
+  right.advance();
+  moving = gain.left > 0 || left.left > 0 || right.left > 0;
 }
 
 // Ends the key's oldest held note: it releases every voice of that note still
@@ -992,14 +1015,7 @@ void SoundFontNode::render(Voice& voice, float* left, float* right, std::uint32_
   const auto loopLength = static_cast<double>(voice.loopEnd - voice.loopStart);
   for (std::uint32_t i = from; i < to; ++i) {
     auto& envelope = voice.volume;
-    // A gain or a place a controller has moved comes a frame nearer.
-    if (voice.gliding) {
-      voice.gain.advance();
-      voice.panLeft.advance();
-      voice.panRight.advance();
-      voice.gliding =
-          voice.gain.left > 0 || voice.panLeft.left > 0 || voice.panRight.left > 0;
-    }
+    voice.mix.advance(); // a gain or a place a controller has moved comes nearer
     if (envelope.stage != Stage::kDelay) { // in the delay, silent, and the sample waits
       const double modEnv = modulation(voice);
       const double modLfo = voice.modLfo.value();
@@ -1020,7 +1036,7 @@ void SoundFontNode::render(Voice& voice, float* left, float* right, std::uint32_
       // synthesis model.
       double sample =
           voice.filter.step((a + (b - a) * (voice.position - index)) / 32768.0) *
-          volume(voice) * voice.gain.value;
+          volume(voice) * voice.mix.gain.value;
       // The modulation LFO's volume term, in centibels: a positive depth
       // makes the LFO's rise louder.
       if (voice.modLfoToVolume != 0)
@@ -1029,8 +1045,8 @@ void SoundFontNode::render(Voice& voice, float* left, float* right, std::uint32_
       // zero, from full on the new note's frame.
       if (voice.fadeLeft > 0)
         sample *= voice.fadeLeft / static_cast<double>(fade_frames_);
-      left[i] += static_cast<float>(sample * voice.panLeft.value);
-      right[i] += static_cast<float>(sample * voice.panRight.value);
+      left[i] += static_cast<float>(sample * voice.mix.left.value);
+      right[i] += static_cast<float>(sample * voice.mix.right.value);
       // The pitch's modulation, in cents: the modulation envelope's and both
       // LFOs' terms.
       if (voice.pitchMoves)

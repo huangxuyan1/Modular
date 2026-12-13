@@ -835,13 +835,48 @@ TEST_CASE("the primitive codecs alone refuse a graph holding a soundfont node") 
   CHECK(unsaved.str().empty());
 }
 
+namespace {
+
+const std::vector<std::pair<SoundFontNode::Control, std::string>> kControlInputs{
+    {SoundFontNode::Control::kSustain, "sustain"},
+    {SoundFontNode::Control::kModWheel, "mod-wheel"},
+    {SoundFontNode::Control::kVolume, "volume"},
+    {SoundFontNode::Control::kPan, "pan"},
+    {SoundFontNode::Control::kExpression, "expression"},
+    {SoundFontNode::Control::kPitchBend, "pitch-bend"},
+    {SoundFontNode::Control::kPressure, "pressure"}};
+
+// The head of a hand-written graph holding one soundfont record of `kind` at
+// `version`, node 3, up to its settings, and the inputs such a record lists:
+// `midi` and, from version 2, the seven controls, as graph version 1 writes
+// ports.
+std::string soundFontRecordHead(const std::string& kind, int version) {
+  return std::string("MODULAR_GRAPH 1\nNEXT ") + (version == 1 ? "4" : "11") +
+         "\nNODES 1\nNODE 3 \"" + kind + "/" + std::to_string(version) + "\"\n";
+}
+
+std::string soundFontRecordInputs(int version) {
+  if (version == 1) return "INPUTS 1\nPORT 1 2 2 \"midi\"\n";
+  std::string text = "INPUTS 8\nPORT 1 2 2 \"midi\"\n";
+  int id = 4;
+  for (const auto& [control, name] : kControlInputs)
+    text += "PORT " + std::to_string(id++) + " 1 3 \"" + name + "\"\n";
+  return text;
+}
+
+} // namespace
+
 TEST_CASE("corrupt saved soundfont content fails open without replacing the current graph") {
   using sf2test::Bytes;
-  const auto encoded = [](const std::string& settings, const Bytes& content,
-                          const std::string& out = "PORT 2 0 2 \"out\"") {
-    return "MODULAR_GRAPH 1\nNEXT 4\nNODES 1\nNODE 3 \"modular.soundfont/1\"\n"
+  // Either version of the codec: they share their settings and content.
+  int version = 0;
+  SUBCASE("version 1") { version = 1; }
+  SUBCASE("version 2") { version = 2; }
+  const auto encoded = [version](const std::string& settings, const Bytes& content,
+                                 const std::string& out = "PORT 2 0 2 \"out\"") {
+    return soundFontRecordHead("modular.soundfont", version) +
         "SETTINGS \"" + settings + "\"\nCONTENT \"" + bytesHex(content) + "\"\n"
-        "POSITION 0 0\nINPUTS 1\nPORT 1 2 2 \"midi\"\nOUTPUTS 1\n" + out +
+        "POSITION 0 0\n" + soundFontRecordInputs(version) + "OUTPUTS 1\n" + out +
         "\nWIRES 0\nEND\n";
   };
   const auto codecs = soundFontClientCodecs();
@@ -1187,12 +1222,17 @@ TEST_CASE("the whole-file codec refuses a linked soundfont whose file is missing
 }
 
 TEST_CASE("malformed soundfont link settings fail open and keep the current graph") {
-  const auto encoded = [](const std::string& settings, const std::string& content = "") {
+  // Either version of the codec: they share their settings.
+  int version = 0;
+  SUBCASE("version 1") { version = 1; }
+  SUBCASE("version 2") { version = 2; }
+  const auto encoded = [version](const std::string& settings,
+                                 const std::string& content = "") {
     std::ostringstream text;
-    text << "MODULAR_GRAPH 1\nNEXT 4\nNODES 1\nNODE 3 \"modular.soundfont-link/1\"\n"
-            "SETTINGS " << std::quoted(settings) << "\nCONTENT \"" << content << "\"\n"
-            "POSITION 0 0\nINPUTS 1\nPORT 1 2 2 \"midi\"\nOUTPUTS 1\nPORT 2 0 2 \"out\"\n"
-            "WIRES 0\nEND\n";
+    text << soundFontRecordHead("modular.soundfont-link", version)
+         << "SETTINGS " << std::quoted(settings) << "\nCONTENT \"" << content << "\"\n"
+            "POSITION 0 0\n" << soundFontRecordInputs(version)
+         << "OUTPUTS 1\nPORT 2 0 2 \"out\"\nWIRES 0\nEND\n";
     return text.str();
   };
   const auto memory = std::make_shared<MemoryFiles>();
@@ -1274,15 +1314,6 @@ std::string swapped(std::string text, const std::string& from, const std::string
   REQUIRE(text.find(from, at + 1) == std::string::npos);
   return text.replace(at, from.size(), to);
 }
-
-const std::vector<std::pair<SoundFontNode::Control, std::string>> kControlInputs{
-    {SoundFontNode::Control::kSustain, "sustain"},
-    {SoundFontNode::Control::kModWheel, "mod-wheel"},
-    {SoundFontNode::Control::kVolume, "volume"},
-    {SoundFontNode::Control::kPan, "pan"},
-    {SoundFontNode::Control::kExpression, "expression"},
-    {SoundFontNode::Control::kPitchBend, "pitch-bend"},
-    {SoundFontNode::Control::kPressure, "pressure"}};
 
 } // namespace
 
@@ -1370,8 +1401,8 @@ TEST_CASE("version 1 of either soundfont codec opens as a node without control i
   }
 }
 
-TEST_CASE("a soundfont record whose ports or settings do not fit its version fails "
-          "open and keeps the current graph") {
+TEST_CASE("a soundfont record whose ports do not fit its version fails open and "
+          "keeps the current graph") {
   const auto memory = std::make_shared<MemoryFiles>();
   memory->files["sounds/piano.sf2"] = twoPresetSoundFont();
   Workspace current;
@@ -1405,21 +1436,6 @@ TEST_CASE("a soundfont record whose ports or settings do not fit its version fai
       CAPTURE(bad.what);
       std::istringstream input(bad.text);
       CHECK_THROWS_AS(current = openGraph(input, form.codecs), std::invalid_argument);
-      CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
-    }
-    // Version 2's settings are version 1's, refused alike.
-    const bool whole = form.kind == "modular.soundfont";
-    for (const auto& [settings, error] :
-         std::vector<std::pair<std::string, std::string>>{
-             {" 1 5\"", whole ? "open: invalid soundfont settings"
-                              : "open: invalid soundfont link settings"},
-             {" 1 5 1 junk\"", whole ? "open: invalid soundfont settings"
-                                     : "open: invalid soundfont link settings"},
-             {" 1 5 0\"", "soundfont: voice limit must be 1 to 65535"}}) {
-      CAPTURE(settings);
-      std::istringstream input(swapped(with, " 1 5 1\"", settings));
-      CHECK_THROWS_WITH_AS(current = openGraph(input, form.codecs), error.c_str(),
-                           std::invalid_argument);
       CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
     }
   }

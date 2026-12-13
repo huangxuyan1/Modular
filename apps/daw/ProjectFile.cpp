@@ -37,8 +37,8 @@ std::vector<NodeCodec> projectCodecs(const std::filesystem::path& file) {
 // path in place of the relative one, so it needs no project file. It only has
 // to tell projects apart, so it need not follow the link codec's text. A node
 // loaded whole, which the DAW never makes, is described as the whole-file
-// kind, the one codec soundFontCodecs() holds, saves it. Snapshots are never
-// opened.
+// kind saves it: soundFontCodecs()'s versions differ in the node's ports
+// alone and save a node's content alike. Snapshots are never opened.
 NodeCodec snapshotSoundFontCodec() {
   return {"daw.snapshot.soundfont",
           [](const Node& n) { return typeid(n) == typeid(nodes::SoundFontNode); },
