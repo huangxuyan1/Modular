@@ -16,6 +16,8 @@
 // value source: a stereo balance, the two pieces of a mute-and-solo gate, and a
 // level meter. Each control arrives on a value input, so whatever drives it,
 // a value source today or an automation lane later, changes nothing here.
+// Each reads its value inputs in runs (ValueRuns.h), so a step on the wire is
+// heard on its own frame.
 //
 // A flag on a value wire is set when its value is at least one half. Anything
 // below, a non-number included, is not set. The flag nodes write 1 or 0.

@@ -778,10 +778,22 @@ in the node, and a value change never needs a compile.
 - **The value source.** `ConstFloatNode` is it: no second node does the same job. Its
   setter refuses a non-finite value and is not thread-safe; whoever runs the block loop
   calls it between blocks, never beside `process()`, as for every edit while playing.
-- **Smoothing.** Value inputs are latched per block, so a change lands on a block's
-  first frame. The gain and the pan node move from the old value to the new one in a
-  straight line over 5 ms, frame by frame (`ValueRamp.h`), counted in time and not in
-  frames, so a ramp lasts 240 frames at 48 kHz and 480 at 96 kHz. A change during a
+- **Following steps.** A value wire carries steps
+  ([the kernel contract](project-foundations.md#kernel-contract), ADR-0012), and every
+  node here that reads a value input follows them, in runs: a run is a stretch of the
+  block over which none of the node's value inputs steps. `forEachRun`
+  (`modular/nodes/ValueRuns.h`) cuts a block into its runs, and the node acts on
+  `valueAt` at each run's first frame, so a step is heard on its own frame and a render
+  does not depend on the block size. The node acts on the value and not on the run: a
+  block's first run starts where the block does, whether or not anything changed
+  there. None of these nodes reads only `valueAt(0)`, which would leave it
+  block-latched. A render with no step inside a block is what it was before steps
+  existed, bit for bit.
+- **Smoothing.** A change lands on a frame: a block's first frame when a value source
+  is set between two blocks, the step's own frame when the wire steps inside a block.
+  The gain and the pan node move from the old value to the new one in a straight line
+  over 5 ms from that frame, frame by frame (`ValueRamp.h`), counted in time and not
+  in frames, so a ramp lasts 240 frames at 48 kHz and 480 at 96 kHz. A change during a
   ramp starts a full ramp from where the last one reached. The ramp's state moves one
   frame at a time, so a render depends on the frames the changes land on and never on
   the block size. Each `prepare()`, so each new Engine, starts at the input's value
@@ -797,10 +809,12 @@ in the node, and a value change never needs a compile.
   below, a non-number included, is not. The flag nodes write exactly 1 or 0.
 - **Any set.** Arity varies as the event merge's does: every input is named `in`,
   `appendInput()` adds one after the others and `graph.removePort()` removes any one, a
-  middle one included, unless it is wired. With no inputs it writes 0.
+  middle one included, unless it is wired. With no inputs it writes 0. Its output
+  steps on the frames its inputs step, when that changes what it says.
 - **The gate.** A strip sounds when it is not muted and either nothing is soloed or it
-  is: `sounds = !mute && (!anySolo || solo)`. Unwired, it sounds. Its output feeds a
-  gain, whose smoothing turns a mute into a 5 ms fade rather than a click.
+  is: `sounds = !mute && (!anySolo || solo)`. Unwired, it sounds. Its output steps on
+  the frames its inputs step, and feeds a gain, whose smoothing turns a mute into a
+  5 ms fade from that frame rather than a click.
 - **The meter.** `takePeak()` returns the largest magnitude of any sample on any
   channel since it was last called and starts the next peak at zero. It is read
   between blocks on the thread that runs the Engine. The peak is execution state: each
