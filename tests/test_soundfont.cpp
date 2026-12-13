@@ -3359,11 +3359,11 @@ std::vector<Timed> modulatorsClip(double rate) {
   return atFrames(clip, rate);
 }
 
-// Renders a golden clip on `program` of the golden font at each rate of
-// `values`, past its end and trimmed after the last frame either channel
-// sounds on, and fails naming the first differing block, printing the
-// render's values to paste.
-void checkGolden(std::uint16_t program, std::vector<Timed> (*clip)(double),
+// Checks what `render` gives at each rate of `values`, a render of `cap`
+// frames in blocks of 97 that runs past the clip's end: trimmed after the last
+// frame either channel sounds on, it has those values. A failure names the
+// first differing block and prints the render's values to paste.
+void checkGolden(const std::function<Stereo(Run)>& render,
                  const std::vector<golden::Render>& values) {
   std::vector<golden::Render> renders;
   std::string differences;
@@ -3371,11 +3371,7 @@ void checkGolden(std::uint16_t program, std::vector<Timed> (*clip)(double),
     const double rate = expected.rate;
     CAPTURE(rate);
     const auto cap = static_cast<std::uint64_t>(2 * rate);
-    const auto pool = [&](SoundFontNode& node) {
-      node.setPreset(0, program);
-      node.setVoiceLimit(6);
-    };
-    auto out = play(everyPathFont(), clip(rate), {rate, 97, cap}, pool);
+    auto out = render({rate, 97, cap});
     std::size_t end = 0;
     for (std::size_t i = 0; i < out.left.size(); ++i)
       if (out.left[i] != 0 || out.right[i] != 0) end = i + 1;
@@ -3389,6 +3385,23 @@ void checkGolden(std::uint16_t program, std::vector<Timed> (*clip)(double),
   }
   if (!differences.empty())
     FAIL_CHECK(differences << "the render's values:\n" << golden::source(renders));
+}
+
+// The golden font's pool for `program`: six voices.
+std::function<void(SoundFontNode&)> goldenPool(std::uint16_t program) {
+  return [program](SoundFontNode& node) {
+    node.setPreset(0, program);
+    node.setVoiceLimit(6);
+  };
+}
+
+// The same for a golden clip on `program` of the golden font.
+void checkGolden(std::uint16_t program, std::vector<Timed> (*clip)(double),
+                 const std::vector<golden::Render>& values) {
+  const auto render = [&](Run run) {
+    return play(everyPathFont(), clip(run.rate), run, goldenPool(program));
+  };
+  checkGolden(render, values);
 }
 
 // The golden clips' values, rendered with the node's portable maths. A change
@@ -4174,6 +4187,14 @@ TEST_CASE("a stage of an envelope takes its time when it begins: one begun keeps
   CHECK(same(wheelAt(release, note, 2003), slow));
   // A step once the release has begun leaves it as it was.
   CHECK(same(wheelAt(release, note, 2503), fast));
+  // On one frame the controllers come before the pedal: a note-off the pedal
+  // lets go on the step's frame begins the long release too.
+  CHECK(same(playControlled(release,
+                            {{13, noteOn(0, 60, 100)}, {1009, noteOff(0, 60)}},
+                            {{Control::kModWheel, 0, {{2003, 64}}},
+                             {Control::kSustain, 1, {{2003, 0}}}},
+                            run),
+             slow));
 
   // On the attack: a delay of 3000 frames, then 1500 frames of attack, or
   // 3000 with the wheel at 64.
@@ -4249,4 +4270,65 @@ TEST_CASE("process allocates nothing while its controls move") {
     while (engine.streamTime() < 20000) engine.process(block);
     CHECK(allocations == 0);
   }
+}
+
+namespace {
+
+// The fourth golden clip: the third, on program 2 with its file modulators
+// and classes, played on a node with control inputs while the pedal and every
+// controller move, in milliseconds from frame 3. It takes the paths the
+// controls add: a modulator's curve at a value that is not whole, a sounding
+// voice's generators worked out again, its gain and place on their way, a
+// pitch bent, and note-offs held and let go.
+struct MovedAt {
+  Control control;
+  float start;
+  std::vector<std::pair<std::uint64_t, float>> changes; // ms and value
+};
+
+std::vector<Moved> controlsClip(double rate) {
+  const std::vector<MovedAt> clip{
+      {Control::kSustain, 0, {{90, 1}, {250, 0}, {310, 1}, {350, 0}}},
+      {Control::kModWheel, 0, {{20, 80}, {130, 127}, {270, 15.5f}}},
+      {Control::kVolume, 100, {{40, 64.5f}, {150, 110}, {151, 90}, {300, 127}}},
+      {Control::kPan, 64, {{10, 20}, {200, 100}}},
+      {Control::kExpression, 127, {{60, 70}, {180, 127}, {330, 33.25f}}},
+      {Control::kPitchBend, 0, {{50, 2000}, {160, -8192}, {280, 0}}},
+      {Control::kPressure, 0, {{100, 127}, {240, 0}}}};
+  const auto perSecond = static_cast<std::uint64_t>(rate);
+  std::vector<Moved> result;
+  for (const auto& [control, start, changes] : clip) {
+    Moved moved{control, start};
+    for (const auto& [ms, value] : changes)
+      moved.changes.push_back({3 + ms * perSecond / 1000, value});
+    result.push_back(std::move(moved));
+  }
+  return result;
+}
+
+const std::vector<golden::Render> kControlsGolden{
+    {44100, 39455, {
+        0xed47fcec62af625bull, 0xce213a64abb01da5ull, 0xf65bbddb36ec16b4ull,
+        0xf76e5d1e7a9363a3ull, 0x7e4ad662eb7349c1ull, 0x8d53dc1049d78ed2ull,
+        0xcb1f854481932f83ull, 0x17bb8b9c1e40069aull, 0xa89052a2d75c2543ull,
+        0x141a9ec9533f5f64ull}},
+    {48000, 42944, {
+        0x7504069a22ebf945ull, 0x7c8db9b6c3db232aull, 0xcb68592c89689b7aull,
+        0x7b1caa3d9042db52ull, 0xc58c9e83ec9e8198ull, 0xc6aa01232fe88896ull,
+        0x68f383daa0ef2a23ull, 0x7c6d3b32e4a1a957ull, 0xf02d150b4e3c61a0ull,
+        0xc723c74b9ea968b2ull, 0xdf140ee03e6b1f9cull}},
+    {22050, 19731, {
+        0x7e97e613d30cf7fbull, 0x25ec876c03cdd670ull, 0xce3e8370d367574dull,
+        0xab99e41a18f40f00ull, 0x1a211d862c40af0eull}},
+};
+
+} // namespace
+
+TEST_CASE("a clip under the pedal and moving controllers renders its golden bits at "
+          "three rates") {
+  const auto render = [](Run run) {
+    return playControlled(everyPathFont(), modulatorsClip(run.rate),
+                          controlsClip(run.rate), run, goldenPool(2));
+  };
+  checkGolden(render, kControlsGolden);
 }
