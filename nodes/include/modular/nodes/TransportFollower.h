@@ -19,7 +19,8 @@
 //   follows nothing, and is ignored by one that follows, as a clip ignores it.
 // - A tempo anchor re-anchors a follower that follows: the beat goes on from
 //   the anchor's beat at the new tempo. It does not start it.
-// - A stop anchor stops it at its beat.
+// - A stop anchor stops it at its beat, or at the beat reached when it names
+//   none.
 // - An anchor naming no finite beat or no positive tempo is ignored, but a
 //   stop.
 //
@@ -37,7 +38,7 @@ class TransportFollower {
 public:
   // A stretch of a block under one anchor: frames [from, to), as offsets in
   // the block. `started` says an anchor on `from` started the follower.
-  struct Run {
+  struct Stretch {
     std::uint32_t from = 0;
     std::uint32_t to = 0;
     bool started = false;
@@ -76,14 +77,16 @@ public:
       frames_per_beat_ = framesPerBeat(sample_rate_, anchor.tempo);
       return false;
     case TransportAnchor::Kind::Stop:
-      if (following_ && std::isfinite(anchor.beat)) anchor_beat_ = anchor.beat;
+      // At the beat it names, or the beat reached when it names none.
+      if (following_)
+        anchor_beat_ = std::isfinite(anchor.beat) ? anchor.beat : beatAt(frame);
       following_ = false;
       return false;
     }
     return false;
   }
 
-  // Takes the block's anchors in order and calls run(Run) for each stretch of
+  // Takes the block's anchors in order and calls run(Stretch) for each stretch of
   // the block between them, with the follower as it stands over that
   // stretch: up to the first frame holding an anchor, then from each such
   // frame, once every anchor on it is taken, to the next. An empty stretch is
@@ -95,13 +98,13 @@ public:
     bool started = false;
     for (const Event& event : anchors) {
       if (event.offset > from) {
-        run(Run{from, event.offset, started});
+        run(Stretch{from, event.offset, started});
         from = event.offset;
         started = false;
       }
       started = take(event.as<TransportAnchor>(), blockStart + event.offset) || started;
     }
-    if (frames > from) run(Run{from, frames, started});
+    if (frames > from) run(Stretch{from, frames, started});
   }
 
   bool following() const { return following_; }

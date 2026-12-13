@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <typeinfo>
 
@@ -75,9 +74,11 @@ SettingStep setConstant(float value) {
   };
 }
 
-// Moves the track's control of that name by hand.
-void setNamed(Workspace& project, NodeId track, const char* name, double value) {
-  setControl(project, track, *controlKindNamed(name), value);
+// The strip's control of that name, a row of the control table.
+const ControlKind& stripControl(const char* name) {
+  const auto* kind = controlKindNamed(name);
+  if (!kind) throw std::logic_error(std::string("mixer: no control named ") + name);
+  return *kind;
 }
 
 float flag(bool set) { return set ? 1.0f : 0.0f; }
@@ -175,14 +176,15 @@ std::optional<StripPlace> stripOf(const Workspace& project, NodeId track) {
 StripValues stripValuesOf(const Workspace& project, NodeId track) {
   const auto place = stripOf(project, track);
   if (!place) return {};
+  // A control the DAW cannot read shows its resting value here.
+  const auto value = [&](const char* name) {
+    const auto& kind = stripControl(name);
+    return controlOf(project, track, kind).value.value_or(kind.resting);
+  };
   StripValues values;
-  for (const auto& control : controlsOf(project, track)) {
-    const std::string name = control.kind->name;
-    const auto value = control.value.value_or(control.kind->resting);
-    if (name == "volume") values.volume = value;
-    else if (name == "pan") values.pan = value;
-    else if (name == "mute") values.mute = value >= 0.5;
-  }
+  values.volume = value("volume");
+  values.pan = value("pan");
+  values.mute = value("mute") >= 0.5;
   const auto& inner = innerOf(project, track);
   values.solo = nodes::flagIsSet(nodeAs<ConstFloatNode>(inner, place->solo).constant());
   return values;
@@ -272,20 +274,20 @@ float gainOf(double decibels) {
 }
 
 void setVolume(Workspace& project, NodeId track, double decibels) {
-  setNamed(project, track, "volume", decibels);
+  setControl(project, track, stripControl("volume"), decibels);
 }
 
 void setPan(Workspace& project, NodeId track, double pan) {
-  setNamed(project, track, "pan", pan);
+  setControl(project, track, stripControl("pan"), pan);
 }
 
 void setMute(Workspace& project, NodeId track, bool mute) {
-  setNamed(project, track, "mute", mute ? 1.0 : 0.0);
+  setControl(project, track, stripControl("mute"), mute ? 1.0 : 0.0);
 }
 
 void setSolo(Workspace& project, NodeId track, bool solo) {
   const auto place = stripOf(project, track);
-  if (!place) throw std::invalid_argument("track: it has no mixer strip");
+  if (!place) throw std::invalid_argument(kNoStrip);
   setValueSource(project, {track}, place->solo, flag(solo));
 }
 

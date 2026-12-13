@@ -118,6 +118,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `track mute <track> [on\|off]` | Mutes the track, or with `off` unmutes it |
 | `track solo <track> [on\|off]` | Solos the track, or with `off` takes its solo off |
 | `mixer` | Lists every track's volume, pan, mute and solo |
+| `controls <track>` | Lists the track's controls and their hand-set values (see [Controls](#controls)) |
+| `set <track> <control> <value>` | Moves the track's control by hand, as `track volume` moves its volume |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
@@ -384,7 +386,10 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
   the mute and solo sources 1 or 0. They are node settings, saved by the nodes'
   codecs, so the mix is part of the project and survives Save and Open; nothing
   annotates the strip, and it is found by its chain of wires alone, read upstream from
-  the track's audio output.
+  the track's audio output. Volume, pan and mute are [controls](#controls): the strip
+  is found by its gains, pan node, gate and meter and its solo source, whatever feeds
+  the three controls' inputs, a value source or a control's chain, and they are read
+  and set as controls.
 - **Solo is in the graph.** Each strip's solo source also feeds a value output on the
   track's face, `solo`, wired into one input of the top-level **solo node** (an
   `AnySetNode`), which says whether any track is soloed; its output comes back into
@@ -401,8 +406,9 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
   open pass the sound through bit for bit, so a strip at its defaults changes nothing
   heard. A volume or pan change is smoothed over 5 ms by the gain and pan nodes, and a
   mute is a 5 ms fade; a bounce starts at its values with no ramp.
-- **A value change** is one batch and sets its value source's setting: no node, wire or
-  port changes, so it needs no compile. A value it already has is no step of undo.
+- **A value change** is one batch and sets its value source's setting, and for a
+  control with a chain its select's switch too: no node, wire or port changes, so it
+  needs no compile. A value it already has is no step of undo.
   While playing it is set between two blocks and heard from the next one, through the
   5 ms ramp (see [Editing while playing](#editing-while-playing)).
 - **`mixer`** prints every strip, and the [view data](#view-data) carries the four
@@ -461,6 +467,82 @@ unchanged; level is a gain node's job.
   sound. An instrument of any other shape is left without one.
 - **No limiter.** Several loud tracks at once can pass full scale; the bounce says
   how many samples it clipped, and the faders bring it back.
+
+## Controls
+
+A **control** is a value input the DAW lets a user move by hand, and later automate and
+modulate: a track's volume, pan and mute so far. The kernel and the workspace see a
+value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
+control once: its name in commands, how its input is found (by node types, wires and
+ports, never by an annotation), its units, its range, its resting value, whether it is
+a flag, and the unit node it needs, if any. `controls`, `set`, the mixer commands and
+the views work from the table, and nothing else in the DAW knows a control by kind.
+
+| Control | Name | Units and range | Resting value | Its input | Unit node |
+| --- | --- | --- | --- | --- | --- |
+| A track's volume | `volume` | decibels, `-inf` to 6 | 0 | the strip's volume gain, `gain` | decibels to gain |
+| A track's pan | `pan` | -1, full left, to 1 | 0 | the strip's pan node, `pan` | none |
+| A track's mute | `mute` | a flag, `off` or `on` | `off` | the strip's mute-solo gate, `mute` | none |
+
+Solo is not a control: the DAW keeps it out of automation as a listening switch.
+
+```
+daw> controls Keys
+volume: -6 dB, lane none, modulators none
+pan: 0, lane none, modulators none
+mute: off, lane none, modulators none
+daw> set Keys volume -9
+Keys volume -9 dB
+```
+
+- **`controls <track>`** lists the track's controls in the table's order, each with its
+  hand-set value, its lane and its modulators; every control has `lane none` and
+  `modulators none` until lanes and modulators arrive. A track made before strips
+  lists its strip's controls at their resting values, as the mixer view shows them.
+- **`set <track> <control> <value>`** moves the control by hand. It takes what the
+  control's range allows: decibels up to 6 or `-inf` for a volume, -1 to 1 for a pan,
+  `on` or `off` for a flag. It refuses anything else, saying what it takes, and a
+  control the track does not have, and changes nothing. On a track without a strip it
+  gives every track without one a strip, as the mixer commands do, in the command's
+  one step of undo.
+  It replies with what the control now holds, as `track volume` does. `track volume`,
+  `track pan` and `track mute` move the same controls the same way, and `set` lines
+  under one `gesture` key are one step of undo.
+- **The wire into a control.** Moved by hand only, a control is wired as before: its
+  value source feeds its input. Its **chain** puts three small nodes between them
+  ([node-io.md](node-io.md#value-nodes)):
+
+  ```
+  hand-set value ──► select ──► sum ──► [unit node] ──► control input
+                       ▲         ▲
+              (a lane, later)  (modulators, later)
+  ```
+
+  The select's switch picks the hand-set value until a lane is wired to its second
+  input, and the sum has the base as its one input, so a chain with neither passes the
+  hand-set value bit for bit. Volume's unit node turns decibels into the factor its
+  gain multiplies by, held at +6 dB. `buildChain` in `Controls.h` builds a control's
+  chain in one go, as one structural edit inside the caller's batch: value source,
+  select, sum, the unit node where the table names one, then the input. Building
+  volume's chain sets its value source, which holds a factor before, to the same level
+  in decibels: the number of decibels whose factor is that factor exactly, the shortest
+  such number, so nothing heard changes. Every level typed into this DAW has one. A
+  factor that no float number of decibels makes, which only a level that is not a
+  float, typed into a DAW before controls, can have, and then only some quieter than
+  -8 dB, takes the nearest, a change of at most one float rounding of the factor. No
+  command builds a chain yet; the lane, modulator and controller commands will.
+- **Read the same either way.** `controls`, `set`, the mixer commands and the views read
+  a control the same with a chain as without one, and moving a chained control sets
+  its value source and its select's switch to the hand-set value in one batch, a value
+  change. A volume is kept as a float number of decibels, and its factor is what the
+  decibels-to-gain node makes of it, with or without a chain. Both shapes are found by
+  node types and wires, so a project with every annotation stripped finds its chains
+  and bounces the same bytes.
+- **A control the DAW cannot read**, because another tool rewired its input into a
+  shape the table does not know, lists as `volume: unknown`, and its view record's
+  value is `none`. `set` and the mixer command on it are refused with the reason and
+  change nothing: `error: control: Keys volume is wired in a way the DAW cannot read`.
+  The mixer view shows such a control at its resting value.
 
 ## Save, Open and linked files
 
@@ -626,12 +708,13 @@ by character.
 return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, the playhead in beats, the loop's range and switch and, while
 playing, the meter levels); each
-track with its id, number, name, instrument description, volume, pan, mute and solo, and
+track with its id, number, name, instrument description, volume, pan, mute and solo,
+its [controls](#controls), each with its name, units and hand-set value, and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats, its notes, each with its number, start in the content's beats, length, key,
 velocity and channel, and the count of its other messages; one entry for each top-level
 node the DAW does not recognize; and the violations and node warnings. `tracks`,
-`arrangement`, `mixer`, `notes`, `status` and `problems` print it,
+`arrangement`, `mixer`, `controls`, `notes`, `status` and `problems` print it,
 and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
 the timer and whether the session plays do not. Later fields are added as new members,
 so code reading the members it knows is unchanged.
@@ -644,18 +727,26 @@ daw> view
 tempo 128
 transport stopped position 0 loop off start 0 end 16
 track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
+  control name "volume" units "dB" value -6
+  control name "pan" units "" value 0
+  control name "mute" units "flag" value off
   clip #42 number 1 name "riff" start 0 length 16 offset 0 others 0
     note number 1 start 0 length 0.5 key 40 velocity 100 channel 1
     note number 2 start 1 length 0.5 key 40 velocity 100 channel 1
   clip #46 number 2 name "riff" start 32 length 16 offset 0 others 2
     note number 1 start 0 length 1 key 45 velocity 80 channel 1
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
+  control name "volume" units "dB" value 0
+  control name "pan" units "" value 0
+  control name "mute" units "flag" value off
   clip #42 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
-A clip's notes follow its line, by number, each indented by four spaces. Each record is
+A track's controls follow its line, in the table's order, each indented by two spaces;
+a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A clip's
+notes follow its line, by number, each indented by four spaces. Each record is
 a keyword and then pairs of a key and a value. Numbers are written in their shortest
 exact form, a silent volume as `-inf` and a flag as `on` or `off`; text is quoted, with
 `"` and `\` escaped by a backslash and

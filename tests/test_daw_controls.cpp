@@ -338,6 +338,30 @@ TEST_CASE("a track made before strips lists its strip's controls at the defaults
   CHECK(daw::renderSong(session.workspace()).interleaved == sound);
 }
 
+TEST_CASE("set on a track that cannot take a strip is refused and changes nothing") {
+  Folder folder;
+  folder.write("tone.sf2", toneFont());
+  const auto old =
+      folder.write("old.mg", fixture("daw-project-before-transport.modular"));
+  Session session;
+  runOk(session, "open " + old);
+  // Bass, made before strips, loses the wire into its audio output, so a strip
+  // would have nothing to follow.
+  auto& project = session.workspace();
+  const auto bass = session.view().tracks.at(0).id;
+  const auto& inner = static_cast<const Supernode&>(project.graph().node(bass)).inner();
+  for (const auto id : inner.nodeIds())
+    if (const auto* boundary = dynamic_cast<const BoundaryNode*>(&inner.node(id));
+        boundary && boundary->direction() == BoundaryDirection::Output)
+      project.disconnect({bass}, id, boundary->port());
+  const auto before = daw::projectSnapshot(project);
+  CHECK(session.run("set Bass volume -3") == "error: track: it has no mixer strip\n");
+  CHECK(daw::projectSnapshot(project) == before);
+  CHECK(runOk(session, "controls Bass") == kResting);
+  // The other track still takes one.
+  CHECK(runOk(session, "set Keys pan 0.5").rfind("Keys pan 0.5\n", 0) == 0);
+}
+
 TEST_CASE("a control wired in a way the DAW cannot read is unknown, and set and the "
           "mixer command refuse it, changing nothing") {
   Song song;
@@ -354,6 +378,9 @@ TEST_CASE("a control wired in a way the DAW cannot read is unknown, and set and 
         "pan: 0, lane none, modulators none\n"
         "mute: off, lane none, modulators none\n");
   CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none\n") !=
+        std::string::npos);
+  // The mixer view, whose layout has no word for it, shows its resting value.
+  CHECK(song.run("mixer").find(" Keys: volume 0 dB, pan 0, mute off, solo off\n") !=
         std::string::npos);
   const auto before = daw::projectSnapshot(project);
   const std::string refusal =
@@ -507,6 +534,7 @@ TEST_CASE("set and the mixer commands move a chained control as they move an unc
            "set Bass volume -7.25", "track pan Bass 0.75", "set Keys pan -1",
            "track volume Keys -3", "track mute Bass on", "set Bass mute off",
            "set Keys volume -0.1", "track volume Bass -inf", "set Bass volume 6",
+           "set Keys volume -0.001", "track volume Bass 0.003",
            "gesture fader-1 set Keys volume -20", "track solo Keys"}) {
     CAPTURE(command);
     CHECK(chained.run(command) == plain.run(command));
@@ -544,6 +572,22 @@ TEST_CASE("set and the mixer commands move a chained control as they move an unc
   CHECK(picked() == SelectNode::Pick::Second);
   CHECK(chained.run("track volume Keys -20") == "Keys volume -20 dB\n");
   CHECK(picked() == SelectNode::Pick::First);
+
+  // A gesture of set lines on it is one step: its first line puts the switch
+  // back, and one undo takes the switch and the value back together.
+  project.beginBatch("lane again");
+  project.changeSetting({keys}, select, pick(SelectNode::Pick::Second),
+                        pick(SelectNode::Pick::First));
+  project.commitBatch();
+  const auto before = daw::projectSnapshot(project);
+  chained.run("gesture fader-2 set Keys volume -21");
+  chained.run("gesture fader-2 set Keys volume -22");
+  chained.run("gesture fader-2 set Keys volume -23");
+  CHECK(picked() == SelectNode::Pick::First);
+  CHECK(chained.run("controls Keys").rfind("volume: -23 dB,", 0) == 0);
+  CHECK(chained.run("undo") == "undid set Keys volume -23\n");
+  CHECK(picked() == SelectNode::Pick::Second);
+  CHECK(daw::projectSnapshot(project) == before);
 }
 
 TEST_CASE("a volume set by hand is found again in decibels when its chain is built") {
@@ -557,6 +601,13 @@ TEST_CASE("a volume set by hand is found again in decibels when its chain is bui
     const auto decibels = daw::decibelsOfFactor(factor);
     CHECK(DecibelsToGainNode::gainOf(static_cast<float>(decibels)) == factor);
     CHECK(decibels == static_cast<float>(typed));
+  }
+  // Near 0 dB a factor is made by thousands of floats: the typed one still wins.
+  for (int thousandths = -60; thousandths <= 60; ++thousandths) {
+    const double typed = thousandths / 1000.0;
+    CAPTURE(typed);
+    const auto factor = DecibelsToGainNode::gainOf(static_cast<float>(typed));
+    CHECK(daw::decibelsOfFactor(factor) == static_cast<float>(typed));
   }
   CHECK(daw::decibelsOfFactor(0.0f) == -std::numeric_limits<double>::infinity());
   CHECK(daw::decibelsOfFactor(-0.5f) == -std::numeric_limits<double>::infinity());

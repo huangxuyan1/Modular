@@ -536,6 +536,33 @@ TEST_CASE("the value nodes' codecs refuse malformed content and leave the curren
   }
 }
 
+TEST_CASE("the value nodes' codecs refuse a node with too few ports") {
+  ValueGraph authored;
+  auto text = saved(authored.workspace);
+  auto& graph = authored.workspace.graph();
+  // The select saved with its second input dropped, and the decibels-to-gain
+  // node with its one input dropped.
+  const auto dropInput = [](std::string from, NodeId id, PortId port,
+                            const std::string& count) {
+    const auto node = from.find("NODE " + std::to_string(id) + " ");
+    REQUIRE(node != std::string::npos);
+    const auto inputs = from.find("INPUTS ", node);
+    from.replace(inputs, from.find('\n', inputs) - inputs, "INPUTS " + count);
+    const auto line = from.find("PORT " + std::to_string(port) + " ", inputs);
+    REQUIRE(line != std::string::npos);
+    from.erase(line, from.find('\n', line) + 1 - line);
+    return from;
+  };
+  refusesAndKeeps(dropInput(text, authored.select, nodeAt<SelectNode>(graph,
+                            authored.select).second(), "1"), [] {});
+  // The decibels-to-gain node's input is wired; a graph without the wire.
+  graph.disconnect(authored.unit, nodeAt<DecibelsToGainNode>(graph, authored.unit)
+                                      .decibels());
+  text = saved(authored.workspace);
+  refusesAndKeeps(dropInput(text, authored.unit, nodeAt<DecibelsToGainNode>(graph,
+                            authored.unit).decibels(), "0"), [] {});
+}
+
 TEST_CASE("the value nodes save only through valueCodecs") {
   ValueGraph authored;
   std::ostringstream text;
@@ -559,7 +586,7 @@ public:
   void process(ProcessContext& ctx) override {
     const auto start = ctx.blockStartFrame();
     follower.walk(ctx.eventsIn(in), start, ctx.numFrames(),
-                  [&](TransportFollower::Run run) {
+                  [&](TransportFollower::Stretch run) {
                     if (run.started) starts.push_back(start + run.from);
                     if (!follower.following()) return;
                     for (auto f = start + run.from; f < start + run.to; ++f)
@@ -700,6 +727,12 @@ TEST_CASE("the follower re-anchors at a tempo anchor without starting, stops at 
   CHECK(follower.take({TransportAnchor::Kind::Stop, 6.5, 60.0}, 70000) == false);
   CHECK_FALSE(follower.following());
   CHECK(follower.beatAt(90000) == 6.5);
+  // A stop naming no beat stops at the beat reached.
+  CHECK(follower.take({TransportAnchor::Kind::PlayFrom, 1.0, 60.0}, 100000) == true);
+  CHECK(follower.take({TransportAnchor::Kind::Stop,
+                       std::numeric_limits<double>::quiet_NaN(), 60.0},
+                      100000 + 22050) == false);
+  CHECK(follower.beatAt(200000) == doctest::Approx(1.5));
   follower.prepare(48000.0);
   CHECK(follower.gridFrames() == 48);
   CHECK_FALSE(follower.following());

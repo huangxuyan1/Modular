@@ -60,7 +60,7 @@ struct ControlKind {
   bool flag;
   // The unit node its chain puts before its input, if any. Without a chain its
   // value source holds what that node would make: a volume's holds a factor.
-  UnitNode unit;
+  UnitNode unitNode;
   // Finds the control's input in the track, by node types, wires and ports.
   // A track with no such input sets `absent` to why it cannot be moved.
   std::optional<ControlInput> (*find)(const Workspace& project, NodeId track,
@@ -113,10 +113,6 @@ std::vector<Control> controlsOf(const Workspace& project, NodeId track);
 // anything else, saying what it takes.
 double parseControlValue(const ControlKind& kind, const std::string& text);
 
-// A value as the views print it: "-6 dB", "-inf dB", "0.5", "on", or
-// "unknown" for none.
-std::string controlValueText(const ControlKind& kind, std::optional<double> value);
-
 // Moves the control by hand to `value`, in its units and in its range: sets
 // its value source, and for a chained control the select's switch to the
 // hand-set value, through the workspace's edit calls, so inside a batch it is
@@ -136,9 +132,10 @@ void setControl(Workspace& project, NodeId track, const ControlKind& kind, doubl
 void buildChain(Workspace& project, NodeId track, const ControlKind& kind);
 
 // The level in decibels a volume's value source holds as a factor, read as
-// the decibels a chain would hold for it: the number of decibels, as a float,
-// whose factor is exactly that one, the shortest such number when several
-// are; or the nearest when none is. Minus infinity for 0 or less.
+// the decibels a chain would hold for it: a float number of decibels whose
+// factor is exactly that one, and of the many that may be, the one printed
+// with the fewest decimal places, then the one nearest the exact level; or
+// the nearest when none is. Minus infinity for 0 or less.
 double decibelsOfFactor(float factor);
 
 } // namespace modular::daw

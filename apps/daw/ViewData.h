@@ -63,8 +63,10 @@ struct ControlView {
 //
 // Its strip's values (Mixer.h), or the defaults for a track without one:
 // `volume` in decibels, minus infinity for silence; `pan` from -1, full
-// left, to 1, full right. `controls` are every control it has, a track
-// without a strip listing its strip's at their defaults.
+// left, to 1, full right.
+//
+// `controls` are every control it has (Controls.h), a track without a strip
+// listing its strip's at their defaults.
 struct TrackView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -155,6 +157,7 @@ ViewData readView(const Workspace& project, bool playing,
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
 //     control name "volume" units "dB" value -6
+//     control name "pan" units "" value 0
 //     control name "mute" units "flag" value off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
@@ -166,11 +169,13 @@ ViewData readView(const Workspace& project, bool playing,
 // written in their shortest exact form, silence's volume as -inf, and a flag
 // as on or off; text is quoted, with a quote and a
 // backslash escaped by a backslash and a line feed written \n. A missing value
-// is `none`, such as a control's value the DAW cannot read; an empty kind, an
-// absent track, the range of an absent loop
+// is `none`; an empty kind, an absent track, the range of an absent loop
 // (`loop none`) and a level while stopped are left out. A track's record is
 // one line; the example above wraps it. A later field is a new pair, so the
 // form only grows.
+//
+// A track's controls follow its record, each on a line of its own, and a
+// control's value the DAW cannot read is `none`.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

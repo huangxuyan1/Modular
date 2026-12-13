@@ -43,6 +43,9 @@ struct StripValues {
   bool solo = false;
 };
 
+// What a command on a strip says of a track without one.
+inline constexpr char kNoStrip[] = "track: it has no mixer strip";
+
 // The loudest volume a user may set, in decibels.
 inline constexpr double kLoudestVolume = 6.0;
 

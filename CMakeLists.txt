@@ -525,6 +525,8 @@ if(EMSCRIPTEN)
                  daw_project_tests daw_rules_tests daw_transport_tests)
     target_link_options(${target} PRIVATE -sNODERAWFS=1)
   endforeach()
+  # The controls' tests read the project saved before automation from the fixtures.
+  target_link_options(daw_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no

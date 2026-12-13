@@ -61,6 +61,10 @@ std::string mixerView(const ViewData& view);
 // the DAW cannot read is unknown, and says nothing more.
 std::string controlsView(const TrackView& track);
 
+// A control's hand-set value as the views print it: "-6 dB", "-inf dB",
+// "-0.5", "on", or "unknown" for none.
+std::string controlValueText(const ControlView& control);
+
 // A volume as the views print it: "-6 dB", "-inf dB".
 std::string volumeText(double decibels);
 

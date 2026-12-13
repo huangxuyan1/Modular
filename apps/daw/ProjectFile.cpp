@@ -21,9 +21,11 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   std::vector<NodeCodec> codecs;
   for (const auto kinds : std::initializer_list<std::span<const NodeCodec>>{
            nodes::primitiveCodecs(), nodes::eventMergeCodecs(), nodes::timelineCodecs(),
-           nodes::mainOutputCodecs(), nodes::mixerCodecs(),
-           nodes::valueCodecs(), soundFonts})
+           nodes::mainOutputCodecs(), nodes::mixerCodecs(), soundFonts})
     codecs.insert(codecs.end(), kinds.begin(), kinds.end());
+  // The value nodes a control's chain is built from (Controls.h).
+  const auto values = nodes::valueCodecs();
+  codecs.insert(codecs.end(), values.begin(), values.end());
   return codecs;
 }
 

@@ -37,8 +37,9 @@ std::string setCommand(Workspace& project, const std::vector<std::string>& words
   const auto value = parseControlValue(*kind, words[3]);
   ensureStrips(project);
   setControl(project, track, *kind, value);
-  return name + ' ' + kind->name + ' ' +
-         controlValueText(*kind, controlOf(project, track, *kind).value) + '\n';
+  const ControlView now{kind->name, kind->units, kind->flag,
+                        controlOf(project, track, *kind).value};
+  return name + ' ' + now.name + ' ' + controlValueText(now) + '\n';
 }
 
 } // namespace modular::daw
