@@ -80,4 +80,20 @@ void setNoteVelocity(Workspace& project, NodeId track, NodeId clip,
 void removeNotes(Workspace& project, NodeId track, NodeId clip,
                  std::span<const std::size_t> numbers);
 
+// --- the clip's content ---------------------------------------------------------
+//
+// What every note edit, and every controller edit (Controllers.h), reads and
+// writes.
+
+// The track's clip node. Throws for a track that is no supernode, or a clip
+// that is no clip node inside it.
+const nodes::ClipNode& clipContent(Workspace& project, NodeId track, NodeId clip);
+
+// Writes the clip's content whole as one setting change. Content equal to the
+// clip's changes nothing and records nothing. When the window ended at the
+// content's end, or the clip had no content, and the content now ends later,
+// the window follows to its new end.
+void writeClipContent(Workspace& project, NodeId track, NodeId clip,
+                      std::vector<nodes::ClipNode::Entry> entries);
+
 } // namespace modular::daw

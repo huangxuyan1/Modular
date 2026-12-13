@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "ControllerCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
 #include "LoopCommand.h"
@@ -152,6 +153,10 @@ constexpr HelpLine kHelp[] = {
     {kNoteResizeUsage, "sets the notes' length in beats, or changes it by + or -"},
     {kNoteVelocityUsage, "sets the notes' velocity"},
     {kNoteRemoveUsage, "removes the notes"},
+    {kControllersUsage, "lists the clip's controller messages by number, or one's"},
+    {kControllerAddUsage, "adds the controller's messages on channel 1"},
+    {kControllerMoveUsage, "moves the messages together, the first to the position"},
+    {kControllerRemoveUsage, "removes the controller's messages"},
     {kAuditionUsage, "sounds the key on the track; changes nothing"},
     {"tracks", "lists the tracks"},
     {"arrangement", "lists the tempo, the tracks and their clips"},
@@ -803,6 +808,25 @@ std::string noteRemove(Workspace& project, const Words& words) {
   return "removed " + notesText(numbers) + " from " + target.name + '\n';
 }
 
+// --- a clip's controllers (ControllerCommands.h) ---------------------------------
+
+std::string controllersList(const Workspace& project, const ViewData& view,
+                            const Words& words) {
+  expect(words, 3, 4, kControllersUsage);
+  const auto track = findTrack(project, words[1]);
+  const auto clip = findClip(project, track, words[2]);
+  return controllersView(clipView(view, track, clip),
+                         words.size() == 4 ? words[3] : std::string());
+}
+
+// The clip is found as for a note command, once the words are known to name one.
+std::string controllerEdit(Workspace& project, const Words& words) {
+  checkControllerWords(words);
+  const auto target = noteTarget(project, words);
+  return runController(project, {target.track, target.clip, target.view, target.name},
+                       words);
+}
+
 std::string help(const Words& words) {
   expect(words, 1, 1, "help");
   std::size_t width = 0;
@@ -1144,6 +1168,8 @@ std::string Session::batched(const Words& words) {
     throw std::invalid_argument(std::string("usage: ") + kNoteUsage);
   }
   if (command == "notes") return notesList(project_, view(), words);
+  if (command == "controllers") return controllersList(project_, view(), words);
+  if (command == "controller") return controllerEdit(project_, words);
   if (command == "tracks") {
     expect(words, 1, 1, "tracks");
     return tracksView(view());

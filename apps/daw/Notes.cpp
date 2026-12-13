@@ -18,14 +18,6 @@ using nodes::ClipNode;
 using nodes::MidiMsg;
 using Entry = ClipNode::Entry;
 
-ClipNode& requireClip(Workspace& project, NodeId track, NodeId clip) {
-  auto* supernode = dynamic_cast<Supernode*>(&project.graph().node(track));
-  if (!supernode) throw std::invalid_argument("track: not a supernode");
-  auto* found = dynamic_cast<ClipNode*>(&supernode->inner().node(clip));
-  if (!found) throw std::invalid_argument("clip: not a clip node");
-  return *found;
-}
-
 // A note as read, with the entries it was read from.
 struct Found {
   Note note;
@@ -188,10 +180,19 @@ bool sameEntries(const std::vector<Entry>& a, const std::vector<Entry>& b) {
                     });
 }
 
-// Writes the clip's content as one setting change, and extends its window
-// when the window ended at the content's end and the content now ends later.
-void write(Workspace& project, NodeId track, NodeId clip, std::vector<Entry> entries) {
-  const auto& node = requireClip(project, track, clip);
+} // namespace
+
+const ClipNode& clipContent(Workspace& project, NodeId track, NodeId clip) {
+  auto* supernode = dynamic_cast<Supernode*>(&project.graph().node(track));
+  if (!supernode) throw std::invalid_argument("track: not a supernode");
+  auto* found = dynamic_cast<ClipNode*>(&supernode->inner().node(clip));
+  if (!found) throw std::invalid_argument("clip: not a clip node");
+  return *found;
+}
+
+void writeClipContent(Workspace& project, NodeId track, NodeId clip,
+                      std::vector<Entry> entries) {
+  const auto& node = clipContent(project, track, clip);
   const auto& old = node.entries();
   if (sameEntries(entries, old)) return; // no change, so no step of undo
   const double windowEnd = node.offset() + node.length();
@@ -208,8 +209,6 @@ void write(Workspace& project, NodeId track, NodeId clip, std::vector<Entry> ent
                   node.offset());
 }
 
-} // namespace
-
 double contentEnd(const ClipNode& clip) {
   const double windowEnd = clip.offset() + clip.length();
   return clip.entries().empty() ? windowEnd
@@ -224,18 +223,18 @@ ClipNotes readNotes(const ClipNode& clip) {
 
 void addNote(Workspace& project, NodeId track, NodeId clip, const Note& note) {
   checkWritable(note);
-  const auto& node = requireClip(project, track, clip);
+  const auto& node = clipContent(project, track, clip);
   checkApart(pairUp(node), {}, {note});
   auto entries = node.entries();
   insertOn(entries, {note.start, noteOn(note)});
   insertOff(entries, {note.start + note.length, noteOff(note)});
-  write(project, track, clip, std::move(entries));
+  writeClipContent(project, track, clip, std::move(entries));
 }
 
 void moveNotes(Workspace& project, NodeId track, NodeId clip,
                std::span<const std::size_t> numbers, double start,
                std::optional<int> key) {
-  const auto& node = requireClip(project, track, clip);
+  const auto& node = clipContent(project, track, clip);
   const auto notes = pairUp(node);
   const auto picked = named(notes, numbers);
   // The first by number leads; the others keep their distance from it.
@@ -267,12 +266,12 @@ void moveNotes(Workspace& project, NodeId track, NodeId clip,
     insertOn(entries, on);
     insertOff(entries, off);
   }
-  write(project, track, clip, std::move(entries));
+  writeClipContent(project, track, clip, std::move(entries));
 }
 
 void resizeNotes(Workspace& project, NodeId track, NodeId clip,
                  std::span<const std::size_t> numbers, double length, bool change) {
-  const auto& node = requireClip(project, track, clip);
+  const auto& node = clipContent(project, track, clip);
   const auto notes = pairUp(node);
   const auto picked = named(notes, numbers);
   std::vector<std::size_t> dropped;
@@ -290,30 +289,30 @@ void resizeNotes(Workspace& project, NodeId track, NodeId clip,
   checkApart(notes, picked, written);
   auto entries = without(node.entries(), dropped);
   for (const auto& off : offs) insertOff(entries, off);
-  write(project, track, clip, std::move(entries));
+  writeClipContent(project, track, clip, std::move(entries));
 }
 
 void setNoteVelocity(Workspace& project, NodeId track, NodeId clip,
                      std::span<const std::size_t> numbers, int velocity) {
   checkVelocity(velocity);
-  const auto& node = requireClip(project, track, clip);
+  const auto& node = clipContent(project, track, clip);
   const auto notes = pairUp(node);
   auto entries = node.entries();
   for (const auto* each : named(notes, numbers))
     entries[each->on].message.data2 = static_cast<std::uint8_t>(velocity);
-  write(project, track, clip, std::move(entries));
+  writeClipContent(project, track, clip, std::move(entries));
 }
 
 void removeNotes(Workspace& project, NodeId track, NodeId clip,
                  std::span<const std::size_t> numbers) {
-  const auto& node = requireClip(project, track, clip);
+  const auto& node = clipContent(project, track, clip);
   const auto notes = pairUp(node);
   std::vector<std::size_t> dropped;
   for (const auto* each : named(notes, numbers)) {
     dropped.push_back(each->on);
     if (each->off) dropped.push_back(*each->off);
   }
-  write(project, track, clip, without(node.entries(), dropped));
+  writeClipContent(project, track, clip, without(node.entries(), dropped));
 }
 
 } // namespace modular::daw

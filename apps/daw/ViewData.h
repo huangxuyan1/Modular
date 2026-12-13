@@ -29,11 +29,27 @@ struct NoteView {
   int channel = 1;
 };
 
+// A controller message of a clip (Controllers.h), by its number among its
+// controller's messages, counted from 1 by beat. `controller` is the name
+// commands take: "cc64", "pitch-bend" or "pressure". `beat` is in the clip's
+// content beats, as a note's start is. `value` is 0 to 127, or -8192 to 8191
+// for the pitch bend; `channel` counts from 1.
+struct ControllerView {
+  std::size_t number = 0;
+  std::string controller;
+  double beat = 0.0;
+  int value = 0;
+  int channel = 1;
+};
+
 // A clip, by its place in its track. `id` is the clip node's id inside the
 // track's graph; `number` counts from 1 by start. The window it plays, in
 // beats: from `offset` into its content, `length` long, at `start` on the
 // timeline. `notes` are all its notes, inside the window or not, and `others`
 // counts its messages that are no part of a note.
+// `controllers` are all its controller messages, inside the window or not, in
+// the controllers' order, cc0 to cc127, pitch-bend and pressure, and each
+// controller's by number; they are counted among the others too.
 struct ClipView {
   NodeId id = kNoNode;
   std::size_t number = 0;
@@ -43,6 +59,7 @@ struct ClipView {
   double offset = 0.0;
   std::vector<NoteView> notes;
   std::size_t others = 0;
+  std::vector<ControllerView> controllers;
 };
 
 // A track, in the order the views list them. `id` is its supernode's id at
@@ -142,6 +159,7 @@ ViewData readView(const Workspace& project, bool playing,
 //     volume -6 pan 0 mute off solo off
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
+//       controller name cc64 number 1 beat 0 value 127 channel 1
 //   other #7 kind supernode name "Bass"
 //   violation track #7 text "Bass: track: needs exactly one audio output, has 0"
 //   warning text "..."

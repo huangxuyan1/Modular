@@ -192,6 +192,8 @@ add_library(modular_daw apps/daw/Project.cpp apps/daw/Views.cpp apps/daw/Bounce.
 target_sources(modular_daw PRIVATE apps/daw/Transport.cpp apps/daw/LoopCommand.cpp)
 # The level a soundfont instrument plays its preset at.
 target_sources(modular_daw PRIVATE apps/daw/InstrumentLevel.cpp)
+# A clip's controllers and their commands.
+target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp apps/daw/ControllerCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -373,6 +375,12 @@ add_executable(daw_tests tests/test_daw_session.cpp)
 target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
+
+# A clip's controllers by command.
+add_executable(daw_controller_tests tests/test_daw_controllers.cpp)
+target_include_directories(daw_controller_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_controller_tests PRIVATE modular_daw)
+add_test(NAME daw_controller_tests COMMAND daw_controller_tests)
 
 add_executable(daw_mixer_tests tests/test_daw_mixer.cpp)
 target_include_directories(daw_mixer_tests PRIVATE third_party/doctest)
