@@ -20,6 +20,7 @@
 #include "ControllerCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
+#include "LaneCommands.h"
 #include "LoopCommand.h"
 #include "Notes.h"
 #include "Mixer.h"
@@ -146,6 +147,15 @@ constexpr HelpLine kHelp[] = {
     {kTrackSoloUsage, "solos the track, or takes its solo off"},
     {kControlsUsage, "lists the track's controls and their hand-set values"},
     {kSetUsage, "moves the track's control by hand"},
+    {kLaneAddUsage, "adds a lane to the control, at its hand-set value"},
+    {kLaneRemoveUsage, "removes the control's lane; it keeps its hand-set value"},
+    {kLaneEnableUsage, "plays the lane again after a hand moved its control"},
+    {kLaneEnableAllUsage, "plays every lane a hand overrode again"},
+    {kPointsUsage, "lists the lane's points by number"},
+    {kPointAddUsage, "adds a point, straight or for a flag held unless told"},
+    {kPointMoveUsage, "moves the points together, the first to the position and value"},
+    {kPointShapeUsage, "sets the segments leaving the points; a tension is -1 to 1"},
+    {kPointRemoveUsage, "removes the points; a lane keeps at least one"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
@@ -1192,6 +1202,9 @@ std::string Session::batched(const Words& words) {
   };
   if (command == "controls") return listControls(view(), words, finder);
   if (command == "set") return setCommand(project_, words, finder);
+  if (command == "lane") return laneCommand(project_, words, finder);
+  if (command == "points") return listPoints(project_, view(), words, finder);
+  if (command == "point") return pointCommand(project_, words, finder);
   if (command == "controllers") return controllersList(project_, view(), words);
   if (command == "controller") return controllerEdit(project_, words);
   if (command == "tracks") {

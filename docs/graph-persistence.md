@@ -597,6 +597,39 @@ Windows editor has no presentation for them, so its Open refuses such a graph wi
 `open: unsupported node kind`, naming the kind. A client that saves them passes
 `valueCodecs()` beside the others, as the DAW does.
 
+### Line representation
+
+`lineCodecs()` holds the codec of the line node in `LineNode.h` (see
+[The line node](node-io.md#the-line-node)), which a DAW control's lane is.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.line/1` | Empty | `floor count`, then `beat value shape tension` per point |
+
+Numbers have 17 significant digits; a value at minus infinity is written `-inf`. The
+shape is `0` straight, `1` hold, `2` curve. For example, a volume lane fading from
+-6 dB at beat 0 to silence at beat 16 along a curve, then holding:
+
+```
+-96 2
+0 -6 2 0.5
+16 -inf 1 0
+```
+
+The points saved are the ones drawn, never the steps the node plays from them, which
+are execution state (ADR-0012). Open fails, and the caller's graph stays as it was, on
+settings; on a count that is missing, malformed or larger than the content; on a point
+missing, malformed or trailing; on a shape other than 0 to 2; and on whatever the
+node's constructor refuses from any caller (`checkLine`, `Line.h`): no point, a beat
+that is not finite or before 0, points out of beat order, a value that is a non-number
+or plus infinity, a tension on a straight or held segment, a curve's tension outside -1
+to 1, and a floor that is not finite. Save refuses a node whose ports are not its own:
+one transport event input and one float value output.
+
+The codec is outside `primitiveCodecs()` for the soundfont codec's reason, as the value
+nodes' are; a client that saves line nodes passes `lineCodecs()` beside the others, as
+the DAW does.
+
 ## Edit calls and the journal
 
 `Workspace` is also how an app changes a project (ADR-0010). Its edit calls cover

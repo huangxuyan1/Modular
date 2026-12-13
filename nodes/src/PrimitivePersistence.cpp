@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/LineNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/MixerNodes.h"
@@ -830,6 +832,66 @@ std::span<const NodeCodec> mixerCodecs() {
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        return g.restoreNode<LevelMeterNode>(id, ports, setting<std::uint32_t>(content));
+     }},
+  };
+  return codecs;
+}
+
+namespace {
+
+// A double as the line codec writes it, at the stream's precision, or "-inf".
+void writeLineNumber(std::ostream& text, double value) {
+  if (std::isinf(value) && value < 0) text << "-inf";
+  else text << value;
+}
+
+} // namespace
+
+std::span<const NodeCodec> lineCodecs() {
+  // CONTENT is "floor count", then "beat value shape tension" per point, with
+  // 17 significant digits and a value at minus infinity as -inf; the shape is
+  // 0 straight, 1 hold, 2 curve. The node's constructor refuses what checkLine
+  // refuses from any caller.
+  static const NodeCodec codecs[]{
+    {"modular.line/1",
+     [](const Node& n) { return typeid(n) == typeid(LineNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LineNode&>(n);
+       const std::array inputs{PortType::event(subtype::Transport)};
+       const std::array outputs{PortType::value(subtype::Float)};
+       requirePorts(node, inputs, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.floor() << ' ' << node.points().size() << '\n';
+       for (const auto& point : node.points()) {
+         text << point.beat << ' ';
+         writeLineNumber(text, point.value);
+         text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension
+              << '\n';
+       }
+       return storedText("", text.str());
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty())
+         throw std::invalid_argument("open: unexpected line settings");
+       ContentReader input(content);
+       const auto floor = input.number<double>();
+       const auto count = input.count();
+       std::vector<LinePoint> points;
+       for (std::size_t i = 0; i < count; ++i) {
+         LinePoint point;
+         point.beat = input.number<double>();
+         point.value = input.number<double>();
+         const auto shape = input.number<unsigned>();
+         if (shape > 2)
+           throw std::invalid_argument("open: a line point's shape is 0 to 2");
+         point.shape = static_cast<LineShape>(shape);
+         point.tension = input.number<double>();
+         points.push_back(point);
+       }
+       input.end();
+       return g.restoreNode<LineNode>(id, ports, std::move(points), floor);
      }},
   };
   return codecs;

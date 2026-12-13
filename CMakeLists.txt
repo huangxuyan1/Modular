@@ -200,6 +200,8 @@ target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp
   apps/daw/ControllerCommands.cpp)
 # Bars through the time signatures, and the signature commands.
 target_sources(modular_daw PRIVATE apps/daw/Bars.cpp apps/daw/SignatureCommand.cpp)
+# A control's lanes and the commands on them.
+target_sources(modular_daw PRIVATE apps/daw/Lanes.cpp apps/daw/LaneCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -332,6 +334,14 @@ target_link_libraries(value_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME value_node_tests COMMAND value_node_tests)
 
+# A line drawn through points, the line node that plays it as steps, and its codec,
+# behind lineCodecs().
+add_executable(line_node_tests tests/test_line_node.cpp)
+target_include_directories(line_node_tests PRIVATE third_party/doctest)
+target_link_libraries(line_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME line_node_tests COMMAND line_node_tests)
+
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
 target_include_directories(main_output_tests PRIVATE third_party/doctest)
@@ -419,6 +429,13 @@ target_link_libraries(daw_signatures_tests PRIVATE modular_daw)
 target_compile_definitions(daw_signatures_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_signatures_tests COMMAND daw_signatures_tests)
+# A control's lanes, overrides and the commands on them.
+add_executable(daw_lanes_tests tests/test_daw_lanes.cpp)
+target_include_directories(daw_lanes_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_lanes_tests PRIVATE modular_daw)
+target_compile_definitions(daw_lanes_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_lanes_tests COMMAND daw_lanes_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -554,6 +571,8 @@ if(EMSCRIPTEN)
   target_link_options(daw_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
   # So do the signatures' tests, which also save and reopen projects.
   target_link_options(daw_signatures_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # So do the lanes' tests.
+  target_link_options(daw_lanes_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no
