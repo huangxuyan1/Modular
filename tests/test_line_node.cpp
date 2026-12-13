@@ -268,8 +268,8 @@ TEST_CASE("checkLine refuses what makes no line") {
                           kFloor));
   // A refused edit changes nothing.
   Graph graph;
-  auto& node = nodeAt<LineNode>(graph, graph.addNode<LineNode>(
-                                           std::vector<LinePoint>{point(0.0, 1.0)}, kFloor));
+  auto& node = nodeAt<LineNode>(
+      graph, graph.addNode<LineNode>(std::vector<LinePoint>{point(0.0, 1.0)}, kFloor));
   CHECK_THROWS_AS(node.setPoints({}), std::invalid_argument);
   CHECK(node.points() == std::vector<LinePoint>{point(0.0, 1.0)});
 }
@@ -292,7 +292,8 @@ TEST_CASE("every point's value is a step on its own beat's frame, at every block
   for (std::size_t i = 0; i < frames.size(); ++i) {
     CAPTURE(i);
     CHECK(values[frames[i]] == static_cast<float>(play.points[i].value));
-    if (i > 0) CHECK(values[frames[i] - 1] == static_cast<float>(play.points[i - 1].value));
+    if (i > 0)
+      CHECK(values[frames[i] - 1] == static_cast<float>(play.points[i - 1].value));
   }
 }
 
@@ -574,7 +575,8 @@ TEST_CASE("the line codec refuses malformed content and changes nothing") {
     Workspace current;
     const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
     std::istringstream input(withContent(text, authored.line, settings, content));
-    CHECK_THROWS_AS(current = openGraph(input, lineClientCodecs()), std::invalid_argument);
+    CHECK_THROWS_AS(current = openGraph(input, lineClientCodecs()),
+                    std::invalid_argument);
     CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
   };
   // As saved it opens.
@@ -606,6 +608,7 @@ TEST_CASE("the line node saves only through lineCodecs") {
   std::ostringstream text;
   CHECK_THROWS_AS(saveGraph(alone, text, primitiveCodecs()), std::invalid_argument);
   std::vector<NodeCodec> withTimeline(primitiveCodecs().begin(), primitiveCodecs().end());
-  withTimeline.insert(withTimeline.end(), timelineCodecs().begin(), timelineCodecs().end());
+  withTimeline.insert(withTimeline.end(), timelineCodecs().begin(),
+                      timelineCodecs().end());
   CHECK_THROWS_AS(saveGraph(alone, text, withTimeline), std::invalid_argument);
 }

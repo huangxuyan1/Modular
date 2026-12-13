@@ -277,7 +277,8 @@ TEST_CASE("lane add opens a lane on any control at its hand-set value, and no sa
   CHECK(song.run("points Keys mute") == "1. bar 1:1, off, hold\n");
   CHECK(song.run("points Bass volume") == "1. bar 1:1, -inf dB, straight\n");
   for (const auto* name : {"volume", "pan", "mute"})
-    CHECK(selectOf(song.project(), song.track(1), name).pick() == SelectNode::Pick::Second);
+    CHECK(selectOf(song.project(), song.track(1), name).pick() ==
+          SelectNode::Pick::Second);
   CHECK(song.run("mixer") == mixer);
   CHECK(renderAtEveryBlock(song) == before);
 }
@@ -377,7 +378,8 @@ TEST_CASE("held and curved segments: a hold adds no step and a curve bends the r
   const auto level = [](std::uint64_t g) {
     if (g >= 96000) return -12.0f;
     const double x = g / 96000.0;
-    return static_cast<float>(-12.0 * (1.0 - std::exp(-3.0 * x)) / (1.0 - std::exp(-3.0)));
+    return static_cast<float>(-12.0 * (1.0 - std::exp(-3.0 * x)) /
+                              (1.0 - std::exp(-3.0)));
   };
   song.run("lane remove Keys volume");
   const auto frames = std::uint64_t{120000};
@@ -531,9 +533,10 @@ TEST_CASE("the lane and point commands refuse what they cannot do and change not
             "usage: point shape <track> <control> <points> straight|hold|curve "
             "[tension]"},
            {"point shape Keys volume 1 hold 0", "point: only a curve takes a tension"},
-           {"point remove Keys volume 1,2", "point: a lane keeps at least one point: Keys "
-                                            "volume"},
-           {"point remove Keys pan 2,1", "point: a lane keeps at least one point: Keys pan"},
+           {"point remove Keys volume 1,2",
+            "point: a lane keeps at least one point: Keys volume"},
+           {"point remove Keys pan 2,1",
+            "point: a lane keeps at least one point: Keys pan"},
            {"point remove Keys volume", "usage: point remove <track> <control> <points>"},
        }) {
     CAPTURE(command);
@@ -570,7 +573,8 @@ TEST_CASE("each lane and point command is one step of undo and redo, and one tha
   }
   // Nothing changes, so no step of undo.
   for (const auto& same : {"lane enable all", "lane enable Bass pan",
-                           "point move Bass pan 1 1", "point shape Bass pan 1 straight"}) {
+                           "point move Bass pan 1 1",
+                           "point shape Bass pan 1 straight"}) {
     CAPTURE(same);
     song.run(same);
     CHECK(daw::projectSnapshot(song.project()) == snapshots.back());
@@ -636,7 +640,8 @@ TEST_CASE("moving a control by hand overrides its lane until it is enabled again
   CHECK(renderAtEveryBlock(song) == plain.render(kBlocks[0]));
 
   CHECK(song.run("lane enable Keys volume") == "Keys volume lane on\n");
-  CHECK(song.run("controls Keys").rfind("volume: -3 dB, lane on with 2 points, ", 0) == 0);
+  CHECK(song.run("controls Keys").rfind("volume: -3 dB, lane on with 2 points, ", 0) ==
+        0);
   CHECK(song.run("lane enable all") == "enabled 2 lanes\n");
   CHECK(song.run("lane enable all") == "no lane is overridden\n");
   CHECK(renderAtEveryBlock(song) == laned);
@@ -899,7 +904,8 @@ TEST_CASE("while playing, a lane added builds one Engine and changes no sample, 
         std::vector<float>(plain.heard->left.begin() + 78 * 500,
                            plain.heard->left.begin() + 81 * 500));
   CHECK(std::vector<float>(heard.begin() + 82 * 500, heard.end()) ==
-        std::vector<float>(laned.heard->left.begin() + 82 * 500, laned.heard->left.end()));
+        std::vector<float>(laned.heard->left.begin() + 82 * 500,
+                           laned.heard->left.end()));
   CHECK(edited.heard->right.size() == heard.size());
 }
 

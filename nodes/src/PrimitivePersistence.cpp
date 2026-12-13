@@ -837,7 +837,8 @@ std::span<const NodeCodec> lineCodecs() {
          point.beat = input.number<double>();
          point.value = input.number<double>();
          const auto shape = input.number<unsigned>();
-         if (shape > 2) throw std::invalid_argument("open: a line point's shape is 0 to 2");
+         if (shape > 2)
+           throw std::invalid_argument("open: a line point's shape is 0 to 2");
          point.shape = static_cast<LineShape>(shape);
          point.tension = input.number<double>();
          points.push_back(point);

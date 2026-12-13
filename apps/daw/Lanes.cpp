@@ -72,7 +72,8 @@ SelectNode::Pick pickOf(const Workspace& project, const Control& control) {
 bool switchTo(Workspace& project, const Control& control, SelectNode::Pick pick) {
   const auto was = pickOf(project, control);
   if (was == pick) return false;
-  project.changeSetting(control.input.path, control.select, pickStep(pick), pickStep(was));
+  project.changeSetting(control.input.path, control.select, pickStep(pick),
+                        pickStep(was));
   return true;
 }
 
@@ -86,7 +87,8 @@ void checkTaken(const std::string& name, const ControlKind& kind,
         throw std::invalid_argument("point: " + name +
                                     " is a flag: its lane holds only held segments");
       if (point.value != 0.0 && point.value != 1.0)
-        throw std::invalid_argument("point: " + name + " is a flag: its points are on or off");
+        throw std::invalid_argument("point: " + name +
+                                    " is a flag: its points are on or off");
     } else if (!(point.value >= kind.low && point.value <= kind.high)) {
       throw std::invalid_argument("point: a value is outside " + name + "'s range");
     }

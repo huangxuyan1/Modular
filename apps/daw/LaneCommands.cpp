@@ -125,7 +125,8 @@ LinePoint parseShape(const ControlKind& kind, const Words& words, std::size_t at
   }
   const auto shape = shapeNamed(words[at]);
   if (!shape)
-    throw std::invalid_argument("point: a shape is straight, hold or curve: " + words[at]);
+    throw std::invalid_argument("point: a shape is straight, hold or curve: " +
+                                words[at]);
   shaped.shape = *shape;
   if (words.size() > at + 1) {
     if (*shape != LineShape::Curve)
@@ -137,7 +138,8 @@ LinePoint parseShape(const ControlKind& kind, const Words& words, std::size_t at
   return shaped;
 }
 
-std::string laneAdd(Workspace& project, const Words& words, const TrackFinder& findTrack) {
+std::string laneAdd(Workspace& project, const Words& words,
+                    const TrackFinder& findTrack) {
   expect(words, 4, 4, kLaneAddUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
   ensureStrips(project);
@@ -166,7 +168,8 @@ std::string laneEnable(Workspace& project, const Words& words,
   return target.name + " lane on\n";
 }
 
-std::string pointAdd(Workspace& project, const Words& words, const TrackFinder& findTrack) {
+std::string pointAdd(Workspace& project, const Words& words,
+                     const TrackFinder& findTrack) {
   expect(words, 6, 8, kPointAddUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
   auto points = pointsOf(project, target);
