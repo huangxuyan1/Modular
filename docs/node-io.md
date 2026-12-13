@@ -165,7 +165,19 @@ Nothing is added up block by block, so timing does not depend on block size.
   refuses a sample rate that is not finite and positive.
 - **Not here.** No loop and no position output (ADR-0006). The loop is
   [its own node](#loopnode), after the timer.
-- **Saving.** `modular.timer/1` saves the tempo and not the position; see
+- **Time signatures.** `setSignatures(list)` and `signatures()` hold a list of
+  `TimeSignature` changes: a beat, a numerator and a denominator, a bar being
+  numerator × 4 / denominator beats (`barBeats()`). It is 4/4 from beat 0 until set.
+  `checkTimeSignatures` says what a list must be: the first at beat 0; numerators from
+  1 to 64 and denominators 1, 2, 4, 8, 16 or 32; each beat a whole number of 32nd notes,
+  as every bar line is, below 2^50; the beats in order, one change to a beat. A change
+  need not fall on a bar line of the one before it, so a short bar may come before it.
+  A list refused throws and leaves the one held. They are authored data for an app's
+  bars, and nothing the timer sends depends on them: `process()` never reads them (see
+  [Time signatures](daw.md#time-signatures)).
+- **Saving.** `modular.timer/1` saves the tempo and not the position;
+  `modular.timer/2` saves the time signatures too, and a timer in 4/4 alone still
+  saves version 1; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### ClipNode

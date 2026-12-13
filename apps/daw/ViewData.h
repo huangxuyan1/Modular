@@ -129,18 +129,31 @@ struct MeterView {
   double level = 0.0;
 };
 
+// A time signature change (Bars.h): from `beat` on, bars of `numerator` notes
+// of 1/`denominator`, each numerator × 4 / denominator beats; `bar` is the bar
+// it starts, counted from 1. The bar before it may be short: its bars run from
+// the change before it, and need not reach this one exactly.
+struct SignatureView {
+  std::size_t bar = 1;
+  double beat = 0.0;
+  int numerator = 4;
+  int denominator = 4;
+};
+
 // Whether the song plays, and the position heard in beats: the loop node's
 // while playing, the timer's otherwise (Transport.h). No position without
 // exactly one transport; no loop for a bare timer. While playing, `level` is
 // the song's and `levels` each track's with a strip, in the order of the
 // tracks: the largest sample magnitude of the last block played. Stopped,
-// there are none.
+// there are none. `signatures` are the timer's time signatures, by beat, the
+// first at bar 1; none without exactly one transport.
 struct TransportView {
   bool playing = false;
   std::optional<double> position;
   std::optional<LoopView> loop;
   std::optional<double> level;
   std::vector<MeterView> levels;
+  std::vector<SignatureView> signatures;
 };
 
 struct ViewData {
@@ -170,6 +183,8 @@ ViewData readView(const Workspace& project, bool playing,
 //   tempo 128
 //   transport stopped position 0 loop off start 0 end 16
 //   transport playing position 4.5 loop on start 16 end 32 level 0.25
+//   signature bar 1 beat 0 numerator 4 denominator 4
+//   signature bar 9 beat 32 numerator 7 denominator 8
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
@@ -193,7 +208,8 @@ ViewData readView(const Workspace& project, bool playing,
 // form only grows.
 //
 // A track's controls follow its record, each on a line of its own, and a
-// control's value the DAW cannot read is `none`.
+// control's value the DAW cannot read is `none`. The time signatures follow
+// the transport's record, one record each, by beat.
 std::string serializeView(const ViewData& view);
 
 } // namespace modular::daw

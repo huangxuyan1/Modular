@@ -42,12 +42,14 @@ const Supernode* asTransport(const Workspace& project, NodeId node) {
 
 } // namespace
 
-NodeId addTransport(Graph& graph, double tempo, double position) {
-  // Built apart from `graph`, so a refused tempo or position adds nothing.
+NodeId addTransport(Graph& graph, double tempo, double position,
+                    std::vector<nodes::TimeSignature> signatures) {
+  // Built apart from `graph`, so a refused tempo, position or list adds nothing.
   Graph inner;
   const auto timer = inner.addNode<TimerNode>(tempo);
   auto& timerNode = static_cast<TimerNode&>(inner.node(timer));
   timerNode.setPosition(position);
+  timerNode.setSignatures(std::move(signatures));
   const auto loop = inner.addNode<LoopNode>(kNewLoopStart, kNewLoopEnd, false);
   const auto& loopNode = static_cast<const LoopNode&>(inner.node(loop));
   const auto out = inner.addNode<BoundaryNode>(
@@ -171,6 +173,7 @@ TransportPlace upgradeTransport(Workspace& project) {
   const auto& timer = timerAt(project, *place);
   const double tempo = timer.tempo();
   const double position = timer.position();
+  const auto signatures = timer.signatures();
   std::vector<Connection> fed;
   for (const auto& wire : project.graph().connectionsOf(place->timer))
     if (wire.srcNode == place->timer) fed.push_back(wire);
@@ -178,7 +181,7 @@ TransportPlace upgradeTransport(Workspace& project) {
   for (const auto& wire : fed) project.disconnect({}, wire.dstNode, wire.dstPort);
   project.removeNode({}, place->timer); // kept by the journal for undo
   const auto node = project.addNode(
-      {}, [&](Graph& top) { return addTransport(top, tempo, position); });
+      {}, [&](Graph& top) { return addTransport(top, tempo, position, signatures); });
   project.setAnnotation(node, kRoleKey, kTransportRole);
   const auto upgraded = transportOf(project);
   if (!upgraded) throw std::logic_error("loop: the new transport is not one");

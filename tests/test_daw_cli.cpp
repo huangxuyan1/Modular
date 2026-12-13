@@ -273,7 +273,7 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
           "daw_cli that opens the saved project") {
   Folder folder;
   // The song is built, its notes written and edited, saved and bounced, given a
-  // loop and saved again, and its view data printed last.
+  // loop and time signatures and saved again, and its view data printed last.
   const std::string notes = "clip new Lead 6 1 written\n"
                             "note add Lead written 6 1 64 90\n"
                             "note add Lead written 6:2 0.5 67 80 2\n"
@@ -293,8 +293,11 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   folder.write("pedal.mid", miditest::midiFile({{0, {0xb0, 64, 127}},
                                                  miditest::noteOn(240, 60, 100)},
                                                 960));
+  // 6/8 from bar 5, beat 16, in bars of 3 beats; 7/8 set at bar 9, beat 28, and
+  // moved to bar 10, beat 31.
   folder.write("song.txt", songScript(folder, notes) +
-                               "loop 2 4:3 on\nsave\nview\n");
+                               "loop 2 4:3 on\nsignature 5 6/8\nsignature 9 7/8\n"
+                               "signature move 9 10\nsave\nview\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
   const auto at = built.find("tempo 132\ntransport ");
@@ -308,7 +311,11 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
   CHECK(printed.find(" name \"pedal\" start 24 length 2 offset 0 others 1\n"
                      "    note number 1 start 0.5 length 1.5 key 60 velocity 100 "
                      "channel 1\n") != std::string::npos);
-  CHECK(printed.find(" loop on start 4 end 14\n") != std::string::npos);
+  CHECK(printed.find(" loop on start 4 end 14\n"
+                     "signature bar 1 beat 0 numerator 4 denominator 4\n"
+                     "signature bar 5 beat 16 numerator 6 denominator 8\n"
+                     "signature bar 10 beat 31 numerator 7 denominator 8\n") !=
+        std::string::npos);
   // A clip's controller messages, written and imported.
   CHECK(printed.find(" name \"drawn\" start 32 length 4 offset 0 others 3\n"
                      "    controller name cc64 number 1 beat 0 value 127 channel 1\n"

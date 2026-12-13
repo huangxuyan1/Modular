@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "Bars.h"
 #include "ViewData.h"
 #include "modular/Workspace.h"
 
@@ -33,13 +34,15 @@ inline constexpr char kControllerUsage[] = "controller add|move|remove ...";
 //   pitch-bend: 1 message
 //      1. bar 5:2, value -1000, channel 2
 //
-// A message's place is its bar and beat on the timeline. One outside the
+// A message's place is its bar and beat on the timeline, through `bars`. One
+// outside the
 // clip's window, before its start or past its end, is not heard, but for the
 // last of each controller and channel before the start: that value is in
 // force at the clip's start, "heard at the clip's start". "no
 // controller messages" when the clip has none, and "cc7: no messages" for a
 // named controller without any. Throws for a word that names no controller.
-std::string controllersView(const ClipView& clip, const std::string& controller = {});
+std::string controllersView(const ClipView& clip, const Bars& bars,
+                            const std::string& controller = {});
 
 // Checks a `controller` command's words, the first being "controller": its
 // second word and how many words follow. Throws its usage otherwise, before the
@@ -57,8 +60,9 @@ struct ClipTarget {
 // Runs `controller add`, `move` or `remove` with its words, which
 // checkControllerWords has passed, on the clip, and returns its reply.
 // Positions are typed as `note add` types them: a bar and beat on the
-// timeline, from where the clip's content begins. Messages are named by their
-// numbers in `controllers`: "3", "1,4", "2-5" or a mix.
+// timeline, through the time signatures, from where the clip's content
+// begins. Messages are named by their numbers in `controllers`: "3", "1,4",
+// "2-5" or a mix.
 std::string runController(Workspace& project, const ClipTarget& target,
                           const std::vector<std::string>& words);
 

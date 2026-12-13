@@ -39,6 +39,7 @@ std::string tracksView(const ViewData& view) {
 }
 
 std::string arrangementView(const ViewData& view) {
+  const auto bars = barsOf(view);
   const double tempo = view.tempo.value_or(0.0);
   std::string text = tempo > 0 ? "tempo " + formatNumber(tempo) + '\n' : "no tempo\n";
   if (view.tracks.empty()) text += "no tracks\n";
@@ -46,27 +47,28 @@ std::string arrangementView(const ViewData& view) {
     text += trackLine(track) + '\n';
     if (track.clips.empty()) text += "   no clips\n";
     for (const auto& clip : track.clips) {
-      const double bars = clip.length / kBeatsPerBar;
+      const auto length = formatNumber(bars.barsIn(clip.start, clip.length));
       text += "   " + std::to_string(clip.number) + ". " + idText(clip.id) + ' ' +
-              clip.name + ": bar " + formatPosition(clip.start);
+              clip.name + ": bar " + formatPosition(clip.start, bars);
       if (tempo > 0)
         text += " at " + formatThousandths(clip.start * 60.0 / tempo) + " s";
-      text += ", " + formatNumber(bars) + (formatNumber(bars) == "1" ? " bar" : " bars");
+      text += ", " + length + (length == "1" ? " bar" : " bars");
       // Where in its content the window begins, when not at the start.
-      if (clip.offset != 0) text += ", content from " + formatPosition(clip.offset);
+      if (clip.offset != 0)
+        text += ", content from " + formatPosition(clip.offset, bars);
       text += '\n';
     }
   }
   return text + otherLines(view);
 }
 
-std::string notesView(const ClipView& clip) {
+std::string notesView(const ClipView& clip, const Bars& bars) {
   std::string text = clip.notes.empty() ? "no notes\n" : "";
   const double origin = clip.start - clip.offset; // where the content begins
   for (const auto& note : clip.notes) {
     const double at = origin + note.start;
     text += std::to_string(note.number) + ". " +
-            (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at)) +
+            (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at, bars)) +
             ", " + formatNumber(note.length) +
             (formatNumber(note.length) == "1" ? " beat" : " beats") + ", key " +
             std::to_string(note.key) + ", velocity " + std::to_string(note.velocity) +
@@ -116,7 +118,7 @@ std::string controlsView(const TrackView& track) {
 std::string statusView(const ViewData& view) {
   if (!view.tempo || !view.transport.position)
     throw std::invalid_argument("status: the project needs exactly one transport");
-  return "bar " + formatPosition(*view.transport.position) + ", tempo " +
+  return "bar " + formatPosition(*view.transport.position, barsOf(view)) + ", tempo " +
          formatNumber(*view.tempo) +
          (view.transport.playing ? ", playing\n" : ", stopped\n");
 }
