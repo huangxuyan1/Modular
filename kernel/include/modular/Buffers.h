@@ -176,12 +176,13 @@ private:
   friend class ValueView;
 
   struct Step {
-    std::uint32_t frame = 0; // in the block, never 0
-    std::size_t begin = 0;   // in stepBytes_; its bytes run to the next step's
+    std::uint32_t frame = 0;    // in the block, never 0
+    std::size_t bytesBegin = 0; // in stepBytes_; its bytes run to the next step's
   };
 
   // Called by the Engine before each block. The steps of the block before
   // are behind it, and the value they left is what this block starts with.
+  // It does not allocate.
   void beginBlock(std::uint32_t numFrames);
 
   // What a ValueView reads: the bytes in force at a frame, and the frame of
@@ -232,6 +233,8 @@ public:
 
 private:
   const ValueSlot* slot_ = nullptr;
+  // The view's own count, not its slot's: the empty slot an unconnected input
+  // reads is shared and never begun, so it knows no block.
   std::uint32_t numFrames_ = 0;
 };
 

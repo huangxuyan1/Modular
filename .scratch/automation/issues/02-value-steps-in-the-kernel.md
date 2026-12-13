@@ -54,7 +54,8 @@ writer builds on the step interface it chooses.
       step" and "a step written in one Engine is not held by the next".*
 - [x] Writes may still allocate, the realtime probe's open finding; nothing here claims
       otherwise.
-      *A step appends to two vectors, and a block's start copies the last step's bytes.*
+      *A write may grow the slot's vectors. The Engine's own part, a block's start, does
+      not allocate: it moves the last step's bytes within the storage the slot holds.*
 
 **The readers**
 
@@ -130,7 +131,8 @@ made; the kernel contract in `docs/project-foundations.md` and the comment above
 - **The Engine begins each value output's block.** Before any node runs, it folds the
   last block's final step into the value the block starts with and drops the steps, so
   a step belongs to its block. It also tells the slot the block's frame count, for the
-  assertion on a step past the block's end.
+  assertion on a step past the block's end. This does not allocate, so the kernel's
+  block loop still allocates nothing of its own.
 - **Assertions.** A step before one already written, and a step past the block's last
   frame, assert. Where asserts are compiled out, a step out of order holds from the
   latest frame written, and a step past the end is never read in its block and becomes
@@ -189,3 +191,45 @@ value makes a block with no step" and "an unconnected value input reads zero at 
 frame and has no step", which hold in a block-latched kernel too. Every case that
 existed before this ticket passes there. The diff applies to a checkout with either
 line ending and was taken back with `git apply -R`.
+
+## Review
+
+**2026-12-13, `/code-review`** over `git diff origin/main...HEAD` at `a3472eb`, Standards
+and Spec in parallel sub-agents.
+
+*Standards.* No hard breach of a documented rule and no bug found in the new kernel
+code: `Node.h` and `valueAt`'s signature unchanged, the slot's code in `kernel/src/`,
+typed access by `memcpy`, process paths asserting, no listed word in the kernel. Fixed:
+- A block's start could allocate, copying the last step's bytes into the first-frame
+  value, while the foundations doc says the kernel's block loop does not allocate. It
+  now moves the bytes inside the storage the slot holds and swaps the two buffers.
+- Two test lines of 91 columns are wrapped.
+- `Step::begin`, an offset and no iterator, is `bytesBegin`.
+- A comment says why a view keeps the block's frame count beside its slot's: the empty
+  slot an unconnected input reads is shared and never begun.
+
+Declined, as judgement calls:
+- The gate and the any-set node share a shape, as the gain and the pan node do. Each is
+  a few lines round `forEachRun`, which already holds what they share.
+- `forEachRun` looks each port up once a run. A block has few runs, and the lookup is a
+  search of a node's own ports; keeping views instead would need storage sized between
+  blocks in every node with a varying count of inputs.
+- A step past a block's end with asserts compiled out becomes the next block's first
+  value. The contract calls it an assertion; "Decided here" says what happens then.
+
+*Spec.* Nothing missing beyond the items held open for ticket 01, and no requirement
+found wrongly built. Each line it was asked to check holds, and the falsifying diff was
+confirmed to latch `valueAt`, to apply, and to be in no build. It reported, for the
+user:
+- **Not asked for by the spec:** a step to the bytes already in force is no step; and an
+  assertion on a step past the block's last frame. Both are recorded under "Decided
+  here".
+- **Kernel surface changed beyond adding steps:** `ValueSlot::get`, `data` and `size`
+  and `ValueView::data` and `size` are gone, `ValueView` is built from a slot and a
+  frame count, and `getText` takes a frame. Nothing outside the changed files called
+  them.
+- **Held by reading, not by a test:** the two assertions, since an assertion ends the
+  program.
+- **"Bit for bit"** rests on the existing suites passing unchanged, not on a stored
+  render from before this branch. Ticket 01's fixture, a bounce saved by the program
+  built at `662646b`, gives that comparison once this branch is on top of it.

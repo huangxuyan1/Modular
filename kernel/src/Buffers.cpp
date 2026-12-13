@@ -17,7 +17,7 @@ void ValueSlot::stepBytes(std::uint32_t frameOffset, const std::byte* data,
   }
   // Of several steps on one frame the last written holds.
   if (!steps_.empty() && steps_.back().frame == frame) {
-    stepBytes_.resize(steps_.back().begin);
+    stepBytes_.resize(steps_.back().bytesBegin);
     steps_.pop_back();
   }
   // A step to the bytes in force is no step, so that what a reader finds
@@ -31,10 +31,14 @@ void ValueSlot::stepBytes(std::uint32_t frameOffset, const std::byte* data,
 void ValueSlot::beginBlock(std::uint32_t numFrames) {
   numFrames_ = numFrames;
   if (steps_.empty()) return;
-  first_.assign(stepBytes_.begin() + static_cast<std::ptrdiff_t>(steps_.back().begin),
-                stepBytes_.end());
-  steps_.clear();
+  // The block loop does not allocate: the last step's bytes move to the front
+  // of their buffer, which then trades places with the first-frame value's.
+  stepBytes_.erase(stepBytes_.begin(),
+                   stepBytes_.begin() +
+                       static_cast<std::ptrdiff_t>(steps_.back().bytesBegin));
+  first_.swap(stepBytes_);
   stepBytes_.clear();
+  steps_.clear();
 }
 
 std::vector<ValueSlot::Step>::const_iterator ValueSlot::firstStepAfter(
@@ -47,8 +51,8 @@ std::vector<ValueSlot::Step>::const_iterator ValueSlot::firstStepAfter(
 std::span<const std::byte> ValueSlot::bytesAt(std::uint32_t frameOffset) const {
   const auto after = firstStepAfter(frameOffset);
   if (after == steps_.begin()) return {first_.data(), first_.size()};
-  const std::size_t begin = (after - 1)->begin;
-  const std::size_t end = after == steps_.end() ? stepBytes_.size() : after->begin;
+  const std::size_t begin = (after - 1)->bytesBegin;
+  const std::size_t end = after == steps_.end() ? stepBytes_.size() : after->bytesBegin;
   return {stepBytes_.data() + begin, end - begin};
 }
 

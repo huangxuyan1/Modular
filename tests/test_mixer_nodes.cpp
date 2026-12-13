@@ -184,7 +184,8 @@ std::vector<float> renderGain(std::uint32_t block, float start, const Changes& c
                 nodeAt<GainNode>(graph, gain).in());
   graph.connect(gain, nodeAt<GainNode>(graph, gain).out(), chain.capture,
                 chain.sink().in());
-  Driven driven(graph, gain, nodeAt<GainNode>(graph, gain).gain(), start, changes, arrive);
+  Driven driven(graph, gain, nodeAt<GainNode>(graph, gain).gain(), start, changes,
+                arrive);
   Engine engine(graph, kRate, block);
   driven.run(engine, block, end);
   return chain.sink().samples();
@@ -308,7 +309,8 @@ TEST_CASE("the gain's smoothing is identical at four block sizes") {
 
 TEST_CASE("a gain step inside a block starts its ramp on the step's frame") {
   // Frame 97 lies inside the second block of 64.
-  const auto out = renderGain(64, 1.0f, {{97, 0.0f}}, 97 + kRamp + 50, 1, Arrive::AsSteps);
+  const auto out =
+      renderGain(64, 1.0f, {{97, 0.0f}}, 97 + kRamp + 50, 1, Arrive::AsSteps);
   for (std::uint64_t i = 0; i < 97; ++i) CHECK(out[i] == wave(i, 0));
   CHECK(out[97] / wave(97, 0) == doctest::Approx(1.0 - 1.0 / kRamp).epsilon(1e-5));
   for (std::uint64_t i = 97 + kRamp - 1; i < out.size(); ++i) CHECK(out[i] == 0.0f);
