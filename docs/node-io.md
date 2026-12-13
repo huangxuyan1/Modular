@@ -184,6 +184,8 @@ Nothing is added up block by block, so timing does not depend on block size.
 
 Status of the window: DAW GUI ticket 11
 (`.scratch/daw-gui/issues/11-clip-window-and-clip-commands.md`).
+Status of the chase: automation ticket 04
+(`.scratch/automation/issues/04-a-clips-controllers-by-command.md`).
 
 - **The window.** A clip plays a window of its content: from `offset()` into it, for
   `length()`, placed at `start()`. A message at content beat b has the timeline beat
@@ -213,7 +215,19 @@ Status of the window: DAW GUI ticket 11
 - **Play from.** It releases what it holds, then sends every message of the window
   whose timeline beat is at or after the anchor's beat. A message due on the anchor's
   own frame under the old anchor is not sent. From past the window's end it sends
-  nothing.
+  no message but the chase.
+- **The chase.** A clip that starts from a beat, at a `PlayFrom` or, following nothing,
+  at a `Place`, first sends on the anchor's frame, after the note-offs that release
+  what it held and before any message at the beat, the last message of each controller
+  and channel in its window before that beat: each control change by its number, the
+  pitch bend and the channel pressure, in the content's order. So a passage reached by
+  Play, a seek or a loop's wrap hears what is set before it, as when played through. A
+  window that has ended before the beat chases too, so a pedal a clip leaves pressed
+  still holds the clips after it; one that starts after the beat has nothing to chase.
+  From beat 0 nothing lies before, and nothing more is sent. Where two clips chase one
+  controller, the merge's input order decides, as for any tie. An edit while following
+  finds the clip's place again without a chase. The chase's room is made between
+  blocks, when the content is set, so `process()` does not allocate for it.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
   sounded, and its note-off is not sent. The count below decides that, so where two notes
   of one key overlap and only the second is sounded, the first note-off to come releases
@@ -224,7 +238,7 @@ Status of the window: DAW GUI ticket 11
   `PlayFrom`, or after a `Stop`, is ignored.
 - **Stop.** It releases what it holds and sends nothing more until the next `PlayFrom`.
 - **Place.** A clip that follows nothing starts as at a `PlayFrom` at that beat, with
-  nothing held to release. One that follows ignores it.
+  nothing held to release, and chases. One that follows ignores it.
 - **Held notes.** Counted per channel and key. A release sends one note-off per count,
   so two of one key are both released, by channel and then by key. A note-off with
   nothing to release is not sent, whatever the reason its note-on was not.

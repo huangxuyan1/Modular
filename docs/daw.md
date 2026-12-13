@@ -141,6 +141,10 @@ and nothing is escaped, so a Windows path reads as typed.
 | `note resize <track> <clip> <notes> [+\|-]<beats>` | Sets each note's length, or changes it by the beats after `+` or `-` |
 | `note velocity <track> <clip> <notes> <velocity>` | Sets each note's velocity |
 | `note remove <track> <clip> <notes>` | Removes the notes |
+| `controllers <track> <clip> [controller]` | Lists the clip's controller messages by number, or one controller's (see [Controllers](#controllers)) |
+| `controller add <track> <clip> <controller> <position> <value> [<position> <value>]...` | Adds the controller's messages on channel 1, as one step of undo |
+| `controller move <track> <clip> <controller> <messages> <position> [value]` | Moves the messages together: the first to the position and, if given, the value |
+| `controller remove <track> <clip> <controller> <messages>` | Removes the messages |
 | `audition <track> <key> [velocity]` | Sounds the key on the track's instrument; changes nothing |
 | `bounce <WAV file>` | Writes the song to a WAV file |
 | `play` | Plays from the playhead and gives the prompt back at once |
@@ -271,6 +275,63 @@ about 100 ms. Only a
 soundfont instrument can be auditioned, and only one whose file is loaded. It does not
 pass through the track's mixer strip. Without a sound device it answers
 `error: audition: there is no sound device`.
+
+### Controllers
+
+A clip keeps its **controllers** as the MIDI messages they are, beside its notes
+(`Controllers.h`): a sustain pedal, a mod wheel, a pitch bend. A controller is named as
+the controller node names it: `cc0` to `cc127` for a control change by its number,
+`pitch-bend` and `pressure` (channel pressure). Its values are 0 to 127, and -8192 to
+8191 for the pitch bend, 0 being its centre. `controllers` lists a clip's messages, each
+controller with its count and then its messages, numbered by beat as notes are, in the
+order cc0 to cc127, `pitch-bend`, `pressure`; named, one controller alone. The controller
+commands name messages by those numbers, as the note commands name notes.
+
+```
+daw> controllers Keys 1
+cc1: 2 messages
+   1. bar 5:1.5, value 20, channel 1
+   2. bar 5:3, value 90, channel 1
+cc64: 2 messages
+   1. bar 5:1, value 127, channel 1
+   2. bar 5:2.5, value 0, channel 1
+pitch-bend: 1 message
+   1. bar 5:2, value -1000, channel 2
+daw> controller add Keys 1 cc64 5:3 127 5:4.5 0
+added 2 cc64 messages to played on Keys
+daw> controller move Keys 1 cc1 1,2 5:2 30
+moved 2 cc1 messages of played on Keys to 5:2, value 30
+daw> controllers Keys 1 cc7
+cc7: no messages
+```
+
+- A message's place prints as its bar and beat on the timeline and is typed as `note
+  add` types a note's: kept relative to the clip's content, never before the content
+  begins. A message outside the clip's window, before its start or past its end, is
+  listed with `not heard`; one on the window's end is sent there and is heard.
+- `controller add` writes each message on channel 1, after the messages already on its
+  beat, in the order typed. One add may carry several messages, so a pedal block, its
+  press and its release, is one step of undo.
+- `controller move` moves the first named message, by number, to the position and, if
+  given, the value, and the others with it, each keeping its distance in time and value
+  and its own channel. A move that leaves every message where it is, with its value,
+  changes nothing and is no step of undo.
+- A message that comes to lie past the content's end extends the content, and the
+  window follows when it ended there, as for a note.
+- Each command checks everything before it changes the clip; a refusal (a word that
+  names no controller, a value out of range, a number that names no message of the
+  controller, a position before the content) changes nothing.
+- The notes view, `notes`, still counts every controller message among the other
+  messages, so its layout does not change, and no note command touches one.
+- Every controller is kept and saved with the clip. Today's soundfont node ignores
+  controllers in its MIDI, so no controller command changes a bounce.
+
+**The chase.** A clip that starts playing from a beat, at Play, a seek or a loop's
+wrap, first sends, on that frame and before its notes, the last message of each
+controller and channel in its window before the beat (see
+[ClipNode](node-io.md#clipnode)). So a passage reached by a jump hears the pedal and the
+controllers set before it, as when the song plays through. A bounce plays from beat 0,
+before which nothing lies, so it sends nothing more.
 
 ### Undo and redo
 
@@ -629,9 +690,11 @@ playing, the meter levels); each
 track with its id, number, name, instrument description, volume, pan, mute and solo, and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats, its notes, each with its number, start in the content's beats, length, key,
-velocity and channel, and the count of its other messages; one entry for each top-level
+velocity and channel, the count of its other messages, and its controller messages,
+each with its controller, its number, its beat in the content's beats, its value and
+its channel; one entry for each top-level
 node the DAW does not recognize; and the violations and node warnings. `tracks`,
-`arrangement`, `mixer`, `notes`, `status` and `problems` print it,
+`arrangement`, `mixer`, `notes`, `controllers`, `status` and `problems` print it,
 and a window draws it; nothing else is read. It holds nothing the graph, its annotations,
 the timer and whether the session plays do not. Later fields are added as new members,
 so code reading the members it knows is unchanged.
@@ -655,7 +718,9 @@ other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
 
-A clip's notes follow its line, by number, each indented by four spaces. Each record is
+A clip's notes follow its line, by number, each indented by four spaces, and then its
+controller messages, in `controllers`' order, as `controller` records:
+`    controller name cc64 number 1 beat 0 value 127 channel 1`. Each record is
 a keyword and then pairs of a key and a value. Numbers are written in their shortest
 exact form, a silent volume as `-inf` and a flag as `on` or `off`; text is quoted, with
 `"` and `\` escaped by a backslash and
@@ -830,7 +895,7 @@ undid track add Pad sounds/pad.sf2
 - **Two pathways.** After each command the play loop compares the graph's shape, every
   node at every depth with its ports and every wire, with the shape its Engine was
   compiled for. A **value change** (`tempo`, `clip move`, `clip trim`, a note command,
-  a rename, a track's place, its volume, pan, mute and solo, the loop's range and switch) leaves the
+  a controller command, a rename, a track's place, its volume, pan, mute and solo, the loop's range and switch) leaves the
   shape as it was: the node is set between two blocks and no Engine is built. A
   **structural edit** (a track or a clip added, copied, split or removed, `track
   sound`, the first `loop` on a project saved before the loop, and an `undo` or `redo`
@@ -851,7 +916,8 @@ undid track add Pad sounds/pad.sf2
   A removed track is silent at once, its instrument with it.
 - **A clip moved or trimmed, or its notes edited,** finds its place again at the next block: it releases the
   notes it holds, plays on with the notes of its window not yet due, and sends none
-  twice. A window whose end is already behind stays silent.
+  twice. A window whose end is already behind stays silent. A clip whose controllers
+  are edited does the same, and does not chase them.
 - **A clip split** is trimmed to its first part, and the second part is a new clip that
   starts from the current place: a note sounding across the cut is released, and
   plays again only from its next note-on.
@@ -980,7 +1046,18 @@ with a script that builds a song of three tracks and bounces it, and checks the 
 status, the WAV and that the program prints and bounces what the session does. It also
 runs a script that builds and saves a song and prints `view`, then a second program
 that opens the file and prints `view` again, and compares the two byte for byte; the
-script writes and edits notes first, so the comparison covers them.
+script writes and edits notes first, so the comparison covers them, and then a clip's
+controller messages.
+`daw_controller_tests` (`tests/test_daw_controllers.cpp`) covers a clip's controllers
+by command, on a made-up part with a pedal, a mod wheel, a pitch bend and a channel
+pressure on two channels: `controllers` of all and of one, messages outside the window
+marked; the view data and the `view` records; the notes view counting controllers among
+the other messages; each of add, move and remove, a pedal block as one step of undo;
+each refusal changing nothing; undo and redo of each giving back the view, the saved
+bytes and the bounce, and a move that changes nothing being no step; no bounce changed
+by any of them; save and reopen; and, while playing, every command, undo and redo
+building no Engine. `node_tests` checks the clip's chase by the MIDI it sends
+(`tests/test_clip_controllers.cpp`).
 `daw_gui_window_tests` runs the same program on a log the window made: the console's
 lines from a session of gestures on a new project, replayed by `daw_cli --script`, save
 and bounce the bytes the window saved and bounced, and a fresh program that opens the
