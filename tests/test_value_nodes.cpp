@@ -83,7 +83,7 @@ public:
   void process(ProcessContext& ctx) override {
     const auto value = ctx.valueIn(in);
     seen.push_back(value.valueAt<float>(0));
-    sizes.push_back(value.size());
+    sizes.push_back(value.bytesAt(0).size());
   }
   PortId in;
   std::vector<float> seen;
@@ -348,6 +348,208 @@ TEST_CASE("a gain fed through a select, a sum of one and decibels to gain plays 
     const auto heard = plain.render(block, toFactor, end);
     REQUIRE(heard.size() == end);
     CHECK(chained.render(block, toDecibels, end) == heard);
+  }
+}
+
+// --- steps -----------------------------------------------------------------------
+
+namespace {
+
+// A value's changes, each from its own stream frame on, in frame order.
+using Changes = std::vector<std::pair<std::uint64_t, float>>;
+
+// A float value source that starts at `start` and steps to each change's
+// value on its own stream frame, wherever the frame falls in a block. Every
+// block it writes the value the block starts with, then the steps inside it.
+class StepSource : public Node {
+public:
+  StepSource(Graph& graph, float start, Changes changes)
+      : Node(graph), start_(start), changes_(std::move(changes)) {
+    out = addOutput(PortType::value(subtype::Float), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t begin = ctx.blockStartFrame();
+    const std::uint64_t end = begin + ctx.numFrames();
+    ValueSlot& slot = ctx.valueOut(out);
+    float held = start_;
+    for (const auto& [frame, value] : changes_)
+      if (frame <= begin) held = value;
+    slot.set(held);
+    for (const auto& [frame, value] : changes_)
+      if (frame > begin && frame < end)
+        slot.step(static_cast<std::uint32_t>(frame - begin), value);
+  }
+  PortId out;
+
+private:
+  float start_;
+  Changes changes_;
+};
+
+// Records the value on its input at every frame.
+class ValueTrace : public Node {
+public:
+  explicit ValueTrace(Graph& graph) : Node(graph) {
+    in = addInput(PortType::value(subtype::Float), "in");
+  }
+  void process(ProcessContext& ctx) override {
+    const ValueView value = ctx.valueIn(in);
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+      seen.push_back(value.valueAt<float>(i));
+  }
+  PortId in;
+  std::vector<float> seen;
+};
+
+// No step frame below is a multiple of any of these but 1.
+constexpr std::array<std::uint32_t, 5> kStepBlocks{1, 7, 64, 97, 4096};
+
+void stepsInto(Graph& graph, NodeId node, PortId input, float start, Changes changes) {
+  const auto steps = graph.addNode<StepSource>(start, std::move(changes));
+  graph.connect(steps, nodeAt<StepSource>(graph, steps).out, node, input);
+}
+
+// What `node`'s `output` holds at every frame of a render of `end` frames.
+std::vector<float> traced(Graph& graph, NodeId node, PortId output, std::uint32_t block,
+                          std::uint64_t end) {
+  const auto trace = graph.addNode<ValueTrace>();
+  graph.connect(node, output, trace, nodeAt<ValueTrace>(graph, trace).in);
+  Engine engine(graph, kRate, block);
+  runTo(engine, block, end);
+  return nodeAt<ValueTrace>(graph, trace).seen;
+}
+
+// Fails once for each frame of `trace` whose bits are not `expected`'s.
+template <class Expected>
+void checkEveryFrame(const std::vector<float>& trace, Expected expected) {
+  for (std::uint64_t i = 0; i < trace.size(); ++i)
+    if (bits(trace[i]) != bits(expected(i)))
+      FAIL_CHECK("frame " << i << " read " << trace[i]);
+}
+
+} // namespace
+
+TEST_CASE("a select passes the steps of the input it picks, each on its frame, byte for "
+          "byte") {
+  // The first input steps to minus zero on 101 and to a NaN with a payload
+  // on 1009; the second steps on 211 and 307.
+  const float nan = std::bit_cast<float>(std::uint32_t{0x7fc01234});
+  const auto first = [&](std::uint64_t frame) {
+    return frame < 101 ? 0.25f : frame < 1009 ? -0.0f : nan;
+  };
+  const auto second = [](std::uint64_t frame) {
+    return frame < 211 ? -3.0f : frame < 307 ? 8.5f : 0.125f;
+  };
+  for (const auto pick : {SelectNode::Pick::First, SelectNode::Pick::Second})
+    for (const auto block : kStepBlocks) {
+      CAPTURE(block);
+      Graph graph;
+      const auto select = graph.addNode<SelectNode>(pick);
+      auto& node = nodeAt<SelectNode>(graph, select);
+      stepsInto(graph, select, node.first(), 0.25f, {{101, -0.0f}, {1009, nan}});
+      stepsInto(graph, select, node.second(), -3.0f, {{211, 8.5f}, {307, 0.125f}});
+      const auto trace = traced(graph, select, node.out(), block, 1200);
+      REQUIRE(trace.size() == 1200);
+      if (pick == SelectNode::Pick::First) checkEveryFrame(trace, first);
+      else checkEveryFrame(trace, second);
+    }
+}
+
+TEST_CASE("a sum steps wherever one of its inputs steps, and a sum of one passes its "
+          "steps bit for bit") {
+  // 0.5, then 1.5 from 101 and -2 from 1009; plus 0.25, then 4 from 211; plus
+  // an unwired input.
+  const auto expected = [](std::uint64_t frame) {
+    return frame < 101 ? 0.75f : frame < 211 ? 1.75f : frame < 1009 ? 5.5f : 2.0f;
+  };
+  const auto one = [](std::uint64_t frame) {
+    return frame < 101 ? 1.0f / 3.0f : frame < 211 ? -0.0f : -96.5f;
+  };
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto sum = graph.addNode<SumNode>(3u);
+    auto& node = nodeAt<SumNode>(graph, sum);
+    stepsInto(graph, sum, node.in(0), 0.5f, {{101, 1.5f}, {1009, -2.0f}});
+    stepsInto(graph, sum, node.in(1), 0.25f, {{211, 4.0f}});
+    const auto trace = traced(graph, sum, node.out(), block, 1200);
+    REQUIRE(trace.size() == 1200);
+    checkEveryFrame(trace, expected);
+
+    Graph single;
+    const auto alone = single.addNode<SumNode>(1u);
+    stepsInto(single, alone, nodeAt<SumNode>(single, alone).in(0), 1.0f / 3.0f,
+              {{101, -0.0f}, {211, -96.5f}});
+    const auto passed =
+        traced(single, alone, nodeAt<SumNode>(single, alone).out(), block, 400);
+    REQUIRE(passed.size() == 400);
+    checkEveryFrame(passed, one);
+  }
+}
+
+TEST_CASE("the decibels-to-gain node turns each step on the step's frame") {
+  // 0 dB, then -20 dB from 101, +20 dB, held at +6, from 211, and minus
+  // infinity from 1009.
+  const auto expected = [](std::uint64_t frame) {
+    return frame < 101    ? 1.0f
+           : frame < 211  ? static_cast<float>(0.1)
+           : frame < 1009 ? static_cast<float>(std::pow(10.0, 0.3))
+                          : 0.0f;
+  };
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto unit = graph.addNode<DecibelsToGainNode>();
+    auto& node = nodeAt<DecibelsToGainNode>(graph, unit);
+    stepsInto(graph, unit, node.decibels(), 0.0f,
+              {{101, -20.0f},
+               {211, 20.0f},
+               {1009, -std::numeric_limits<float>::infinity()}});
+    const auto trace = traced(graph, unit, node.gain(), block, 1200);
+    REQUIRE(trace.size() == 1200);
+    checkEveryFrame(trace, expected);
+  }
+}
+
+TEST_CASE("a gain fed through the chain hears a step inside a block on the step's "
+          "frame, at every block size") {
+  // The levels of the test before the steps, now steps wherever they fall.
+  const Changes levels{{997, 0.0f}, {2003, -60.0f}, {3001, 6.0f}};
+  const float start = -4.5f;
+  const std::uint64_t end = 4099;
+  using Edits = std::vector<std::pair<std::uint64_t, std::function<void(Graph&)>>>;
+
+  // What is heard when the factor itself is set between two blocks cut at
+  // each level's frame.
+  GainRig plain;
+  const auto factor =
+      plain.graph.addNode<ConstFloatNode>(DecibelsToGainNode::gainOf(start));
+  plain.graph.connect(factor, nodeAt<ConstFloatNode>(plain.graph, factor).value(),
+                      plain.gain, plain.gainIn());
+  Edits toFactor;
+  for (const auto& [frame, level] : levels)
+    toFactor.push_back({frame, [factor, level](Graph& graph) {
+                          nodeAt<ConstFloatNode>(graph, factor)
+                              .setConstant(DecibelsToGainNode::gainOf(level));
+                        }});
+  const auto heard = plain.render(1, toFactor, end);
+  REQUIRE(heard.size() == end);
+
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    GainRig chained;
+    auto& g = chained.graph;
+    const auto select = g.addNode<SelectNode>();
+    const auto sum = g.addNode<SumNode>(1u);
+    const auto unit = g.addNode<DecibelsToGainNode>();
+    stepsInto(g, select, nodeAt<SelectNode>(g, select).first(), start, levels);
+    g.connect(select, nodeAt<SelectNode>(g, select).out(), sum,
+              nodeAt<SumNode>(g, sum).in(0));
+    g.connect(sum, nodeAt<SumNode>(g, sum).out(), unit,
+              nodeAt<DecibelsToGainNode>(g, unit).decibels());
+    g.connect(unit, nodeAt<DecibelsToGainNode>(g, unit).gain(), chained.gain,
+              chained.gainIn());
+    CHECK(chained.render(block, Edits{}, end) == heard);
   }
 }
 

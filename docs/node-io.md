@@ -832,21 +832,25 @@ Small nodes that work on value wires alone, in `modular/nodes/ValueNodes.h`, all
 header-only. An app puts them between a value source and the value input it feeds, so
 that something else can take the source's place, be added on top, or be written in
 other units, while the input reads one wire as before; the DAW builds a control's chain
-from them ([daw.md](daw.md#controls)). They know no DAW word. Each reads and writes one
-value a block, as every node does today.
+from them ([daw.md](daw.md#controls)). They know no DAW word. Each follows the steps on
+its inputs in runs, as [the mixer nodes do](#mixer-nodes), and writes its output's steps
+on the frames they fall on (automation ticket 02), so a step passes through a chain of
+them on its own frame and a gain at the chain's end starts its ramp there.
 
 | Node | Ports | Behavior |
 | --- | --- | --- |
-| `SelectNode(graph, pick)` | `first`, `second` in; `out` | Passes the input its switch picks, byte for byte |
-| `SumNode(graph, inputCount)` | `in` ×n in; `out` | The first input, plus each other in input order |
-| `DecibelsToGainNode(graph)` | `decibels` in; `gain` out | 10^(dB / 20), held at +6 dB; minus infinity and a non-number give 0 |
+| `SelectNode(graph, pick)` | `first`, `second` in; `out` | Passes the input its switch picks, byte for byte, with its steps |
+| `SumNode(graph, inputCount)` | `in` ×n in; `out` | The first input, plus each other in input order; steps wherever an input steps |
+| `DecibelsToGainNode(graph)` | `decibels` in; `gain` out | 10^(dB / 20), held at +6 dB; minus infinity and a non-number give 0; turns each step |
 
 - **The select.** Its switch, `SelectNode::Pick::First` or `Second`, is a setting, set
   between blocks with `setPick` as every edit is, and saved. The input it picks passes
-  byte for byte, minus zero and a non-number included; an unwired input passes as an
-  empty value, which reads as zero.
+  byte for byte, minus zero and a non-number included, and each of its steps passes
+  on its frame; an unwired input passes as an empty value, which reads as zero. The
+  other input's steps do not reach `out`.
 - **The sum.** It starts from its first input as it is and adds the others in input
   order, so one input passes bit for bit and the result never depends on block size.
+  It steps on every frame one of its inputs steps, unless the total stays what it was.
   With no inputs it writes 0, and an unwired input reads zero. Arity varies as the
   any-set node's does: every input is named `in`, `appendInput()` adds one after the
   others and `graph.removePort()` removes any one, a middle one included, unless it is
@@ -855,7 +859,8 @@ value a block, as every node does today.
   `10^(dB / 20)` worked out in double and written as a float, with a level above +6 dB
   held at +6 dB, and minus infinity, or a non-number, giving 0. An app that writes a
   gain itself for a level in decibels calls the same function, so a gain fed straight
-  and one fed through the node are heard the same.
+  and one fed through the node are heard the same. A step in decibels becomes a step
+  of the factor on the same frame.
 - **Saving.** Their codecs are in `valueCodecs()`, outside `primitiveCodecs()` for the
   soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#value-representation).
