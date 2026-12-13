@@ -12,7 +12,7 @@ and `valueAt`'s signature are as they were, and the kernel learns no media word.
 **Blocked by:** None (can start immediately). It delivers after 01 (Controls), whose
 select, sum and decibels-to-gain node it makes carry steps with the other readers.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Fable. This is the claim's premise, and every later reader and
 writer builds on the step interface it chooses.
@@ -59,15 +59,15 @@ writer builds on the step interface it chooses.
 
 **The readers**
 
-- [ ] Every node that reads a control reads the steps from their frames; none stays
+- [x] Every node that reads a control reads the steps from their frames; none stays
       block-latched. The gain and the pan node start their 5 ms ramp on a step's frame.
       The mute-solo gate and the any-set node write their output's steps on the frames
       their inputs step. Ticket 01's select passes its chosen input's steps, its sum
       steps wherever an input steps, and its decibels-to-gain node turns each step.
-      *Done for the gain, the pan node, the mute-solo gate and the any-set node, each
-      through `forEachRun` (`ValueRuns.h`). **Open:** the select, the sum and the
-      decibels-to-gain node are ticket 01's, which had not merged when this was written
-      (PR 100). They are extended here once it has.*
+      *All seven read their value inputs through `forEachRun` (`ValueRuns.h`): the gain,
+      the pan node, the mute-solo gate, the any-set node, and ticket 01's select, sum
+      and decibels-to-gain node, done once it had merged. No node in `nodes/` reads a
+      value input at frame 0 only.*
 - [x] A render with no step inside a block is unchanged bit for bit.
       *Every suite that compares renders passes unchanged; see "Checks".*
 
@@ -88,15 +88,20 @@ writer builds on the step interface it chooses.
       a render with steps the same at several block sizes, 1 and an odd prime among them.
       *Eleven new cases at the end of `tests/test_kernel.cpp`; block sizes 1, 7, 61, 127,
       480, 4096 and 5000.*
-- [ ] Node tests: the gain and pan ramps from a step's frame, the gate's and the any-set
+- [x] Node tests: the gain and pan ramps from a step's frame, the gate's and the any-set
       node's output steps, and the select, the sum and the decibels-to-gain node passing
       steps, each identical at several block sizes with odd and prime step frames.
       *Seven new cases in `tests/test_mixer_nodes.cpp`, at block sizes 1, 7, 64, 509 and
-      4096. **Open:** the select, the sum and the decibels-to-gain node, as above.*
-- [ ] The milestone, grouped and nested renders and the node, mixer, DAW and window
+      4096, and four in `tests/test_value_nodes.cpp`, at 1, 7, 64, 97 and 4096.*
+- [x] The milestone, grouped and nested renders and the node, mixer, DAW and window
       suites pass unchanged.
-- [ ] The kernel purity check passes.
-- [ ] `docs/project-foundations.md`: the kernel contract's "block-latched" value line
+      *See "Checks". No existing case expects anything new. Three helpers under them
+      changed shape: `getText` takes a frame, ticket 01's probe asks
+      `bytesAt(0).size()`, and the mixer tests' `renderGain` and `renderPan` share one
+      way to drive a value input, between blocks as before or as steps.*
+- [x] The kernel purity check passes.
+      *`kernel_purity` and `purity_check`, in the suite.*
+- [x] `docs/project-foundations.md`: the kernel contract's "block-latched" value line
       becomes "a value wire carries steps". `docs/node-io.md` says how the readers follow
       steps.
 
@@ -141,7 +146,7 @@ made; the kernel contract in `docs/project-foundations.md` and the comment above
   frame, and replaces `data()` and `size()`, which had no offset and so could only be
   block-latched. `getText` (`Payloads.h`), their one caller, takes the frame.
 - **`forEachRun`** (`nodes/include/modular/nodes/ValueRuns.h`) cuts a block into runs
-  over a node's value inputs. The four readers use it, and the three of ticket 01 will.
+  over a node's value inputs. All seven readers use it.
   A block of no frames gets one empty run, so a node that writes a value output in its
   runs still writes it every block, and the gain still takes its target then, as before.
 - **The falsifying diff** latches `ValueView::bytesAt`, the one place a view reads its
@@ -151,19 +156,22 @@ made; the kernel contract in `docs/project-foundations.md` and the comment above
 
 ## Delivery record
 
-**Built.** Branch `claude/auto-02-value-steps-144466`, from `origin/main` at `662646b`.
+**Built.** Branch `claude/auto-02-value-steps-144466`, from `origin/main` at `662646b`,
+with `origin/main` at `da0659b` (ticket 01) merged in before its three nodes were
+extended.
 
 - *The kernel.* `ValueSlot` carries steps and `ValueView` reads them (`Buffers.h`,
   `kernel/src/Buffers.cpp`). `Engine::process` begins every value output's block.
   `ProcessContext::valueIn` hands the view the block's frame count. `Node.h` is
   untouched.
 - *The nodes.* `ValueRuns.h` is new. `GainNode` (`BasicNodes.h`), `PanNode`,
-  `AnySetNode` and `MuteSoloGateNode` (`MixerNodes.h`) read their value inputs in runs.
+  `AnySetNode` and `MuteSoloGateNode` (`MixerNodes.h`), and `SelectNode`, `SumNode` and
+  `DecibelsToGainNode` (`ValueNodes.h`) read their value inputs in runs.
   `ValueRamp.h`'s comments say a target is taken on a run's first frame; its code is
   unchanged. `getText` takes a frame.
 - *Docs.* The kernel contract's value line in `docs/project-foundations.md`; "Following
   steps", "Smoothing", "Any set" and "The gate" under the mixer nodes in
-  `docs/node-io.md`.
+  `docs/node-io.md`, and the value nodes' section there.
 - *The diff.* `.scratch/automation/block-latched-kernel.diff`.
 
 **Red and green.** Each test was written before the code it needed.
@@ -180,17 +188,37 @@ made; the kernel contract in `docs/project-foundations.md` and the comment above
 - `mixer_node_tests`: the two gain cases failed at every block size but 1, the two pan
   cases the same, then the any-set case and the gate case, each before its node read
   steps. The mute case, a gate feeding a gain, passed when written.
-- Each node case compares a render whose changes arrive as steps inside blocks with the
+- Each mixer case compares a render whose changes arrive as steps inside blocks with the
   render the suite already trusted, the same changes set on a value source between two
   blocks cut at their frames, sample for sample, at block sizes 1, 7, 64, 509 and 4096.
+- `value_node_tests`, after the merge: `SelectNode` was first made to compile against
+  the new view while still reading frame 0, and the four new cases (the select, the
+  sum, the decibels-to-gain node, and a gain at the end of the three in a chain) failed
+  at every block size but 1. With the three nodes reading in runs they pass. The chain
+  case compares against the factor set between two blocks cut at each level's frame.
 
 **The falsifying diff, applied.** With `git apply
-.scratch/automation/block-latched-kernel.diff`, `kernel_tests` fails 9 of its 78 cases
-and `mixer_node_tests` 7 of its 34: every step case but "a writer that writes only its
-value makes a block with no step" and "an unconnected value input reads zero at every
-frame and has no step", which hold in a block-latched kernel too. Every case that
-existed before this ticket passes there. The diff applies to a checkout with either
-line ending and was taken back with `git apply -R`.
+.scratch/automation/block-latched-kernel.diff` on the final tree, `kernel_tests` fails 9
+of its 78 cases, `mixer_node_tests` 7 of its 34 and `value_node_tests` 4 of its 18:
+every step case but "a writer that writes only its value makes a block with no step"
+and "an unconnected value input reads zero at every frame and has no step", which hold
+in a block-latched kernel too. Every case that existed before this ticket passes there.
+The diff applies to a checkout with either line ending and was taken back with
+`git apply -R`.
+
+**Checks.** On the final tree, with `origin/main` at `da0659b` merged in:
+`scripts/build_windows.ps1` in Debug and in Release, every target and every test, the
+`desktop` ones included, 29 of 29 each. That holds the milestone, grouped and nested
+renders (`kernel_tests`), the node, mixer and value node suites, the DAW's suites, the
+window's two, the web render core's golden clips and both purity tests. In
+`daw_controls_tests`, ticket 01's fixture, saved by the program built at `662646b`,
+still bounces the bytes it did, through a gain, a pan node, a gate and an any-set node
+that now read in runs. Also passing: `check_docs.py`, `git diff --check`,
+`check_line_length.py origin/main HEAD` and `check_public_content.py`.
+
+**Not run here.** The `web` build, which CI's `web` job runs. The two assertions in
+`ValueSlot::stepBytes` are not exercised by a test. Nothing was listened to: the proof
+is in samples compared, not in a hand check.
 
 ## Review
 
@@ -233,3 +261,20 @@ user:
 - **"Bit for bit"** rests on the existing suites passing unchanged, not on a stored
   render from before this branch. Ticket 01's fixture, a bounce saved by the program
   built at `662646b`, gives that comparison once this branch is on top of it.
+
+**2026-12-13, round two, `/code-review`** over `git diff 9d7b7c7..HEAD`, the commit that
+makes ticket 01's three nodes carry steps, on the same two axes.
+
+*Standards.* No breach, no smell worth acting on and no bug: a select whose picked
+input is unwired still passes an empty value, a sum with no inputs still writes 0 in
+every block, a block of no frames included, the sum still adds in input order, and none
+of the three can write a step out of frame order. Declined: the sum's header comment
+says "it steps wherever an input steps", the ticket's own words, where the doc adds
+"unless the total stays what it was".
+
+*Spec.* Nothing missing, nothing unasked for, nothing wrongly built. Every new case
+would fail at block sizes 7, 64, 97 and 4096 if its node read frame 0 only, and no step
+frame is a multiple of any of them. It noted that the decibels case and the chain case
+take their expected factor from the node's own formula, so they prove a step's frame
+and not the formula, which ticket 01's cases hold; and that a non-number arriving as a
+step is not tried, only minus infinity.
