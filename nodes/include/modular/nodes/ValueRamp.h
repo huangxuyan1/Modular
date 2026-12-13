@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstdint>
 
-// How a node that reads a block-latched value input moves to a new value
-// without a step: a straight line over a fixed time, frame by frame. The time
+// How a node that reads a value input moves to a new value without a jump in
+// what is heard: a straight line over a fixed time, frame by frame. The time
 // is in seconds, so a ramp covers the same stretch of sound at any rate, and
 // the state moves one frame at a time, so the result depends on the frames the
-// changes land on and never on how the frames are cut into blocks.
+// changes land on and never on how the frames are cut into blocks. The node
+// calls target() on the first frame of each run of its input (ValueRuns.h),
+// so a step inside a block starts its ramp on the step's own frame.
 
 namespace modular::nodes {
 
@@ -25,7 +27,7 @@ public:
     remaining_ = 0;
   }
 
-  // The value input's value for this block. A new value starts a ramp from
+  // The value input's value from this frame on. A new value starts a ramp from
   // wherever the last one reached, over the whole ramp time again. A value
   // that is not finite, or a change away from one, is taken with no ramp.
   void target(float value) {

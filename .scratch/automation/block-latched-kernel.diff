@@ -1,0 +1,22 @@
+The block-latched kernel: the falsifying diff of automation ticket 02.
+
+It makes ValueView ignore its frame offset again, so valueAt() and bytesAt()
+answer with the value the block started with at every frame, as the kernel did
+before value wires carried steps (ADR-0012). A step then reaches a reader at
+the next block's first frame, so what is heard depends on the block size.
+
+It is not part of any build. Apply it from the repository root, build, see the
+step tests and the claim's demo (ticket 15) fail, and take it back:
+
+  git apply .scratch/automation/block-latched-kernel.diff
+  git apply -R .scratch/automation/block-latched-kernel.diff
+
+diff --git a/kernel/include/modular/Buffers.h b/kernel/include/modular/Buffers.h
+--- a/kernel/include/modular/Buffers.h
++++ b/kernel/include/modular/Buffers.h
+@@ -223,3 +223,4 @@ public:
+     assert(slot_ != nullptr);
+-    return slot_->bytesAt(frameOffset);
++    static_cast<void>(frameOffset); // block-latched again: the offset is ignored
++    return slot_->bytesAt(0);
+   }

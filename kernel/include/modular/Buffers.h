@@ -1,14 +1,18 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <type_traits>
 #include <vector>
 
 namespace modular {
+
+class Engine;
 
 // ---------------------------------------------------------------------------
 // Audio: planar float buffers. The engine owns storage; nodes get views that
@@ -94,65 +98,144 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Values: a held value — always readable, changes only at discrete moments.
+// Values: a held value — always readable, changing only at discrete moments.
 // Storage persists across blocks (unlike events) and is *size-free*: a value
 // is whatever bytes its subtype needs (a float, a chunk of text, ...). The
-// kernel stores bytes and never interprets them. Values are read at block
-// rate, not per-sample, so there is no fixed-stride constraint here (unlike
-// events). Writes may allocate; that is fine for the offline v1 engine and a
-// known question for a future real-time engine.
+// kernel copies the bytes and compares them for equality; it never interprets
+// them, and nothing here interpolates. Writes may allocate; that is fine for
+// the offline v1 engine and a known question for a future real-time engine.
 //
-// v1 is block-latched: valueAt() ignores the frame offset. The accessor *is*
-// the contract; sample-accurate changes can arrive later without rewriting
-// nodes. An empty slot (unconnected input) reads as zero / empty bytes.
+// A value wire carries steps (ADR-0012). For each block it holds the value in
+// force from the block's first frame and any steps inside the block, each at
+// its frame: "from this frame on, the value is these bytes". valueAt(frame)
+// reads the value in force at that frame.
+//
+//   block N            block N+1
+//   |aaaaaaabbbbbcccc| |cccccccccccccccc|    a, b, c: the bytes in force
+//    ^      ^    ^      ^
+//    set    step step   held: what the last step left, until the writer writes
+//
+// Writing. The node that drives the wire writes it every block, since an
+// Engine's storage starts empty (ADR-0011): set() for the value the block
+// starts with, then step() for each change inside the block, in frame order.
+// set() is a step on frame 0, so a writer that only calls set() makes a block
+// with no step in it. Steps belong to the block they were written in; the
+// next block starts with the value the last one left, until its writer
+// writes. Of several steps on one frame the last written holds. A step before
+// one already written, or past the block's last frame, is an assertion:
+// process paths do not throw.
+//
+// Reading. valueAt(frame) answers for one frame; nextStep(frame) finds the
+// steps without asking every frame, so a reader works in runs between them:
+//
+//   for (std::uint32_t at = 0; at < frames;) {
+//     const std::uint32_t end = in.nextStep(at); // the block's end if none
+//     use(in.valueAt<float>(at));                 // in force over [at, end)
+//     at = end;
+//   }
+//
+// With several inputs a run ends at the smallest of their nextStep(at).
+//
+// A step always changes the bytes: writing the bytes already in force is no
+// step. What a reader finds inside a block therefore follows from the value
+// at each frame alone, not from how its writer came to write it. A block's
+// first frame carries no such mark: one change is a step inside one block and
+// the first frame of another, as the frames happen to be cut. So a reader
+// acts on the value in force, never on the fact of a step, and keeps for
+// itself what it last acted on. A reader that asks only valueAt(0) is
+// block-latched: once its input steps inside a block, what it does depends on
+// the block size.
+//
+// An empty slot (an unconnected input, or a wire not yet written in this
+// Engine) reads as zero / empty bytes at every frame and has no step.
 // ---------------------------------------------------------------------------
 
+// What a node writes a value output through: ProcessContext::valueOut().
 class ValueSlot {
 public:
+  // The value this block holds from its first frame: a step on frame 0.
   template <class T>
   void set(const T& v) {
-    static_assert(std::is_trivially_copyable_v<T>, "use setBytes for non-POD values");
-    blob_.resize(sizeof(T));
-    std::memcpy(blob_.data(), &v, sizeof(T));
+    step(0, v);
   }
+  void setBytes(const std::byte* data, std::size_t size) { stepBytes(0, data, size); }
 
-  // Reads as much of T as the slot holds; missing bytes are zero, so an
-  // unconnected input's empty slot yields a zeroed T.
+  // From this frame of the block on, the value is `v`.
   template <class T>
-  T get() const {
-    static_assert(std::is_trivially_copyable_v<T>, "use bytes() for non-POD values");
-    T v{};
-    const std::size_t n = blob_.size() < sizeof(T) ? blob_.size() : sizeof(T);
-    if (n > 0) std::memcpy(&v, blob_.data(), n);
-    return v;
+  void step(std::uint32_t frameOffset, const T& v) {
+    static_assert(std::is_trivially_copyable_v<T>, "use stepBytes for non-POD values");
+    std::array<std::byte, sizeof(T)> bytes;
+    std::memcpy(bytes.data(), &v, sizeof(T));
+    stepBytes(frameOffset, bytes.data(), bytes.size());
   }
 
-  void setBytes(const std::byte* data, std::size_t size) {
-    blob_.assign(data, data + size);
-  }
-  const std::byte* data() const { return blob_.data(); }
-  std::size_t size() const { return blob_.size(); }
+  void stepBytes(std::uint32_t frameOffset, const std::byte* data, std::size_t size);
 
 private:
-  std::vector<std::byte> blob_; // empty = unset: reads as zero
+  friend class Engine;
+  friend class ValueView;
+
+  struct Step {
+    std::uint32_t frame = 0;    // in the block, never 0
+    std::size_t bytesBegin = 0; // in stepBytes_; its bytes run to the next step's
+  };
+
+  // Called by the Engine before each block. The steps of the block before
+  // are behind it, and the value they left is what this block starts with.
+  // It does not allocate.
+  void beginBlock(std::uint32_t numFrames);
+
+  // What a ValueView reads: the bytes in force at a frame, and the frame of
+  // the first step after it, or kNoStep.
+  std::span<const std::byte> bytesAt(std::uint32_t frameOffset) const;
+  static constexpr std::uint32_t kNoStep = UINT32_MAX;
+  std::uint32_t nextStep(std::uint32_t frameOffset) const;
+  std::vector<Step>::const_iterator firstStepAfter(std::uint32_t frameOffset) const;
+
+  std::vector<std::byte> first_;     // from the block's first frame; empty = unset
+  std::vector<Step> steps_;          // inside the block, frames ascending
+  std::vector<std::byte> stepBytes_; // the steps' bytes, end to end
+  std::uint32_t numFrames_ = UINT32_MAX; // of the block being written
 };
 
+// What a node reads a value input through: ProcessContext::valueIn(). Valid
+// for that process() call only.
 class ValueView {
 public:
   ValueView() = default;
-  explicit ValueView(const ValueSlot* slot) : slot_(slot) {}
+  ValueView(const ValueSlot* slot, std::uint32_t numFrames)
+      : slot_(slot), numFrames_(numFrames) {}
 
+  // The value in force at this frame of the block. Reads as much of T as the
+  // value holds; missing bytes are zero, so an empty slot yields a zeroed T.
   template <class T>
-  T valueAt(std::uint32_t /*frameOffset*/) const {
-    assert(slot_ != nullptr);
-    return slot_->get<T>(); // v1: block-latched
+  T valueAt(std::uint32_t frameOffset) const {
+    static_assert(std::is_trivially_copyable_v<T>, "use bytesAt for non-POD values");
+    const std::span<const std::byte> bytes = bytesAt(frameOffset);
+    T v{};
+    const std::size_t n = bytes.size() < sizeof(T) ? bytes.size() : sizeof(T);
+    if (n > 0) std::memcpy(&v, bytes.data(), n);
+    return v;
   }
 
-  const std::byte* data() const { assert(slot_); return slot_->data(); }
-  std::size_t size() const { assert(slot_); return slot_->size(); }
+  // The same value as the bytes it is, for a value that is no fixed-size T.
+  std::span<const std::byte> bytesAt(std::uint32_t frameOffset) const {
+    assert(slot_ != nullptr);
+    return slot_->bytesAt(frameOffset);
+  }
+
+  // The frame of the first step after `frameOffset`, or the block's frame
+  // count when the value in force there holds to the block's end.
+  std::uint32_t nextStep(std::uint32_t frameOffset) const {
+    assert(slot_ != nullptr);
+    return std::min(numFrames_, slot_->nextStep(frameOffset));
+  }
 
 private:
   const ValueSlot* slot_ = nullptr;
+  // The view's own count, not its slot's: the empty slot an unconnected input
+  // reads is shared and never begun, so it knows no block.
+  std::uint32_t numFrames_ = 0;
 };
 
 } // namespace modular

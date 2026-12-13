@@ -27,8 +27,9 @@ inline constexpr std::uint32_t Transport = 5; // event: TransportAnchor
 inline void setText(ValueSlot& slot, std::string_view text) {
   slot.setBytes(reinterpret_cast<const std::byte*>(text.data()), text.size());
 }
-inline std::string getText(const ValueView& v) {
-  return {reinterpret_cast<const char*>(v.data()), v.size()};
+inline std::string getText(const ValueView& v, std::uint32_t frameOffset) {
+  const auto bytes = v.bytesAt(frameOffset);
+  return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
 struct TriggerPayload {}; // an instant with no data

@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -703,7 +705,7 @@ public:
     in_ = addInput(PortType::value(subtype::Text), "in");
   }
   PortId in() const { return in_; }
-  void process(ProcessContext& ctx) override { last = getText(ctx.valueIn(in_)); }
+  void process(ProcessContext& ctx) override { last = getText(ctx.valueIn(in_), 0); }
   std::string last;
 
 private:
@@ -2288,4 +2290,434 @@ TEST_CASE("a removed node put back is carried if no recompile came between, and 
   CHECK(&g.node(counted.node.id) == counted.node.node);
   CHECK(counted.life.prepared == 2);
   CHECK(counted.life.released == 1);
+}
+
+// --- value wires carry steps (ADR-0012) ---
+
+namespace {
+
+// One step as its writer was given it: from this stream frame on, the value
+// is `value`.
+struct FloatStep {
+  std::uint64_t frame = 0;
+  float value = 0.0f;
+};
+
+// Drives a float value wire with steps given in stream frames, in frame
+// order. Every block it writes the value the block starts with, then the
+// steps that fall inside the block, so the same steps reach the wire however
+// the frames are cut into blocks.
+class StepWriterNode : public Node {
+public:
+  StepWriterNode(Graph& graph, float start, std::vector<FloatStep> steps)
+      : Node(graph), start_(start), steps_(std::move(steps)) {
+    out_ = addOutput(PortType::value(subtype::Float), "out");
+  }
+  PortId out() const { return out_; }
+  void process(ProcessContext& ctx) override {
+    const std::uint64_t begin = ctx.blockStartFrame();
+    const std::uint64_t end = begin + ctx.numFrames();
+    ValueSlot& out = ctx.valueOut(out_);
+    float held = start_;
+    for (const FloatStep& step : steps_)
+      if (step.frame <= begin) held = step.value;
+    out.set(held);
+    for (const FloatStep& step : steps_)
+      if (step.frame > begin && step.frame < end)
+        out.step(static_cast<std::uint32_t>(step.frame - begin), step.value);
+  }
+
+private:
+  PortId out_ = kNoPort;
+  float start_;
+  std::vector<FloatStep> steps_;
+};
+
+// Records what a float value input reads at every frame it runs.
+class ValueTraceNode : public Node {
+public:
+  explicit ValueTraceNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Float), "in");
+  }
+  PortId in() const { return in_; }
+  const std::vector<float>& trace() const { return trace_; }
+  void process(ProcessContext& ctx) override {
+    const ValueView in = ctx.valueIn(in_);
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+      trace_.push_back(in.valueAt<float>(i));
+  }
+
+private:
+  PortId in_ = kNoPort;
+  std::vector<float> trace_;
+};
+
+} // namespace
+
+TEST_CASE("a value step inside a block is read from its own frame") {
+  Graph g;
+  const auto writer = place<StepWriterNode>(
+      g, 0.25f, std::vector<FloatStep>{{97, 0.5f}, {211, -1.0f}});
+  const auto reader = place<ValueTraceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 256);
+  e.process(256);
+
+  const auto& trace = reader->trace();
+  REQUIRE(trace.size() == 256);
+  for (std::size_t i = 0; i < 97; ++i) CHECK(trace[i] == 0.25f);
+  for (std::size_t i = 97; i < 211; ++i) CHECK(trace[i] == 0.5f);
+  for (std::size_t i = 211; i < 256; ++i) CHECK(trace[i] == -1.0f);
+}
+
+namespace {
+// Writes its float output in the first block of its running life only: a
+// value from the block's first frame, then one step.
+class StepOnceNode : public Node {
+public:
+  StepOnceNode(Graph& graph, float start, std::uint32_t frame, float value)
+      : Node(graph), start_(start), frame_(frame), value_(value) {
+    out_ = addOutput(PortType::value(subtype::Float), "out");
+  }
+  PortId out() const { return out_; }
+  void prepare(const PrepareInfo&) override { written_ = false; }
+  void process(ProcessContext& ctx) override {
+    if (std::exchange(written_, true)) return;
+    ctx.valueOut(out_).set(start_);
+    ctx.valueOut(out_).step(frame_, value_);
+  }
+
+private:
+  PortId out_ = kNoPort;
+  float start_;
+  std::uint32_t frame_;
+  float value_;
+  bool written_ = false;
+};
+} // namespace
+
+TEST_CASE("a step belongs to its block, and the next block holds its value from "
+          "the first frame") {
+  Graph g;
+  const auto writer = place<StepOnceNode>(g, 0.25f, 97u, 0.5f);
+  const auto reader = place<ValueTraceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 128);
+  e.process(128);
+  e.process(128); // the writer writes nothing here
+  e.process(61);
+
+  const auto& trace = reader->trace();
+  REQUIRE(trace.size() == 317);
+  for (std::size_t i = 0; i < 97; ++i) CHECK(trace[i] == 0.25f);
+  for (std::size_t i = 97; i < 317; ++i) CHECK(trace[i] == 0.5f);
+}
+
+namespace {
+// Drives a value wire with whatever the test's function writes each block, so
+// a test states the exact calls a writer makes.
+class ScriptedWriterNode : public Node {
+public:
+  using Write = std::function<void(ValueSlot&, const ProcessContext&)>;
+  ScriptedWriterNode(Graph& graph, std::uint32_t valueSubtype, Write write)
+      : Node(graph), write_(std::move(write)) {
+    out_ = addOutput(PortType::value(valueSubtype), "out");
+  }
+  PortId out() const { return out_; }
+  void process(ProcessContext& ctx) override { write_(ctx.valueOut(out_), ctx); }
+
+private:
+  PortId out_ = kNoPort;
+  Write write_;
+};
+} // namespace
+
+TEST_CASE("of several steps on one frame the last written holds") {
+  Graph g;
+  const auto writer = place<ScriptedWriterNode>(
+      g, subtype::Float, [](ValueSlot& out, const ProcessContext&) {
+        out.set(0.25f);
+        out.step(0, 0.5f); // the first frame is a frame like any other
+        out.step(97, 1.0f);
+        out.step(97, 2.0f);
+        out.step(97, 3.0f);
+      });
+  const auto reader = place<ValueTraceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 128);
+  e.process(128);
+  e.process(128);
+
+  const auto& trace = reader->trace();
+  REQUIRE(trace.size() == 256);
+  for (const std::size_t block : {std::size_t{0}, std::size_t{128}}) {
+    for (std::size_t i = 0; i < 97; ++i) CHECK(trace[block + i] == 0.5f);
+    for (std::size_t i = 97; i < 128; ++i) CHECK(trace[block + i] == 3.0f);
+  }
+}
+
+namespace {
+// The first frame of a stretch over which a value input held one value.
+struct Run {
+  std::uint64_t frame = 0;
+  float value = 0.0f;
+  friend bool operator==(const Run&, const Run&) = default;
+};
+
+// Follows a float value input by its steps alone: what each block starts
+// with, then each step inside it, never asking a frame in between.
+class StepFollowerNode : public Node {
+public:
+  explicit StepFollowerNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Float), "in");
+  }
+  PortId in() const { return in_; }
+  const std::vector<Run>& runs() const { return runs_; }
+  void process(ProcessContext& ctx) override {
+    const ValueView in = ctx.valueIn(in_);
+    for (std::uint32_t at = 0; at < ctx.numFrames(); at = in.nextStep(at))
+      runs_.push_back({ctx.blockStartFrame() + at, in.valueAt<float>(at)});
+  }
+
+private:
+  PortId in_ = kNoPort;
+  std::vector<Run> runs_;
+};
+} // namespace
+
+TEST_CASE("a reader finds a block's steps without asking every frame") {
+  Graph g;
+  const auto writer = place<StepWriterNode>(
+      g, 0.25f, std::vector<FloatStep>{{97, 0.5f}, {211, -1.0f}, {300, 2.0f}});
+  const auto reader = place<StepFollowerNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 256);
+  e.process(256);
+  e.process(127);
+
+  // Each block's first frame, and each step on its own frame.
+  const std::vector<Run> expected{
+      {0, 0.25f}, {97, 0.5f}, {211, -1.0f}, {256, -1.0f}, {300, 2.0f}};
+  CHECK(reader->runs() == expected);
+}
+
+TEST_CASE("a step to the value already in force is no step") {
+  // What a reader finds follows from the value at each frame alone, not from
+  // how its writer came to write it.
+  Graph g;
+  const auto writer = place<ScriptedWriterNode>(
+      g, subtype::Float, [](ValueSlot& out, const ProcessContext&) {
+        out.set(0.5f);
+        out.step(31, 0.5f);  // no change
+        out.step(97, 1.0f);
+        out.step(97, 3.0f);  // one frame, one step
+        out.step(101, 3.0f); // no change
+        out.step(113, 4.0f);
+        out.step(113, 3.0f); // back to what held before the frame
+      });
+  const auto reader = place<StepFollowerNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 128);
+  e.process(128);
+
+  const std::vector<Run> expected{{0, 0.5f}, {97, 3.0f}};
+  CHECK(reader->runs() == expected);
+}
+
+namespace {
+// Records the text a value input reads at every frame it runs.
+class TextTraceNode : public Node {
+public:
+  explicit TextTraceNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Text), "in");
+  }
+  PortId in() const { return in_; }
+  const std::vector<std::string>& trace() const { return trace_; }
+  void process(ProcessContext& ctx) override {
+    const ValueView in = ctx.valueIn(in_);
+    for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+      trace_.push_back(getText(in, i));
+  }
+
+private:
+  PortId in_ = kNoPort;
+  std::vector<std::string> trace_;
+};
+
+void stepText(ValueSlot& slot, std::uint32_t frameOffset, std::string_view text) {
+  slot.stepBytes(frameOffset, reinterpret_cast<const std::byte*>(text.data()),
+                 text.size());
+}
+} // namespace
+
+TEST_CASE("a step is size-free: each holds as many bytes as it was given") {
+  const std::string longText =
+      "a step's bytes are its own, so a long line can follow a short one";
+  Graph g;
+  const auto writer = place<ScriptedWriterNode>(
+      g, subtype::Text, [&](ValueSlot& out, const ProcessContext&) {
+        setText(out, "short");
+        stepText(out, 97, longText);
+        stepText(out, 101, "");
+        stepText(out, 113, "end");
+      });
+  const auto reader = place<TextTraceNode>(g);
+  g.connect(writer.id, writer->out(), reader.id, reader->in());
+  Engine e(g, 48000.0, 128);
+  e.process(128);
+
+  const auto& trace = reader->trace();
+  REQUIRE(trace.size() == 128);
+  for (std::size_t i = 0; i < 97; ++i) CHECK(trace[i] == "short");
+  for (std::size_t i = 97; i < 101; ++i) CHECK(trace[i] == longText);
+  for (std::size_t i = 101; i < 113; ++i) CHECK(trace[i].empty());
+  for (std::size_t i = 113; i < 128; ++i) CHECK(trace[i] == "end");
+}
+
+TEST_CASE("a writer that writes only its value makes a block with no step") {
+  Graph g;
+  const auto source = place<ConstFloatNode>(g, 0.75f);
+  const auto trace = place<ValueTraceNode>(g);
+  const auto follower = place<StepFollowerNode>(g);
+  g.connect(source.id, source->value(), trace.id, trace->in());
+  g.connect(source.id, source->value(), follower.id, follower->in());
+  Engine e(g, 48000.0, 128);
+  e.process(128);
+  e.process(61);
+
+  REQUIRE(trace->trace().size() == 189);
+  for (const float value : trace->trace()) CHECK(value == 0.75f);
+  const std::vector<Run> expected{{0, 0.75f}, {128, 0.75f}};
+  CHECK(follower->runs() == expected);
+}
+
+TEST_CASE("an unconnected value input reads zero at every frame and has no step") {
+  Graph g;
+  const auto trace = place<ValueTraceNode>(g);
+  const auto follower = place<StepFollowerNode>(g);
+  Engine e(g, 48000.0, 128);
+  e.process(127);
+
+  REQUIRE(trace->trace().size() == 127);
+  for (const float value : trace->trace()) CHECK(value == 0.0f);
+  const std::vector<Run> expected{{0, 0.0f}};
+  CHECK(follower->runs() == expected);
+}
+
+TEST_CASE("a step written in one Engine is not held by the next") {
+  Graph g;
+  const auto writer = place<StepOnceNode>(g, 0.25f, 97u, 0.5f);
+  const auto trace = place<ValueTraceNode>(g);
+  const auto follower = place<StepFollowerNode>(g);
+  g.connect(writer.id, writer->out(), trace.id, trace->in());
+  g.connect(writer.id, writer->out(), follower.id, follower->in());
+  auto engine = std::make_unique<Engine>(g, 48000.0, 128);
+  engine->process(128);
+  REQUIRE(trace->trace().back() == 0.5f);
+  g.addNode<GainNode>(1);
+  recompile(engine, g);
+  engine->process(128); // the carried writer wrote in its first block only
+
+  // The wire's storage is the Engine's: the next one starts empty, steps and all.
+  REQUIRE(trace->trace().size() == 256);
+  for (std::size_t i = 128; i < 256; ++i) CHECK(trace->trace()[i] == 0.0f);
+  CHECK(follower->runs().back() == Run{128, 0.0f});
+}
+
+TEST_CASE("steps cross supernode boundaries and fan out, each on its own frame") {
+  const std::vector<FloatStep> steps{{97, 0.5f}, {211, -1.0f}, {300, 2.0f}};
+  constexpr std::uint64_t kTotal = 1000;
+  constexpr std::uint32_t kBlock = 127;
+
+  Graph flat;
+  const auto flatWriter = place<StepWriterNode>(flat, 0.25f, steps);
+  const auto flatReader = place<ValueTraceNode>(flat);
+  flat.connect(flatWriter.id, flatWriter->out(), flatReader.id, flatReader->in());
+  Engine flatEngine(flat, 48000.0, kBlock);
+  render(flatEngine, kTotal, kBlock);
+  const auto expected = flatReader->trace();
+  REQUIRE(expected.size() == kTotal);
+  REQUIRE(expected[96] == 0.25f);
+  REQUIRE(expected[97] == 0.5f);
+  REQUIRE(expected[300] == 2.0f);
+
+  // The writer sits two supernodes deep; its wire leaves both, then enters a
+  // third that feeds two readers of its own, beside a reader outside.
+  Graph g;
+  const auto source = place<Supernode>(g);
+  const auto sourceInner = place<Supernode>(source->inner());
+  const auto writer = place<StepWriterNode>(sourceInner->inner(), 0.25f, steps);
+  const auto innerOut =
+      exposeOutput(sourceInner->inner(), PortType::value(subtype::Float), "out");
+  sourceInner->inner().connect(writer.id, writer->out(), innerOut.id, innerOut->port());
+  const auto sourceOut =
+      exposeOutput(source->inner(), PortType::value(subtype::Float), "out");
+  source->inner().connect(sourceInner.id, innerOut->port(), sourceOut.id,
+                          sourceOut->port());
+
+  const auto readers = place<Supernode>(g);
+  const auto readersIn =
+      exposeInput(readers->inner(), PortType::value(subtype::Float), "in");
+  const auto first = place<ValueTraceNode>(readers->inner());
+  const auto second = place<ValueTraceNode>(readers->inner());
+  readers->inner().connect(readersIn.id, readersIn->port(), first.id, first->in());
+  readers->inner().connect(readersIn.id, readersIn->port(), second.id, second->in());
+  const auto outside = place<ValueTraceNode>(g);
+  g.connect(source.id, sourceOut->port(), readers.id, readersIn->port());
+  g.connect(source.id, sourceOut->port(), outside.id, outside->in());
+
+  Engine e(g, 48000.0, kBlock);
+  render(e, kTotal, kBlock);
+  CHECK(first->trace() == expected);
+  CHECK(second->trace() == expected);
+  CHECK(outside->trace() == expected);
+}
+
+TEST_CASE("a value's steps are read on the same frames at every block size") {
+  // Odd and prime frames, a frame carrying several steps and a step that
+  // changes nothing; no block size below divides them all.
+  const std::vector<FloatStep> steps{{1, 0.5f},     {97, -1.0f},   {97, 0.75f},
+                                     {211, 0.75f},  {1009, 2.0f},  {1010, -3.5f},
+                                     {4099, 0.125f}, {4999, 8.0f}};
+  constexpr std::uint64_t kTotal = 5000;
+  const auto renderAt = [&](std::uint32_t block) {
+    Graph g;
+    const auto writer = place<StepWriterNode>(g, 0.25f, steps);
+    const auto trace = place<ValueTraceNode>(g);
+    const auto follower = place<StepFollowerNode>(g);
+    g.connect(writer.id, writer->out(), trace.id, trace->in());
+    g.connect(writer.id, writer->out(), follower.id, follower->in());
+    Engine e(g, 48000.0, block);
+    render(e, kTotal, block);
+    // A block's first frame is a run's start whatever came before it, so only
+    // the frames where the value changed are compared between block sizes.
+    std::vector<Run> changes;
+    for (const Run& run : follower->runs())
+      if (changes.empty() || changes.back().value != run.value) changes.push_back(run);
+    return std::pair{trace->trace(), changes};
+  };
+
+  const auto [trace, changes] = renderAt(4096);
+  REQUIRE(trace.size() == kTotal);
+  const std::vector<Run> expectedChanges{{0, 0.25f},    {1, 0.5f},      {97, 0.75f},
+                                         {1009, 2.0f},  {1010, -3.5f},
+                                         {4099, 0.125f}, {4999, 8.0f}};
+  CHECK(changes == expectedChanges);
+  for (std::size_t i = 0; i < kTotal; ++i) {
+    const float expected = i < 1      ? 0.25f
+                           : i < 97   ? 0.5f
+                           : i < 1009 ? 0.75f
+                           : i < 1010 ? 2.0f
+                           : i < 4099 ? -3.5f
+                           : i < 4999 ? 0.125f
+                                      : 8.0f;
+    if (trace[i] != expected) FAIL_CHECK("frame " << i << " read " << trace[i]);
+  }
+
+  for (const std::uint32_t block : {1u, 7u, 61u, 127u, 480u, 5000u}) {
+    CAPTURE(block);
+    const auto [otherTrace, otherChanges] = renderAt(block);
+    CHECK(otherTrace == trace);
+    CHECK(otherChanges == changes);
+  }
 }

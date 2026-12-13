@@ -92,9 +92,29 @@ not settled by the feature spec.
   domain; only audio's `channels` is interpreted there. Speaker layout belongs in a
   nodes-layer subtype. Audio subtype 0 is a concrete unspecified subtype, not a
   wildcard. See ADR-0003.
-- A value port has a `valueAt(offset)`-style accessor; today's value is block-latched,
-  but the contract allows finer resolution later. Values are size-free, with an empty
-  slot reading as zero. Events use a fixed 32-byte inline payload, copyable as a
+- A value wire carries steps (ADR-0012). For each block it holds the value in force
+  from the block's first frame and any steps inside the block, each at its frame: "from
+  this frame on, the value is these bytes". `valueAt(offset)` returns the value in force
+  at that frame. The bytes stay opaque: the kernel copies them and compares them for
+  equality, and nothing in it interpolates. Values are size-free, steps included, with
+  an empty slot reading as zero at every frame.
+  - **Writing.** The node that drives the wire writes it every block: `set()` for the
+    value the block starts with, then `step(offset, value)` for each change inside the
+    block, in frame order. `set()` is a step on frame 0, so a writer that only sets its
+    value makes a block with no step, read as before steps existed. Steps belong to the
+    block they are written in; the next block starts with the value the last one left,
+    until its writer writes. Of several steps on one frame the last written holds. A
+    step to the bytes already in force is no step. A step before one already written,
+    or past the block's last frame, is an assertion.
+  - **Reading.** `nextStep(offset)` is the frame of the first step after `offset`, or
+    the block's frame count when there is none, so a reader finds the steps without
+    asking every frame and works in runs between them; with several inputs a run ends
+    at the smallest of their `nextStep`. A reader acts on the value in force, never on
+    the fact of a step: one change is a step inside one block and the first frame of
+    another, as the frames happen to be cut, and a block's first frame carries no mark
+    of a change. A reader that asks only `valueAt(0)` is block-latched, and what it
+    does depends on the block size once its input steps.
+- Events use a fixed 32-byte inline payload, copyable as a
   value; overflow remains a `static_assert`. An event carries no musical position:
   a node needing ppq reads a value input. `EventBuffer` iteration is forward-only.
   Event-path PDC or unbounded words may require revisiting the stride; out-of-line
