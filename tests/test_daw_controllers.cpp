@@ -220,17 +220,55 @@ TEST_CASE("controllers lists a clip's controller messages, each controller's num
   CHECK(part.run("controllers Keys empty") == "no controller messages\n");
   CHECK(part.run("controllers Keys empty pressure") == "pressure: no messages\n");
   // Messages outside the window are listed and marked, as notes are; one on
-  // the window's end is sent there, so it is heard.
+  // the window's end is sent there, so it is heard. Of those before the
+  // window, the last of each controller and channel is in force at the
+  // clip's start, so it is heard there (user, held-pedal question).
   part.run("clip trim Keys played start 5:2");
   part.run("clip trim Keys played end 5:4");
   CHECK(part.run("controllers Keys played cc64") ==
         "cc64: 3 messages\n"
-        "   1. bar 5:1, value 127, channel 1, not heard\n"
+        "   1. bar 5:1, value 127, channel 1, heard at the clip's start\n"
         "   2. bar 5:2.5, value 0, channel 1\n"
         "   3. bar 5:4, value 127, channel 2\n");
   part.run("clip trim Keys played end 5:3.5");
-  CHECK(part.run("controllers Keys played cc64").ends_with(
-      "   3. bar 5:4, value 127, channel 2, not heard\n"));
+  part.run("clip trim Keys played start 5:3");
+  CHECK(part.run("controllers Keys played cc64") ==
+        "cc64: 3 messages\n"
+        "   1. bar 5:1, value 127, channel 1, not heard\n"
+        "   2. bar 5:2.5, value 0, channel 1, heard at the clip's start\n"
+        "   3. bar 5:4, value 127, channel 2, not heard\n");
+  // Each channel keeps its own: the last on channel 1 and the last on channel 2.
+  part.run("clip trim Keys played end 6");
+  part.run("clip trim Keys played start 5:4.5");
+  CHECK(part.run("controllers Keys played cc64") ==
+        "cc64: 3 messages\n"
+        "   1. bar 5:1, value 127, channel 1, not heard\n"
+        "   2. bar 5:2.5, value 0, channel 1, heard at the clip's start\n"
+        "   3. bar 5:4, value 127, channel 2, heard at the clip's start\n");
+}
+
+TEST_CASE("the right-hand clip of a split lists what is set before it as heard at its "
+          "start (user, held-pedal question)") {
+  Part part;
+  CHECK(part.run("clip split Keys played 5:2") == "split clip played on Keys at 5:2\n");
+  CHECK(part.run("controllers Keys 2") ==
+        "cc1: 2 messages\n"
+        "   1. bar 5:1.5, value 20, channel 1, heard at the clip's start\n"
+        "   2. bar 5:3, value 90, channel 1\n"
+        "cc64: 3 messages\n"
+        "   1. bar 5:1, value 127, channel 1, heard at the clip's start\n"
+        "   2. bar 5:2.5, value 0, channel 1\n"
+        "   3. bar 5:4, value 127, channel 2\n"
+        "pitch-bend: 1 message\n"
+        "   1. bar 5:2, value -1000, channel 2\n"
+        "pressure: 1 message\n"
+        "   1. bar 5:3, value 50, channel 1\n");
+  // The left-hand clip ends there: what lies past its end is not heard.
+  CHECK(part.run("controllers Keys 1 cc64") ==
+        "cc64: 3 messages\n"
+        "   1. bar 5:1, value 127, channel 1\n"
+        "   2. bar 5:2.5, value 0, channel 1, not heard\n"
+        "   3. bar 5:4, value 127, channel 2, not heard\n");
 }
 
 TEST_CASE("the view data holds each clip's controller messages, and view prints them "

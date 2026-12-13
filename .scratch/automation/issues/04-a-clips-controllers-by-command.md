@@ -42,6 +42,9 @@ it.
       notes, the last message of each controller and channel in its window before that
       beat. Where two clips of a track chase one controller, the merge's input order
       decides, as for any tie. A bounce from beat 0 sends nothing more than today.
+      Changed by the user's answer on the held pedal: the content before the window
+      counts too, and a clip played into sends the chase at its start (see "Decided
+      here").
 - [x] A controller edit is a value change: set between two blocks while playing, never
       recompiling. A clip whose controllers are edited while playing finds its place
       again, as for its notes, and does not chase.
@@ -55,7 +58,9 @@ it.
       with controllers; an edit while playing building no Engine.
 - [x] Clip node tests, by the MIDI the clip sends: the chase at Play, a seek and a loop's
       wrap, at several block sizes with odd anchor frames; nothing more from beat 0; two
-      clips chasing one controller; no chase after an edit while playing.
+      clips chasing one controller; no chase after an edit while playing. After the
+      user's answer on the held pedal: a clip split across a held pedal, sought into,
+      looped inside and played from beat 0; a clip played into its window's start.
 - [x] Every existing render and DAW test is unchanged: today's soundfont node ignores
       controllers, so no bounce changes.
 - [x] The fresh-process comparison of `view` covers controller messages.
@@ -82,7 +87,33 @@ Details the ticket and the spec left open, decided within the ticket and reporte
   after a seek. The Spec review showed the cost: the merge orders its inputs as clips
   were added, not by their place on the timeline, so an earlier clip's leftover value
   could win over a later clip's on the anchor's frame, for every pair of clips setting
-  one controller. The pedal across a split is the gap left, put to the user.
+  one controller. The pedal across a split was the gap left, put to the user, whose
+  answer the next item records.
+- **What the content sets before the window is in force at its start (user,
+  held-pedal question).** Asked whether a pedal held across a `clip split` should hold
+  after a seek past the cut, the user answered that a controller is a continuous value,
+  not an event: keep the rule above, and "since when split you know the state of pedal
+  is down at the new start you inherit that". `clip split` is a copy whose start is
+  trimmed to the cut, so the right-hand clip still holds the press in its content,
+  before its window. The chase now reads the whole content before the beat, the part
+  before the window included, and a clip played into from before its window sends that
+  chase on reaching its start, on the start's frame and before the messages there. So
+  a seek or a loop inside the right-hand clip hears the pedal down, and no message is
+  written. By the same code a clip trimmed at its start inherits too; the user named
+  only split. An edit that moves a window's start ahead of the playhead chases there
+  when it is reached; one whose start is already behind still does not chase.
+  Played from beat 0 across the cut, the right-hand clip sets the pedal down again
+  where it already is: one more message, and the pedal changes on the same frames.
+- **The spec's "A bounce from beat 0 sends nothing more than today"** now holds for a
+  clip with nothing set before its window; a trimmed or split one sends what is set
+  there at its start. Its reason, that no project made before this work changes, still
+  holds: every node that takes MIDI today, the soundfont node, the voice allocator and
+  the test tone, ignores controllers, so no bounce changes. The spec text is left to
+  its owner.
+- **`controllers` marks the inherited message.** Of the messages before the window, the
+  last of each controller and channel is listed `heard at the clip's start`, not `not
+  heard`, as the clip sends it there. The controller lane (ticket 12) should draw it as
+  heard too.
 - **Which messages chase, and in what order.** Every control change, 0 to 127, the
   pitch bend and the channel pressure, per channel; the chosen messages go out in the
   content's order, so a reset of all controllers (CC121) keeps its place among them.
@@ -123,13 +154,24 @@ Details the ticket and the spec left open, decided within the ticket and reporte
 - *Docs.* `docs/daw.md`: the command table, a **Controllers** section with the chase,
   the view data, editing while playing and the verification list. `docs/node-io.md`:
   the clip node's chase and its status.
+- *The held pedal*, after the user's answer. The clip node reads the content from the
+  cursor back to its first entry, and keeps a `begun_` flag beside `ended_`: set where
+  the anchor's beat is at or past the window's start, and on reaching the start, where
+  `emitDueBefore` and `emitBeatsBefore` send the chase before the start's entries. The
+  `controllers` view marks the inherited message. Merged with `origin/main` at
+  `d6715b9` (ticket 02) first, without conflicts.
 
 **Red and green.** The node tests were written first and failed for the chase (six
 cases, every block size); with the chase they pass, and every existing node test passes
 unchanged. The session tests
 were written before the commands but could not compile without them, so their first
 run was after the code: all twelve passed but for one refusal the test itself got
-wrong (a valid move), now replaced by one that is refused.
+wrong (a valid move), now replaced by one that is refused. For the held pedal, the
+node tests were written first and four cases failed at every block size (the split
+sought into, the loop inside it, a window played into and a window's start trimmed
+ahead while playing); with the change they pass, and every other node test passes
+unchanged. The view tests for the inherited message were written before the view
+change and pass with it; they were not run red first.
 
 ## Review
 
@@ -170,3 +212,16 @@ touch, so it is Node on Windows, and CI runs the web job on Linux.
 `daw_controller_tests` links with memory growth and Node's raw file system, as
 `daw_tests` does. `check_docs.py`, `git diff --check`, `check_public_content.py` and
 `check_line_length.py origin/main HEAD` pass.
+
+**2026-12-13, the held pedal.** Reviewed by one sub-agent for correctness over the
+uncommitted change, by reading, not by running: no bug found in the clip node or the
+view, the chase neither late nor sent twice at any block size, `begun_` and `ended_`
+consistent, nothing allocated in `process()`. It found two gaps in the tests, both
+closed: the tempo change in the played-into case lay more than a block after the
+window's start, so the start's chase on the tempo path never ran (now 108 frames
+after, in the start's block at sizes 331 and 4096; with that chase removed the case
+fails at both, and passes with it); and the view tests had no two channels before a
+window (now the last on channel 1 and the last on channel 2 are both marked). Checks:
+Debug, all targets, 30 of 30 pass after merging `origin/main` at `d6715b9`;
+`node_tests` and `daw_controller_tests` pass again after the review's test changes.
+`check_docs.py`, `git diff --check` and the 90-column rule pass on the change.

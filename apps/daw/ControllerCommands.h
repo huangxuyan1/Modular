@@ -34,7 +34,9 @@ inline constexpr char kControllerUsage[] = "controller add|move|remove ...";
 //      1. bar 5:2, value -1000, channel 2
 //
 // A message's place is its bar and beat on the timeline. One outside the
-// clip's window, before its start or past its end, is not heard. "no
+// clip's window, before its start or past its end, is not heard, but for the
+// last of each controller and channel before the start: that value is in
+// force at the clip's start, "heard at the clip's start". "no
 // controller messages" when the clip has none, and "cc7: no messages" for a
 // named controller without any. Throws for a word that names no controller.
 std::string controllersView(const ClipView& clip, const std::string& controller = {});

@@ -1,6 +1,7 @@
 #include "ControllerCommands.h"
 
 #include <algorithm>
+#include <bitset>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -101,16 +102,35 @@ std::string messagesText(std::size_t count, const std::string& controller,
                     : std::to_string(count) + ' ' + controller + " messages";
 }
 
-// "   2. bar 5:3, value 0, channel 1, not heard".
-std::string messageLine(const ClipView& clip, const ControllerView& message) {
+// "   2. bar 5:3, value 0, channel 1, not heard". `atStart` is a message
+// before the window that is in force at the clip's start.
+std::string messageLine(const ClipView& clip, const ControllerView& message,
+                        bool atStart) {
   const double at = clip.start - clip.offset + message.beat;
   // What the clip node sends: a message inside its window, on its end too.
   const bool heard =
       message.beat >= clip.offset && message.beat <= clip.offset + clip.length;
+  const char* mark = heard ? "" : atStart ? ", heard at the clip's start" : ", not heard";
   return "   " + std::to_string(message.number) + ". " +
          (at < 0 ? std::string("before bar 1:1") : "bar " + formatPosition(at)) +
          ", value " + std::to_string(message.value) + ", channel " +
-         std::to_string(message.channel) + (heard ? "" : ", not heard") + '\n';
+         std::to_string(message.channel) + mark + '\n';
+}
+
+// Of one controller's messages, those before the window that are the last on
+// their channel there: the values in force at the clip's start, which the
+// clip node sends there (the chase).
+std::vector<bool> inForceAtStart(const ClipView& clip, std::size_t from,
+                                 std::size_t end) {
+  const auto& all = clip.controllers;
+  std::vector<bool> found(end - from);
+  std::bitset<17> channels; // 1 to 16
+  for (auto each = end; each-- > from;) {
+    if (all[each].beat >= clip.offset || channels[all[each].channel]) continue;
+    channels.set(all[each].channel);
+    found[each - from] = true;
+  }
+  return found;
 }
 
 } // namespace
@@ -128,7 +148,9 @@ std::string controllersView(const ClipView& clip, const std::string& controller)
       const auto count = end - from;
       text += name + ": " + std::to_string(count) +
               (count == 1 ? " message\n" : " messages\n");
-      for (auto each = from; each < end; ++each) text += messageLine(clip, all[each]);
+      const auto atStart = inForceAtStart(clip, from, end);
+      for (auto each = from; each < end; ++each)
+        text += messageLine(clip, all[each], atStart[each - from]);
     }
     from = end;
   }

@@ -190,7 +190,8 @@ Status of the chase: automation ticket 04
 - **The window.** A clip plays a window of its content: from `offset()` into it, for
   `length()`, placed at `start()`. A message at content beat b has the timeline beat
   `start + b − offset`, which with no offset is `start + b` exactly. A message before
-  the offset is not sent, so a note begun before the window is not sounded. At the
+  the offset is not sent on its beat, so a note begun before the window is not sounded;
+  the controllers set there are chased at the window's start (below). At the
   window's end the messages there are sent, but not a note-on, which would end on its
   own frame; then every note still held is released on the end's frame, after them.
   Nothing past the end is sent. A clip made from a MIDI file has the whole file as
@@ -219,17 +220,23 @@ Status of the chase: automation ticket 04
 - **The chase.** A clip that starts playing from a beat in its window, at a `PlayFrom`
   or, following nothing, at a `Place`, first sends on the anchor's frame, after the
   note-offs that release what it held and before any message at the beat, the last
-  message of each controller and channel in its window before that beat: each control
-  change by its number, the pitch bend and the channel pressure, in the content's
-  order. So a passage reached by Play, a seek or a loop's wrap hears what its clips set
-  before it, as when played through. A beat on the window's end counts as in it. A
-  window that has ended before the beat sends nothing, as for its notes, and one that
-  starts after it has nothing to chase; so what a clip leaves set past its end, such as
-  a pedal held across a `clip split`, is not chased. From beat 0 nothing lies before,
-  and nothing more is sent. Where two clips chase one controller, the merge's input
-  order decides, as for any tie. An edit while following finds the clip's place again
-  without a chase. The chase's room is made between blocks, when the content is set,
-  so `process()` does not allocate for it.
+  message of each controller and channel its content sets before that beat: each
+  control change by its number, the pitch bend and the channel pressure, in the
+  content's order. So a passage reached by Play, a seek or a loop's wrap hears what its
+  clips set before it, as when played through. A beat on the window's end counts as in
+  it. The content before the window counts too: a controller is a value, and a clip
+  trimmed at its start, or the second half of a `clip split`, which is a copy trimmed
+  there, keeps in force at its start what its content set before it (user, held-pedal
+  question). A clip played into from before its window sends that chase on reaching
+  the window's start, on the start's frame and before the messages there. A window
+  that has ended before the beat sends nothing, as for its notes; what a clip leaves
+  set past its end is not chased by it. With nothing set before the beat nothing more
+  is sent, so a clip with no content before its window, played from beat 0, sends what
+  it did. Where two clips chase one controller, the merge's input order decides, as
+  for any tie. An edit while following finds the clip's place again without a chase;
+  only a window's start still ahead of the playhead chases when it is reached. The
+  chase's room is made between blocks, when the content is set, so `process()` does
+  not allocate for it.
 - **Starting inside a note.** A note whose note-on lies before the anchor's beat is not
   sounded, and its note-off is not sent. The count below decides that, so where two notes
   of one key overlap and only the second is sounded, the first note-off to come releases

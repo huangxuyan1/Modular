@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <tuple>
@@ -12,9 +13,10 @@
 #include "modular/nodes/TimelineNodes.h"
 
 // A clip chases its controllers (automation ticket 04): at an anchor that
-// starts it playing from a beat, it first sends the last message of each
-// controller and channel in its window before that beat. Checked by the MIDI
-// the clip sends, at several block sizes, with anchors on odd frames.
+// starts it playing from a beat in its window, and on reaching the window's
+// start, it first sends the last message of each controller and channel its
+// content sets before that beat. Checked by the MIDI the clip sends, at several
+// block sizes, with anchors on odd frames.
 
 using namespace modular;
 using namespace modular::nodes;
@@ -236,12 +238,25 @@ TEST_CASE("a seek chases from its new beat after releasing what is held, and a t
   }
 }
 
-TEST_CASE("a clip chases only what its window holds, and only from a beat in its "
-          "window") {
-  // The window is content beats 1 to 3, on the timeline from beat 4 to 6.
+TEST_CASE("a clip chases what its whole content sets, from a beat in its window or "
+          "on reaching the window's start, and nothing once the window has ended") {
+  // The window is content beats 1 to 3, on the timeline from beat 4 to 6. A
+  // pan and a mod wheel are set before it, as in a clip trimmed at its start
+  // or the second half of a split (user, held-pedal question).
   const std::vector<ClipNode::Entry> entries{
-      {0.5, cc(1, 11)},  {1.0, cc(1, 22)},  {2.0, on(60)},     {2.5, cc(7, 33)},
-      {3.0, cc(7, 44)},  {3.5, cc(7, 55)},  {3.5, off(60)}};
+      {0.25, cc(10, 64)}, {0.5, cc(1, 11)}, {1.0, cc(1, 22)},  {2.0, on(60)},
+      {2.5, cc(7, 33)},   {3.0, cc(7, 44)}, {3.5, cc(7, 55)},  {3.5, off(60)}};
+  // What the window sends from its start, as frames after a start on `from`
+  // under one anchor (frame `anchor`, beat `beat`, tempo 133), chase first.
+  const auto fromStart = [](std::uint64_t anchor, double beat) {
+    const auto at = [&](double timelineBeat) {
+      return due(anchor, beat, 133.0, timelineBeat);
+    };
+    return std::vector<Sent>{sent(at(4.0), cc(10, 64)), sent(at(4.0), cc(1, 11)),
+                             sent(at(4.0), cc(1, 22)),  sent(at(5.0), on(60)),
+                             sent(at(5.5), cc(7, 33)),  sent(at(6.0), cc(7, 44)),
+                             sent(at(6.0), off(60))};
+  };
   for (const std::uint32_t block : kBlocks) {
     CAPTURE(block);
     // Past the end the window has ended: nothing, as for its notes.
@@ -251,18 +266,151 @@ TEST_CASE("a clip chases only what its window holds, and only from a beat in its
     // On its end: what is set before it, then the message on the end itself.
     CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 6.0, 133.0}}, 20000,
                    block) ==
-          std::vector<Sent>{sent(977, cc(1, 22)), sent(977, cc(7, 33)),
-                            sent(977, cc(7, 44))});
-    // Inside: nothing from before the window's start.
+          std::vector<Sent>{sent(977, cc(10, 64)), sent(977, cc(1, 22)),
+                            sent(977, cc(7, 33)), sent(977, cc(7, 44))});
+    // Inside: the pan from before the window too; the mod wheel set there was
+    // set again inside it.
     const auto end = due(977, 5.0, 133.0, 6.0);
     CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 5.0, 133.0}}, 40000,
-                   block) == std::vector<Sent>{sent(977, cc(1, 22)), sent(977, on(60)),
-                                               sent(due(977, 5.0, 133.0, 5.5), cc(7, 33)),
-                                               sent(end, cc(7, 44)), sent(end, off(60))});
-    // Before the clip: nothing to chase.
-    CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 3.0, 133.0}}, 20000,
-                   block)
-              .empty());
+                   block) ==
+          std::vector<Sent>{sent(977, cc(10, 64)), sent(977, cc(1, 22)),
+                            sent(977, on(60)), sent(due(977, 5.0, 133.0, 5.5), cc(7, 33)),
+                            sent(end, cc(7, 44)), sent(end, off(60))});
+    // From its start, and played into it from before: what is set before the
+    // window, on the start's frame, then the message on the start itself.
+    CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 4.0, 133.0}}, 100000,
+                   block) == fromStart(977, 4.0));
+    CHECK(playClip(4.0, 2.0, 1.0, entries, {{977, Kind::PlayFrom, 3.0, 133.0}}, 100000,
+                   block) == fromStart(977, 3.0));
+    // Played into it across a tempo change just after its start, 108 frames
+    // on, in the start's block at some sizes: the chase leaves under the old
+    // tempo, with the start's other messages.
+    const auto change = due(977, 3.0, 133.0, 4.005);
+    const auto after = [&](double beat) { return due(change, 4.005, 90.0, beat); };
+    const auto atStart = due(977, 3.0, 133.0, 4.0);
+    CHECK(playClip(4.0, 2.0, 1.0, entries,
+                   {{977, Kind::PlayFrom, 3.0, 133.0},
+                    {change, Kind::Tempo, 4.005, 90.0}},
+                   100000, block) ==
+          std::vector<Sent>{sent(atStart, cc(10, 64)), sent(atStart, cc(1, 11)),
+                            sent(atStart, cc(1, 22)), sent(after(5.0), on(60)),
+                            sent(after(5.5), cc(7, 33)), sent(after(6.0), cc(7, 44)),
+                            sent(after(6.0), off(60))});
+  }
+}
+
+// The user's split, a clip over bars 1 to 8 (beats 0 to 32) cut at bar 4 (beat
+// 12): the pedal goes down at bar 3 and up at bar 6, with a key under it at
+// bar 5. `clip split` copies the clip and trims the copy's start, so the
+// right-hand clip still holds the press, before its window.
+std::vector<ClipNode::Entry> pedalled() {
+  return {{8.0, cc(64, 127)}, {16.0, on(62)},  {17.0, off(62)},
+          {20.0, cc(64, 0)},  {24.0, on(64)},  {25.0, off(64)}};
+}
+
+// What the track sends with the clip whole, or split at beat 12 into two clips
+// merged in the order `clip split` adds them, when the anchors drive it.
+std::vector<Sent> playPedalled(bool split, std::vector<AnchorRec> anchors,
+                               std::uint64_t frames, std::uint32_t block) {
+  Graph graph;
+  const auto transport = place<AnchorsAt>(graph, std::move(anchors));
+  const auto left = place<ClipNode>(graph, 0.0, split ? 12.0 : 32.0, pedalled());
+  const auto right = place<ClipNode>(graph, 12.0, 20.0, pedalled(), 12.0);
+  const auto merge = place<EventMergeNode>(graph, subtype::Midi, 2);
+  const auto log = place<MidiLog>(graph);
+  graph.connect(transport.id, transport->out, left.id, left->transport());
+  graph.connect(left.id, left->midi(), merge.id, merge->in(0));
+  if (split) {
+    graph.connect(transport.id, transport->out, right.id, right->transport());
+    graph.connect(right.id, right->midi(), merge.id, merge->in(1));
+  }
+  graph.connect(merge.id, merge->out(), log.id, log->in);
+  Engine engine(graph, 48000, block);
+  render(engine, frames, block);
+  return log->seen;
+}
+
+// The messages, less a controller's that only sets again the value already in
+// force on its channel: what changes what is heard.
+std::vector<Sent> changes(const std::vector<Sent>& seen) {
+  std::vector<Sent> kept;
+  std::vector<std::pair<int, int>> set; // (status and data1, value) in force
+  for (const Sent& each : seen) {
+    const auto& [frame, status, data1, data2] = each;
+    if ((status & 0xf0) == 0xb0) {
+      const auto key = status * 128 + data1;
+      const auto found = std::find_if(set.begin(), set.end(),
+                                      [&](const auto& kv) { return kv.first == key; });
+      if (found != set.end() && found->second == data2) continue;
+      if (found != set.end()) found->second = data2;
+      else set.push_back({key, data2});
+    }
+    kept.push_back(each);
+  }
+  return kept;
+}
+
+TEST_CASE("the right-hand clip of a split inherits the pedal held at its start (user, "
+          "held-pedal question)") {
+  constexpr double kTempo = 133.0;
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    // Sought to bar 5: the pedal is down, as in the clip before the split.
+    const std::vector<AnchorRec> seek{{977, Kind::PlayFrom, 16.0, kTempo}};
+    const auto sought = playPedalled(true, seek, 200000, block);
+    REQUIRE_FALSE(sought.empty());
+    CHECK(sought.front() == sent(977, cc(64, 127)));
+    CHECK(sought == playPedalled(false, seek, 200000, block));
+    // Played from bar 1: the pedal goes down and up on the same frames as
+    // before the split. The right-hand clip sets it down again at its start,
+    // where it already is.
+    const std::vector<AnchorRec> play{{101, Kind::PlayFrom, 0.0, kTempo}};
+    const auto played = playPedalled(true, play, 600000, block);
+    const auto whole = playPedalled(false, play, 600000, block);
+    CHECK(changes(played) == changes(whole));
+    CHECK(std::count(played.begin(), played.end(),
+                     sent(due(101, 0.0, kTempo, 12.0), cc(64, 127))) == 1);
+    CHECK(played.size() == whole.size() + 1);
+  }
+}
+
+TEST_CASE("a loop inside the right-hand clip of a split starts each pass with the pedal "
+          "held at the clip's start") {
+  constexpr double kTempo = 240.0;
+  constexpr double kStart = 16.0, kEnd = 21.0; // bar 5 to bar 6:2
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, kTempo);
+    const auto loop = place<LoopNode>(graph, kStart, kEnd, true);
+    const auto left = place<ClipNode>(graph, 0.0, 12.0, pedalled());
+    const auto right = place<ClipNode>(graph, 12.0, 20.0, pedalled(), 12.0);
+    const auto merge = place<EventMergeNode>(graph, subtype::Midi, 2);
+    const auto log = place<MidiLog>(graph);
+    graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+    for (const auto& clip : {left, right})
+      graph.connect(loop.id, loop->transportOut(), clip.id, clip->transport());
+    graph.connect(left.id, left->midi(), merge.id, merge->in(0));
+    graph.connect(right.id, right->midi(), merge.id, merge->in(1));
+    graph.connect(merge.id, merge->out(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    timer->setPosition(kStart);
+    render(engine, 101, block);
+    timer->play();
+    // One frame before the third pass ends.
+    const auto first = due(101, kStart, kTempo, kEnd);
+    const auto second = due(first, kStart, kTempo, kEnd);
+    const auto third = due(second, kStart, kTempo, kEnd);
+    render(engine, third, block);
+    // Each pass: the pedal down, the key under it, then the pedal up.
+    std::vector<Sent> expected;
+    for (const auto pass : {std::uint64_t{101}, first, second}) {
+      expected.push_back(sent(pass, cc(64, 127)));
+      expected.push_back(sent(pass, on(62)));
+      expected.push_back(sent(due(pass, kStart, kTempo, 17.0), off(62)));
+      expected.push_back(sent(due(pass, kStart, kTempo, 20.0), cc(64, 0)));
+    }
+    CHECK(log->seen == expected);
   }
 }
 
@@ -366,7 +514,7 @@ TEST_CASE("a place anchor starts a clip that follows nothing with a chase, and m
 }
 
 TEST_CASE("a clip whose content, start or window is edited while it plays finds its "
-          "place again and does not chase") {
+          "place again, and chases only a window's start still ahead") {
   const std::vector<ClipNode::Entry> entries{
       {0.0, on(60)}, {1.0, cc(1, 50)}, {2.75, off(60)}, {3.0, cc(1, 70)}};
   // Played from beat 0 at frame 101 at tempo 120, edited at frame 60007, beat
@@ -408,5 +556,12 @@ TEST_CASE("a clip whose content, start or window is edited while it plays finds 
     CHECK(played([](ClipNode& clip) { clip.setWindow(1.5, 2.5, 1.5); }, block) ==
           std::vector<Sent>{sent(101, on(60)), sent(24101, cc(1, 50)),
                             sent(60007, off(60)), sent(72101, cc(1, 70))});
+    // A window trimmed to begin at content beat 3, ahead of the playhead: on
+    // reaching its start it sends what is set before it, as a clip played
+    // into does.
+    CHECK(played([](ClipNode& clip) { clip.setWindow(3.0, 1.0, 3.0); }, block) ==
+          std::vector<Sent>{sent(101, on(60)), sent(24101, cc(1, 50)),
+                            sent(60007, off(60)), sent(72101, cc(1, 50)),
+                            sent(72101, cc(1, 70))});
   }
 }

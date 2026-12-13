@@ -310,7 +310,10 @@ cc7: no messages
 - A message's place prints as its bar and beat on the timeline and is typed as `note
   add` types a note's: kept relative to the clip's content, never before the content
   begins. A message outside the clip's window, before its start or past its end, is
-  listed with `not heard`; one on the window's end is sent there and is heard.
+  listed with `not heard`; one on the window's end is sent there and is heard. Of those
+  before the start, the last of each controller and channel is in force at the clip's
+  start, where the clip sends it (see the chase below), and is listed with `heard at
+  the clip's start`.
 - `controller add` writes each message on channel 1, after the messages already on its
   beat, in the order typed. One add may carry several messages, so a pedal block, its
   press and its release, is one step of undo.
@@ -330,12 +333,17 @@ cc7: no messages
 
 **The chase.** A clip that starts playing from a beat inside its window, at Play, a
 seek or a loop's wrap, first sends, on that frame and before its notes, the last message
-of each controller and channel in its window before the beat (see
+of each controller and channel its content sets before the beat (see
 [ClipNode](node-io.md#clipnode)). So a passage reached by a jump hears the pedal and the
-controllers its clip set before it, as when the song plays through. A clip whose window
-has ended sends nothing, so a pedal one clip leaves pressed past its end, as the first
-half of a `clip split` across a held pedal does, is not heard after a jump past it. A
-bounce plays from beat 0, before which nothing lies, so it sends nothing more.
+controllers its clip set before it, as when the song plays through. A controller is a
+value, so the content before the window counts too: a clip trimmed at its start keeps
+what was set before it in force at its start, and so does the second half of a `clip
+split`, a copy trimmed at the cut, which inherits a pedal held across the cut (user,
+held-pedal question). Such a clip sends those values on reaching its start as well,
+whether the song plays into it or jumps there, so a seek or a loop inside it hears the
+pedal down. A clip whose window has ended sends nothing. A clip with nothing set before
+its window sends nothing more from beat 0, and today's soundfont node ignores
+controllers, so no bounce changes.
 
 ### Undo and redo
 
@@ -1010,10 +1018,11 @@ undid track add Pad sounds/pad.sf2
 - **A clip moved or trimmed, or its notes edited,** finds its place again at the next block: it releases the
   notes it holds, plays on with the notes of its window not yet due, and sends none
   twice. A window whose end is already behind stays silent. A clip whose controllers
-  are edited does the same, and does not chase them.
+  are edited does the same, and does not chase them; only a window's start moved ahead
+  of the playhead chases when it is reached.
 - **A clip split** is trimmed to its first part, and the second part is a new clip that
-  starts from the current place, and chases: a note sounding across the cut is released,
-  and plays again only from its next note-on.
+  starts from the current place, and chases, a pedal held across the cut included: a
+  note sounding across the cut is released, and plays again only from its next note-on.
 - **The mixer.** `track volume`, `pan`, `mute` and `solo` each set a value source the
   strip reads at its next block. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
@@ -1149,8 +1158,11 @@ the other messages; each of add, move and remove, a pedal block as one step of u
 each refusal changing nothing; undo and redo of each giving back the view, the saved
 bytes and the bounce, and a move that changes nothing being no step; no bounce changed
 by any of them; save and reopen; and, while playing, every command, undo and redo
-building no Engine. `node_tests` checks the clip's chase by the MIDI it sends
-(`tests/test_clip_controllers.cpp`).
+building no Engine; and a split's second half listing the pedal held across the cut
+as heard at its start. `node_tests` checks the clip's chase by the MIDI it sends
+(`tests/test_clip_controllers.cpp`), with a clip split across a held pedal: sought into
+the second half, or looped inside it, the pedal is down, and played from beat 0 it goes
+down and up on the same frames as before the split.
 `daw_gui_window_tests` runs the same program on a log the window made: the console's
 lines from a session of gestures on a new project, replayed by `daw_cli --script`, save
 and bounce the bytes the window saved and bounced, and a fresh program that opens the
