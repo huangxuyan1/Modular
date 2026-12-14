@@ -306,7 +306,8 @@ TEST_CASE("a ruler's lines and numbers follow the bars") {
   CHECK(numbered[2].end == 44);
   // Every bar where each is wide enough.
   numbers.clear();
-  for (const auto& bar : daw_gui::numberedBars(bars, 32, 45, 2)) numbers.push_back(bar.bar);
+  for (const auto& bar : daw_gui::numberedBars(bars, 32, 45, 2))
+    numbers.push_back(bar.bar);
   CHECK(numbers == std::vector<long long>{9, 10, 11, 12, 13});
 }
 

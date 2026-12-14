@@ -44,7 +44,8 @@ Bars::Bars(std::vector<SignatureView> changes) : changes_(std::move(changes)) {
   if (changes_.empty()) changes_.push_back(SignatureView{});
   changes_[0].bar = 1;
   for (std::size_t i = 1; i < changes_.size(); ++i) {
-    const auto gap = thirtySeconds(changes_[i].beat) - thirtySeconds(changes_[i - 1].beat);
+    const auto gap =
+        thirtySeconds(changes_[i].beat) - thirtySeconds(changes_[i - 1].beat);
     const auto bar = barThirtySeconds(changes_[i - 1]);
     // A short bar before the change counts as one.
     changes_[i].bar =
@@ -60,10 +61,10 @@ Bars Bars::without(std::size_t index) const {
 }
 
 std::size_t Bars::changeOf(long long bar) const {
-  const auto after = std::upper_bound(
-      changes_.begin(), changes_.end(), bar, [](long long at, const SignatureView& change) {
-        return at < static_cast<long long>(change.bar);
-      });
+  const auto after = std::upper_bound(changes_.begin(), changes_.end(), bar,
+                                      [](long long at, const SignatureView& change) {
+                                        return at < static_cast<long long>(change.bar);
+                                      });
   if (after == changes_.begin()) return 0;
   return static_cast<std::size_t>(after - changes_.begin() - 1);
 }
@@ -92,7 +93,8 @@ long long Bars::barAt(double beat) const {
   auto into = static_cast<long long>(std::floor((beat - change.beat) / barBeats(change)));
   // Never past the change's last bar, whatever the rounding.
   if (index + 1 < changes_.size())
-    into = std::min(into, static_cast<long long>(changes_[index + 1].bar - change.bar) - 1);
+    into = std::min(into,
+                    static_cast<long long>(changes_[index + 1].bar - change.bar) - 1);
   return static_cast<long long>(change.bar) + into;
 }
 
