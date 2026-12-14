@@ -131,4 +131,3 @@ Found while testing, before the review: the control menu's submenu grouping loop
 forever (`any || items[end++]` stopped advancing `end`), and a right-click on a depth
 also reached the arrangement's own item, whose later `OpenPopup` replaced the depth's
 control menu with the modulator's; both fixed, the window tests cover them.
-
