@@ -189,4 +189,3 @@ there. The audition's private track carries the controller modulations too.
 the clip's chase fall on one frame, and as a value wire keeps the last step on a frame,
 the instrument never sees the pedal lift, so notes the clip ends at the wrap stay held
 into the next pass while the pedal is down (put to the user).
-
