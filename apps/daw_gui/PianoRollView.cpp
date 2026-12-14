@@ -90,6 +90,7 @@ bool PianoRollView::removeSelected() {
   const TrackView* track = nullptr;
   const ClipView* clip = findClip(console_.view(), track_, clip_, &track);
   if (!clip) return false;
+  if (lane_.removeSelected(track->id, *clip)) return true;
   const auto numbers = selection_.numbers(*clip);
   if (numbers.empty()) return false;
   // While a line runs, Delete is taken and the selection kept, as no line can
@@ -114,6 +115,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
     drag_ = NoteDrag{};
     erase_ = NoteErase{};
     velocitySent_.reset();
+    lane_.show(ClipView{});
     ImGui::TextDisabled("Select a clip in the arrangement to see its notes.");
     return;
   }
@@ -125,6 +127,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
     erase_ = NoteErase{};
     velocitySent_.reset();
     show_ = true;
+    lane_.show(*clip);
   }
   // Between lines, the selection holds only notes the clip has.
   if (!console_.busy()) selection_.keepOnly(*clip);
@@ -135,7 +138,7 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
                             ImGuiWindowFlags_NoScrollWithMouse)) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size = ImGui::GetContentRegionAvail();
-    placeRoll(roll_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
+    lane_.place(roll_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
     if (show_) {
       showClip(roll_, *clip);
       show_ = false;
@@ -144,6 +147,8 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
     drawGrid(*clip);
     drawNotes(*clip, playhead);
     drawKeyboard();
+    // A press in the lane takes the selection from the notes.
+    if (lane_.draw(roll_, *track, *clip, playhead, snap_)) selection_.clear();
   }
   ImGui::EndChild();
 }
@@ -220,11 +225,13 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   }
   ImGui::EndDisabled();
 
-  // The clip's other messages are kept as they are and not shown.
+  // The clip's other messages: its controllers are drawn in the lane below,
+  // and any others are kept as they are and not shown.
   ImGui::SameLine();
+  const std::size_t hidden = clip.others - std::min(clip.others, clip.controllers.size());
   ImGui::TextDisabled(
-      "%s, not editable here",
-      counted(clip.others, "other message", "other messages").c_str());
+      "%s%s", counted(clip.others, "other message", "other messages").c_str(),
+      hidden == 0 ? "" : (", " + std::to_string(hidden) + " not editable here").c_str());
 }
 
 void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
@@ -258,6 +265,7 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
                              ImGuiButtonFlags_MouseButtonRight);
   // A drag starts only when its line could be sent.
   if (ImGui::IsItemActivated() && !console_.busy()) {
+    lane_.clearSelection();
     if (GImGui->ActiveIdMouseButton == ImGuiMouseButton_Right)
       erase_.press(roll_, track.id, clip, x, y);
     else

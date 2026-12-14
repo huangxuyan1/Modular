@@ -428,6 +428,7 @@ void Window::keys() {
 }
 
 bool Window::canDelete() const {
+  if (pianoOpen_ && piano_.anySelected()) return true;
   return (pianoOpen_ && !piano_.selection().empty()) || !selection_.empty();
 }
 
