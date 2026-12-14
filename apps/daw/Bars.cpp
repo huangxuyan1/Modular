@@ -59,6 +59,10 @@ double Bars::length(std::int64_t bar) const {
   return std::min(beats, signatures_[change + 1].beat - start(bar));
 }
 
+double Bars::beatUnit(std::int64_t bar) const {
+  return 4.0 / signatures_[changeOfBar(bar)].denominator;
+}
+
 Bars::Place Bars::place(double beat) const {
   const auto after = std::upper_bound(
       signatures_.begin(), signatures_.end(), beat,
@@ -142,22 +146,29 @@ double parsePosition(const std::string& text, const Bars& bars) {
     const auto result = std::from_chars(beatText.data(), end, beat);
     if (result.ec != std::errc{} || result.ptr != end || !(beat >= 1.0)) return refuse();
   }
-  const double length = bars.length(*bar);
-  if (!(beat < 1.0 + length))
+  // The bar's own beats; a unit of a power of two scales exactly.
+  const double unit = bars.beatUnit(*bar);
+  const double own = bars.length(*bar) / unit;
+  if (!(beat < 1.0 + own))
     throw std::invalid_argument("position: bar " + barText +
                                 " holds beats from 1 to below " +
-                                formatNumber(1.0 + length) + ": " + text);
-  return bars.start(*bar) + (beat - 1.0);
+                                formatNumber(1.0 + own) + ": " + text);
+  return bars.start(*bar) + (beat - 1.0) * unit;
 }
 
 std::string formatPosition(double beat, const Bars& bars) {
-  // To a thousandth of a beat before splitting, so 3.9999 reads 2:1, not 1:5.
-  // Every bar line is a whole number of thousandths, so the split is exact.
-  const auto thousandths = std::llround(beat * 1000.0);
-  const auto bar = bars.barAt(static_cast<double>(thousandths) / 1000.0);
-  const auto start = std::llround(bars.start(bar) * 1000.0);
+  // How far into its bar, in thousandths of the bar's own beat. One that rounds
+  // to the bar's end is the next bar's first, so 3.9999 in 4/4 reads 2:1, not
+  // 1:5.
+  auto bar = bars.barAt(beat);
+  const double unit = bars.beatUnit(bar);
+  auto thousandths = std::llround((beat - bars.start(bar)) / unit * 1000.0);
+  if (thousandths >= std::llround(bars.length(bar) / unit * 1000.0)) {
+    ++bar;
+    thousandths = 0;
+  }
   return std::to_string(bar) + ':' +
-         formatNumber(static_cast<double>(thousandths - start + 1000) / 1000.0);
+         formatNumber(static_cast<double>(thousandths + 1000) / 1000.0);
 }
 
 } // namespace modular::daw

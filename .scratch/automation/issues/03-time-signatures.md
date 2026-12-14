@@ -68,14 +68,18 @@ header, where 04 changes the clip and 08 the loop node. The session's dispatch a
 
 ## Decided here (app and node policy)
 
-- **A beat in a bar is the quarter note**, in every signature: the beat that positions,
-  note lengths and the tempo count. A bar holds beats from 1 to below 1 plus its beats:
-  below 4 in 3/4 and 6/8, below 4.5 in 7/8, below 3 in a short bar of 2 beats. So the
-  eighth notes of a 6/8 bar are typed and printed 1, 1.5, ... 3.5. Not chosen: counting
-  in the denominator's notes, `9:4` for the fourth eighth of 6/8, which would give a
-  position's beat a second meaning beside the beat everything else counts. A beat past
-  its bar's end is refused with the bar's beats, `position: bar 10 holds beats from 1
-  to below 4: 10:4`; every other malformed position keeps the old message.
+- **A position's beat is the bar's own** **(user, 6/8 question)**: the beat after the
+  colon counts the note the signature's denominator names, since a quarter note does
+  not fit every signature. A quarter note in 4/4 and 3/4, an eighth in 6/8 and 7/8, a
+  half note in 2/2: `9:4` is the fourth eighth of a bar of 6/8, `9:4.5` halfway through
+  it, and a bar of 6/8 runs from `9:1` to below `9:7`. The timeline's beat stays a
+  quarter note, and so do note lengths and the tempo; nothing saved changes. A short bar
+  counts its own beats too, in the list and in the message for a beat past its bar's
+  end, `position: bar 10 holds beats from 1 to below 7: 10:7` in 6/8; every other
+  malformed position keeps the old message. Positions print to a thousandth of the
+  bar's own beat, so a 32nd note in 2/2 prints rounded, `9:1.063`. The first cut
+  counted quarter notes in every bar, `9:2.5` for the fourth eighth of 6/8; the user
+  ruled against it, and a follow-up changed it (see the delivery record).
 - **A length in bars** (`clip new`'s, `arrangement`'s) is counted as the ruler counts
   bars from the clip's start: a bar and the share of it, a short bar counting as one.
   Inside whole bars of one signature it is exactly the beats over the bar's beats, as in

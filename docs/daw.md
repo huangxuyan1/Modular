@@ -89,14 +89,19 @@ so each command is recorded in the journal (see [Undo and redo](#undo-and-redo))
 A beat is a quarter note and a position is kept in beats. A bar exists only in the
 views and in what the user types, read through the project's
 [time signatures](#time-signatures); a new project is in 4/4, four beats to a bar. A
-position is typed as a bar, `9`, or as a bar and a beat, `9:3`, both counted from 1;
-the beat may have a fraction, `9:2.5`, and lies from 1 to below 1 plus the bar's
-beats: below 5 in 4/4, below 4 in 3/4 and 6/8, below 4.5 in 7/8, and below 3 in a
-short bar of 2 beats. The beat in a bar is the quarter note in every signature, the
-beat that positions, note lengths and the tempo count, so the eighth notes of a bar of
-6/8 are its beats 1, 1.5, 2 and on to 3.5. A beat past its bar's end is refused with
-the bar's beats: `error: position: bar 10 holds beats from 1 to below 4: 10:4`.
-Positions print the same way, to a thousandth of a beat.
+position is typed as a bar, `9`, or as a bar and a beat, `9:3`, both counted from 1.
+The beat after the colon is the bar's own beat, the note its signature's denominator
+names: a quarter note in 4/4 and 3/4, an eighth in 6/8 and 7/8, a half note in 2/2. So
+`9:4` in a bar of 6/8 is its fourth eighth, a beat and a half after the bar line. That
+beat may have a fraction of its own, `9:4.5`, halfway through the fourth eighth, and
+lies from 1 to below 1 plus the bar's own beats: below 5 in 4/4, below 4 in 3/4, below
+7 in 6/8, below 8 in 7/8, below 3 in 2/2, and below 5 in a short bar of 6/8 that holds
+4 eighths. Note lengths, a clip's length in bars and the tempo are not positions: a
+note's length is in beats, quarter notes, in every signature. A beat past its bar's end
+is refused with the bar's own beats:
+`error: position: bar 10 holds beats from 1 to below 7: 10:7` in 6/8. Positions print
+the same way, to a thousandth of the bar's own beat; a 32nd note in 2/2, a sixteenth
+of its half note, prints rounded, `9:1.063`.
 
 ## The session and the program
 
@@ -1370,15 +1375,15 @@ bar 9: 3/4
 bar 13: 6/8
 daw> signature 1 7/8
 bar 1: 7/8
-bar 11: 3/4, after a short bar of 0.5 beats
+bar 11: 3/4, after a short bar of 1 beat
 bar 15: 6/8
 daw> signature move 15 16
 bar 1: 7/8
-bar 11: 3/4, after a short bar of 0.5 beats
+bar 11: 3/4, after a short bar of 1 beat
 bar 16: 6/8
 daw> signature remove 11
 bar 1: 7/8
-bar 15: 6/8, after a short bar of 1.5 beats
+bar 15: 6/8, after a short bar of 3 beats
 ```
 
 - **Each command prints the list**, one change a line, by bar. `signature <position>
@@ -1392,14 +1397,17 @@ bar 15: 6/8, after a short bar of 1.5 beats
   first.
 - **A change keeps its beat** when an earlier one changes, and still starts a bar there.
   The bars of the change before it may then not reach it exactly, and the last of them
-  is short: the list says so, and a position in a short bar holds only its beats. Above,
-  `signature 1 7/8` makes bars of 3.5 beats from bar 1, and the 3/4 change, still at
-  beat 32, now starts bar 11, after a bar 10 of half a beat. Nothing on the timeline
-  moves: clips, notes, the loop's range and the playhead are all kept in beats.
+  is short: the list says so, counted in that bar's own beats, and a position in a
+  short bar holds only those. Above, `signature 1 7/8` makes bars of 3.5 beats from
+  bar 1, and the 3/4 change, still at beat 32, now starts bar 11, after a bar 10 of one
+  eighth, half a beat. Nothing on the timeline moves: clips, notes, the loop's range and
+  the playhead are all kept in beats.
 - **Bars everywhere.** Every typed position and every view that prints one reads its bar
-  through the list, with the views' layouts otherwise unchanged: `status`, `seek`,
-  `arrangement`, `notes`, `controllers`, `loop`, the replies of the clip, note and
-  controller commands. A clip's
+  through the list, and its beat in the bar's own beat ([Units](#units)), with the
+  views' layouts otherwise unchanged: `status`, `seek`, `arrangement`, `notes`,
+  `controllers`, `points`, `loop`, the replies of the clip, note, controller and point
+  commands. A signature change moves no beat, so it may print a position again in
+  other numbers: beat 22 is `6:3` in 4/4, `8:3` in 6/8 and `6:2` in 2/2. A clip's
   length in bars, in `arrangement` and in `clip new`, is counted as the ruler counts
   bars from the clip's start: a short bar counts as one bar, and a bar of another
   signature as one of its own, so `clip new Bass 8 2` before a change to 3/4 at bar 9

@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "Bars.h"
 #include "Bounce.h"
 #include "ProjectFile.h"
 #include "Session.h"
@@ -200,10 +201,11 @@ TEST_CASE("a new project is in 4/4 from bar 1, and signature lists it") {
 }
 
 TEST_CASE("signature sets a change from a bar, and typed positions and printed bars "
-          "read through 3/4, 6/8 and 7/8") {
+          "read through 3/4, 6/8 and 7/8, each bar's beat its own") {
   Session session;
   // Bars 1 to 8 are 4/4, beats 0 to 32; 3/4 bars from beat 32: bar 13 is at 44;
-  // 6/8 bars of 3 beats: bar 15 is at 50; 7/8 bars of 3.5 beats.
+  // 6/8 bars of 3 beats: bar 15 is at 50; 7/8 bars of 3.5 beats. A bar of 6/8
+  // or 7/8 counts its beats in eighths, half a beat each.
   CHECK(runOk(session, "signature 9 3/4") == "bar 1: 4/4\nbar 9: 3/4\n");
   CHECK(runOk(session, "signature 13 6/8") == "bar 1: 4/4\nbar 9: 3/4\nbar 13: 6/8\n");
   CHECK(runOk(session, "signature 15:1 7/8") ==
@@ -220,17 +222,20 @@ TEST_CASE("signature sets a change from a bar, and typed positions and printed b
   CHECK(at("10:3.5") == std::pair{std::string("at bar 10:3.5\n"), 37.5});
   CHECK(at("12:3.875") == std::pair{std::string("at bar 12:3.875\n"), 43.875});
   CHECK(at("13") == std::pair{std::string("at bar 13:1\n"), 44.0});
-  CHECK(at("14:3.5") == std::pair{std::string("at bar 14:3.5\n"), 49.5});
+  CHECK(at("14:3.5") == std::pair{std::string("at bar 14:3.5\n"), 48.25});
+  CHECK(at("14:6.5") == std::pair{std::string("at bar 14:6.5\n"), 49.75});
   CHECK(at("15") == std::pair{std::string("at bar 15:1\n"), 50.0});
-  CHECK(at("16:4.25") == std::pair{std::string("at bar 16:4.25\n"), 56.75});
+  CHECK(at("16:4.25") == std::pair{std::string("at bar 16:4.25\n"), 55.125});
+  CHECK(at("16:7.5") == std::pair{std::string("at bar 16:7.5\n"), 56.75});
   CHECK(at("100") == std::pair{std::string("at bar 100:1\n"), 50.0 + 85 * 3.5});
   CHECK(runOk(session, "status") == "bar 100:1, tempo 120, stopped\n");
   // A beat a hair before a bar line prints as that bar, to a thousandth.
   CHECK(runOk(session, "seek 9:3.9999") == "at bar 10:1\n");
+  CHECK(runOk(session, "seek 13:6.9999") == "at bar 14:1\n");
 
   // A beat must lie in its own bar.
   for (const auto& [typed, beats] : std::vector<std::pair<std::string, std::string>>{
-           {"8:5", "5"}, {"10:4", "4"}, {"14:4", "4"}, {"16:4.5", "4.5"}}) {
+           {"8:5", "5"}, {"10:4", "4"}, {"14:7", "7"}, {"16:8", "8"}}) {
     CAPTURE(typed);
     const auto bar = typed.substr(0, typed.find(':'));
     CHECK(session.run("seek " + typed) == "error: position: bar " + bar +
@@ -257,6 +262,114 @@ TEST_CASE("signature sets a change from a bar, and typed positions and printed b
                   "signature bar 13 beat 44 numerator 6 denominator 8\n"
                   "signature bar 15 beat 50 numerator 7 denominator 8\n") !=
         std::string::npos);
+}
+
+TEST_CASE("a position's beat is the bar's own: an eighth in 6/8 and 7/8, a half note "
+          "in 2/2, read and printed back as typed") {
+  Session session;
+  // 6/8 from bar 1, bars of 3 beats: bar 5 is at 12. 7/8 from bar 5, bars of 3.5
+  // beats: bar 7 is at 19. 2/2 from bar 7, bars of 4 beats.
+  CHECK(runOk(session, "signature 1 6/8") == "bar 1: 6/8\n");
+  CHECK(runOk(session, "signature 5 7/8") == "bar 1: 6/8\nbar 5: 7/8\n");
+  CHECK(runOk(session, "signature 7 2/2") == "bar 1: 6/8\nbar 5: 7/8\nbar 7: 2/2\n");
+  const std::vector<std::pair<std::string, double>> positions{
+      {"2:4", 4.5},     // the fourth eighth of bar 2, from beat 3
+      {"2:4.5", 4.75},  // halfway through it
+      {"2:6.75", 5.875},
+      {"4:6.875", 11.9375},
+      {"5:1", 12.0},
+      {"5:7.5", 15.25},
+      {"6:2", 16.0},
+      {"7:2", 21.0},    // the second half note of bar 7
+      {"7:2.5", 22.0},
+      {"7:1.125", 19.25},
+      {"8:2.75", 26.5},
+  };
+  for (const auto& [typed, beat] : positions) {
+    CAPTURE(typed);
+    CHECK(runOk(session, "seek " + typed) == "at bar " + typed + '\n');
+    CHECK(*session.view().transport.position == beat);
+    CHECK(runOk(session, "status") == "bar " + typed + ", tempo 120, stopped\n");
+  }
+  for (const auto& [typed, below] : std::vector<std::pair<std::string, std::string>>{
+           {"2:7", "7"}, {"6:8", "8"}, {"7:3", "3"}}) {
+    CAPTURE(typed);
+    const auto bar = typed.substr(0, typed.find(':'));
+    CHECK(session.run("seek " + typed) == "error: position: bar " + bar +
+                                              " holds beats from 1 to below " + below +
+                                              ": " + typed + '\n');
+  }
+
+  // Every 32nd note from bar 1 to bar 9, a quarter of an eighth and an eighth of
+  // a half note, prints and reads back to its beat, but for the 32nds of 2/2:
+  // a thousandth of a half note is the finest it prints.
+  const daw::Bars bars({{0.0, 6, 8}, {12.0, 7, 8}, {19.0, 2, 2}});
+  for (int thirtySecond = 0; thirtySecond < 8 * 31; ++thirtySecond) {
+    const double beat = thirtySecond / 8.0;
+    CAPTURE(beat);
+    const auto printed = daw::formatPosition(beat, bars);
+    if (beat >= 19.0 && thirtySecond % 2 == 1)
+      CHECK(daw::parsePosition(printed, bars) != beat);
+    else
+      CHECK(daw::parsePosition(printed, bars) == beat);
+  }
+  CHECK(daw::formatPosition(19.125, bars) == "7:1.063");
+  CHECK(daw::formatPosition(19.25, bars) == "7:1.125");
+  CHECK(daw::formatPosition(12.125, bars) == "5:1.25");
+}
+
+TEST_CASE("a signature change reprints every position in the new bar's own beat and "
+          "moves no beat") {
+  Song song;
+  const auto view = withoutSignatures(song.run("view"));
+  // In 4/4 the hook's notes are at beats 22 and 25.5, the loop from 4 to 14, the
+  // high clip at 9 and the hook, its content from 1 beat in, at 21.
+  const auto printed = [&] {
+    const auto arrangement = song.run("arrangement");
+    const auto from = [&](const std::string& name) {
+      const auto at = arrangement.find(" " + name + ": bar ") + name.size() + 7;
+      return arrangement.substr(at, arrangement.find('\n', at) - at);
+    };
+    return std::vector<std::string>{song.run("notes Keys hook"), song.run("loop"),
+                                    from("high"), from("hook")};
+  };
+  const auto notes = [](const std::string& first, const std::string& second) {
+    return "1. bar " + first + ", 1.5 beats, key 67, velocity 90, channel 1\n2. bar " +
+           second + ", 0.5 beats, key 71, velocity 100, channel 1\nno other messages\n";
+  };
+  // 6/8, bars of 3 beats: beat 22 is 1 beat, 2 eighths, into bar 8 at 21.
+  song.run("signature 1 6/8");
+  CHECK(printed() == std::vector<std::string>{
+                         notes("8:3", "9:4"), "loop bar 2:3 to bar 5:5, on\n",
+                         "4:1 at 3.600 s, 2 bars",
+                         "8:1 at 8.400 s, 2.333 bars, content from 1:3"});
+  CHECK(withoutSignatures(song.run("view")) == view);
+  // 2/2, bars of 4 beats in half notes: beat 22 is the second half of bar 6.
+  song.run("signature 1 2/2");
+  CHECK(printed() == std::vector<std::string>{
+                         notes("6:2", "7:1.75"), "loop bar 2:1 to bar 4:2, on\n",
+                         "3:1.5 at 3.600 s, 1.5 bars",
+                         "6:1.5 at 8.400 s, 1.75 bars, content from 1:1.5"});
+  CHECK(withoutSignatures(song.run("view")) == view);
+  // 7/8, bars of 3.5 beats: beat 21 starts bar 7.
+  song.run("signature 1 7/8");
+  CHECK(printed() == std::vector<std::string>{
+                         notes("7:3", "8:3"), "loop bar 2:2 to bar 5:1, on\n",
+                         "3:5 at 3.600 s, 1.714 bars",
+                         "7:1 at 8.400 s, 2 bars, content from 1:3"});
+  CHECK(withoutSignatures(song.run("view")) == view);
+
+  // A short bar of 2/2 counts its half notes: bars of 6 beats in 3/2 from bar 1
+  // make bar 2, from 6 to the 3/4 change at 8, one half note long.
+  Session session;
+  runOk(session, "signature 1 2/2");
+  runOk(session, "signature 3 3/4");
+  CHECK(runOk(session, "signature 1 3/2") ==
+        "bar 1: 3/2\nbar 3: 3/4, after a short bar of 1 beat\n");
+  CHECK(runOk(session, "seek 2:1.5") == "at bar 2:1.5\n");
+  CHECK(*session.view().transport.position == 7.0);
+  CHECK(session.run("seek 2:2") ==
+        "error: position: bar 2 holds beats from 1 to below 2: 2:2\n");
 }
 
 TEST_CASE("every view prints bars through the signatures, its layout otherwise "
@@ -391,9 +504,10 @@ TEST_CASE("a change keeps its beat when an earlier one changes, and nothing on t
 
   // The first change becomes 7/8: from beat 0, bars of 3.5 beats. The change at
   // beat 16 keeps its beat and starts a bar there: bars 1 to 4 end at beat 14,
-  // and bar 5, from 14 to 16, is 2 beats. It is now bar 6, the one at 22 bar 8.
+  // and bar 5, from 14 to 16, is 2 beats, 4 of its own eighths. It is now bar
+  // 6, the one at 22 bar 8.
   CHECK(song.run("signature 1 7/8") ==
-        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 2 beats\nbar 8: 3/4\n");
+        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 4 beats\nbar 8: 3/4\n");
   const auto signatures = song.session.view().transport.signatures;
   REQUIRE(signatures.size() == 3);
   CHECK(signatures[1].bar == 6);
@@ -402,19 +516,19 @@ TEST_CASE("a change keeps its beat when an earlier one changes, and nothing on t
   CHECK(signatures[2].beat == 22.0);
   CHECK(withoutSignatures(song.run("view")) == view);
   CHECK(hookLine() == "7:3");
-  // The short bar holds beats from 1 to below 3.
-  CHECK(song.run("seek 5:2.5") == "at bar 5:2.5\n");
-  CHECK(*song.session.view().transport.position == 15.5);
-  CHECK(song.refused("seek 5:3") ==
-        "error: position: bar 5 holds beats from 1 to below 3: 5:3\n");
+  // The short bar holds its eighths from 1 to below 5.
+  CHECK(song.run("seek 5:4.5") == "at bar 5:4.5\n");
+  CHECK(*song.session.view().transport.position == 15.75);
+  CHECK(song.refused("seek 5:5") ==
+        "error: position: bar 5 holds beats from 1 to below 5: 5:5\n");
 
   // A change set between two others keeps the later one's beat too: bars of
   // 5/4 from beat 19 make bar 8, from 19 to 22, 3 beats short of 5.
   CHECK(song.run("signature 7 5/4") ==
-        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 2 beats\nbar 7: 5/4\n"
+        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 4 beats\nbar 7: 5/4\n"
         "bar 8: 3/4, after a short bar of 3 beats\n");
   CHECK(song.run("signature remove 7") ==
-        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 2 beats\nbar 8: 3/4\n");
+        "bar 1: 7/8\nbar 6: 3/4, after a short bar of 4 beats\nbar 8: 3/4\n");
   CHECK(song.run("signature 1 4/4") == "bar 1: 4/4\nbar 5: 3/4\nbar 7: 3/4\n");
   song.run("seek 1"); // where the playhead was before the seeks above
   CHECK(withoutSignatures(song.run("view")) == view);
@@ -596,9 +710,10 @@ TEST_CASE("a signature set while playing is a value change: it builds no Engine"
   const auto built = session.enginesBuilt();
   CHECK(runOk(session, "signature 2 3/4") == "bar 1: 4/4\nbar 2: 3/4\n");
   CHECK(runOk(session, "signature move 2 3") == "bar 1: 4/4\nbar 3: 3/4\n");
-  // Bars of 3 beats from beat 0: bar 3, from 6 to the 3/4 change at 8, is short.
+  // Bars of 3 beats from beat 0: bar 3, from 6 to the 3/4 change at 8, is short,
+  // 4 of its own eighths.
   CHECK(runOk(session, "signature 1 6/8") ==
-        "bar 1: 6/8\nbar 4: 3/4, after a short bar of 2 beats\n");
+        "bar 1: 6/8\nbar 4: 3/4, after a short bar of 4 beats\n");
   CHECK(runOk(session, "signature remove 4") == "bar 1: 6/8\n");
   for (int i = 0; i < 3; ++i) REQUIRE(session.step());
   CHECK(session.enginesBuilt() == built);
