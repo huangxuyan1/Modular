@@ -161,6 +161,8 @@ constexpr HelpLine kHelp[] = {
     {kModRemoveUsage, "removes the control's modulators and what is on their controls"},
     {kModWaveUsage,
      "sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw"},
+    {kModAttackUsage, "sets a follower's attack, from 0 to 10000 milliseconds"},
+    {kModReleaseUsage, "sets a follower's release, from 0 to 10000 milliseconds"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},

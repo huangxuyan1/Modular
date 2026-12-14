@@ -1135,10 +1135,12 @@ value source; the DAW makes them a control's modulators
   signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
   to that frame's magnitude: the attack's time toward a louder one, the release's toward
   a quieter one, 10 ms and 150 ms by default and from 0 to 10000 ms, a time of 0 taking
-  it at once. They are settings, `setAttack` and `setRelease` between blocks; each
-  refuses a time out of range, changing nothing. At each anchor that starts it the
-  envelope starts at rest, 0, before that frame's sample, so a bounce does not depend
-  on what was played before it. While stopped it neither hears nor moves.
+  it at once. They are settings, `setAttack` and `setRelease` between blocks, which
+  the DAW's `mod attack` and `mod release` call; each refuses a time out of range,
+  changing nothing, and a change is taken from the next block's first frame. At each
+  anchor that starts it the envelope starts at rest, 0, before that frame's sample, so
+  a bounce does not depend on what was played before it. While stopped it neither
+  hears nor moves.
 - **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
   the soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
