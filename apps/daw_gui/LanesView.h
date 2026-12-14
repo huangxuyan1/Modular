@@ -66,6 +66,7 @@ public:
   void rightClick(const ShownLane& lane, float x, float y);
 
   // Opens the control's menu, as its fader, its button or its lane's header do.
+  // The tempo lane's key opens the tempo's menu (tempoItems()).
   void openControlMenu(const LaneKey& control);
   // The menus opened here, in the toolkit window where they were opened.
   void drawMenus();

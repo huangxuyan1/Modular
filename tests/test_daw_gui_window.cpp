@@ -33,6 +33,7 @@
 #include "Pacer.h"
 #include "PianoRoll.h"
 #include "Session.h"
+#include "TempoEdits.h"
 #include "Window.h"
 #include "imgui.h"
 #include "imgui_impl_null.h"
@@ -5301,6 +5302,396 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   std::string script;
   for (const std::string& line : lines) script += line + '\n';
   const auto scriptFile = studio.folder.write("lanes.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  const std::string replayed = textOf(out);
+  CAPTURE(replayed);
+  CHECK(replayed.find("error:") == std::string::npos);
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
+
+  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
+  CHECK(withoutPlayhead(textOf(out), "0") ==
+        "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
+}
+
+// --- the tempo lane in the window ---------------------------------------------------
+
+namespace {
+
+// The lanes' colours, as LanesView.cpp draws a lane's points: playing, and
+// dimmed while a hand overrides the lane.
+constexpr ImU32 kLanePointColour = IM_COL32(235, 115, 90, 255);
+constexpr ImU32 kOverriddenPointColour = IM_COL32(150, 150, 150, 120);
+
+// The tempo lane as the window shows it in a frame drawn now, after any line
+// that ran.
+daw_gui::ShownLane tempoShown(Toolkit& toolkit, daw_gui::Window& window,
+                              const Console& console) {
+  toolkit.frame(window);
+  const auto shown = daw_gui::shownTempoLane(window.arrangement(), console.view());
+  REQUIRE(shown);
+  return *shown;
+}
+
+modular::daw::LaneView tempoLaneOf(const Console& console) {
+  const auto& lane = console.view().transport.tempoLane;
+  REQUIRE(lane);
+  return *lane;
+}
+
+// Right-clicks the Tempo field in the transport bar, which opens the tempo's
+// menu.
+void rightClickTempo(Toolkit& toolkit, daw_gui::Window& window) {
+  const ImVec2 at = toolkit.find(window, "##transport", "##tempo");
+  toolkit.rightClick(window, at.x, at.y);
+}
+
+// Types a tempo into the Tempo field and ends it with Enter.
+void typeTempo(Toolkit& toolkit, daw_gui::Window& window, const std::string& tempo) {
+  const ImVec2 at = toolkit.find(window, "##transport", "##tempo");
+  toolkit.click(window, at.x, at.y);
+  toolkit.retype(window, tempo);
+}
+
+// Clicks the tempo lane's Re-enable, beside it while a typed tempo overrides it.
+void clickTempoReenable(Toolkit& toolkit, daw_gui::Window& window) {
+  ImGuiWindow* arrangement = ImGui::FindWindowByName("##arrangement");
+  REQUIRE(arrangement);
+  const ImGuiID id = ImHashStr("Re-enable", 0, arrangement->GetID("##tempo lane"));
+  const ImVec2 at = toolkit.find(window, "##arrangement", id, "Re-enable");
+  toolkit.click(window, at.x, at.y);
+}
+
+// How many of the lane's points were drawn in the colour inside the tempo lane.
+std::size_t pointsDrawnIn(const daw_gui::Window& window, ImU32 colour) {
+  const daw_gui::Area& lane = window.arrangement().frame.tempoLane;
+  std::size_t count = 0;
+  for (const auto& rect : filledIn(drawnBy("##arrangement"), colour)) {
+    const float x = (rect[0] + rect[2]) / 2;
+    const float y = (rect[1] + rect[3]) / 2;
+    if (x >= lane.x && x < lane.x + lane.width && y >= lane.y && y < lane.y + lane.height)
+      ++count;
+  }
+  return count;
+}
+
+} // namespace
+
+TEST_CASE("the Tempo field's menu adds the tempo lane under the signature lane, its "
+          "name's menu removes it, and Ctrl+Z takes each back") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  toolkit.frame(window);
+  const float tracksTop = window.arrangement().frame.lanes.y;
+  const float rowHeight = window.arrangement().frame.rowHeight;
+  CHECK(window.arrangement().frame.tempoLane.height == 0);
+
+  rightClickTempo(toolkit, window);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent() == Lines{"lane add tempo"});
+  auto lane = tempoLaneOf(mix.console);
+  REQUIRE(lane.points.size() == 1);
+  CHECK(lane.points[0].value == 128);
+  // A lane's row tall under the signature lane, its tempos' span beside it,
+  // and the tracks a row lower.
+  const std::string drawn = toolkit.frame(window);
+  const auto& frame = window.arrangement().frame;
+  CHECK(frame.tempoLane.y == frame.signatureLane.y + frame.signatureLane.height);
+  CHECK(frame.tempoLane.height == rowHeight);
+  CHECK(frame.lanes.y == doctest::Approx(tracksTop + rowHeight));
+  CHECK(contains(drawn, "170 bpm"));
+  CHECK(contains(drawn, "80 bpm"));
+  CHECK(pointsDrawnIn(window, kLanePointColour) == 1);
+
+  // The lane's name opens the tempo's menu too, which has the lane now.
+  const auto name = window.arrangement().frame.tempoName;
+  toolkit.rightClick(window, name.x + 10, name.y + 6);
+  const std::string menu = toolkit.frame(window);
+  CHECK(contains(menu, "Re-enable lane"));
+  CHECK(contains(menu, "Remove lane"));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Remove lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane remove tempo");
+  CHECK_FALSE(mix.console.view().transport.tempoLane);
+  toolkit.frame(window);
+  CHECK(window.arrangement().frame.tempoLane.height == 0);
+  CHECK(window.arrangement().frame.lanes.y == doctest::Approx(tracksTop));
+
+  // Ctrl+Z puts the lane back, and again takes it away.
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  CHECK(mix.sent().back() == "undo");
+  CHECK(mix.console.view().transport.tempoLane);
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  CHECK_FALSE(mix.console.view().transport.tempoLane);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, each by "
+          "one line and taken back by Ctrl+Z one gesture at a time") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.run("lane add tempo");
+  std::vector<modular::daw::LaneView> states{tempoLaneOf(mix.console)};
+  const auto record = [&] {
+    for (const auto& entry : mix.console.entries())
+      REQUIRE_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    states.push_back(tempoLaneOf(mix.console));
+  };
+
+  // A click at bar 8 adds a point there, at the tempo of its height.
+  auto lane = tempoShown(toolkit, window, mix.console);
+  auto at = inLane(lane, 28.2, 112);
+  mix.drag({at});
+  CHECK(mix.sent().back() == "point add tempo 8:1 " + wordAt(lane, at.y));
+  CHECK(tempoLaneOf(mix.console).points.at(1).value == doctest::Approx(112).epsilon(0.02));
+  CHECK(window.lanes().selection().lane() == daw_gui::tempoLaneKey());
+  record();
+
+  // Another at bar 9, then dragged half a bar on and slower: previewed, and
+  // nothing sent until it is let go.
+  lane = tempoShown(toolkit, window, mix.console);
+  at = inLane(lane, 32, 100);
+  mix.drag({at});
+  CHECK(mix.sent().back() == "point add tempo 9:1 " + wordAt(lane, at.y));
+  record();
+  lane = tempoShown(toolkit, window, mix.console);
+  const auto from = spotOf(lane, 3);
+  const auto to = inLane(lane, 34, 80);
+  const std::size_t before = mix.sent().size();
+  toolkit.press(window, from.x, from.y);
+  toolkit.move(window, (from.x + to.x) / 2, from.y);
+  toolkit.move(window, to.x, to.y);
+  CHECK(window.lanes().drag().shows());
+  CHECK(window.lanes().drag().lane() == daw_gui::tempoLaneKey());
+  CHECK(window.lanes().drag().preview().points.at(2).beat == 34);
+  CHECK(mix.sent().size() == before);
+  toolkit.release(window);
+  mix.finish();
+  CHECK(mix.sent().back() == "point move tempo 3 9:3 " +
+                                 movedWord(lane, lane.lane.points.at(2), from.y, to.y));
+  CHECK(tempoLaneOf(mix.console).points.at(2).value == doctest::Approx(80).epsilon(0.03));
+  record();
+
+  // The segment leaving point 2 made a curve from its point's menu, then bent.
+  lane = tempoShown(toolkit, window, mix.console);
+  at = inLane(lane, 31, 100);
+  toolkit.rightClick(window, at.x, at.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  mix.finish();
+  CHECK(mix.sent().back() == "point shape tempo 2 curve");
+  record();
+  lane = tempoShown(toolkit, window, mix.console);
+  const auto handle = daw_gui::curveHandle(lane, 1);
+  REQUIRE(handle);
+  mix.drag({{handle->x, handle->y}, {handle->x, handle->y + 6},
+            {handle->x, handle->y + 9}});
+  CHECK(startsWith(mix.sent().back(), "point shape tempo 2 curve "));
+  CHECK(tempoLaneOf(mix.console).points.at(1).tension != 0);
+  record();
+
+  // Point 2 clicked, then Delete.
+  lane = tempoShown(toolkit, window, mix.console);
+  at = spotOf(lane, 2);
+  mix.drag({at});
+  CHECK(window.lanes().selection().lane() == daw_gui::tempoLaneKey());
+  CHECK_FALSE(window.lanes().selection().empty());
+  toolkit.key(window, ImGuiKey_Delete);
+  mix.finish();
+  CHECK(mix.sent().back() == "point remove tempo 2");
+  CHECK(window.lanes().selection().empty());
+  record();
+
+  // A right-click on a point removes it.
+  lane = tempoShown(toolkit, window, mix.console);
+  at = spotOf(lane, 2);
+  toolkit.rightClick(window, at.x, at.y);
+  mix.finish();
+  CHECK(mix.sent().back() == "point remove tempo 2");
+  CHECK(tempoLaneOf(mix.console).points.size() == 1);
+  record();
+
+  // Ctrl+Z takes each gesture back in turn.
+  for (std::size_t step = states.size() - 1; step > 0; --step) {
+    toolkit.key(window, ImGuiKey_Z, true);
+    mix.finish();
+    CHECK(mix.sent().back() == "undo");
+    CHECK_MESSAGE(samePoints(tempoLaneOf(mix.console), states[step - 1]),
+                  "undoing step " << step);
+  }
+}
+
+TEST_CASE("a tempo typed while the tempo lane plays overrides it: the lane dims with its "
+          "Re-enable, and Re-enable all and the tempo's menu play it again") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.run("lane add tempo");
+  mix.run("point add tempo 9:1 96");
+  mix.run("seek 5:1");
+  // The Tempo field shows the lane's tempo where the playhead is: halfway down
+  // the slowing from 128 to 96.
+  std::string drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "{ 112 }"));
+  CHECK_FALSE(contains(drawn, "overridden"));
+  CHECK(pointsDrawnIn(window, kLanePointColour) == 2);
+
+  // A tempo typed: `tempo`, which overrides the lane. The lane is dimmed and
+  // marked, and the field shows the tempo typed.
+  typeTempo(toolkit, window, "100");
+  mix.finish();
+  CHECK(mix.sent().back() == "tempo 100");
+  CHECK(tempoLaneOf(mix.console).overridden);
+  drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "overridden"));
+  CHECK(contains(drawn, "{ 100 }"));
+  CHECK(pointsDrawnIn(window, kOverriddenPointColour) == 2);
+  CHECK(pointsDrawnIn(window, kLanePointColour) == 0);
+
+  // Its Re-enable plays the lane again.
+  clickTempoReenable(toolkit, window);
+  mix.finish();
+  CHECK(mix.sent().back() == "lane enable tempo");
+  CHECK_FALSE(tempoLaneOf(mix.console).overridden);
+  drawn = toolkit.frame(window);
+  CHECK_FALSE(contains(drawn, "overridden"));
+  CHECK(contains(drawn, "{ 112 }"));
+
+  // Typed again, then Re-enable all, which counts the tempo lane.
+  typeTempo(toolkit, window, "90");
+  mix.finish();
+  CHECK(tempoLaneOf(mix.console).overridden);
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane enable all");
+  CHECK_FALSE(tempoLaneOf(mix.console).overridden);
+
+  // Typed again, then the tempo's menu: Re-enable lane.
+  typeTempo(toolkit, window, "140");
+  mix.finish();
+  CHECK(tempoLaneOf(mix.console).overridden);
+  rightClickTempo(toolkit, window);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Re-enable lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane enable tempo");
+  CHECK_FALSE(tempoLaneOf(mix.console).overridden);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+
+  // Ctrl+Z takes the re-enable back, then the tempo typed.
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  CHECK(tempoLaneOf(mix.console).overridden);
+  CHECK(*mix.console.view().tempo == 140);
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  CHECK_FALSE(tempoLaneOf(mix.console).overridden);
+  CHECK(*mix.console.view().tempo == 90);
+}
+
+TEST_CASE("a tempo lane drawn by gestures, replayed from the console by daw_cli --script, "
+          "gives the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  REQUIRE(studio.console.view().tracks.size() == 1);
+  const auto tone = studio.trackId(0);
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + tone + ' ' + quoted(studio.riff) + " 1:1");
+
+  // The tempo lane from the Tempo field's menu, and a slowing drawn on it.
+  rightClickTempo(toolkit, window);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add tempo");
+  auto lane = tempoShown(toolkit, window, studio.console);
+  auto at = inLane(lane, 4, 120);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add tempo 2:1 " + wordAt(lane, at.y));
+  lane = tempoShown(toolkit, window, studio.console);
+  at = inLane(lane, 7, 100);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add tempo 2:4 " + wordAt(lane, at.y));
+  lane = tempoShown(toolkit, window, studio.console);
+  const auto from = spotOf(lane, 3);
+  const auto to = inLane(lane, 8, 90);
+  studio.drag({from, inLane(lane, 7.5, 95), to});
+  CHECK(studio.last() == "point move tempo 3 3:1 " +
+                             movedWord(lane, lane.lane.points.at(2), from.y, to.y));
+  lane = tempoShown(toolkit, window, studio.console);
+  at = inLane(lane, 6, 110);
+  toolkit.rightClick(window, at.x, at.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  studio.finish();
+  CHECK(studio.last() == "point shape tempo 2 curve");
+  lane = tempoShown(toolkit, window, studio.console);
+  const auto handle = daw_gui::curveHandle(lane, 1);
+  REQUIRE(handle);
+  studio.drag({{handle->x, handle->y}, {handle->x, handle->y - 8}});
+  CHECK(startsWith(studio.last(), "point shape tempo 2 curve "));
+  // A point added at beat 1, then right-clicked away.
+  lane = tempoShown(toolkit, window, studio.console);
+  at = inLane(lane, 1, 140);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add tempo 1:2 " + wordAt(lane, at.y));
+  lane = tempoShown(toolkit, window, studio.console);
+  at = spotOf(lane, 2);
+  toolkit.rightClick(window, at.x, at.y);
+  studio.finish();
+  CHECK(studio.last() == "point remove tempo 2");
+
+  // A tempo typed overrides the lane; its Re-enable plays it again. Typed
+  // again, Re-enable all.
+  typeTempo(toolkit, window, "132");
+  studio.finish();
+  CHECK(studio.last() == "tempo 132");
+  clickTempoReenable(toolkit, window);
+  studio.finish();
+  CHECK(studio.last() == "lane enable tempo");
+  typeTempo(toolkit, window, "126");
+  studio.finish();
+  CHECK(studio.last() == "tempo 126");
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  studio.finish();
+  CHECK(studio.last() == "lane enable all");
+
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  const Lines lines = linesOf(studio.console);
+  for (const auto& entry : studio.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  const std::string view = studio.session.run("view");
+  CHECK(contains(view, "tempo-lane state on"));
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  std::string script;
+  for (const std::string& line : lines) script += line + '\n';
+  const auto scriptFile = studio.folder.write("tempo.txt", bytesOfText(script));
   const auto out = studio.folder.file("out.txt");
   CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
   const std::string replayed = textOf(out);

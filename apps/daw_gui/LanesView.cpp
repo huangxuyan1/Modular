@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Gestures.h"
+#include "TempoEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -273,6 +274,14 @@ void LanesView::openControlMenu(const LaneKey& control) {
 }
 
 void LanesView::menuItems(const LaneKey& key) {
+  // The tempo's menu: its lane's items alone, since the tempo takes no modulator.
+  if (key == tempoLaneKey()) {
+    for (const ControlItem& item : tempoItems(console_.view()))
+      if (ImGui::MenuItem(item.label.c_str(), nullptr, false,
+                          item.enabled && !console_.busy()))
+        send(item.line);
+    return;
+  }
   const ControlView* control = controlOf(console_.view(), key);
   if (!control) return;
   const bool idle = !console_.busy();
@@ -284,7 +293,7 @@ void LanesView::menuItems(const LaneKey& key) {
 void LanesView::drawMenus() {
   const bool idle = !console_.busy();
   if (ImGui::BeginPopup("##control menu")) {
-    if (controlOf(console_.view(), menuControl_)) {
+    if (controlOf(console_.view(), menuControl_) || menuControl_ == tempoLaneKey()) {
       ImGui::TextDisabled("%s", menuControl_.control.c_str());
       ImGui::Separator();
       menuItems(menuControl_);
