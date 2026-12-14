@@ -38,7 +38,10 @@ public:
   // How many beats one of the bar's own beats takes, the note its signature's
   // denominator names: 4 / the denominator, so half a beat in 6/8 and 2 beats
   // in 2/2. The beat of a typed or printed position counts these.
-  double beatUnit(std::int64_t bar) const;
+  double ownBeat(std::int64_t bar) const;
+  // How many of its own beats the bar holds: 6 in 6/8, 4 in a short bar of 6/8
+  // that is 2 beats long.
+  double ownLength(std::int64_t bar) const { return length(bar) / ownBeat(bar); }
   // The bar the beat falls in.
   std::int64_t barAt(double beat) const;
   // Whether a bar starts at the beat.
@@ -82,15 +85,20 @@ Bars barsOf(const Workspace& project);
 Bars barsOf(const ViewData& view);
 
 // "9" or "9:3", counted from 1: bar 9 of `bars`, and the beat in it, counted
-// in the bar's own beat (beatUnit): a quarter note in 4/4 and 3/4, an eighth
-// in 6/8 and 7/8, a half note in 2/2. That beat may have a fraction of its
-// own, 9:4.5 halfway through the fourth eighth of a bar of 6/8, and lies from
-// 1 to below 1 + the bar's own beats: below 4 in 3/4, 7 in 6/8, 8 in 7/8 and
-// 3 in 2/2. Returns the timeline's beat, a quarter note. Throws on anything
-// else.
+// in the bar's own beat (Bars::ownBeat): a quarter note in 4/4 and 3/4, an
+// eighth in 6/8 and 7/8, a half note in 2/2. That beat may have a fraction of
+// its own, 9:4.5 halfway through the fourth eighth of a bar of 6/8, and lies
+// from 1 to below 1 + the bar's own beats: below 4 in 3/4, 7 in 6/8, 8 in 7/8
+// and 3 in 2/2. Returns the timeline's beat, a quarter note. Throws on
+// anything else.
 double parsePosition(const std::string& text, const Bars& bars);
 // "9:1", or "9:2.5": the bar of `bars` the beat falls in and the beat in it,
-// counted as parsePosition counts it, to a thousandth of the bar's own beat.
+// counted as parsePosition counts it. It prints to a thousandth of the bar's
+// own beat, or of a beat where its own beat is longer, so every 32nd note
+// prints exactly: "9:1.0625" in 2/2.
 std::string formatPosition(double beat, const Bars& bars);
+// `beats` beats counted in the own beats of the bar, as formatPosition prints
+// the beat in it: "4" for 2 beats in 6/8, "0.4375" for 0.875 in 2/2.
+std::string formatOwnBeats(double beats, std::int64_t bar, const Bars& bars);
 
 } // namespace modular::daw

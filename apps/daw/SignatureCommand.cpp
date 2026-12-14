@@ -137,8 +137,8 @@ std::string signatureView(const ViewData& view) {
       const auto last = static_cast<std::int64_t>(signature.bar) - 1;
       const double shortBar = bars.length(last);
       if (shortBar < before.barBeats()) {
-        // Counted in its own beat, as a position in it is.
-        const auto beats = formatNumber(shortBar / bars.beatUnit(last));
+        // Counted in its own beats, as a position in it is.
+        const auto beats = formatOwnBeats(shortBar, last, bars);
         text += ", after a short bar of " + beats + (beats == "1" ? " beat" : " beats");
       }
     }

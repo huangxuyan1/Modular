@@ -100,8 +100,9 @@ lies from 1 to below 1 plus the bar's own beats: below 5 in 4/4, below 4 in 3/4,
 note's length is in beats, quarter notes, in every signature. A beat past its bar's end
 is refused with the bar's own beats:
 `error: position: bar 10 holds beats from 1 to below 7: 10:7` in 6/8. Positions print
-the same way, to a thousandth of the bar's own beat; a 32nd note in 2/2, a sixteenth
-of its half note, prints rounded, `9:1.063`.
+the same way, to a thousandth of the bar's own beat, or of a beat where the bar's own
+beat is longer, so every 32nd note prints exactly and reads back to its beat: a 32nd
+note into a bar of 2/2 is `9:1.0625`.
 
 ## The session and the program
 
@@ -1586,8 +1587,11 @@ either order.
 
 `daw_signatures_tests` (`tests/test_daw_signatures.cpp`) covers the time signatures:
 each `signature` command, each refusal changing nothing, undo and redo; typed positions
-and printed bars through changes to 3/4, 6/8 and 7/8, worked out by the test, a clip's
-controller messages among them; a change
+and printed bars through changes to 3/4, 6/8, 7/8 and 2/2, worked out by the test, each
+beat counted in its bar's own and a clip's controller messages among them; every 32nd
+note printed and read back to its beat; a change that prints every position again,
+in `notes`, `points`, `controllers`, `status`, `loop` and `arrangement`, and moves no
+beat; short bars counted in their own beats; a change
 keeping its beat when an earlier one changes; no clip, note, loop range or playhead
 moving; the bounce and the saved graph, but for the timer's list, unchanged; save and
 reopen; a change while playing building no Engine; the project saved before automation

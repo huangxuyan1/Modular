@@ -42,7 +42,7 @@ void runSignature(Workspace& project, const std::vector<std::string>& words);
 //
 // A change whose bar before it is short, because the bars of the change
 // before do not reach it exactly, says how long that bar is, in the bar's own
-// beats (Bars::beatUnit): the eighths of a short bar of 6/8.
+// beats (Bars::ownBeat): the eighths of a short bar of 6/8.
 std::string signatureView(const ViewData& view);
 
 } // namespace modular::daw

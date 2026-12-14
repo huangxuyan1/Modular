@@ -300,63 +300,88 @@ TEST_CASE("a position's beat is the bar's own: an eighth in 6/8 and 7/8, a half 
                                               ": " + typed + '\n');
   }
 
-  // Every 32nd note from bar 1 to bar 9, a quarter of an eighth and an eighth of
-  // a half note, prints and reads back to its beat, but for the 32nds of 2/2:
-  // a thousandth of a half note is the finest it prints.
+  // Every 32nd note to the end of bar 9, a quarter of an eighth and a sixteenth
+  // of a half note, prints and reads back to its beat: a half note prints to a
+  // thousandth of a beat, finer than a thousandth of itself.
   const daw::Bars bars({{0.0, 6, 8}, {12.0, 7, 8}, {19.0, 2, 2}});
-  for (int thirtySecond = 0; thirtySecond < 8 * 31; ++thirtySecond) {
-    const double beat = thirtySecond / 8.0;
+  for (double beat = 0.0; beat < bars.start(10); beat += 0.125) {
     CAPTURE(beat);
-    const auto printed = daw::formatPosition(beat, bars);
-    if (beat >= 19.0 && thirtySecond % 2 == 1)
-      CHECK(daw::parsePosition(printed, bars) != beat);
-    else
-      CHECK(daw::parsePosition(printed, bars) == beat);
+    CHECK(daw::parsePosition(daw::formatPosition(beat, bars), bars) == beat);
   }
-  CHECK(daw::formatPosition(19.125, bars) == "7:1.063");
+  CHECK(daw::formatPosition(19.125, bars) == "7:1.0625");
   CHECK(daw::formatPosition(19.25, bars) == "7:1.125");
   CHECK(daw::formatPosition(12.125, bars) == "5:1.25");
+  // A whole note, 4 beats, prints a 32nd note exactly too: bars of 3/1 are 12
+  // beats.
+  const daw::Bars whole({{0.0, 3, 1}});
+  CHECK(daw::formatPosition(12.125, whole) == "2:1.03125");
+  CHECK(daw::parsePosition("2:1.03125", whole) == 12.125);
+  // A short bar of 2/2, 7 32nd notes long, ends on a whole step too: a beat a
+  // hair before it is the next bar's first.
+  const daw::Bars shortBar({{0.0, 2, 2}, {0.875, 4, 4}});
+  CHECK(daw::formatPosition(0.8749, shortBar) == "2:1");
+  CHECK(daw::formatPosition(0.75, shortBar) == "1:1.375");
 }
 
 TEST_CASE("a signature change reprints every position in the new bar's own beat and "
           "moves no beat") {
   Song song;
+  song.run("lane add Keys volume");
+  song.run("point add Keys volume 6:3 -6");
+  song.run("controller add Keys high cc64 3:4.5 127");
+  song.run("seek 6:3");
   const auto view = withoutSignatures(song.run("view"));
-  // In 4/4 the hook's notes are at beats 22 and 25.5, the loop from 4 to 14, the
-  // high clip at 9 and the hook, its content from 1 beat in, at 21.
+  // In 4/4 the hook's notes are at beats 22 and 25.5, the volume's second point
+  // and the playhead at 22, the high clip's cc64 message at 11.5, the loop from 4
+  // to 14, the high clip at 9 and the hook, its content from 1 beat in, at 21.
   const auto printed = [&] {
     const auto arrangement = song.run("arrangement");
     const auto from = [&](const std::string& name) {
       const auto at = arrangement.find(" " + name + ": bar ") + name.size() + 7;
       return arrangement.substr(at, arrangement.find('\n', at) - at);
     };
-    return std::vector<std::string>{song.run("notes Keys hook"), song.run("loop"),
-                                    from("high"), from("hook")};
+    return std::vector<std::string>{
+        song.run("notes Keys hook"), song.run("points Keys volume"),
+        song.run("controllers Keys high"), song.run("status"), song.run("loop"),
+        from("high"), from("hook")};
   };
-  const auto notes = [](const std::string& first, const std::string& second) {
-    return "1. bar " + first + ", 1.5 beats, key 67, velocity 90, channel 1\n2. bar " +
-           second + ", 0.5 beats, key 71, velocity 100, channel 1\nno other messages\n";
+  // What `notes`, `points`, `controllers` and `status` print with their
+  // positions as given.
+  const auto lists = [](const std::string& first, const std::string& second,
+                        const std::string& message) {
+    return std::vector<std::string>{
+        "1. bar " + first + ", 1.5 beats, key 67, velocity 90, channel 1\n2. bar " +
+            second + ", 0.5 beats, key 71, velocity 100, channel 1\nno other messages\n",
+        "1. bar 1:1, 0 dB, straight\n2. bar " + first + ", -6 dB, straight\n",
+        "cc64: 1 message\n   1. bar " + message + ", value 127, channel 1\n",
+        "bar " + first + ", tempo 150, stopped\n"};
+  };
+  const auto expected = [&](const std::string& first, const std::string& second,
+                            const std::string& message,
+                            const std::vector<std::string>& rest) {
+    auto all = lists(first, second, message);
+    all.insert(all.end(), rest.begin(), rest.end());
+    return all;
   };
   // 6/8, bars of 3 beats: beat 22 is 1 beat, 2 eighths, into bar 8 at 21.
   song.run("signature 1 6/8");
-  CHECK(printed() == std::vector<std::string>{
-                         notes("8:3", "9:4"), "loop bar 2:3 to bar 5:5, on\n",
-                         "4:1 at 3.600 s, 2 bars",
-                         "8:1 at 8.400 s, 2.333 bars, content from 1:3"});
+  CHECK(printed() == expected("8:3", "9:4", "4:6",
+                              {"loop bar 2:3 to bar 5:5, on\n", "4:1 at 3.600 s, 2 bars",
+                               "8:1 at 8.400 s, 2.333 bars, content from 1:3"}));
   CHECK(withoutSignatures(song.run("view")) == view);
   // 2/2, bars of 4 beats in half notes: beat 22 is the second half of bar 6.
   song.run("signature 1 2/2");
-  CHECK(printed() == std::vector<std::string>{
-                         notes("6:2", "7:1.75"), "loop bar 2:1 to bar 4:2, on\n",
-                         "3:1.5 at 3.600 s, 1.5 bars",
-                         "6:1.5 at 8.400 s, 1.75 bars, content from 1:1.5"});
+  CHECK(printed() ==
+        expected("6:2", "7:1.75", "3:2.75",
+                 {"loop bar 2:1 to bar 4:2, on\n", "3:1.5 at 3.600 s, 1.5 bars",
+                  "6:1.5 at 8.400 s, 1.75 bars, content from 1:1.5"}));
   CHECK(withoutSignatures(song.run("view")) == view);
   // 7/8, bars of 3.5 beats: beat 21 starts bar 7.
   song.run("signature 1 7/8");
-  CHECK(printed() == std::vector<std::string>{
-                         notes("7:3", "8:3"), "loop bar 2:2 to bar 5:1, on\n",
-                         "3:5 at 3.600 s, 1.714 bars",
-                         "7:1 at 8.400 s, 2 bars, content from 1:3"});
+  CHECK(printed() ==
+        expected("7:3", "8:3", "4:3",
+                 {"loop bar 2:2 to bar 5:1, on\n", "3:5 at 3.600 s, 1.714 bars",
+                  "7:1 at 8.400 s, 2 bars, content from 1:3"}));
   CHECK(withoutSignatures(song.run("view")) == view);
 
   // A short bar of 2/2 counts its half notes: bars of 6 beats in 3/2 from bar 1
@@ -370,6 +395,17 @@ TEST_CASE("a signature change reprints every position in the new bar's own beat 
   CHECK(*session.view().transport.position == 7.0);
   CHECK(session.run("seek 2:2") ==
         "error: position: bar 2 holds beats from 1 to below 2: 2:2\n");
+  // And exactly, when it is 7 32nd notes, 0.875 beats: bars of 7/32 put the 4/4
+  // change at 0.875, and 2/2 from bar 1 leaves bar 1 that long.
+  runOk(session, "signature remove 3");
+  runOk(session, "signature 1 7/32");
+  runOk(session, "signature 2 4/4");
+  CHECK(runOk(session, "signature 1 2/2") ==
+        "bar 1: 2/2\nbar 2: 4/4, after a short bar of 0.4375 beats\n");
+  CHECK(runOk(session, "seek 1:1.25") == "at bar 1:1.25\n");
+  CHECK(*session.view().transport.position == 0.5);
+  CHECK(session.run("seek 1:1.4375") ==
+        "error: position: bar 1 holds beats from 1 to below 1.4375: 1:1.4375\n");
 }
 
 TEST_CASE("every view prints bars through the signatures, its layout otherwise "
