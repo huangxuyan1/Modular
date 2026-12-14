@@ -600,6 +600,8 @@ if(EMSCRIPTEN)
   target_link_options(daw_lanes_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
   # The modulators' tests save and open projects in a folder of their own.
   target_link_options(daw_modulators_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # So do the tempo lane's tests, which also read the projects saved before it.
+  target_link_options(daw_tempo_lane_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no
