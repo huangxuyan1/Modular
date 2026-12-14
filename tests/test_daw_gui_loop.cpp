@@ -13,6 +13,9 @@
 // Part of daw_gui_core_tests, on every platform.
 namespace {
 
+// The bars of a song in 4/4 alone, as a new project counts them.
+const daw_gui::Bars kFourFour;
+
 using Kind = daw_gui::RulerPress::Kind;
 
 modular::daw::Session::Options quietSession() {
@@ -50,16 +53,18 @@ modular::daw::ViewData looped(bool on) {
 } // namespace
 
 TEST_CASE("the loop's lines are commands the session takes; a range keeps the switch") {
-  CHECK(daw_gui::loopRangeLine(16, 32) == "loop 5:1 9:1");
-  CHECK(daw_gui::loopRangeLine(6.5, 9) == "loop 2:3.5 3:2");
+  CHECK(daw_gui::loopRangeLine(16, 32, kFourFour) == "loop 5:1 9:1");
+  CHECK(daw_gui::loopRangeLine(6.5, 9, kFourFour) == "loop 2:3.5 3:2");
   CHECK(daw_gui::loopSwitchLine(true) == "loop on");
   CHECK(daw_gui::loopSwitchLine(false) == "loop off");
 
   modular::daw::Session session(quietSession());
-  CHECK(session.run(daw_gui::loopRangeLine(16, 32)) == "loop bar 5:1 to bar 9:1, off\n");
+  CHECK(session.run(daw_gui::loopRangeLine(16, 32, kFourFour)) ==
+        "loop bar 5:1 to bar 9:1, off\n");
   CHECK_FALSE(session.view().transport.loop->on);
   CHECK(session.run(daw_gui::loopSwitchLine(true)) == "loop bar 5:1 to bar 9:1, on\n");
-  CHECK(session.run(daw_gui::loopRangeLine(4, 8)) == "loop bar 2:1 to bar 3:1, on\n");
+  CHECK(session.run(daw_gui::loopRangeLine(4, 8, kFourFour)) ==
+        "loop bar 2:1 to bar 3:1, on\n");
   CHECK(session.view().transport.loop->on);
   CHECK(session.run(daw_gui::loopSwitchLine(false)) == "loop bar 2:1 to bar 3:1, off\n");
 }

@@ -24,6 +24,9 @@
 // daw_gui_core_tests, beside test_daw_gui_core.cpp.
 namespace {
 
+// The bars of a song in 4/4 alone, as a new project counts them.
+const daw_gui::Bars kFourFour;
+
 using modular::daw::ClipView;
 using modular::daw::ViewData;
 using Kind = daw_gui::ClipEdit::Kind;
@@ -90,21 +93,21 @@ std::vector<std::uint8_t> toneFont() {
 } // namespace
 
 TEST_CASE("the clip edits' lines name tracks and clips by id") {
-  CHECK(daw_gui::clipNewLine(8, 12) == "clip new #8 4:1");
-  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::Start, 9) ==
+  CHECK(daw_gui::clipNewLine(8, 12, kFourFour) == "clip new #8 4:1");
+  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::Start, 9, kFourFour) ==
         "clip trim #8 #9 start 3:2");
-  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::End, 20) ==
+  CHECK(daw_gui::clipTrimLine(8, 9, daw_gui::Edge::End, 20, kFourFour) ==
         "clip trim #8 #9 end 6:1");
-  CHECK(daw_gui::clipSplitLine(8, 9, 16) == "clip split #8 #9 5:1");
-  CHECK(daw_gui::clipCopyLine(8, 9, 33, 8) == "clip copy #8 #9 9:2");
-  CHECK(daw_gui::clipCopyLine(8, 9, 33, 12) == "clip copy #8 #9 9:2 #12");
+  CHECK(daw_gui::clipSplitLine(8, 9, 16, kFourFour) == "clip split #8 #9 5:1");
+  CHECK(daw_gui::clipCopyLine(8, 9, 33, 8, kFourFour) == "clip copy #8 #9 9:2");
+  CHECK(daw_gui::clipCopyLine(8, 9, 33, 12, kFourFour) == "clip copy #8 #9 9:2 #12");
 
   const ClipView clip = window(9, 8, 16, 2);
-  CHECK(daw_gui::duplicateLine(8, clip) == "clip copy #8 #9 7:1");
-  CHECK(daw_gui::splitLine(8, clip, 12) == "clip split #8 #9 4:1");
+  CHECK(daw_gui::duplicateLine(8, clip, kFourFour) == "clip copy #8 #9 7:1");
+  CHECK(daw_gui::splitLine(8, clip, 12, kFourFour) == "clip split #8 #9 4:1");
   // On an edge or outside the window, no split.
   for (const double beat : {8.0, 24.0, 4.0, 30.0})
-    CHECK_FALSE(daw_gui::splitLine(8, clip, beat));
+    CHECK_FALSE(daw_gui::splitLine(8, clip, beat, kFourFour));
 }
 
 TEST_CASE("the clip edits' lines are commands the session takes") {
@@ -124,26 +127,27 @@ TEST_CASE("the clip edits' lines are commands the session takes") {
   std::filesystem::remove(font, error);
   REQUIRE_FALSE(session.failed());
   const auto track = session.view().tracks.at(0).id;
-  session.run(daw_gui::clipNewLine(track, 8));
+  session.run(daw_gui::clipNewLine(track, 8, kFourFour));
   REQUIRE_FALSE(session.failed());
   auto clip = session.view().tracks[0].clips.at(0);
   CHECK(clip.start == 8);
   CHECK(clip.length == 16);
 
-  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::Start, 12));
+  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::Start, 12, kFourFour));
   REQUIRE_FALSE(session.failed());
-  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::End, 20));
+  session.run(daw_gui::clipTrimLine(track, clip.id, daw_gui::Edge::End, 20, kFourFour));
   REQUIRE_FALSE(session.failed());
   clip = session.view().tracks[0].clips.at(0);
   CHECK(clip.start == 12);
   CHECK(clip.length == 8);
   CHECK(clip.offset == 4);
 
-  session.run(*daw_gui::splitLine(track, clip, 16));
+  session.run(*daw_gui::splitLine(track, clip, 16, kFourFour));
   REQUIRE_FALSE(session.failed());
-  session.run(daw_gui::duplicateLine(track, session.view().tracks[0].clips.at(1)));
+  session.run(
+      daw_gui::duplicateLine(track, session.view().tracks[0].clips.at(1), kFourFour));
   REQUIRE_FALSE(session.failed());
-  session.run(daw_gui::clipCopyLine(track, clip.id, 40, track));
+  session.run(daw_gui::clipCopyLine(track, clip.id, 40, track, kFourFour));
   REQUIRE_FALSE(session.failed());
   const auto clips = session.view().tracks[0].clips;
   REQUIRE(clips.size() == 4);
@@ -573,8 +577,9 @@ TEST_CASE("the line removing several clips is one command the session takes") {
   REQUIRE_FALSE(session.failed());
   const auto bass = session.view().tracks.at(0).id;
   const auto keys = session.view().tracks.at(1).id;
-  for (const auto& line : {daw_gui::clipNewLine(bass, 0), daw_gui::clipNewLine(bass, 16),
-                           daw_gui::clipNewLine(keys, 0)}) {
+  for (const auto& line : {daw_gui::clipNewLine(bass, 0, kFourFour),
+                           daw_gui::clipNewLine(bass, 16, kFourFour),
+                           daw_gui::clipNewLine(keys, 0, kFourFour)}) {
     session.run(line);
     REQUIRE_FALSE(session.failed());
   }

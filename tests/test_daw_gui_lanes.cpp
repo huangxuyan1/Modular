@@ -35,6 +35,7 @@ using Shape = LanePointView::Shape;
 using Kind = daw_gui::PointDrag::Kind;
 
 constexpr double kSilence = -std::numeric_limits<double>::infinity();
+const daw_gui::Bars kFourFour;
 
 LanePointView point(std::size_t number, double beat, double value,
                     Shape shape = Shape::Straight, double tension = 0) {
@@ -140,7 +141,7 @@ struct Song {
         lane.scale = daw_gui::laneScale(controls[index]);
         lane.row = daw_gui::laneRowArea(view, 0, row);
         lane.timeline = view.timeline;
-        lane.grid = daw_gui::gridOf(view.timeline);
+        lane.grid = daw_gui::gridOf(view.timeline, daw_gui::barsOf(now));
         return lane;
       }
       ++row;
@@ -188,12 +189,18 @@ TEST_CASE("a lane's lines name it by its track's id and its control, or tempo") 
   CHECK(daw_gui::laneRemoveLine(keys) == "lane remove #4 volume");
   CHECK(daw_gui::laneEnableLine(keys) == "lane enable #4 volume");
   CHECK(std::string(daw_gui::kLaneEnableAllLine) == "lane enable all");
-  CHECK(daw_gui::pointAddLine(keys, 8, "-6") == "point add #4 volume 3:1 -6");
-  CHECK(daw_gui::pointAddLine(keys, 9.5, "-inf") == "point add #4 volume 3:2.5 -inf");
-  CHECK(daw_gui::pointMoveLine(keys, {1, 3, 4}, 12, "-3.5") ==
+  CHECK(daw_gui::pointAddLine(keys, 8, "-6", kFourFour) == "point add #4 volume 3:1 -6");
+  CHECK(daw_gui::pointAddLine(keys, 9.5, "-inf", kFourFour) ==
+        "point add #4 volume 3:2.5 -inf");
+  CHECK(daw_gui::pointMoveLine(keys, {1, 3, 4}, 12, "-3.5", kFourFour) ==
         "point move #4 volume 1,3-4 4:1 -3.5");
-  CHECK(daw_gui::pointMoveLine(keys, {2}, 0.25, std::nullopt) ==
+  CHECK(daw_gui::pointMoveLine(keys, {2}, 0.25, std::nullopt, kFourFour) ==
         "point move #4 volume 2 1:1.25");
+  // In 6/8 a position counts the bar's eighths: beat 8 is bar 3's fifth.
+  const daw_gui::Bars sixEight({{1, 0, 6, 8}});
+  CHECK(daw_gui::pointAddLine(keys, 8, "-6", sixEight) == "point add #4 volume 3:5 -6");
+  CHECK(daw_gui::pointMoveLine(keys, {2}, 13.25, std::nullopt, sixEight) ==
+        "point move #4 volume 2 5:3.5");
   CHECK(daw_gui::pointShapeLine(keys, {2}, Shape::Curve, 0.35) ==
         "point shape #4 volume 2 curve 0.35");
   CHECK(daw_gui::pointShapeLine(keys, {2}, Shape::Curve, -1) ==
@@ -212,15 +219,16 @@ TEST_CASE("a lane's lines are commands the session takes") {
   const daw_gui::LaneKey loud{song.track(), "volume"};
   const daw_gui::LaneKey quiet{song.track(), "mute"};
   for (const std::string& line :
-       Lines{daw_gui::laneAddLine(loud), daw_gui::pointAddLine(loud, 8, "-12"),
-             daw_gui::pointAddLine(loud, 16, "-inf"),
-             daw_gui::pointMoveLine(loud, {2}, 9.5, "-10.5"),
+       Lines{daw_gui::laneAddLine(loud), daw_gui::pointAddLine(loud, 8, "-12", kFourFour),
+             daw_gui::pointAddLine(loud, 16, "-inf", kFourFour),
+             daw_gui::pointMoveLine(loud, {2}, 9.5, "-10.5", kFourFour),
              daw_gui::pointShapeLine(loud, {1}, Shape::Curve, -0.25),
              daw_gui::pointShapeLine(loud, {2}, Shape::Hold),
              daw_gui::pointRemoveLine(loud, {3}), "track volume " + song.id() + " -3",
              daw_gui::laneEnableLine(loud), "track volume " + song.id() + " -2",
              daw_gui::kLaneEnableAllLine, daw_gui::laneAddLine(quiet),
-             daw_gui::pointAddLine(quiet, 4, "on"), daw_gui::laneRemoveLine(quiet)})
+             daw_gui::pointAddLine(quiet, 4, "on", kFourFour),
+             daw_gui::laneRemoveLine(quiet)})
     song.run(line);
   const LaneView lane = *song.controlNamed("volume").lane;
   CHECK_FALSE(lane.overridden);
@@ -650,6 +658,29 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   drag.press(lane, selection, lane.timeline.x(9), lane.row.y + 10, false, false);
   drag.cancel();
   CHECK_FALSE(drag.release(selection));
+}
+
+TEST_CASE("a point added in 6/8 snaps to the eighth nearest and is written in the "
+          "bar's eighths, as the session reads it") {
+  Song song;
+  song.run("track volume " + song.id() + " -6");
+  song.run("lane add " + song.id() + " volume");
+  // From bar 2, at beat 4, each bar is six eighths.
+  song.run("signature 2 6/8");
+  auto lane = song.shown("volume");
+  lane.grid = daw_gui::Grid::beats(daw_gui::barsOf(song.data()));
+  daw_gui::PointSelection selection;
+  daw_gui::PointDrag drag;
+
+  // Beat 5.3 is nearest the eighth at 5.5, bar 2's fourth.
+  const float y = daw_gui::valueY(lane.scale, lane.row, -12);
+  drag.press(lane, selection, lane.timeline.x(5.3), y, false, false);
+  const auto line = drag.release(selection);
+  REQUIRE(line);
+  CHECK(*line == "point add " + song.id() + " volume 2:4 -12");
+  song.run(*line);
+  CHECK(pointsOf(*song.controlNamed("volume").lane) ==
+        std::vector<std::pair<double, double>>{{0, -6}, {5.5, -12}});
 }
 
 TEST_CASE("a point dragged and let go sends one point move, previewed until then") {

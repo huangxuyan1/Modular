@@ -227,6 +227,9 @@ add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Conso
   apps/daw_gui/Layout.cpp apps/daw_gui/LoopRegion.cpp apps/daw_gui/PianoRoll.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp
   apps/daw_gui/Selection.cpp)
+# The song's bars through its time signatures, and the signature lane under the ruler.
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
+  apps/daw_gui/SignatureLane.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
@@ -238,6 +241,8 @@ if(WIN32 AND NOT EMSCRIPTEN)
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
     apps/daw_gui/PianoRollView.cpp apps/daw_gui/Window.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
+  # The signature lane under the ruler.
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowSignatures.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
   # The window's font, made from the system's font files.
@@ -514,6 +519,7 @@ add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp
   tests/test_daw_gui_faders.cpp tests/test_daw_gui_loop.cpp
   tests/test_daw_gui_piano_roll.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_clip_edits.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_signatures.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lanes.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_controller_lane.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)

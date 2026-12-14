@@ -142,7 +142,7 @@ std::optional<ShownLane> LanesView::shownLane(const ArrangementView& arrangement
   shown.scale = laneScale(control);
   shown.row = laneRowArea(arrangement, row, lane);
   shown.timeline = arrangement.timeline;
-  shown.grid = gridOf(arrangement.timeline);
+  shown.grid = gridOf(arrangement.timeline, barsOf(view));
   return shown;
 }
 

@@ -152,14 +152,16 @@ ControllerHit hitControllerLane(const RollView& roll, const ControllerLane& lane
                                 float y);
 
 // The lines the lane sends, naming the track and the clip by id. A position is
-// the timeline's, to a thousandth; messages are named as notes are, "1,3-5".
+// the timeline's, written in the song's bars as positionText() writes it;
+// messages are named as notes are, "1,3-5".
 std::string controllerAddLine(modular::NodeId track, modular::NodeId clip,
                               const std::string& controller,
-                              const std::vector<std::pair<double, int>>& messages);
+                              const std::vector<std::pair<double, int>>& messages,
+                              const Bars& bars);
 std::string controllerMoveLine(modular::NodeId track, modular::NodeId clip,
                                const std::string& controller,
                                const std::vector<std::size_t>& numbers, double beat,
-                               std::optional<int> value);
+                               std::optional<int> value, const Bars& bars);
 std::string controllerRemoveLine(modular::NodeId track, modular::NodeId clip,
                                  const std::string& controller,
                                  const std::vector<std::size_t>& numbers);
@@ -197,7 +199,8 @@ private:
   std::vector<Mark> marks_;
 };
 
-// A drag on the strip with the left button, from press to release:
+// A drag on the strip with the left button, from press to release, on the grid
+// given at the press, whose bars write its line:
 // - on empty strip, for the pedal, drawing a block: its press at the grid cell
 //   under the pointer, a drag stretching its release along the grid, a click
 //   drawing one grid step; it stays clear of the blocks either side, its
@@ -225,7 +228,7 @@ public:
 
   void press(const RollView& roll, const ControllerLane& lane, modular::NodeId track,
              const modular::daw::ClipView& clip, ControllerSelection& selection, float x,
-             float y, bool modifier, double snap);
+             float y, bool modifier, const Grid& grid);
   void move(const RollView& roll, const ControllerLane& lane, float x, float y);
   // The button let go: the drag's one line, or nothing when it changed
   // nothing. The selection follows: an item drawn is selected, moved items
@@ -269,7 +272,7 @@ private:
   modular::daw::ClipView clip_;
   std::string controller_;
   double origin_ = 0;
-  double snap_ = 0;
+  Grid grid_;
   // The items taken, and the one pressed, by index.
   std::vector<ControllerItem> items_;
   std::vector<std::size_t> taken_;

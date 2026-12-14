@@ -20,6 +20,18 @@
 // release become. Part of daw_gui_core_tests.
 namespace {
 
+// The bars of a song in 4/4 alone, as a new project counts them.
+const daw_gui::Bars kFourFour;
+
+// The snap's grid in 4/4 as the tests name it, in beats: a note's length, a
+// beat (1), a bar (4), or none (0).
+daw_gui::Grid snapOf(double beats) {
+  if (beats == 0) return daw_gui::Grid::off(kFourFour);
+  if (beats == 1) return daw_gui::Grid::beats(kFourFour);
+  if (beats == 4) return daw_gui::Grid::barLines(kFourFour);
+  return daw_gui::Grid::notes(kFourFour, beats);
+}
+
 using Lines = std::vector<std::string>;
 using Numbers = std::vector<std::size_t>;
 using daw_gui::NoteDrag;
@@ -193,7 +205,7 @@ TEST_CASE("the zoom buttons zoom time and keys around the grid's middle") {
 
 TEST_CASE("zoomed in all the way, a 1/32 note is wide enough to draw, move and resize") {
   // The finest snap, an eighth of a beat.
-  const double finest = daw_gui::snapChoices()[1].beats;
+  const double finest = daw_gui::snapChoices()[1].snap.length;
   CHECK(finest == 0.125);
   daw_gui::RollView view;
   daw_gui::placeRoll(view, {0, 0, 900, 300}, 20);
@@ -334,26 +346,35 @@ TEST_CASE("what is under the pointer: a note, its end, the grid or the keyboard"
 }
 
 TEST_CASE("the snap: the nearest grid line, the cell below, or a thousandth when off") {
-  CHECK(daw_gui::snapTo(9.3, 0.25) == 9.25);
-  CHECK(daw_gui::snapTo(9.4, 0.25) == 9.5);
-  CHECK(daw_gui::snapTo(9.4, 1) == 9);
-  CHECK(daw_gui::snapTo(10.1, 4) == 12);
-  CHECK(daw_gui::snapTo(-0.4, 1) == 0);
-  CHECK(daw_gui::snapTo(9.12345, 0) == doctest::Approx(9.123));
-  CHECK(daw_gui::snapBelow(9.4, 0.25) == 9.25);
-  CHECK(daw_gui::snapBelow(9.99, 1) == 9);
-  CHECK(daw_gui::snapBelow(9.12345, 0) == doctest::Approx(9.123));
-  CHECK(daw_gui::shortestNote(0.5) == 0.5);
-  CHECK(daw_gui::shortestNote(0) == 0.125);
+  CHECK(snapOf(0.25).nearest(9.3) == 9.25);
+  CHECK(snapOf(0.25).nearest(9.4) == 9.5);
+  CHECK(snapOf(1).nearest(9.4) == 9);
+  CHECK(snapOf(4).nearest(10.1) == 12);
+  CHECK(snapOf(1).nearest(-0.4) == 0);
+  CHECK(snapOf(0).nearest(9.12345) == doctest::Approx(9.123));
+  CHECK(snapOf(0.25).down(9.4) == 9.25);
+  CHECK(snapOf(1).down(9.99) == 9);
+  CHECK(snapOf(0).down(9.12345) == doctest::Approx(9.123));
+  CHECK(snapOf(0.5).step(3) == 0.5);
+  CHECK(snapOf(0).step(3) == 0.125);
   // The choices, from none to a bar; a sixteenth to start with.
+  using Kind = daw_gui::Grid::Kind;
   const auto& choices = daw_gui::snapChoices();
   REQUIRE(choices.size() >= 3);
   CHECK(std::string(choices.front().name) == "Off");
-  CHECK(choices.front().beats == 0);
-  CHECK(choices.back().beats == 4);
+  CHECK(choices.front().snap.kind == Kind::Off);
+  CHECK(choices.back().snap.kind == Kind::Bars);
   bool start = false;
-  for (const auto& choice : choices) start = start || choice.beats == daw_gui::kStartSnap;
+  for (const auto& choice : choices) start = start || choice.snap == daw_gui::kStartSnap;
   CHECK(start);
+  CHECK(daw_gui::kStartSnap.kind == Kind::Notes);
+  CHECK(daw_gui::kStartSnap.length == 0.25);
+  // Each choice's grid on the bars.
+  const daw_gui::Bars waltz({modular::daw::SignatureView{1, 0, 3, 4}});
+  CHECK(daw_gui::snapGrid({Kind::Bars, 0}, waltz).nearest(4) == 3);
+  CHECK(daw_gui::snapGrid({Kind::Beats, 0}, waltz).nearest(4.4) == 4);
+  CHECK(daw_gui::snapGrid({Kind::Notes, 0.5}, waltz).nearest(4.3) == 4.5);
+  CHECK(daw_gui::snapGrid({Kind::Off, 0}, waltz).nearest(4.3) == 4.3);
 }
 
 TEST_CASE("keys are named from middle C, C4, and the piano's black keys are known") {
@@ -374,8 +395,10 @@ TEST_CASE("the note commands' lines name the track and clip by id") {
   CHECK(daw_gui::noteNumbersText({2, 3, 4, 5}) == "2-5");
   CHECK(daw_gui::noteNumbersText({5, 1, 3, 4}) == "1,3-5");
   CHECK(daw_gui::noteNumbersText({1, 2, 4, 5, 7}) == "1-2,4-5,7");
-  CHECK(daw_gui::noteAddLine(7, 9, 9.25, 0.5, 64) == "note add #7 #9 3:2.25 0.5 64");
-  CHECK(daw_gui::noteMoveLine(7, 9, {2, 3}, 10, 62) == "note move #7 #9 2-3 3:3 62");
+  CHECK(daw_gui::noteAddLine(7, 9, 9.25, 0.5, 64, kFourFour) ==
+        "note add #7 #9 3:2.25 0.5 64");
+  CHECK(daw_gui::noteMoveLine(7, 9, {2, 3}, 10, 62, kFourFour) ==
+        "note move #7 #9 2-3 3:3 62");
   CHECK(daw_gui::noteResizeLine(7, 9, {2}, 1.5) == "note resize #7 #9 2 1.5");
   CHECK(daw_gui::noteResizeByLine(7, 9, {1, 3}, 0.25) == "note resize #7 #9 1,3 +0.25");
   CHECK(daw_gui::noteResizeByLine(7, 9, {1, 3}, -0.5) == "note resize #7 #9 1,3 -0.5");
@@ -389,8 +412,8 @@ TEST_CASE("the note commands' lines are commands the session takes") {
   quiet.device = {};
   modular::daw::Session session(quiet);
   for (const std::string& line :
-       Lines{daw_gui::noteAddLine(99, 9, 9.25, 0.5, 64),
-             daw_gui::noteMoveLine(99, 9, {2, 3}, 10, 62),
+       Lines{daw_gui::noteAddLine(99, 9, 9.25, 0.5, 64, kFourFour),
+             daw_gui::noteMoveLine(99, 9, {2, 3}, 10, 62, kFourFour),
              daw_gui::noteResizeLine(99, 9, {2}, 1.5),
              daw_gui::noteResizeByLine(99, 9, {1, 3}, -0.5),
              daw_gui::noteVelocityLine(99, 9, {1}, 80),
@@ -408,7 +431,7 @@ TEST_CASE("a click on the grid draws a note a grid step long in the cell under i
   selection.add(clip.notes[0]);
   NoteDrag drag;
   drag.press(view, kTrack, clip, selection, beatX(view, 11.6), keyY(view, 62), false,
-             0.25);
+             snapOf(0.25));
   CHECK(drag.kind() == NoteDrag::Kind::Draw);
   CHECK(drag.start() == 11.5);
   CHECK(drag.length() == 0.25);
@@ -427,7 +450,8 @@ TEST_CASE("a drag on the grid stretches the drawn note along the grid") {
   const ClipView clip = riff();
   daw_gui::NoteSelection selection;
   NoteDrag drag;
-  drag.press(view, kTrack, clip, selection, beatX(view, 12.1), keyY(view, 48), false, 1);
+  drag.press(view, kTrack, clip, selection, beatX(view, 12.1), keyY(view, 48), false,
+             snapOf(1));
   CHECK(drag.start() == 12);
   drag.move(view, beatX(view, 14.4), keyY(view, 50));
   CHECK(drag.dragging());
@@ -441,7 +465,7 @@ TEST_CASE("a drag on the grid stretches the drawn note along the grid") {
 
   SUBCASE("with no snap, to a thousandth") {
     drag.press(view, kTrack, clip, selection, beatX(view, 12.1), keyY(view, 48), false,
-               0);
+               snapOf(0));
     CHECK(drag.start() == doctest::Approx(12.1));
     CHECK(drag.length() == 0.125);
     drag.move(view, beatX(view, 13.35), keyY(view, 48));
@@ -449,7 +473,7 @@ TEST_CASE("a drag on the grid stretches the drawn note along the grid") {
   }
   SUBCASE("not before the clip's content begins") {
     drag.press(view, kTrack, clip, selection, beatX(view, 3.5), keyY(view, 48), false,
-               1);
+               snapOf(1));
     CHECK(drag.kind() == NoteDrag::Kind::None);
     CHECK_FALSE(drag.release(selection));
   }
@@ -462,7 +486,7 @@ TEST_CASE("a note dragged gives one move to the snapped time and the key under i
   NoteDrag drag;
   // Note 3 at beat 10, key 67, grabbed a quarter beat in.
   drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
-             0.5);
+             snapOf(0.5));
   CHECK(drag.kind() == NoteDrag::Kind::Move);
   CHECK(selection.numbers(clip) == Numbers{3});
   drag.move(view, beatX(view, 10.27), keyY(view, 67));
@@ -483,14 +507,14 @@ TEST_CASE("a note dragged gives one move to the snapped time and the key under i
     selection.clear();
     for (const auto& each : clip.notes) selection.add(each);
     drag.press(view, kTrack, clip, selection, beatX(view, 9.5), keyY(view, 64), false,
-               0.5);
+               snapOf(0.5));
     CHECK(selection.numbers(clip) == Numbers{1, 2, 3, 4});
     CHECK_FALSE(drag.release(selection));
     CHECK(selection.numbers(clip) == Numbers{2});
   }
   SUBCASE("a drag back to where it began sends nothing") {
     drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
-               0.5);
+               snapOf(0.5));
     drag.move(view, beatX(view, 13), keyY(view, 60));
     drag.move(view, beatX(view, 10.3), keyY(view, 67));
     CHECK(drag.dragging());
@@ -498,7 +522,7 @@ TEST_CASE("a note dragged gives one move to the snapped time and the key under i
   }
   SUBCASE("Escape sends nothing") {
     drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
-               0.5);
+               snapOf(0.5));
     drag.move(view, beatX(view, 13), keyY(view, 60));
     drag.cancel();
     CHECK(drag.kind() == NoteDrag::Kind::None);
@@ -513,7 +537,8 @@ TEST_CASE("a box selection then a drag gives one command naming every selected n
   NoteDrag drag;
   // With the modifier, from empty space: a box over notes 2 and 3 (beats 9 to
   // 11, keys 64 and 67), not over 1 or 4.
-  drag.press(view, kTrack, clip, selection, beatX(view, 9.2), keyY(view, 68), true, 0.25);
+  drag.press(view, kTrack, clip, selection, beatX(view, 9.2), keyY(view, 68), true,
+             snapOf(0.25));
   CHECK(drag.kind() == NoteDrag::Kind::Box);
   drag.move(view, beatX(view, 10.5), keyY(view, 63));
   CHECK(drag.boxFrom() == doctest::Approx(9.2));
@@ -525,7 +550,7 @@ TEST_CASE("a box selection then a drag gives one command naming every selected n
   // The modifier on note 4 adds it, and on note 3 takes it out again.
   const auto modifierPress = [&](double beat, int key) {
     drag.press(view, kTrack, clip, selection, beatX(view, beat), keyY(view, key), true,
-               0.25);
+               snapOf(0.25));
   };
   modifierPress(11.1, 72);
   CHECK(drag.kind() == NoteDrag::Kind::None);
@@ -536,7 +561,7 @@ TEST_CASE("a box selection then a drag gives one command naming every selected n
   // A drag of note 3 moves all three: the first, note 2, from beat 9 by the
   // same 1.5 beats and down three keys.
   drag.press(view, kTrack, clip, selection, beatX(view, 10.1), keyY(view, 67), false,
-             0.25);
+             snapOf(0.25));
   drag.move(view, beatX(view, 11.6), keyY(view, 64));
   CHECK(drag.beats() == 1.5);
   CHECK(drag.keys() == -3);
@@ -550,7 +575,8 @@ TEST_CASE("a move stops at the content's start and at the keys' ends") {
   for (const auto& each : clip.notes) selection.add(each);
   NoteDrag drag;
   // Note 1 starts the content at its beat 4 (timeline 8): no earlier.
-  drag.press(view, kTrack, clip, selection, beatX(view, 10.2), keyY(view, 67), false, 1);
+  drag.press(view, kTrack, clip, selection, beatX(view, 10.2), keyY(view, 67), false,
+             snapOf(1));
   drag.move(view, beatX(view, 2), keyY(view, 67));
   CHECK(drag.beats() == -4);
   drag.move(view, beatX(view, 2), view.keys.y(127) - 500);
@@ -566,7 +592,7 @@ TEST_CASE("a note's end dragged resizes it, and several by the same change") {
   NoteDrag drag;
   // Note 2 ends at beat 10.
   drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
-             0.5);
+             snapOf(0.5));
   CHECK(drag.kind() == NoteDrag::Kind::Resize);
   drag.move(view, beatX(view, 11.3), keyY(view, 70));
   CHECK(drag.change() == 1.5);
@@ -575,7 +601,7 @@ TEST_CASE("a note's end dragged resizes it, and several by the same change") {
 
   // Never shorter than a grid step.
   drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
-             0.5);
+             snapOf(0.5));
   drag.move(view, beatX(view, 5), keyY(view, 64));
   CHECK(drag.change() == -0.5);
   CHECK(drag.release(selection) == "note resize #7 #9 2 0.5");
@@ -584,11 +610,11 @@ TEST_CASE("a note's end dragged resizes it, and several by the same change") {
   // leaves the shortest at least a grid step.
   selection.add(clip.notes[0]);
   drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
-             0.25);
+             snapOf(0.25));
   drag.move(view, beatX(view, 10.6), keyY(view, 64));
   CHECK(drag.release(selection) == "note resize #7 #9 1-2 +0.5");
   drag.press(view, kTrack, clip, selection, beatX(view, 10) - 2, keyY(view, 64), false,
-             0.25);
+             snapOf(0.25));
   drag.move(view, beatX(view, 9.1), keyY(view, 64));
   CHECK(drag.change() == -0.25);
   CHECK(drag.release(selection) == "note resize #7 #9 1-2 -0.25");
@@ -777,7 +803,7 @@ TEST_CASE("the lines a drag sends move, resize and remove the notes in the sessi
   const std::vector<std::pair<double, int>> phrase{{8, 60}, {9, 64}, {10, 67}, {11, 72}};
   for (const auto& [beat, key] : phrase) {
     drag.press(view, track, clipOf(), selection, beatX(view, beat + 0.1), keyY(view, key),
-               false, 0.5);
+               false, snapOf(0.5));
     run(*drag.release(selection));
   }
   REQUIRE(clipOf().notes.size() == 4);
@@ -785,13 +811,13 @@ TEST_CASE("the lines a drag sends move, resize and remove the notes in the sessi
 
   // Box notes 2 and 3, then drag them a beat later and a key up.
   drag.press(view, track, clipOf(), selection, beatX(view, 8.9), keyY(view, 68), true,
-             0.5);
+             snapOf(0.5));
   drag.move(view, beatX(view, 10.2), keyY(view, 63));
   CHECK_FALSE(drag.release(selection));
   selection.toggle(clipOf().notes[3]);
   REQUIRE(selection.numbers(clipOf()) == Numbers{2, 3});
   drag.press(view, track, clipOf(), selection, beatX(view, 9.2), keyY(view, 64), false,
-             0.5);
+             snapOf(0.5));
   drag.move(view, beatX(view, 10.2), keyY(view, 65));
   run(*drag.release(selection));
   ClipView clip = clipOf();
@@ -803,7 +829,7 @@ TEST_CASE("the lines a drag sends move, resize and remove the notes in the sessi
 
   // Their ends a half beat longer, then both removed.
   drag.press(view, track, clip, selection, beatX(view, 10.5) - 2, keyY(view, 65), false,
-             0.5);
+             snapOf(0.5));
   drag.move(view, beatX(view, 11), keyY(view, 65));
   run(*drag.release(selection));
   CHECK(clipOf().notes[1].length == 1);
@@ -822,7 +848,7 @@ TEST_CASE("a note drag or a right-drag let go with a line keeps its preview, pen
   // while the move is pending, and nothing moves it, sends it again or cancels
   // it. The notes it acts on are those it was given at the press.
   drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
-             0.5);
+             snapOf(0.5));
   CHECK(drag.pressed());
   drag.move(view, beatX(view, 12.95), keyY(view, 69));
   CHECK(drag.release(selection) == "note move #7 #9 3 4:1.5 69");
@@ -847,7 +873,7 @@ TEST_CASE("a note drag or a right-drag let go with a line keeps its preview, pen
 
   // A click on empty grid draws a note: it is pending, though never dragged.
   drag.press(view, kTrack, clip, selection, beatX(view, 13.1), keyY(view, 62), false,
-             0.5);
+             snapOf(0.5));
   CHECK(drag.release(selection) == "note add #7 #9 4:2 0.5 62");
   CHECK(drag.pending());
   CHECK(drag.kind() == NoteDrag::Kind::Draw);
@@ -857,7 +883,7 @@ TEST_CASE("a note drag or a right-drag let go with a line keeps its preview, pen
   // A click on a note selects it and sends nothing: it ends at once. Held, a
   // drag does not settle.
   drag.press(view, kTrack, clip, selection, beatX(view, 10.25), keyY(view, 67), false,
-             0.5);
+             snapOf(0.5));
   drag.settle();
   CHECK(drag.pressed());
   CHECK_FALSE(drag.release(selection));
