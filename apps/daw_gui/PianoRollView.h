@@ -59,7 +59,7 @@ public:
   const NoteDrag& drag() const { return drag_; }
   const NoteErase& erase() const { return erase_; }
   const NoteSelection& selection() const { return selection_; }
-  double snap() const { return snap_; }
+  const Snap& snap() const { return snap_; }
   const Area& velocityField() const { return velocityField_; }
   const Area& snapField() const { return snapField_; }
   // The controller lane under the grid.
@@ -80,7 +80,7 @@ private:
   NoteSelection selection_;
   NoteDrag drag_;
   NoteErase erase_;
-  double snap_ = kStartSnap;
+  Snap snap_ = kStartSnap;
   // The clip shown, by its track's id and its own; a new one is shown whole.
   modular::NodeId track_ = modular::kNoNode;
   modular::NodeId clip_ = modular::kNoNode;

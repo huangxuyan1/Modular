@@ -22,7 +22,7 @@ std::optional<std::string> playheadSplit(const ViewData& view, modular::NodeId t
                                          modular::NodeId clip) {
   const ClipView* found = findClip(view, track, clip);
   if (!found || !view.transport.position) return std::nullopt;
-  return splitLine(track, *found, *view.transport.position);
+  return splitLine(track, *found, *view.transport.position, barsOf(view));
 }
 
 } // namespace
@@ -36,7 +36,7 @@ bool Window::typing() const {
 bool Window::pressed() const {
   if (lanes_.pressed()) return true;
   return drag_.pressed() || edit_.pressed() || ruler_.pressed() || box_.pressed() ||
-         piano_.dragging();
+         piano_.dragging() || signatureDrag_.pressed();
 }
 
 void Window::editKeys() {
@@ -61,7 +61,7 @@ void Window::splitAtPlayhead(Selection target) {
 
 void Window::duplicate(Selection target) {
   if (const ClipView* found = findClip(console_.view(), target.track, target.clip))
-    send(duplicateLine(target.track, *found));
+    send(duplicateLine(target.track, *found, barsOf(console_.view())));
 }
 
 void Window::drawEditMenu() {
@@ -104,12 +104,13 @@ void Window::drawClipEditItems() {
   if (ImGui::MenuItem("Split at playhead", "Ctrl+E", false, idle && atPlayhead))
     send(*atPlayhead);
   // At the grid line nearest where the menu was opened.
-  const double grid = gridOf(arrangement_.timeline);
-  const auto here = clip ? splitLine(target.track, *clip, snapNearest(menuBeat_, grid))
-                         : std::nullopt;
+  const Bars bars = barsOf(view);
+  const Grid grid = gridOf(arrangement_.timeline, bars);
+  const auto here =
+      clip ? splitLine(target.track, *clip, grid.nearest(menuBeat_), bars) : std::nullopt;
   if (ImGui::MenuItem("Split here", nullptr, false, idle && here)) send(*here);
   if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, idle && clip))
-    send(duplicateLine(target.track, *clip));
+    send(duplicateLine(target.track, *clip, bars));
 }
 
 } // namespace daw_gui

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Arrangement.h"
+#include "Signatures.h"
 #include "ViewData.h"
 
 // The arrangement's clip edits as plain C++, with no toolkit type: a new clip,
@@ -18,14 +19,15 @@ namespace daw_gui {
 // One edge of a clip's window.
 enum class Edge { Start, End };
 
-// The lines. A copy's line names the track it goes to only when that is not
-// the clip's own.
-std::string clipNewLine(modular::NodeId track, double beat);
+// The lines, each position written through the song's bars. A copy's line
+// names the track it goes to only when that is not the clip's own.
+std::string clipNewLine(modular::NodeId track, double beat, const Bars& bars);
 std::string clipTrimLine(modular::NodeId track, modular::NodeId clip, Edge edge,
-                         double beat);
-std::string clipSplitLine(modular::NodeId track, modular::NodeId clip, double beat);
+                         double beat, const Bars& bars);
+std::string clipSplitLine(modular::NodeId track, modular::NodeId clip, double beat,
+                          const Bars& bars);
 std::string clipCopyLine(modular::NodeId track, modular::NodeId clip, double beat,
-                         modular::NodeId to);
+                         modular::NodeId to, const Bars& bars);
 
 // The clip of the track the ids name, or nothing when the view has no such
 // clip.
@@ -41,9 +43,11 @@ std::optional<std::string> newClipLine(const ArrangementView& view,
 // The split of the clip at `beat`, when that lies inside its window, after its
 // start and before its end; nothing otherwise.
 std::optional<std::string> splitLine(modular::NodeId track,
-                                     const modular::daw::ClipView& clip, double beat);
+                                     const modular::daw::ClipView& clip, double beat,
+                                     const Bars& bars);
 // A copy of the clip on its own track, starting where the clip ends.
-std::string duplicateLine(modular::NodeId track, const modular::daw::ClipView& clip);
+std::string duplicateLine(modular::NodeId track, const modular::daw::ClipView& clip,
+                          const Bars& bars);
 
 // How near to a clip's edge, in pixels inside it, a press takes the edge rather
 // than the clip: at most a third of the clip's width, so the middle of a
@@ -63,7 +67,8 @@ std::optional<EdgeHit> edgeAt(const ArrangementView& view,
 // A drag that trims a clip by an edge, or copies it to another place. Like
 // Drag, it becomes a drag once the pointer has moved kDragPixels, is given the
 // arrangement as it stands at each event and keeps its own preview until the
-// release, and after it while its line is pending.
+// release, and after it while its line is pending. It snaps to the bars of
+// the view data read at the press.
 class ClipEdit {
 public:
   enum class Kind { None, Trim, Copy };
@@ -118,6 +123,7 @@ private:
   float pressX_ = 0, pressY_ = 0;
   double grabBeat_ = 0;
   modular::daw::ClipView from_, preview_;
+  Bars bars_;
 };
 
 } // namespace daw_gui

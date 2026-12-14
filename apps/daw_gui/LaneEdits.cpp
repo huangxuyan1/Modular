@@ -139,14 +139,16 @@ std::string laneEnableLine(const LaneKey& lane) {
   return "lane enable " + laneWords(lane);
 }
 
-std::string pointAddLine(const LaneKey& lane, double beat, const std::string& value) {
-  return "point add " + laneWords(lane) + ' ' + positionText(beat) + ' ' + value;
+std::string pointAddLine(const LaneKey& lane, double beat, const std::string& value,
+                         const Bars& bars) {
+  return "point add " + laneWords(lane) + ' ' + positionText(beat, bars) + ' ' + value;
 }
 
 std::string pointMoveLine(const LaneKey& lane, const std::vector<std::size_t>& numbers,
-                          double beat, const std::optional<std::string>& value) {
+                          double beat, const std::optional<std::string>& value,
+                          const Bars& bars) {
   std::string line = "point move " + laneWords(lane) + ' ' + noteNumbersText(numbers) +
-                     ' ' + positionText(beat);
+                     ' ' + positionText(beat, bars);
   if (value) line += ' ' + *value;
   return line;
 }
@@ -433,7 +435,7 @@ void PointDrag::update(float x, float y, bool free) {
   const auto& points = shown_.lane.points;
   if (kind_ == Kind::Add) {
     const double beat = timeline.beat(x);
-    beat_ = free ? thousandth(beat) : snapNearest(beat, shown_.grid);
+    beat_ = free ? thousandth(beat) : shown_.grid.nearest(beat);
     const std::string word = valueWord(scale, valueAtY(scale, row, y));
     valueWord_ = word;
     value_ = wordValue(scale, word);
@@ -471,7 +473,7 @@ void PointDrag::update(float x, float y, bool free) {
   // others keep their distance; none goes before the song's start.
   const LanePointView& grabbed = points[grabbed_];
   const double target = grabbed.beat + (timeline.beat(x) - timeline.beat(pressX_));
-  const double placed = free ? thousandth(target) : snapNearest(target, shown_.grid);
+  const double placed = free ? thousandth(target) : shown_.grid.nearest(target);
   double shift = placed - grabbed.beat;
   double earliest = grabbed.beat;
   for (const std::size_t i : moved_) earliest = std::min(earliest, points[i].beat);
@@ -552,14 +554,14 @@ std::optional<std::string> PointDrag::release(PointSelection& selection) {
   const auto& points = shown_.lane.points;
   std::optional<std::string> line;
   if (kind_ == Kind::Add) {
-    line = pointAddLine(shown_.key, beat_, *valueWord_);
+    line = pointAddLine(shown_.key, beat_, *valueWord_, shown_.grid.bars());
     selection.onlyNew(shown_.key, marks_);
   } else if (kind_ == Kind::Move && !dragging_) {
     selection.only(shown_.key, points[grabbed_]);
   } else if (kind_ == Kind::Move && changed_) {
     std::vector<std::size_t> numbers;
     for (const std::size_t i : moved_) numbers.push_back(points[i].number);
-    line = pointMoveLine(shown_.key, numbers, beat_, valueWord_);
+    line = pointMoveLine(shown_.key, numbers, beat_, valueWord_, shown_.grid.bars());
     selection.onlyNew(shown_.key, marks_);
   } else if (kind_ == Kind::Tension && dragging_ &&
              tension_ != points[grabbed_].tension) {

@@ -22,16 +22,8 @@ std::string presetWords(const std::string& preset) {
 
 } // namespace
 
-double gridOf(const Timeline& timeline) {
-  return timeline.pixelsPerBeat >= kBeatLinePixels ? 1.0 : kBeatsPerBar;
-}
-
-double snapNearest(double beat, double grid) {
-  return std::max(0.0, std::round(beat / grid) * grid);
-}
-
-double snapDown(double beat, double grid) {
-  return std::max(0.0, std::floor(beat / grid) * grid);
+Grid gridOf(const Timeline& timeline, const Bars& bars) {
+  return Grid::beats(bars, kBeatLinePixels / timeline.pixelsPerBeat);
 }
 
 std::string quotedWord(const std::string& text) {
@@ -63,13 +55,15 @@ std::string trackMoveLine(NodeId track, std::size_t place) {
 
 std::string trackRemoveLine(NodeId track) { return "track remove " + idText(track); }
 
-std::string clipImportLine(NodeId track, const std::string& midiFile, double beat) {
+std::string clipImportLine(NodeId track, const std::string& midiFile, double beat,
+                           const Bars& bars) {
   return "clip import " + idText(track) + ' ' + quotedWord(midiFile) + ' ' +
-         positionText(beat);
+         positionText(beat, bars);
 }
 
-std::string clipMoveLine(NodeId track, NodeId clip, double beat) {
-  return "clip move " + idText(track) + ' ' + idText(clip) + ' ' + positionText(beat);
+std::string clipMoveLine(NodeId track, NodeId clip, double beat, const Bars& bars) {
+  return "clip move " + idText(track) + ' ' + idText(clip) + ' ' +
+         positionText(beat, bars);
 }
 
 std::string clipRenameLine(NodeId track, NodeId clip, const std::string& name) {
@@ -93,8 +87,9 @@ std::optional<std::string> dropLine(const ArrangementView& view, const ViewData&
                                     float x, float y, const std::string& file) {
   const Hit hit = hitTest(view, data, x, y);
   if (hit.kind != Hit::Kind::Lane && hit.kind != Hit::Kind::Clip) return std::nullopt;
+  const Bars bars = barsOf(data);
   return clipImportLine(data.tracks[hit.track].id, file,
-                        snapDown(hit.beat, gridOf(view.timeline)));
+                        gridOf(view.timeline, bars).down(hit.beat), bars);
 }
 
 void Drag::press(const ArrangementView& view, const ViewData& data, float x, float y) {
@@ -104,6 +99,7 @@ void Drag::press(const ArrangementView& view, const ViewData& data, float x, flo
   track_ = data.tracks[hit.track].id;
   pressX_ = x;
   pressY_ = y;
+  bars_ = barsOf(data);
   if (hit.kind == Hit::Kind::Clip) {
     const ClipView& clip = data.tracks[hit.track].clips[hit.clip];
     kind_ = Kind::Clip;
@@ -122,8 +118,8 @@ void Drag::move(const ArrangementView& view, float x, float y) {
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
   if (kind_ == Kind::Clip) {
-    start_ = snapNearest(fromStart_ + view.timeline.beat(x) - grabBeat_,
-                         gridOf(view.timeline));
+    start_ = gridOf(view.timeline, bars_).nearest(fromStart_ + view.timeline.beat(x) -
+                                                  grabBeat_);
   } else {
     const long long row = std::clamp<long long>(rowAt(view, y), 0,
                                                 static_cast<long long>(tracks_) - 1);
@@ -135,7 +131,7 @@ std::optional<std::string> Drag::release() {
   if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   if (kind_ == Kind::Clip && dragging_ && start_ != fromStart_)
-    line = clipMoveLine(track_, clip_, start_);
+    line = clipMoveLine(track_, clip_, start_, bars_);
   else if (kind_ == Kind::Header && dragging_ && place_ != fromPlace_)
     line = trackMoveLine(track_, place_);
   if (line) pending_ = true;

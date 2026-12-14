@@ -300,18 +300,19 @@ ControllerHit hitControllerLane(const RollView& roll, const ControllerLane& lane
 }
 
 std::string controllerAddLine(NodeId track, NodeId clip, const std::string& controller,
-                              const std::vector<std::pair<double, int>>& messages) {
+                              const std::vector<std::pair<double, int>>& messages,
+                              const Bars& bars) {
   std::string line = controllerWords("add", track, clip, controller);
   for (const auto& [beat, value] : messages)
-    line += ' ' + positionText(beat) + ' ' + std::to_string(value);
+    line += ' ' + positionText(beat, bars) + ' ' + std::to_string(value);
   return line;
 }
 
 std::string controllerMoveLine(NodeId track, NodeId clip, const std::string& controller,
                                const std::vector<std::size_t>& numbers, double beat,
-                               std::optional<int> value) {
+                               std::optional<int> value, const Bars& bars) {
   std::string line = controllerWords("move", track, clip, controller) + ' ' +
-                     noteNumbersText(numbers) + ' ' + positionText(beat);
+                     noteNumbersText(numbers) + ' ' + positionText(beat, bars);
   if (value) line += ' ' + std::to_string(*value);
   return line;
 }
@@ -383,7 +384,7 @@ void ControllerSelection::keepOnly(const ClipView& clip,
 void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
                            NodeId track, const ClipView& clip,
                            ControllerSelection& selection, float x, float y,
-                           bool modifier, double snap) {
+                           bool modifier, const Grid& grid) {
   *this = ControllerDrag{};
   auto items = controllerItems(clip, lane.controller);
   const ControllerHit hit = hitControllerLane(roll, lane, items, x, y);
@@ -397,7 +398,7 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
   clip_ = clip;
   controller_ = lane.controller;
   origin_ = contentOrigin(clip);
-  snap_ = snap;
+  grid_ = grid;
   pressX_ = x;
   pressY_ = y;
   pressBeat_ = hit.beat;
@@ -471,12 +472,12 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
   if (isPedal(controller_)) {
     kind_ = Kind::Draw;
     between(hit.beat, 1, items_.size());
-    beat_ = std::max(snapBelow(hit.beat, snap), after_);
-    end_ = std::min(beat_ + shortestNote(snap), before_);
+    beat_ = std::max(grid_.down(hit.beat), after_);
+    end_ = std::min(beat_ + grid_.step(beat_), before_);
     return;
   }
   kind_ = Kind::Add;
-  beat_ = std::max(snapTo(hit.beat, snap), origin_);
+  beat_ = std::max(grid_.nearest(hit.beat), origin_);
   value_ = hit.value;
 }
 
@@ -486,23 +487,22 @@ void ControllerDrag::move(const RollView& roll, const ControllerLane& lane, floa
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
   const double beat = roll.timeline.beat(x);
-  const double shortest = shortestNote(snap_);
   switch (kind_) {
   case Kind::None:
     return;
   case Kind::Add:
-    beat_ = std::max(snapTo(beat, snap_), origin_);
+    beat_ = std::max(grid_.nearest(beat), origin_);
     value_ = lane.value(y);
     return;
   case Kind::Draw:
-    end_ = std::min(std::max(snapTo(beat, snap_), beat_ + shortest), before_);
+    end_ = std::min(std::max(grid_.nearest(beat), beat_ + grid_.step(beat_)), before_);
     return;
   case Kind::Start:
   case Kind::End: {
     // Never shorter than a grid step, unless the block already was.
     const ControllerItem& item = items_[grabbed_];
-    const double least = std::min(shortest, item.to - item.from);
-    const double to = snapTo(beat, snap_);
+    const double least = std::min(grid_.step(item.from), item.to - item.from);
+    const double to = grid_.nearest(beat);
     beat_ = kind_ == Kind::Start ? std::min(std::max(to, after_), item.to - least)
                                  : std::max(std::min(to, before_), item.from + least);
     return;
@@ -511,7 +511,7 @@ void ControllerDrag::move(const RollView& roll, const ControllerLane& lane, floa
     break;
   }
   const ControllerItem& grabbed = items_[grabbed_];
-  const double to = snapTo(grabbed.from + beat - pressBeat_, snap_);
+  const double to = grid_.nearest(grabbed.from + beat - pressBeat_);
   double earliest = kNever;
   int lowest = mostControllerValue(controller_);
   int highest = leastControllerValue(controller_);
@@ -540,13 +540,14 @@ std::optional<std::string> ControllerDrag::release(ControllerSelection& selectio
   case Kind::None:
     break;
   case Kind::Add:
-    line = controllerAddLine(track_, clip, controller_, {{beat_, value_}});
+    line = controllerAddLine(track_, clip, controller_, {{beat_, value_}}, grid_.bars());
     selection.onlyNew(beat_ - origin_, 1);
     break;
   case Kind::Draw:
     if (end_ > beat_) {
       line = controllerAddLine(track_, clip, controller_,
-                               {{beat_, kPressValue}, {end_, kReleaseValue}});
+                               {{beat_, kPressValue}, {end_, kReleaseValue}},
+                               grid_.bars());
       selection.onlyNew(beat_ - origin_, 1);
     }
     break;
@@ -558,7 +559,8 @@ std::optional<std::string> ControllerDrag::release(ControllerSelection& selectio
       const auto& [at, value] = messages_[numbers.front() - 1];
       line = controllerMoveLine(track_, clip, controller_, numbers, origin_ + at + beats_,
                                 values_ != 0 ? std::optional<int>(value + values_)
-                                             : std::nullopt);
+                                             : std::nullopt,
+                                grid_.bars());
       selection.shift(beats_);
     }
     break;
@@ -568,7 +570,8 @@ std::optional<std::string> ControllerDrag::release(ControllerSelection& selectio
     const bool start = kind_ == Kind::Start;
     if (dragging_ && beat_ != (start ? item.from : item.to)) {
       const std::size_t number = start ? item.numbers.front() : item.numbers.back();
-      line = controllerMoveLine(track_, clip, controller_, {number}, beat_, std::nullopt);
+      line = controllerMoveLine(track_, clip, controller_, {number}, beat_, std::nullopt,
+                                grid_.bars());
       if (start) selection.onlyNew(beat_ - origin_, item.channel);
     }
     break;

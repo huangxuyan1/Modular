@@ -100,16 +100,16 @@ std::string otherText(const modular::daw::OtherView& other) {
   return text;
 }
 
-// The width of the transport bar's counter: its longest text up to bar 999,
-// "999.4.4", with every digit the font's widest, since the window's font need
-// not give every digit one width.
-float counterSlotWidth() {
+// The width of the transport bar's counter: its longest text up to bar 999 in
+// the song's bars, "999.4.4" in 4/4, with every digit the font's widest, since
+// the window's font need not give every digit one width.
+float counterSlotWidth(const Bars& bars) {
   char widest = '0';
   for (char digit = '1'; digit <= '9'; ++digit)
     if (ImGui::CalcTextSize(&digit, &digit + 1).x >
         ImGui::CalcTextSize(&widest, &widest + 1).x)
       widest = digit;
-  std::string longest = kLongestCounter;
+  std::string longest = longestCounter(bars);
   std::replace_if(
       longest.begin(), longest.end(), [](char c) { return c >= '0' && c <= '9'; },
       widest);
@@ -165,36 +165,37 @@ struct TrackLook {
   modular::NodeId renamedClip = modular::kNoNode;
 };
 
-void drawRuler(ImDrawList* draw, const ArrangementView& view) {
+void drawRuler(ImDrawList* draw, const ArrangementView& view, const Bars& bars) {
   const ArrangementFrame& frame = view.frame;
   const Timeline& timeline = view.timeline;
   draw->AddRectFilled(topLeft(frame.ruler), bottomRight(frame.ruler),
                       ImGui::GetColorU32(ImGuiCol_FrameBg));
-  // Every bar a line; a number on every bar, or every second or fourth one
-  // when they would crowd.
-  const double barWidth = kBeatsPerBar * timeline.pixelsPerBeat;
-  int every = 1;
-  while (barWidth * every < ImGui::GetFontSize() * kBarLabelLines) every *= 2;
-  const double right = frame.lanes.x + frame.lanes.width;
+  // The signature lane under it, which its bar lines cross (WindowSignatures.cpp
+  // draws its changes).
+  draw->AddRectFilled(topLeft(frame.signatureLane), bottomRight(frame.signatureLane),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg, 0.6f));
+  // On the song's bars: a faint line for each bar's own beat once it is
+  // kBeatLinePixels wide; a line and a number on every bar, or every second or
+  // fourth one of a signature when they would crowd.
+  const float right = frame.lanes.x + frame.lanes.width;
+  const double from = timeline.beat(frame.lanes.x);
+  const double to = timeline.beat(right);
   const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator);
   const ImU32 faint = ImGui::GetColorU32(ImGuiCol_Separator, 0.35f);
   const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
-  const auto first = static_cast<long long>(std::floor(timeline.scroll / kBeatsPerBar));
-  for (long long bar = first;; ++bar) {
-    const float x = timeline.x(static_cast<double>(bar) * kBeatsPerBar);
-    if (x >= right) break;
-    if (timeline.pixelsPerBeat >= kBeatLinePixels) {
-      for (int beat = 1; beat < static_cast<int>(kBeatsPerBar); ++beat) {
-        const float at = x + static_cast<float>(beat) * timeline.pixelsPerBeat;
-        if (at >= frame.lanes.x && at < right)
-          draw->AddLine({at, frame.lanes.y}, {at, frame.lanes.y + frame.lanes.height},
-                        faint);
-      }
-    }
-    if (x < frame.lanes.x || bar % every != 0) continue;
+  for (const GridLine& at :
+       gridLines(bars, from, to, kBeatLinePixels / timeline.pixelsPerBeat)) {
+    if (at.kind == GridLine::Kind::Bar) continue;
+    const float x = timeline.x(at.beat);
+    draw->AddLine({x, frame.lanes.y}, {x, frame.lanes.y + frame.lanes.height}, faint);
+  }
+  for (const NumberedBar& bar :
+       numberedBars(bars, from, to,
+                    ImGui::GetFontSize() * kBarLabelLines / timeline.pixelsPerBeat)) {
+    const float x = timeline.x(bar.start);
     draw->AddLine({x, frame.ruler.y}, {x, frame.lanes.y + frame.lanes.height}, line);
-    label({x, frame.ruler.y, static_cast<float>(barWidth * every), frame.ruler.height},
-          std::to_string(bar + 1), text);
+    label({x, frame.ruler.y, timeline.x(bar.end) - x, frame.ruler.height},
+          std::to_string(bar.bar), text);
   }
 }
 
@@ -350,6 +351,7 @@ void Window::draw() {
   // gives way to the view data its line produced.
   if (!console_.busy()) {
     ruler_.settle();
+    signatureDrag_.settle();
     drag_.settle();
     edit_.settle();
     mixer_.settle();
@@ -482,11 +484,13 @@ void Window::drawTransport() {
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   const auto shown = playhead();
-  const std::string counter = shown ? counterText(*shown) : "-";
+  const Bars bars = barsOf(view);
+  const std::string counter = shown ? counterText(*shown, bars) : "-";
   const float slotStart = ImGui::GetCursorPosX();
   ImGui::TextUnformatted(counter.c_str());
   ImGui::SetItemTooltip("Bar . Beat . Sixteenth");
-  const float slot = std::max(counterSlotWidth(), ImGui::CalcTextSize(counter.c_str()).x);
+  const float slot =
+      std::max(counterSlotWidth(bars), ImGui::CalcTextSize(counter.c_str()).x);
 
   ImGui::SameLine(slotStart + slot, ImGui::GetStyle().ItemSpacing.x);
   ImGui::TextUnformatted("Tempo");
@@ -546,6 +550,7 @@ void Window::drawArrangement() {
   draw->ChannelsSplit(2);
   draw->ChannelsSetCurrent(1);
   drawRename(view);
+  drawSignatureForm(view);
   mixer_.drawHeaders(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
   modulators_.drawControls(arrangement_, playhead());
@@ -560,8 +565,9 @@ void Window::drawArrangement() {
 
   const ArrangementFrame& frame = arrangement_.frame;
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.lanes), true);
-  drawRuler(draw, arrangement_);
+  drawRuler(draw, arrangement_, barsOf(view));
   draw->PopClipRect();
+  drawSignatureLane(view);
   draw->PushClipRect(topLeft(frame.loopStrip), bottomRight(frame.loopStrip), true);
   if (auto loop = shownLoop(view)) {
     if (loopSent_) loop->on = *loopSent_;
@@ -651,6 +657,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (hit.kind == Hit::Kind::Ruler) {
       // The playhead, or a loop handle in the loop strip; its line on release.
       if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
+    } else if (hit.kind == Hit::Kind::SignatureLane) {
+      // A time signature change, moved along the lane; its line on release.
+      if (!console_.busy()) signatureDrag_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
       // With Ctrl, the clip joins the selection or leaves it on release.
       if (io.KeyCtrl) ctrlClip_ = pressedOn;
@@ -675,13 +684,18 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (!console_.busy() && !edit_.press(arrangement_, view, x, y, io.KeyCtrl))
       drag_.press(arrangement_, view, x, y);
     // A double click on a clip or a header edits its name in place; on an
-    // empty lane it makes a clip there.
+    // empty lane it makes a clip there; on the signature lane it opens the
+    // signature at the bar there for typing.
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
         drag_.cancel();
         edit_.cancel();
         ctrlClip_.reset();
         startRename(view, pressedOn);
+      } else if (hit.kind == Hit::Kind::SignatureLane) {
+        signatureDrag_.cancel();
+        if (const auto target = laneTarget(arrangement_, view, x, y))
+          startSignatureForm(*target);
       } else if (const auto line = newClipLine(arrangement_, view, x, y)) {
         box_.cancel();
         send(*line);
@@ -706,6 +720,10 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ruler_.cancel();
     else ruler_.move(arrangement_, x, y);
   }
+  if (ImGui::IsItemActive() && signatureDrag_.pressed()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) signatureDrag_.cancel();
+    else signatureDrag_.move(arrangement_, x, y);
+  }
   if (ImGui::IsItemDeactivated()) {
     if (ctrlClip_) {
       // A copy dragged selects its source alone, as a press without Ctrl does.
@@ -718,17 +736,20 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (const auto line = drag_.release(); line && !send(*line)) drag_.settle();
     if (const auto line = edit_.release(); line && !send(*line)) edit_.settle();
     if (const auto line = ruler_.release(); line && !send(*line)) ruler_.settle();
+    if (const auto line = signatureDrag_.release(); line && !send(*line))
+      signatureDrag_.settle();
     box_.release(selection_);
     lanes_.release();
   }
 
   if (!ImGui::IsItemHovered()) return;
-  // Over a clip's edge or a loop handle, and while trimming or dragging a
-  // handle, the pointer shows the edge moves.
-  const bool edge =
-      edgeAt(arrangement_, view, x, y) || handleAt(arrangement_, view, x, y);
+  // Over a clip's edge, a loop handle or a time signature change that moves,
+  // and while trimming or dragging one, the pointer shows the edge moves.
+  const auto marker = markerAt(arrangement_, barsOf(view), x, y);
+  const bool edge = edgeAt(arrangement_, view, x, y) ||
+                    handleAt(arrangement_, view, x, y) || (marker && *marker > 0);
   if ((edit_.pressed() && edit_.kind() == ClipEdit::Kind::Trim) || ruler_.holdsHandle() ||
-      (!pressed() && edge))
+      signatureDrag_.pressed() || (!pressed() && edge))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {
@@ -749,6 +770,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       lanes_.rightClick(arrangement_, hit, x, y);
     } else if (hit.kind == Hit::Kind::Modulator) {
       modulators_.rightClick(arrangement_, hit);
+    } else if (const auto target = laneTarget(arrangement_, view, x, y)) {
+      signatureTarget_ = *target;
+      ImGui::OpenPopup("##signature menu");
     }
   }
   // The wheel scrolls the tracks; with Shift, or sideways, it scrolls time;
@@ -790,6 +814,7 @@ void Window::drawMenus() {
     lanes_.drawControlList(menuTarget_.track);
     ImGui::EndPopup();
   }
+  drawSignatureMenu();
 }
 
 void Window::startRename(const ViewData& view, Selection target) {

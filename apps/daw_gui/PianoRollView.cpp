@@ -148,7 +148,9 @@ void PianoRollView::draw(modular::NodeId trackId, modular::NodeId clipId,
     drawNotes(*clip, playhead);
     drawKeyboard();
     // A press in the lane takes the selection from the notes.
-    if (lane_.draw(roll_, *track, *clip, playhead, snap_)) selection_.clear();
+    if (lane_.draw(roll_, *track, *clip, playhead,
+                   snapGrid(snap_, barsOf(console_.view()))))
+      selection_.clear();
   }
   ImGui::EndChild();
 }
@@ -164,11 +166,11 @@ void PianoRollView::drawTopBar(const TrackView& track, const ClipView& clip) {
   const auto& choices = snapChoices();
   const char* current = "Off";
   for (const SnapChoice& choice : choices)
-    if (choice.beats == snap_) current = choice.name;
+    if (choice.snap == snap_) current = choice.name;
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("Beat").x * 2.5f);
   if (ImGui::BeginCombo("##snap", current)) {
     for (const SnapChoice& choice : choices)
-      if (ImGui::Selectable(choice.name, choice.beats == snap_)) snap_ = choice.beats;
+      if (ImGui::Selectable(choice.name, choice.snap == snap_)) snap_ = choice.snap;
     ImGui::EndCombo();
   }
   snapField_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y,
@@ -269,7 +271,8 @@ void PianoRollView::pointer(const TrackView& track, const ClipView& clip) {
     if (GImGui->ActiveIdMouseButton == ImGuiMouseButton_Right)
       erase_.press(roll_, track.id, clip, x, y);
     else
-      drag_.press(roll_, track.id, clip, selection_, x, y, io.KeyCtrl, snap_);
+      drag_.press(roll_, track.id, clip, selection_, x, y, io.KeyCtrl,
+                  snapGrid(snap_, barsOf(console_.view())));
   }
   if (ImGui::IsItemActive() && dragging()) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -337,20 +340,18 @@ void PianoRollView::drawGrid(const ClipView& clip) {
       draw->AddLine({frame.grid.x, y + roll_.keys.pixelsPerKey},
                     {right, y + roll_.keys.pixelsPerKey}, faint);
   }
-  // A line per bar, fainter ones per beat and per grid step while they fit.
-  const double step = snap_ > 0 && snap_ < 1 ? snap_ : 1.0;
-  const bool steps = step * timeline.pixelsPerBeat >= kSnapLinePixels;
-  const bool beats = timeline.pixelsPerBeat >= kSnapLinePixels;
-  const auto first = static_cast<long long>(std::floor(timeline.scroll / step));
-  for (long long i = first;; ++i) {
-    const double beat = static_cast<double>(i) * step;
-    const float x = timeline.x(beat);
-    if (x >= right) break;
-    const bool barLine = std::fmod(beat, kBeatsPerBar) == 0;
-    const bool beatLine = std::fmod(beat, 1.0) == 0;
-    if (barLine) draw->AddLine({x, frame.grid.y}, {x, bottom}, line);
-    else if (beatLine && beats) draw->AddLine({x, frame.grid.y}, {x, bottom}, faint);
-    else if (!beatLine && steps) draw->AddLine({x, frame.grid.y}, {x, bottom}, fainter);
+  // A line per bar, fainter ones per beat of the bar's own and per grid step
+  // while they fit, on the song's bars.
+  const Bars bars = barsOf(console_.view());
+  const double step = snap_.kind == Grid::Kind::Notes ? snap_.length : 0.0;
+  for (const GridLine& at :
+       gridLines(bars, timeline.scroll, timeline.beat(right),
+                 kSnapLinePixels / timeline.pixelsPerBeat, step)) {
+    const float x = timeline.x(at.beat);
+    const ImU32 colour = at.kind == GridLine::Kind::Bar    ? line
+                         : at.kind == GridLine::Kind::Beat ? faint
+                                                           : fainter;
+    draw->AddLine({x, frame.grid.y}, {x, bottom}, colour);
   }
   // Shade the time the clip's window does not play, darker before its content.
   const float windowLeft = timeline.x(clip.start);
@@ -368,18 +369,13 @@ void PianoRollView::drawGrid(const ClipView& clip) {
   draw->PushClipRect(topLeft(frame.ruler), bottomRight(frame.ruler), true);
   draw->AddRectFilled(topLeft(frame.ruler), bottomRight(frame.ruler),
                       ImGui::GetColorU32(ImGuiCol_FrameBg));
-  const double barWidth = kBeatsPerBar * timeline.pixelsPerBeat;
-  int every = 1;
-  while (barWidth * every < ImGui::GetFontSize() * kBarLabelLines) every *= 2;
-  const auto firstBar =
-      static_cast<long long>(std::floor(timeline.scroll / kBeatsPerBar));
-  for (long long bar = firstBar;; ++bar) {
-    const float x = timeline.x(static_cast<double>(bar) * kBeatsPerBar);
-    if (x >= right) break;
-    if (bar % every != 0) continue;
+  for (const NumberedBar& bar :
+       numberedBars(bars, timeline.scroll, timeline.beat(right),
+                    ImGui::GetFontSize() * kBarLabelLines / timeline.pixelsPerBeat)) {
+    const float x = timeline.x(bar.start);
     draw->AddLine({x, frame.ruler.y}, {x, frame.ruler.y + frame.ruler.height}, line);
-    text({x, frame.ruler.y, static_cast<float>(barWidth * every), frame.ruler.height},
-         std::to_string(bar + 1), ImGui::GetColorU32(ImGuiCol_Text));
+    text({x, frame.ruler.y, timeline.x(bar.end) - x, frame.ruler.height},
+         std::to_string(bar.bar), ImGui::GetColorU32(ImGuiCol_Text));
   }
   draw->PopClipRect();
 }

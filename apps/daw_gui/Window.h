@@ -16,6 +16,7 @@
 #include "ModulatorsView.h"
 #include "PianoRollView.h"
 #include "Selection.h"
+#include "SignatureLane.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -82,6 +83,9 @@ public:
   // user set them: window layout, never in the project.
   const Layout& layout() const { return layout_; }
   const BottomPane& bottomPane() const { return pane_; }
+  // A time signature change dragged along the lane under the ruler, or let go
+  // with its line pending, if any, and its preview.
+  const SignatureDrag& signatureDrag() const { return signatureDrag_; }
 
 private:
   void keys();
@@ -115,9 +119,9 @@ private:
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
   // Whether a press on the arrangement has taken a clip, an edge, a header,
-  // the ruler or empty lane space for a box, or one on the piano roll's grid a
-  // note or its end, or its right button the notes it passes, dragged yet or
-  // not.
+  // the ruler, a time signature change or empty lane space for a box, or one on
+  // the piano roll's grid a note or its end, or its right button the notes it
+  // passes, dragged yet or not.
   bool pressed() const;
   void editKeys();
   void drawEditMenu();
@@ -125,6 +129,12 @@ private:
   void drawClipEditItems();
   void splitAtPlayhead(Selection target);
   void duplicate(Selection target);
+  // The signature lane under the ruler (WindowSignatures.cpp): its changes,
+  // a change dragged, its menu and the signature typed at a bar.
+  void drawSignatureLane(const modular::daw::ViewData& view);
+  void drawSignatureMenu();
+  void drawSignatureForm(const modular::daw::ViewData& view);
+  void startSignatureForm(const LaneTarget& target);
 
   Console& console_;
   // The system's soundfont chooser; the File menu has the rest.
@@ -140,6 +150,18 @@ private:
   Drag drag_;
   ClipEdit edit_;
   RulerPress ruler_;
+  SignatureDrag signatureDrag_;
+  // The bar the signature lane's menu was opened at, and a signature being
+  // typed at a bar, until Enter or a click elsewhere sends it and Escape drops
+  // it.
+  LaneTarget signatureTarget_;
+  struct SignatureForm {
+    long long bar = 1;
+    std::string text;
+    std::string was;
+    bool focus = true;
+  };
+  std::optional<SignatureForm> signatureForm_;
   MixerView mixer_;
   PianoRollView piano_;
   LanesView lanes_;

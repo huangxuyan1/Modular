@@ -5,6 +5,7 @@
 #include <string>
 
 #include "Arrangement.h"
+#include "Signatures.h"
 #include "ViewData.h"
 
 // The arrangement's gestures as plain C++, with no toolkit type: what a press,
@@ -14,14 +15,10 @@
 // reaches the project; only its one line on release does.
 namespace daw_gui {
 
-// The grid the arrangement snaps to, in beats: a beat while the ruler draws
-// beat lines, a bar when it draws only bars.
-double gridOf(const Timeline& timeline);
-// The grid line nearest `beat`; never before the song's start.
-double snapNearest(double beat, double grid);
-// The grid line at or before `beat`, the cell under the pointer; never before
-// the song's start.
-double snapDown(double beat, double grid);
+// The grid the arrangement snaps to, the lines the ruler draws: a bar's own
+// beats where the ruler draws them, kBeatLinePixels wide or more, and the bar
+// lines alone in bars whose beats are narrower.
+Grid gridOf(const Timeline& timeline, const Bars& bars);
 
 // A word of a command line in double quotes, so its spaces stay in it. A
 // quote cannot be written inside a word; one in `text` is left out.
@@ -29,7 +26,7 @@ std::string quotedWord(const std::string& text);
 
 // The lines the gestures send. A preset is `program` or `bank:program`; an
 // empty one is left out, so `track add` plays 0:0 and `track sound` keeps the
-// track's preset.
+// track's preset. A position is written through the song's bars.
 std::string trackAddLine(const std::string& name, const std::string& soundFont,
                          const std::string& preset);
 std::string trackSoundLine(modular::NodeId track, const std::string& soundFont,
@@ -38,8 +35,9 @@ std::string trackRenameLine(modular::NodeId track, const std::string& name);
 std::string trackMoveLine(modular::NodeId track, std::size_t place);
 std::string trackRemoveLine(modular::NodeId track);
 std::string clipImportLine(modular::NodeId track, const std::string& midiFile,
-                           double beat);
-std::string clipMoveLine(modular::NodeId track, modular::NodeId clip, double beat);
+                           double beat, const Bars& bars);
+std::string clipMoveLine(modular::NodeId track, modular::NodeId clip, double beat,
+                         const Bars& bars);
 std::string clipRenameLine(modular::NodeId track, modular::NodeId clip,
                            const std::string& name);
 // The rename of what a selection names: the clip when there is one, otherwise
@@ -65,7 +63,8 @@ inline constexpr float kDragPixels = 4.0f;
 // A drag across the arrangement with the left button: a clip along its track,
 // or a track's header up or down. It is given the arrangement and the view data
 // as they stand at each event and keeps its own preview until the release, and
-// after it while its line is pending (RulerPress has the same rule).
+// after it while its line is pending (RulerPress has the same rule). It snaps
+// to the bars of the view data read at the press.
 class Drag {
 public:
   enum class Kind { None, Clip, Header };
@@ -112,6 +111,7 @@ private:
   double grabBeat_ = 0;
   double fromStart_ = 0, start_ = 0;
   std::size_t fromPlace_ = 0, place_ = 0, tracks_ = 0;
+  Bars bars_;
 };
 
 } // namespace daw_gui
