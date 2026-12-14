@@ -23,13 +23,17 @@ constexpr char kPressure[] = "pressure";
 // is typed to a thousandth.
 constexpr double kSameBeat = 0.0005;
 constexpr double kNever = std::numeric_limits<double>::infinity();
+// A release stops this far before the next press, the finest a position is
+// typed: on the press's own beat it would be written after the press, as a
+// message added goes after those on its beat, and let the pedal go there.
+constexpr double kReleaseGap = 0.001;
 
 // The seven controllers the soundfont hears, with what it makes of each.
-struct Heard {
+struct HeardController {
   const char* controller;
   const char* label;
 };
-constexpr Heard kHeard[] = {{"cc1", "cc1 mod wheel"},   {"cc7", "cc7 volume"},
+constexpr HeardController kHeard[] = {{"cc1", "cc1 mod wheel"},   {"cc7", "cc7 volume"},
                             {"cc10", "cc10 pan"},       {"cc11", "cc11 expression"},
                             {"cc64", "cc64 sustain"},   {kPitchBend, "pitch-bend"},
                             {kPressure, "pressure"}};
@@ -111,7 +115,8 @@ std::vector<std::size_t> numbersOf(const std::vector<ControllerItem>& items,
                                    const std::vector<std::size_t>& which) {
   std::vector<std::size_t> numbers;
   for (const std::size_t index : which)
-    numbers.insert(numbers.end(), items[index].numbers.begin(), items[index].numbers.end());
+    numbers.insert(numbers.end(), items[index].numbers.begin(),
+                   items[index].numbers.end());
   std::sort(numbers.begin(), numbers.end());
   numbers.erase(std::unique(numbers.begin(), numbers.end()), numbers.end());
   return numbers;
@@ -130,14 +135,14 @@ int mostControllerValue(const std::string& controller) {
 }
 
 std::string controllerLabel(const std::string& controller) {
-  for (const Heard& heard : kHeard)
+  for (const HeardController& heard : kHeard)
     if (controller == heard.controller) return heard.label;
   return controller;
 }
 
 std::vector<ControllerChoice> controllerChoices(const ClipView& clip) {
   std::map<std::pair<int, std::string>, ControllerChoice> choices;
-  for (const Heard& heard : kHeard)
+  for (const HeardController& heard : kHeard)
     choices[{orderOf(heard.controller), heard.controller}] = {heard.controller,
                                                                heard.label, 0};
   for (const ControllerView& message : clip.controllers) {
@@ -249,7 +254,8 @@ Area itemArea(const RollView& roll, const ControllerLane& lane,
   const Area& strip = lane.frame.strip;
   if (item.block) {
     const float left = roll.timeline.x(item.from);
-    return {left, strip.y + kValueInset, roll.timeline.x(item.to) - left,
+    return {left, strip.y + kValueInset,
+            std::max(roll.timeline.x(item.to) - left, kLeastBlockPixels),
             std::max(strip.height - 2 * kValueInset, 0.0f)};
   }
   const float half = kPointPixels / 2;
@@ -278,10 +284,13 @@ ControllerHit hitControllerLane(const RollView& roll, const ControllerLane& lane
     const float right = area.x + area.width;
     if (x < area.x || x >= right) continue;
     const float middle = area.x + area.width / 2;
+    // A narrow block offers its end alone, as a note does, so its left half
+    // still moves it.
+    const bool start = area.width >= kStartBlockPixels;
     hit.item = i;
     if (!item.open && right - x <= kNoteEndPixels && x >= middle)
       hit.kind = ControllerHit::Kind::End;
-    else if (x - area.x <= kNoteEndPixels && x < middle)
+    else if (start && x - area.x <= kNoteEndPixels && x < middle)
       hit.kind = ControllerHit::Kind::Start;
     else
       hit.kind = ControllerHit::Kind::Item;
@@ -325,7 +334,8 @@ bool ControllerSelection::holds(const ClipView& clip, const ControllerItem& item
 }
 
 void ControllerSelection::add(const ClipView& clip, const ControllerItem& item) {
-  if (!holds(clip, item)) marks_.push_back({item.from - contentOrigin(clip), item.channel});
+  if (!holds(clip, item))
+    marks_.push_back({item.from - contentOrigin(clip), item.channel});
 }
 
 void ControllerSelection::toggle(const ClipView& clip, const ControllerItem& item) {
@@ -395,16 +405,25 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
   for (const ControllerView* message : messagesOf(clip, controller_))
     messages_.push_back({message->beat, message->value});
   items_ = std::move(items);
-  // The blocks either side of a beat: a block drawn or an edge moved stays
-  // between them.
-  const auto between = [&](double beat, std::size_t except) {
+  // A pedal's items keep their order on their channel, so a block is never
+  // split or merged unseen: an item may start where the one before it ends,
+  // and its last message may come up to the next one's first, or a thousandth
+  // short of a block's press, which a release on its beat would let go.
+  const auto gapBefore = [](const ControllerItem& item) {
+    return item.block ? kReleaseGap : 0.0;
+  };
+  const auto lastOf = [&](const ControllerItem& item) {
+    return origin_ + messages_[item.numbers.back() - 1].first;
+  };
+  // The items of the channel either side of a beat, but one.
+  const auto between = [&](double beat, int channel, std::size_t except) {
     after_ = origin_;
     before_ = kNever;
     for (std::size_t i = 0; i < items_.size(); ++i) {
       const ControllerItem& item = items_[i];
-      if (!item.block || i == except) continue;
+      if (i == except || item.channel != channel) continue;
       if (item.from <= beat) after_ = std::max(after_, item.to);
-      else before_ = std::min(before_, item.from);
+      else before_ = std::min(before_, item.from - gapBefore(item));
     }
   };
   if (onItem) {
@@ -414,7 +433,7 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
       const bool start = hit.kind == ControllerHit::Kind::Start;
       kind_ = start ? Kind::Start : Kind::End;
       taken_ = {hit.item};
-      between(item.from, hit.item);
+      between(item.from, item.channel, hit.item);
       beat_ = start ? item.from : item.to;
       selection.only(clip, item);
       return;
@@ -423,6 +442,24 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
     kind_ = Kind::Move;
     for (std::size_t i = 0; i < items_.size(); ++i)
       if (selection.holds(clip, items_[i])) taken_.push_back(i);
+    // How far the pedal's items may move and stay between the others.
+    fewestBeats_ = -kNever;
+    mostBeats_ = kNever;
+    if (!isPedal(controller_)) return;
+    for (const std::size_t index : taken_) {
+      const ControllerItem& moved = items_[index];
+      for (std::size_t i = 0; i < items_.size(); ++i) {
+        const ControllerItem& other = items_[i];
+        if (other.channel != moved.channel ||
+            std::find(taken_.begin(), taken_.end(), i) != taken_.end())
+          continue;
+        if (other.from <= moved.from)
+          fewestBeats_ = std::max(fewestBeats_, other.to - moved.from);
+        else
+          mostBeats_ =
+              std::min(mostBeats_, other.from - gapBefore(other) - lastOf(moved));
+      }
+    }
     return;
   }
   // On empty strip: nothing before the clip's content begins.
@@ -433,7 +470,7 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
   selection.clear();
   if (isPedal(controller_)) {
     kind_ = Kind::Draw;
-    between(hit.beat, items_.size());
+    between(hit.beat, 1, items_.size());
     beat_ = std::max(snapBelow(hit.beat, snap), after_);
     end_ = std::min(beat_ + shortestNote(snap), before_);
     return;
@@ -466,8 +503,8 @@ void ControllerDrag::move(const RollView& roll, const ControllerLane& lane, floa
     const ControllerItem& item = items_[grabbed_];
     const double least = std::min(shortest, item.to - item.from);
     const double to = snapTo(beat, snap_);
-    beat_ = kind_ == Kind::Start ? std::max(std::min(to, item.to - least), after_)
-                                 : std::min(std::max(to, item.from + least), before_);
+    beat_ = kind_ == Kind::Start ? std::min(std::max(to, after_), item.to - least)
+                                 : std::max(std::min(to, before_), item.from + least);
     return;
   }
   case Kind::Move:
@@ -484,7 +521,10 @@ void ControllerDrag::move(const RollView& roll, const ControllerLane& lane, floa
     lowest = std::min(lowest, value);
     highest = std::max(highest, value);
   }
-  beats_ = thousandth(std::max(to - grabbed.from, -earliest));
+  beats_ = std::max(to - grabbed.from, -earliest);
+  const double fewest = std::max(fewestBeats_, -earliest);
+  if (fewest <= mostBeats_) beats_ = std::clamp(beats_, fewest, mostBeats_);
+  beats_ = thousandth(beats_);
   // A pedal's items move in time alone; a value moves with the pointer too.
   if (!isPedal(controller_))
     values_ = std::clamp(lane.value(y) - pressValue_,
@@ -527,9 +567,8 @@ std::optional<std::string> ControllerDrag::release(ControllerSelection& selectio
     const ControllerItem& item = items_[grabbed_];
     const bool start = kind_ == Kind::Start;
     if (dragging_ && beat_ != (start ? item.from : item.to)) {
-      line = controllerMoveLine(track_, clip, controller_,
-                                {start ? item.numbers.front() : item.numbers.back()}, beat_,
-                                std::nullopt);
+      const std::size_t number = start ? item.numbers.front() : item.numbers.back();
+      line = controllerMoveLine(track_, clip, controller_, {number}, beat_, std::nullopt);
       if (start) selection.onlyNew(beat_ - origin_, item.channel);
     }
     break;

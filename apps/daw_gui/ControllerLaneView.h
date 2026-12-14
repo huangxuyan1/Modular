@@ -27,8 +27,8 @@ public:
     placeRollAndLane(roll, lane_, area, line);
   }
   // A clip shown anew, or none: nothing is selected or dragged, and the lane
-  // shows the controller controllerToShow() picks for it. The fold stays as it
-  // is.
+  // shows the controller controllerToShow() picks for it. A clip that holds
+  // controllers opens the lane, unless the user folded it by its arrow.
   void show(const modular::daw::ClipView& clip);
   // Draws the lane for the clip of the track, the playhead at `playhead` if
   // anywhere, its gestures on the roll's snap. The wheel over the strip moves
@@ -52,10 +52,10 @@ public:
   // Whether a press of either button on the strip is held.
   bool dragging() const { return drag_.pressed() || erase_.active(); }
 
-  // Where the user is looking, as last drawn: the lane, the controller it
-  // shows and whether it is folded, the drag, the selection, and where the
+  // Where the user is looking, as last drawn: the lane's frame, the controller
+  // it shows and whether it is folded, the drag, the selection, and where the
   // list and the fold's arrow are.
-  const ControllerLane& lane() const { return lane_; }
+  const ControllerLane& state() const { return lane_; }
   const ControllerDrag& drag() const { return drag_; }
   const ControllerErase& erase() const { return erase_; }
   const ControllerSelection& selection() const { return selection_; }
@@ -80,6 +80,9 @@ private:
   ControllerErase erase_;
   Area chooser_;
   Area fold_;
+  // Whether the user folded the lane by its arrow, so that a clip with
+  // controllers does not open it again until the user does.
+  bool foldedByHand_ = false;
 };
 
 } // namespace daw_gui

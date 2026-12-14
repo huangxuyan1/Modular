@@ -154,7 +154,8 @@ TEST_CASE("values lie up the strip, the least at its foot, and back") {
   CHECK(bend.lane.value(526) == -8192);
   CHECK(bend.lane.value(454) == 8191);
   CHECK(bend.lane.value(400) == 8191);
-  for (int value : {-8192, -1000, 0, 4096, 8191}) CHECK(bend.lane.value(bend.y(value)) == value);
+  for (int value : {-8192, -1000, 0, 4096, 8191})
+    CHECK(bend.lane.value(bend.y(value)) == value);
 }
 
 TEST_CASE("the pedal is drawn as blocks from each press to its release") {
@@ -299,8 +300,9 @@ TEST_CASE("what the clip sends is drawn as heard, the value in force at its star
   // Values: the last before the window is heard at its start; the one before
   // it, and one after the window, are not.
   ClipView bend = bent();
-  bend.controllers = {message("pitch-bend", 1, 1, 100), message("pitch-bend", 2, 3, 200),
-                      message("pitch-bend", 3, 4, 300), message("pitch-bend", 4, 13, 400)};
+  bend.controllers = {
+      message("pitch-bend", 1, 1, 100), message("pitch-bend", 2, 3, 200),
+      message("pitch-bend", 3, 4, 300), message("pitch-bend", 4, 13, 400)};
   std::vector<bool> heard;
   for (const auto& item : daw_gui::controllerItems(bend, "pitch-bend"))
     heard.push_back(item.heard);
@@ -371,12 +373,13 @@ TEST_CASE("a click on an empty pedal strip draws a block one grid step long, cle
   CHECK(drag.release(selection) == "controller add #7 #9 cc64 3:4 127 3:4.5 0");
   drag.settle();
 
-  // Stretched past the next block, it stops at its press.
+  // Stretched past the next block, it stops a thousandth short of its press,
+  // which a release on its beat would follow and let go.
   drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(11.2), view.middle(),
              false, 0.5);
   drag.move(view.roll, view.lane, view.x(15.6), view.middle());
-  CHECK(drag.end() == 13);
-  CHECK(drag.release(selection) == "controller add #7 #9 cc64 3:4 127 4:2 0");
+  CHECK(drag.end() == doctest::Approx(12.999));
+  CHECK(drag.release(selection) == "controller add #7 #9 cc64 3:4 127 4:1.999 0");
   drag.settle();
 
   // With the snap off, from just after the last release, to the thousandth.
@@ -444,12 +447,12 @@ TEST_CASE("a pedal block's edge dragged moves its press or its release alone") {
   CHECK(drag.release(selection) == "controller move #7 #9 cc64 2 3:4");
   drag.settle();
 
-  // Past the next block's press, the release stops there; before its own
-  // press, a grid step after it.
+  // Past the next block's press, the release stops a thousandth short of it;
+  // before its own press, a grid step after it.
   drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(10) - 2, view.middle(),
              false, 0.5);
   drag.move(view.roll, view.lane, view.x(16), view.middle());
-  CHECK(drag.beat() == 13);
+  CHECK(drag.beat() == doctest::Approx(12.999));
   drag.move(view.roll, view.lane, view.x(2), view.middle());
   CHECK(drag.beat() == 8.5);
   drag.cancel();
@@ -476,6 +479,75 @@ TEST_CASE("a pedal block's edge dragged moves its press or its release alone") {
   drag.move(view.roll, view.lane, view.x(12), view.middle());
   drag.move(view.roll, view.lane, view.x(13.1), view.middle());
   CHECK_FALSE(drag.release(selection));
+}
+
+TEST_CASE("a pedal block keeps to its channel and stays between the items around it") {
+  Lane view;
+  daw_gui::ControllerSelection selection;
+  ControllerDrag drag;
+
+  // Channel 1 held from beat 5 to beat 12, channel 2 from 7 to 11: each
+  // block's edges answer to its own channel alone.
+  ClipView channels = pedalled();
+  channels.controllers = {message("cc64", 1, 1, 127, 1), message("cc64", 2, 3, 127, 2),
+                          message("cc64", 3, 7, 0, 2), message("cc64", 4, 8, 0, 1)};
+  drag.press(view.roll, view.lane, kTrack, channels, selection, view.x(7) + 2,
+             view.middle(), false, 0.5);
+  REQUIRE(drag.kind() == ControllerDrag::Kind::Start);
+  drag.move(view.roll, view.lane, view.x(5.1), view.middle());
+  CHECK(drag.beat() == 5);
+  CHECK(drag.release(selection) == "controller move #7 #9 cc64 2 2:2");
+  drag.settle();
+  drag.press(view.roll, view.lane, kTrack, channels, selection, view.x(12) - 2,
+             view.middle(), false, 0.5);
+  REQUIRE(drag.kind() == ControllerDrag::Kind::End);
+  drag.move(view.roll, view.lane, view.x(12.6), view.middle());
+  CHECK(drag.release(selection) == "controller move #7 #9 cc64 4 4:1.5");
+  drag.settle();
+
+  // Block 2 dragged back onto block 1 stops at its release; block 1 dragged
+  // on to block 2 stops a thousandth short of its press.
+  const ClipView clip = pedalled();
+  drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(13.5), view.middle(),
+             false, 0.5);
+  drag.move(view.roll, view.lane, view.x(9.6), view.middle());
+  CHECK(drag.beats() == -3);
+  CHECK(drag.release(selection) == "controller move #7 #9 cc64 3-4 3:3");
+  drag.settle();
+  drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(9), view.middle(),
+             false, 0.5);
+  drag.move(view.roll, view.lane, view.x(14), view.middle());
+  CHECK(drag.beats() == doctest::Approx(2.999));
+  CHECK(drag.release(selection) == "controller move #7 #9 cc64 1-2 3:3.999");
+  drag.settle();
+
+  // A release left between the blocks, at beat 12, stops a block drawn
+  // before it.
+  ClipView stray = pedalled();
+  stray.controllers = {message("cc64", 1, 4, 127), message("cc64", 2, 6, 0),
+                       message("cc64", 3, 8, 0), message("cc64", 4, 9, 127),
+                       message("cc64", 5, 10, 0)};
+  drag.press(view.roll, view.lane, kTrack, stray, selection, view.x(10.6), view.middle(),
+             false, 0.5);
+  drag.move(view.roll, view.lane, view.x(15), view.middle());
+  CHECK(drag.release(selection) == "controller add #7 #9 cc64 3:3.5 127 4:1 0");
+}
+
+TEST_CASE("a block pressed and let go on one beat can still be taken") {
+  Lane view;
+  ClipView clip = pedalled();
+  clip.controllers = {message("cc64", 1, 6, 127), message("cc64", 2, 6, 0)};
+  const auto items = daw_gui::controllerItems(clip, "cc64");
+  REQUIRE(items.size() == 1);
+  CHECK(items[0].from == items[0].to);
+  const auto area = daw_gui::itemArea(view.roll, view.lane, items[0]);
+  CHECK(area.width == daw_gui::kLeastBlockPixels);
+  // Its left half moves it and its right half takes its end, as a note's.
+  const auto hit = [&](float x) {
+    return daw_gui::hitControllerLane(view.roll, view.lane, items, x, view.middle()).kind;
+  };
+  CHECK(hit(view.x(10) + 1) == ControllerHit::Kind::Item);
+  CHECK(hit(view.x(10) + 3) == ControllerHit::Kind::End);
 }
 
 TEST_CASE("a value is added by a click, carried by a drag, and moved by one controller "
@@ -527,7 +599,8 @@ TEST_CASE("a value is added by a click, carried by a drag, and moved by one cont
   CHECK_FALSE(drag.release(selection));
 }
 
-TEST_CASE("a click on an item selects it alone and sends nothing; Escape cancels a drag") {
+TEST_CASE("a click on an item selects it alone and sends nothing; Escape cancels a "
+          "drag") {
   Lane view("pitch-bend");
   const ClipView clip = bent();
   const auto items = daw_gui::controllerItems(clip, "pitch-bend");
@@ -726,4 +799,18 @@ TEST_CASE("the lines the lane's gestures send draw, move and remove a clip's "
   CHECK(messagesOf(clipOf(), "cc64").empty());
   run("undo");
   CHECK(messagesOf(clipOf(), "cc64") == Messages{{2, 127}, {5, 0}});
+
+  // A press drawn up to the block after it ends just short of that block's
+  // press, so both blocks stay whole.
+  drag.press(pedal.roll, pedal.lane, track, clipOf(), selection, pedal.x(8.6),
+             pedal.middle(), false, 0.5);
+  drag.move(pedal.roll, pedal.lane, pedal.x(12), pedal.middle());
+  run(*drag.release(selection));
+  drag.settle();
+  const auto items = daw_gui::controllerItems(clipOf(), "cc64");
+  REQUIRE(items.size() == 2);
+  CHECK(items[0].numbers == Numbers{1, 2});
+  CHECK(items[0].to == doctest::Approx(9.999));
+  CHECK(items[1].numbers == Numbers{3, 4});
+  CHECK_FALSE(items[1].open);
 }

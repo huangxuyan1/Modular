@@ -2734,7 +2734,7 @@ struct Pedal : Roll {
     const auto& fold = lane().fold();
     toolkit.click(window, centre(fold), middle(fold));
     finish();
-    REQUIRE_FALSE(lane().lane().folded);
+    REQUIRE_FALSE(lane().state().folded);
   }
   // Chooses the controller's entry from the lane's list.
   void choose(const char* entry) {
@@ -2743,11 +2743,11 @@ struct Pedal : Roll {
     toolkit.clickItem(window, "##Combo_00", entry);
     finish();
   }
-  float stripMiddle() const { return middle(lane().lane().frame.strip); }
+  float stripMiddle() const { return middle(lane().state().frame.strip); }
   // The whole pixel at or above a value on the strip, as the pointer reads it,
   // and the value the lane reads there.
-  float valueY(double value) const { return std::floor(lane().lane().y(value)); }
-  int valueAt(float y) const { return lane().lane().value(y); }
+  float valueY(double value) const { return std::floor(lane().state().y(value)); }
+  int valueAt(float y) const { return lane().state().value(y); }
   std::string line(const std::string& command, const std::string& controller,
                    const std::string& rest) const {
     return "controller " + command + ' ' + keys + ' ' + clipId + ' ' + controller + ' ' +
@@ -2785,8 +2785,8 @@ TEST_CASE("the controller lane starts folded under the piano roll and opens by i
     const auto& grid = pedal.window.pianoRoll().roll().frame.grid;
     return grid.y + grid.height;
   }();
-  CHECK(pedal.lane().lane().folded);
-  CHECK(pedal.lane().lane().controller == "cc64");
+  CHECK(pedal.lane().state().folded);
+  CHECK(pedal.lane().state().controller == "cc64");
   const std::string shown = pedal.toolkit.frame(pedal.window);
   CHECK(contains(shown, "Controller"));
   CHECK(contains(shown, "cc64 sustain"));
@@ -2796,12 +2796,12 @@ TEST_CASE("the controller lane starts folded under the piano roll and opens by i
   pedal.unfold();
   const auto& grid = pedal.window.pianoRoll().roll().frame.grid;
   CHECK(grid.y + grid.height < gridFoot);
-  CHECK(pedal.lane().lane().frame.strip.height > 50);
+  CHECK(pedal.lane().state().frame.strip.height > 50);
   // Folded again, the grid has its height back.
   const auto& fold = pedal.lane().fold();
   pedal.toolkit.click(pedal.window, centre(fold), middle(fold));
   pedal.finish();
-  CHECK(pedal.lane().lane().folded);
+  CHECK(pedal.lane().state().folded);
   CHECK(grid.y + grid.height == gridFoot);
   CHECK(pedal.sent().size() == sent);
 }
@@ -2876,7 +2876,8 @@ TEST_CASE("a click in the lane takes the selection from the notes, and Delete re
   // The note selected, then the block clicked: the block is selected and the
   // note is not. A click sends nothing.
   pedal.click(pedal.x(4.5), pedal.y(60));
-  REQUIRE(roll.selection().numbers(pedal.clip(1, "pedal")) == std::vector<std::size_t>{1});
+  REQUIRE(roll.selection().numbers(pedal.clip(1, "pedal")) ==
+          std::vector<std::size_t>{1});
   const auto sent = pedal.sent().size();
   pedal.click(pedal.x(6), at);
   CHECK(pedal.sent().size() == sent);
@@ -2908,8 +2909,8 @@ TEST_CASE("pitch bend chosen from the list is drawn as values: added by clicks, 
   const auto sent = pedal.sent().size();
   // The list opens the lane on the controller chosen, sending nothing.
   pedal.choose("pitch-bend");
-  CHECK(pedal.lane().lane().controller == "pitch-bend");
-  CHECK_FALSE(pedal.lane().lane().folded);
+  CHECK(pedal.lane().state().controller == "pitch-bend");
+  CHECK_FALSE(pedal.lane().state().folded);
   CHECK(pedal.sent().size() == sent);
   CHECK(contains(pedal.toolkit.frame(pedal.window), "8191"));
 
@@ -2967,12 +2968,11 @@ TEST_CASE("an imported clip's pedal shows in the lane, and a right drag removes 
   roll.run("clip import " + keys + ' ' + file + " 2");
   roll.open(1, "held");
   const auto clipId = modular::daw::idText(roll.clip(1, "held").id);
+  // A clip that holds controllers opens the lane on them.
   const auto& lane = roll.window.pianoRoll().controllerLane();
-  CHECK(lane.lane().controller == "cc64");
+  CHECK_FALSE(lane.state().folded);
+  CHECK(lane.state().controller == "cc64");
   CHECK(contains(roll.toolkit.frame(roll.window), "2 messages"));
-  const auto& fold = lane.fold();
-  roll.toolkit.click(roll.window, centre(fold), middle(fold));
-  roll.finish();
 
   // Its block lies from beat 4 to beat 6, heard.
   const auto items = daw_gui::controllerItems(roll.clip(1, "held"), "cc64");
@@ -2982,7 +2982,7 @@ TEST_CASE("an imported clip's pedal shows in the lane, and a right drag removes 
   CHECK(items[0].heard);
 
   // The right button held from before it to past it: one controller remove.
-  const float at = middle(lane.lane().frame.strip);
+  const float at = middle(lane.state().frame.strip);
   roll.toolkit.press(roll.window, roll.x(6.5), at, ImGuiMouseButton_Right);
   roll.toolkit.move(roll.window, roll.x(3.9), at);
   CHECK(lane.erase().active());
@@ -2993,6 +2993,20 @@ TEST_CASE("an imported clip's pedal shows in the lane, and a right drag removes 
   CHECK_MESSAGE(!entry.failed, entry.reply);
   CHECK(roll.clip(1, "held").controllers.empty());
   CHECK(roll.clip(1, "held").notes.size() == 1);
+  roll.run("undo");
+
+  // Folded by its arrow, it stays folded for the next clip that holds
+  // controllers, until the user opens it again.
+  const auto& fold = lane.fold();
+  roll.toolkit.click(roll.window, centre(fold), middle(fold));
+  roll.finish();
+  REQUIRE(lane.state().folded);
+  roll.open(1, "chorus");
+  roll.open(1, "held");
+  CHECK(lane.state().folded);
+  roll.toolkit.click(roll.window, centre(fold), middle(fold));
+  roll.finish();
+  CHECK_FALSE(lane.state().folded);
 }
 
 TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending nothing") {

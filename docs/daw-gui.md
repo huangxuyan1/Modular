@@ -406,9 +406,11 @@ in the end.
 
 Its bar, a line across the roll's foot, holds an arrow that opens the lane and folds it
 away, the **Controller** list and how many messages of the controller the clip holds.
-The lane starts folded, so the grid keeps its height until the lane is asked for, and
-choosing from the list opens it. The fold and the controller shown are where the user
-is looking and never reach the project; a clip opened anew keeps the controller shown
+The lane starts folded, so the grid keeps its height until the lane is asked for;
+choosing from the list opens it, and so does a clip shown that holds controllers,
+unless the user folded the lane by its arrow, which keeps it folded until they open
+it. The fold and the controller shown are where the user is looking and never reach
+the project; a clip opened anew keeps the controller shown
 when it holds messages of it or holds no controller, and shows the first it holds
 otherwise.
 
@@ -451,7 +453,10 @@ keyboard:
 - **Drawing a press.** A press on empty pedal strip starts a block in the snap's cell
   under the pointer; a drag stretches its release to the grid line nearest the
   pointer, never shorter than a step, and a click draws one step. It stays clear of the
-  blocks either side: after the release before it, and no later than the next press.
+  pedal's items either side on channel 1, blocks and lone messages alike: from the end
+  of the one before, and its release up to the one after, a thousandth of a beat short
+  of a block's press, since a message added goes after those on its beat and a
+  release on that press's beat would let it go.
   Let go, one `controller add` of its press, 127, and its release, 0: one step of undo.
   New messages are on channel 1. A press before the clip's content begins draws
   nothing.
@@ -461,14 +466,18 @@ keyboard:
 - **Moving.** A press on an item selects it alone, unless it is selected already, and
   a drag moves the selected items: the pressed one's beat follows the pointer, snapped,
   and for values its value moves as far as the pointer does, written beside it; the
-  others keep their distance. A pedal's items move in time alone. Nothing moves before
-  the content's start or past the controller's values. The line names where the first
+  others keep their distance. A pedal's items move in time alone, and stay between
+  the others of their channel as a block drawn does, so a move never splits or merges
+  a block. Nothing moves before the content's start or past the controller's values. The line names where the first
   message by number goes, and its value when that changes. A press and release
   without a drag selects the item alone.
 - **A block's edges.** A press within 6 pixels of a block's start, or of its end where
   it has a release, on that half of the block, takes that edge: its press or its
   release moves alone, never nearer its other end than a step unless it already was,
-  and never past the blocks either side.
+  and never past the items either side on its channel, kept from them as a block
+  drawn is. A block narrower than 18 pixels offers its end alone, as a note does, and
+  one whose press and release share a beat is drawn 4 pixels wide, so it can be
+  taken.
 - **Selecting.** Ctrl with a click on an item adds it to the selection or takes it
   out. A press in the lane takes the selection from the notes, and a press on the grid
   from the lane, so Delete removes what was clicked last. Folding the lane forgets its
@@ -855,7 +864,10 @@ in CTest beside the purity check, on every platform.
   each line's words; a block drawn by a drag and by a click, clear of the blocks either
   side, and nothing before the content; a block dragged giving one `controller move` of
   its messages, alone and with another selected, none before the content's start; a
-  block's start and end dragged, kept clear, and dragged back giving none; a value
+  block's start and end dragged, kept clear, and dragged back giving none; a block's
+  edges answering to its own channel, a block moved onto its neighbours stopping at
+  them, a lone release stopping a block drawn, and a block pressed and let go on one
+  beat still taken; a value
   added by a click and by a drag, moved by one line on release, in time alone, and
   held within the controller's values; a click selecting an item alone, Escape, and an
   empty press clearing the selection; a right-click and a right drag removing items in
@@ -969,8 +981,9 @@ in CTest beside the purity check, on every platform.
   notes and Delete removing the block, and a note clicked after taking it back; pitch
   bend chosen from the list, which opens the lane and sends nothing, two values added
   by clicks, one dragged, the other selected and removed by Backspace, each undone,
-  and the list counting a controller's messages; and an imported clip's pedal shown
-  in the lane, heard, and removed by a right drag in one line. The claim
+  and the list counting a controller's messages; and an imported clip's pedal opening
+  the lane, heard, and removed by a right drag in one line, then the lane folded by
+  its arrow staying folded for that clip shown again until opened. The claim
   ([above](#the-claim)): the session of gestures on a new project whose console log,
   run by the real `daw_cli --script` (the build makes `daw_cli` first and gives the
   test its path), saves and bounces the window's bytes, and whose view data a fresh

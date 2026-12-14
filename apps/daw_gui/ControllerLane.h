@@ -125,13 +125,20 @@ std::vector<ControllerItem> controllerItems(const modular::daw::ClipView& clip,
 // its beat and value; a block, from its beat to its end, the strip's height
 // less the inset.
 inline constexpr float kPointPixels = 9.0f;
+// A block is drawn at least this wide, so one whose press and release share a
+// beat can still be taken.
+inline constexpr float kLeastBlockPixels = 4.0f;
 Area itemArea(const RollView& roll, const ControllerLane& lane,
               const ControllerItem& item);
+
+// A block narrower than this offers its end alone, as a note does.
+inline constexpr float kStartBlockPixels = 3 * kNoteEndPixels;
 
 // What lies under a point on the strip. `beat` and `value` are the time and
 // the value under it; `item` indexes the items. A press within kNoteEndPixels
 // of a block's edge, on that edge's half of the block, takes the edge: the
-// start, or the end of a block with a release.
+// end of a block with a release, or the start of one at least
+// kStartBlockPixels wide.
 struct ControllerHit {
   enum class Kind { Nothing, Strip, Item, Start, End };
   Kind kind = Kind::Nothing;
@@ -193,17 +200,19 @@ private:
 // A drag on the strip with the left button, from press to release:
 // - on empty strip, for the pedal, drawing a block: its press at the grid cell
 //   under the pointer, a drag stretching its release along the grid, a click
-//   drawing one grid step; it stays clear of the blocks either side. For any
+//   drawing one grid step; it stays clear of the blocks either side, its
+//   release a thousandth short of the next press. For any
 //   other controller, adding a point at the grid line nearest the pointer and
 //   the value under it, which a drag carries before it is let go. Let go, one
 //   `controller add`: a block's press and release, or the point;
 // - on an item, moving the selected items, the item pressed selected alone
 //   first unless it was selected; its beat follows the pointer, snapped, and
-//   for values its value too, and the others keep their distance. Let go, one
-//   `controller move` of every message they hold;
+//   for values its value too, and the others keep their distance. A pedal's
+//   items stay between the others of their channel, as a block drawn does.
+//   Let go, one `controller move` of every message they hold;
 // - on a block's start or end, moving its press or its release alone, kept
-//   clear of its other end and of the blocks either side: one
-//   `controller move`;
+//   clear of its other end and of the blocks either side, as a block drawn
+//   is: one `controller move`;
 // - with the modifier (Ctrl) on an item, selecting it or taking it out of the
 //   selection, dragging nothing.
 // Nothing goes before the clip's content begins or outside the controller's
@@ -234,8 +243,11 @@ public:
   }
 
   Kind kind() const { return kind_; }
+  // Whether the button holds it.
   bool pressed() const { return kind_ != Kind::None && !pending_; }
+  // Whether it was let go with a line not yet read back.
   bool pending() const { return pending_; }
+  // Whether the pointer has moved far enough to be dragging, held or pending.
   bool dragging() const { return dragging_; }
   // Whether a move, or a block's edge, acts on the item: one of the items
   // taken at the press, by its first message's number then.
@@ -264,10 +276,14 @@ private:
   std::size_t grabbed_ = 0;
   // The messages of the controller at the press, by number from 1.
   std::vector<std::pair<double, int>> messages_;
-  // Where a block drawn or an edge moved must stay: after the block before
-  // and before the block after, on the timeline.
+  // Where a block drawn or an edge moved must stay on its channel, on the
+  // timeline: a press from the end of the item before, a release up to the
+  // item after, a thousandth short of a block's press. And how far a move of
+  // the pedal's items may go, in beats, and keep them between the others.
   double after_ = 0;
   double before_ = 0;
+  double fewestBeats_ = 0;
+  double mostBeats_ = 0;
   float pressX_ = 0, pressY_ = 0;
   double pressBeat_ = 0;
   int pressValue_ = 0;
@@ -284,18 +300,27 @@ private:
 // none. Let go with its line, it is pending until settle().
 class ControllerErase {
 public:
+  // The right button pressed at (x, y): it takes the item there, if any.
   void press(const RollView& roll, const ControllerLane& lane, modular::NodeId track,
              const modular::daw::ClipView& clip, float x, float y);
+  // The pointer moved with the button held: every item it passed over is taken.
   void move(const RollView& roll, const ControllerLane& lane, float x, float y);
+  // The button let go: the one line, or nothing. With the line, the drag is
+  // pending, its items still taken; with none, it ends.
   std::optional<std::string> release();
+  // Escape: a drag held ends and removes nothing. One pending stays.
   void cancel() {
     if (!pending_) *this = ControllerErase{};
   }
+  // Its line has run and the project has been read after it, or the line was
+  // not sent: a pending drag ends.
   void settle() {
     if (pending_) *this = ControllerErase{};
   }
 
+  // Whether the button holds it.
   bool active() const { return active_; }
+  // Whether it was let go with its line not yet read back.
   bool pending() const { return pending_; }
   // Whether the item is taken, held or pending.
   bool takes(const ControllerItem& item) const;

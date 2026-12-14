@@ -73,11 +73,13 @@ void ControllerLaneView::show(const ClipView& clip) {
   drag_ = ControllerDrag{};
   erase_ = ControllerErase{};
   lane_.controller = controllerToShow(clip, lane_.controller);
+  if (!foldedByHand_ && !clip.controllers.empty()) lane_.folded = false;
 }
 
 void ControllerLaneView::choose(const std::string& controller) {
   // A controller chosen is one to see: the lane opens.
   lane_.folded = false;
+  foldedByHand_ = false;
   if (controller == lane_.controller) return;
   lane_.controller = controller;
   selection_.clear();
@@ -97,10 +99,12 @@ bool ControllerLaneView::removeSelected(modular::NodeId track, const ClipView& c
   return true;
 }
 
-bool ControllerLaneView::draw(RollView& roll, const TrackView& track, const ClipView& clip,
-                              std::optional<double> playhead, double snap) {
+bool ControllerLaneView::draw(RollView& roll, const TrackView& track,
+                              const ClipView& clip, std::optional<double> playhead,
+                              double snap) {
   // Between lines, the selection holds only items the clip has.
-  if (!console_.busy()) selection_.keepOnly(clip, controllerItems(clip, lane_.controller));
+  if (!console_.busy())
+    selection_.keepOnly(clip, controllerItems(clip, lane_.controller));
   drawBar(clip);
   if (lane_.frame.strip.height <= 0) return false;
   const bool began = pointer(roll, track, clip, snap);
@@ -117,6 +121,7 @@ void ControllerLaneView::drawBar(const ClipView& clip) {
   // does; folded, the piano roll keeps its height.
   if (ImGui::ArrowButton("##foldlane", lane_.folded ? ImGuiDir_Up : ImGuiDir_Down)) {
     lane_.folded = !lane_.folded;
+    foldedByHand_ = lane_.folded;
     // What is folded away is not selected, so Delete cannot take it unseen.
     if (lane_.folded) selection_.clear();
   }
@@ -163,7 +168,8 @@ bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
   const Area& strip = lane_.frame.strip;
   ImGui::SetCursorScreenPos(topLeft(strip));
   ImGui::InvisibleButton("##lane",
-                         ImVec2(std::max(strip.width, 1.0f), std::max(strip.height, 1.0f)),
+                         ImVec2(std::max(strip.width, 1.0f),
+                                std::max(strip.height, 1.0f)),
                          ImGuiButtonFlags_MouseButtonLeft |
                              ImGuiButtonFlags_MouseButtonRight);
   bool began = false;
@@ -253,7 +259,8 @@ void ControllerLaneView::drawStrip(const RollView& roll, const ClipView& clip,
   // outlined while it is held and gone once it is let go.
   const auto items = controllerItems(clip, lane_.controller);
   const bool previewing = drag_.dragging() || drag_.pending();
-  const ControllerDrag::Kind kind = previewing ? drag_.kind() : ControllerDrag::Kind::None;
+  const ControllerDrag::Kind kind =
+      previewing ? drag_.kind() : ControllerDrag::Kind::None;
   const auto box = [&](const Area& area, ImU32 colour, bool filled) {
     if (filled) draw->AddRectFilled(topLeft(area), bottomRight(area), colour);
     draw->AddRect(topLeft(area), bottomRight(area), filled ? kEdgeColour : colour);
@@ -292,7 +299,9 @@ void ControllerLaneView::drawStrip(const RollView& roll, const ClipView& clip,
     shown.push_back({added, true});
   }
   const auto colourOf = [](const Shown& each) {
-    return each.selected ? kSelectedColour : each.item.heard ? kItemColour : kUnheardColour;
+    return each.selected     ? kSelectedColour
+           : each.item.heard ? kItemColour
+                             : kUnheardColour;
   };
   // Values: each held until the next on its channel, the last to the strip's
   // end, then a point on each.
@@ -314,7 +323,8 @@ void ControllerLaneView::drawStrip(const RollView& roll, const ClipView& clip,
       }
     }
   }
-  for (const Shown& each : shown) box(itemArea(roll, lane_, each.item), colourOf(each), true);
+  for (const Shown& each : shown)
+    box(itemArea(roll, lane_, each.item), colourOf(each), true);
   // A value carried by a drag shows what it is.
   if (kind == ControllerDrag::Kind::Add ||
       (kind == ControllerDrag::Kind::Move && !isPedal(lane_.controller))) {
