@@ -2063,3 +2063,389 @@ TEST_CASE("a loop node passes a place anchor on at the beat heard and moves no w
   CHECK(log->seen == std::vector<AnchorRec>{{101, Kind::Place, 0.0, 133.0},
                                             {54236, Kind::PlayFrom, kLoopStart, 133.0}});
 }
+
+// --- the loop node's tempo line --------------------------------------------------
+
+namespace {
+
+LinePoint tempoAt(double beat, double tempo, LineShape shape = LineShape::Straight,
+                  double tension = 0.0) {
+  return {beat, tempo, shape, tension};
+}
+
+// The tempo anchors a tempo line steps by after an anchor (frame, beat,
+// tempo), up to `until`, worked out here from the rule the spec words: every
+// point after the beat on its own beat's frame, as a clip rounds it, at its
+// beat exactly; inside a straight or curved segment between two different
+// tempos, every 48th frame counted from `frame` (the grid at 48 kHz), at the
+// beat that frame falls on and the line's tempo there; the point first on a
+// frame they share.
+std::vector<AnchorRec> stepsOf(const std::vector<LinePoint>& line, std::uint64_t frame,
+                               double beat, double tempo, std::uint64_t until) {
+  std::vector<AnchorRec> steps;
+  const std::uint64_t start = frame;
+  for (;;) {
+    const double perBeat = 48000.0 * 60.0 / tempo;
+    std::size_t next = 0;
+    while (next < line.size() && line[next].beat <= beat) ++next;
+    if (next == line.size()) break;
+    const double ahead = (line[next].beat - beat) * perBeat;
+    std::uint64_t at = frame + static_cast<std::uint64_t>(std::llround(ahead));
+    double atBeat = line[next].beat;
+    if (next > 0 && line[next - 1].shape != LineShape::Hold &&
+        line[next - 1].value != line[next].value) {
+      const std::uint64_t grid = start + ((frame - start) / 48 + 1) * 48;
+      if (grid < at) {
+        atBeat = beat + static_cast<double>(grid - frame) / perBeat;
+        at = grid;
+      }
+    }
+    if (at >= until) break;
+    const double atTempo = lineValueAt(line, atBeat, 0.0);
+    steps.push_back({at, Kind::Tempo, atBeat, atTempo});
+    frame = at;
+    beat = atBeat;
+    tempo = atTempo;
+  }
+  return steps;
+}
+
+// The frame a clip sends a message at `beat` on, under the anchors heard: the
+// last one at or before the beat.
+std::uint64_t frameUnder(const std::vector<AnchorRec>& anchors, double beat) {
+  const AnchorRec* in = nullptr;
+  for (const auto& anchor : anchors)
+    if (std::get<2>(anchor) <= beat) in = &anchor;
+  REQUIRE(in);
+  const auto& [frame, kind, from, tempo] = *in;
+  return frame +
+         static_cast<std::uint64_t>(std::llround((beat - from) * 48000.0 * 60.0 / tempo));
+}
+
+} // namespace
+
+TEST_CASE("a loop node holds a tempo line and its switch, and refuses a line it cannot "
+          "play") {
+  Graph graph;
+  const auto loop = place<LoopNode>(graph, 0.0, 4.0);
+  CHECK(loop->tempoLine().empty());
+  CHECK(loop->tempoLineOn());
+  CHECK_FALSE(loop->playsTempoLine());
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0),
+                                    tempoAt(8.0, 90.0, LineShape::Hold),
+                                    tempoAt(12.0, 140.0, LineShape::Curve, -0.5)};
+  loop->setTempoLine(line);
+  CHECK(loop->tempoLine() == line);
+  CHECK(loop->playsTempoLine());
+  loop->setTempoLineOn(false);
+  CHECK_FALSE(loop->tempoLineOn());
+  CHECK_FALSE(loop->playsTempoLine());
+  loop->setTempoLineOn(true);
+
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::vector<LinePoint>> refused{
+      {tempoAt(0.0, 0.0)},
+      {tempoAt(0.0, -120.0)},
+      {tempoAt(0.0, inf)},
+      {tempoAt(0.0, -inf)},
+      {tempoAt(0.0, nan)},
+      {tempoAt(4.0, 120.0), tempoAt(2.0, 90.0)},
+      {tempoAt(-1.0, 120.0)},
+      {tempoAt(nan, 120.0)},
+      {tempoAt(0.0, 120.0, LineShape::Curve, 1.5)},
+      {tempoAt(0.0, 120.0, LineShape::Hold, 0.5)},
+      {tempoAt(0.0, 120.0, static_cast<LineShape>(3))}};
+  for (const auto& points : refused) {
+    CHECK_THROWS_AS(loop->setTempoLine(points), std::invalid_argument);
+    CHECK(loop->tempoLine() == line);
+  }
+  loop->setTempoLine({});
+  CHECK(loop->tempoLine().empty());
+}
+
+TEST_CASE("a tempo line's held points step the tempo on their beats' frames, and every "
+          "note stays on its beat") {
+  // The timer's own tempo, 133, is never heard while the line plays.
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Hold),
+                                    tempoAt(2.0, 60.0, LineShape::Hold),
+                                    tempoAt(3.0, 97.0, LineShape::Hold)};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 120000, block);
+    // 24000 frames a beat at 120 and 48000 at 60; 29690.72... at 97.
+    CHECK(rig.anchors->seen == std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                                      {48101, Kind::Tempo, 2.0, 60.0},
+                                                      {96101, Kind::Tempo, 3.0, 97.0}});
+    CHECK(arrivals(*rig.midi.node) ==
+          std::vector<MidiRec>{{8101, 0x90, 60}, {24101, 0x90, 62}, {48101, 0x80, 62},
+                               {96101, 0x80, 60}});
+    // The timer counted on at 133; the loop node knows the beat heard.
+    CHECK(rig.loop->position() == 3.0 + (120000 - 96101) / framesPerBeat(48000, 97.0));
+  }
+}
+
+TEST_CASE("a straight segment steps the tempo on the grid counted from the play-from's "
+          "frame, and lands its end point on its beat's frame") {
+  // From 120 to 60 over beat 0 to 1: about ln 2 seconds.
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0),
+                                    tempoAt(1.0, 60.0, LineShape::Hold)};
+  auto expected = stepsOf(line, 101, 0.0, 120.0, 200000);
+  expected.insert(expected.begin(), AnchorRec{101, Kind::PlayFrom, 0.0, 120.0});
+  // The first step: 48 frames on, 0.002 beats in, at 120 - 60 * 0.002.
+  REQUIRE(expected.size() > 600);
+  CHECK(std::get<0>(expected[1]) == 149);
+  CHECK(std::get<2>(expected[1]) == 0.002);
+  CHECK(std::get<3>(expected[1]) == doctest::Approx(119.88));
+  const auto& last = expected.back();
+  CHECK(std::get<2>(last) == 1.0);
+  CHECK(std::get<3>(last) == 60.0);
+  const double seconds = (std::get<0>(last) - 101) / 48000.0;
+  CHECK(seconds == doctest::Approx(std::log(2.0)).epsilon(0.002));
+  for (std::size_t i = 2; i + 1 < expected.size(); ++i)
+    CHECK(std::get<0>(expected[i]) - std::get<0>(expected[i - 1]) == 48);
+
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 200000, block);
+    CHECK(rig.anchors->seen == expected);
+    const auto midi = arrivals(*rig.midi.node);
+    REQUIRE(midi.size() == 4);
+    for (std::size_t i = 0; i < midi.size(); ++i) {
+      const double beat = loopNotes()[i].beat;
+      CAPTURE(beat);
+      CHECK(std::get<0>(midi[i]) == frameUnder(expected, beat));
+      // Where an app puts the beat, played from frame 0: the same frame.
+      CHECK(std::get<0>(midi[i]) ==
+            101 + static_cast<std::uint64_t>(
+                      std::llround(rig.loop->framesTo(beat, 133.0, 48000.0))));
+    }
+  }
+}
+
+TEST_CASE("a curve bends the tempo ramp, and a held segment adds no step") {
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Curve, 0.5),
+                                    tempoAt(1.0, 60.0, LineShape::Hold),
+                                    tempoAt(2.0, 90.0, LineShape::Straight),
+                                    tempoAt(3.0, 90.0)};
+  auto expected = stepsOf(line, 101, 0.0, 120.0, 300000);
+  expected.insert(expected.begin(), AnchorRec{101, Kind::PlayFrom, 0.0, 120.0});
+  // The curve as Line.h writes it: fast first, 120 - 60 (1 - e^(-3 x)) / (1 - e^(-3)).
+  const double x = std::get<2>(expected[1]);
+  CHECK(std::get<3>(expected[1]) ==
+        doctest::Approx(120.0 - 60.0 * (1 - std::exp(-3 * x)) / (1 - std::exp(-3.0))));
+  // After beat 1, the held 60 and the straight 90 to 90 add only their points.
+  const auto at1 = std::find_if(expected.begin(), expected.end(),
+                                [](const AnchorRec& a) { return std::get<2>(a) == 1.0; });
+  REQUIRE(at1 != expected.end());
+  REQUIRE(expected.end() - at1 == 3);
+  CHECK(std::get<0>(at1[1]) == std::get<0>(at1[0]) + 48000);
+  CHECK(at1[1] == AnchorRec{std::get<0>(at1[0]) + 48000, Kind::Tempo, 2.0, 90.0});
+  CHECK(at1[2] == AnchorRec{std::get<0>(at1[0]) + 80000, Kind::Tempo, 3.0, 90.0});
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 300000, block);
+    CHECK(rig.anchors->seen == expected);
+  }
+}
+
+TEST_CASE("every pass of a loop over a tempo change steps alike, and a seek lands at "
+          "the line's tempo") {
+  // A ramp from 120 down to 80 inside the range from beat 1 to 3.
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Hold),
+                                    tempoAt(1.5, 120.0),
+                                    tempoAt(2.5, 80.0, LineShape::Hold)};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, 1.0, 3.0, true);
+    rig.loop->setTempoLine(line);
+    rig.timer->setPosition(1.0);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 400000, block);
+    const auto& seen = rig.anchors->seen;
+    // Each pass starts at the loop's start at 120 and steps as the first.
+    std::vector<std::size_t> passes;
+    for (std::size_t i = 0; i < seen.size(); ++i)
+      if (std::get<1>(seen[i]) == Kind::PlayFrom) passes.push_back(i);
+    REQUIRE(passes.size() >= 3);
+    auto pass = stepsOf(line, 101, 1.0, 120.0, 400000);
+    const auto wrap = std::get<0>(seen[passes[1]]);
+    CHECK(std::get<0>(pass.back()) < wrap); // the ramp ends inside the pass
+    CHECK(seen[passes[0]] == AnchorRec{101, Kind::PlayFrom, 1.0, 120.0});
+    for (std::size_t p = 0; p + 1 < passes.size(); ++p) {
+      CAPTURE(p);
+      const auto from = std::get<0>(seen[passes[p]]);
+      CHECK(seen[passes[p]] == AnchorRec{from, Kind::PlayFrom, 1.0, 120.0});
+      REQUIRE(passes[p + 1] - passes[p] == pass.size() + 1);
+      for (std::size_t i = 0; i < pass.size(); ++i) {
+        const auto& [frame, kind, beat, tempo] = seen[passes[p] + 1 + i];
+        CHECK(frame - from == std::get<0>(pass[i]) - 101);
+        CHECK(kind == Kind::Tempo);
+        CHECK(beat == std::get<2>(pass[i]));
+        CHECK(tempo == std::get<3>(pass[i]));
+      }
+      CHECK(std::get<0>(seen[passes[p + 1]]) - from == wrap - 101);
+    }
+  }
+
+  // A seek into the ramp while playing: the line's tempo at the beat sought,
+  // and the grid from the seek's frame.
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, 1.0, 3.0, true);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 30011, block);
+    rig.timer->setPosition(2.0);
+    render(engine, 60000, block);
+    auto expected = stepsOf(line, 30011, 2.0, 100.0, 60000);
+    expected.insert(expected.begin(), AnchorRec{30011, Kind::PlayFrom, 2.0, 100.0});
+    const auto& seen = rig.anchors->seen;
+    REQUIRE(seen.size() >= expected.size());
+    const auto tail = seen.end() - static_cast<std::ptrdiff_t>(expected.size());
+    CHECK(std::vector<AnchorRec>(tail, seen.end()) == expected);
+  }
+}
+
+TEST_CASE("while the tempo line plays the timer's tempo is not heard, and switched off "
+          "the line gives way to it at the beat heard") {
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Hold),
+                                    tempoAt(2.0, 60.0, LineShape::Hold)};
+  const double at60 = 2.0 + (60013.0 - 48101.0) / 48000.0;
+  const double at80 = at60 + (80021.0 - 60013.0) / framesPerBeat(48000, 90.0);
+  const double at100 = at80 + (100003.0 - 80021.0) / 48000.0;
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 30011, block);
+    rig.timer->setTempo(90.0); // not heard: the line gives the tempo
+    render(engine, 54001, block);
+    rig.timer->announce(); // a place at the beat heard and the line's tempo
+    render(engine, 60013, block);
+    rig.loop->setTempoLineOn(false); // the timer's 90, from the beat heard
+    render(engine, 80021, block);
+    rig.loop->setTempoLineOn(true); // the line's 60 again
+    render(engine, 100003, block);
+    rig.timer->stop();
+    render(engine, 110000, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                 {48101, Kind::Tempo, 2.0, 60.0},
+                                 {54001, Kind::Place, 2.0 + 5900.0 / 48000.0, 60.0},
+                                 {60013, Kind::Tempo, at60, 90.0},
+                                 {80021, Kind::Tempo, at80, 60.0},
+                                 {100003, Kind::Stop, at100, 60.0}});
+    CHECK(rig.loop->position() == at100);
+  }
+}
+
+TEST_CASE("an edit to the tempo line while playing finds the tempo again at the next "
+          "block, and changes nothing more") {
+  const double beat30 = 29910.0 / 24000.0;
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine({tempoAt(0.0, 120.0, LineShape::Hold)});
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 30011, block);
+    // A point behind the beat heard: its tempo from the next block's first frame.
+    rig.loop->setTempoLine(
+        {tempoAt(0.0, 120.0, LineShape::Hold), tempoAt(0.25, 60.0, LineShape::Hold)});
+    render(engine, 50021, block);
+    // A point ahead, and the tempo heard unchanged: nothing is sent until it.
+    rig.loop->setTempoLine({tempoAt(0.0, 120.0, LineShape::Hold),
+                            tempoAt(0.25, 60.0, LineShape::Hold),
+                            tempoAt(3.0, 90.0, LineShape::Hold)});
+    render(engine, 120000, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                 {30011, Kind::Tempo, beat30, 60.0},
+                                 {30011 + 84180, Kind::Tempo, 3.0, 90.0}});
+    CHECK(std::llround((3.0 - beat30) * 48000.0) == 84180);
+  }
+
+  // A point put behind the beat heard at the tempo in force: its step would
+  // fall before the block, so the beat heard is sent instead, and nothing jumps
+  // back to the point's beat.
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine({tempoAt(0.0, 120.0, LineShape::Hold)});
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 30011, block);
+    rig.loop->setTempoLine(
+        {tempoAt(0.0, 120.0, LineShape::Hold), tempoAt(0.25, 120.0, LineShape::Hold)});
+    render(engine, 60000, block);
+    CHECK(rig.anchors->seen ==
+          std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                 {30011, Kind::Tempo, beat30, 120.0}});
+  }
+}
+
+TEST_CASE("a tempo point whose frame is a grid frame of the ramp before it wins that "
+          "frame") {
+  // 0.00201 beats at 120 is 48.24 frames: the point rounds onto the grid's
+  // first frame, 149, where the grid's own beat would be 0.002.
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0), tempoAt(0.00201, 60.0),
+                                    tempoAt(1.0, 60.0)};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 20000, block);
+    CHECK(rig.anchors->seen == std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                                      {149, Kind::Tempo, 0.00201, 60.0}});
+  }
+}
+
+TEST_CASE("a tempo line switched off passes every anchor through unchanged, as no line") {
+  const std::vector<AnchorRec> sent{
+      {101, Kind::PlayFrom, 0.0, 133.0},  {30011, Kind::Tempo, 1.38, 90.0},
+      {60013, Kind::PlayFrom, 2.25, 90.0}, {60013, Kind::Tempo, 2.25, 61.0},
+      {90001, Kind::Stop, 3.7, 61.0},      {100003, Kind::Place, 0.5, 120.0},
+      {200003, Kind::Stop, 4.66, 120.0}};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto source = place<AnchorsAt>(graph, sent);
+    const auto loop = place<LoopNode>(graph, 0.5, 1.0);
+    loop->setTempoLine({tempoAt(0.0, 200.0), tempoAt(1.0, 40.0)});
+    loop->setTempoLineOn(false);
+    const auto log = place<AnchorLog>(graph);
+    graph.connect(source.id, source->out, loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    render(engine, 250000, block);
+    CHECK(log->seen == sent);
+  }
+}

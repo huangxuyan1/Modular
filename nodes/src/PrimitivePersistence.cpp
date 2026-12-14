@@ -671,6 +671,70 @@ bool inFourFourAlone(const Node& n) {
   return signatures.size() == 1 && signatures[0] == TimeSignature{};
 }
 
+// Whether the loop node holds no tempo line and has the line's switch on: the
+// loop node saved before tempo lines, which opens so.
+bool withoutTempoLine(const Node& n) {
+  const auto& node = static_cast<const LoopNode&>(n);
+  return node.tempoLine().empty() && node.tempoLineOn();
+}
+
+// A loop node's CONTENT in either version: "start end on", the range with 17
+// significant digits and 1 or 0; then, for version 2, its tempo line.
+std::string loopContent(const Node& n, bool withLine) {
+  const auto& node = static_cast<const LoopNode&>(n);
+  const std::array transport{PortType::event(subtype::Transport)};
+  requirePorts(node, transport, transport);
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.start()
+       << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
+  if (withLine) {
+    text << (node.tempoLineOn() ? 1 : 0) << ' ' << node.tempoLine().size() << '\n';
+    for (const auto& point : node.tempoLine())
+      text << point.beat << ' ' << point.value << ' '
+           << static_cast<unsigned>(point.shape) << ' ' << point.tension << '\n';
+  }
+  return text.str();
+}
+
+// A loop node from its saved content, in version 2 with its tempo line. The
+// node refuses a range and a line as it refuses them from any caller; both
+// are checked before it is in the graph.
+NodeId restoreLoop(Graph& g, NodeId id, const NodePorts& ports,
+                   const NodeContent& content, bool withLine) {
+  if (!content.settings.empty())
+    throw std::invalid_argument("open: unexpected loop settings");
+  ContentReader input(content);
+  const auto start = input.number<double>();
+  const auto end = input.number<double>();
+  const auto on = input.number<unsigned>();
+  unsigned lineOn = 1;
+  std::vector<LinePoint> line;
+  if (withLine) {
+    lineOn = input.number<unsigned>();
+    const auto count = input.count();
+    for (std::size_t i = 0; i < count; ++i) {
+      LinePoint point;
+      point.beat = input.number<double>();
+      point.value = input.number<double>();
+      const auto shape = input.number<unsigned>();
+      if (shape > 2) throw std::invalid_argument("open: a tempo point's shape is 0 to 2");
+      point.shape = static_cast<LineShape>(shape);
+      point.tension = input.number<double>();
+      line.push_back(point);
+    }
+  }
+  input.end();
+  if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
+  if (lineOn > 1) throw std::invalid_argument("open: a tempo line's switch is 0 or 1");
+  LoopNode::checkTempoLine(line);
+  const auto restored = g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+  auto& node = static_cast<LoopNode&>(g.node(restored));
+  node.setTempoLine(std::move(line));
+  node.setTempoLineOn(lineOn == 1);
+  return restored;
+}
+
 // A timer's SETTINGS in either version: its tempo with 17 significant digits.
 std::string timerSettings(const Node& n) {
   const auto& node = static_cast<const TimerNode&>(n);
@@ -769,29 +833,24 @@ std::span<const NodeCodec> timelineCodecs() {
        return restoreClip(g, id, ports, content, false);
      }},
     // CONTENT is "start end on": the range in beats with 17 significant digits
-    // and 1 or 0. The position is what was heard, not what was authored.
+    // and 1 or 0. The position is what was heard, not what was authored. A loop
+    // node with no tempo line and the line's switch on saves version 1, the
+    // bytes it saved before it had a tempo line; any other saves version 2.
     {"modular.loop/1",
-     [](const Node& n) { return typeid(n) == typeid(LoopNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const LoopNode&>(n);
-       const std::array transport{PortType::event(subtype::Transport)};
-       requirePorts(node, transport, transport);
-       std::ostringstream text;
-       text.imbue(std::locale::classic());
-       text << std::setprecision(std::numeric_limits<double>::max_digits10)
-            << node.start() << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
-       return storedText("", text.str());
-     },
+     [](const Node& n) { return typeid(n) == typeid(LoopNode) && withoutTempoLine(n); },
+     [](const Node& n) { return storedText("", loopContent(n, false)); },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       if (!content.settings.empty())
-         throw std::invalid_argument("open: unexpected loop settings");
-       ContentReader input(content);
-       const auto start = input.number<double>();
-       const auto end = input.number<double>();
-       const auto on = input.number<unsigned>();
-       input.end();
-       if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
-       return g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+       return restoreLoop(g, id, ports, content, false);
+     }},
+    // CONTENT is version 1's line, then "on count", the tempo line's switch, 1
+    // or 0, and how many points it holds, then "beat tempo shape tension" per
+    // point, with 17 significant digits and the shape 0 straight, 1 hold or 2
+    // curve.
+    {"modular.loop/2",
+     [](const Node& n) { return typeid(n) == typeid(LoopNode) && !withoutTempoLine(n); },
+     [](const Node& n) { return storedText("", loopContent(n, true)); },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return restoreLoop(g, id, ports, content, true);
      }},
   };
   return codecs;

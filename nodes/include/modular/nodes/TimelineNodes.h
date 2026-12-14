@@ -7,12 +7,15 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "modular/Graph.h"
 #include "modular/Node.h"
+#include "Line.h"
 #include "MidiFile.h"
 #include "Payloads.h"
 
@@ -652,13 +655,135 @@ private:
   std::vector<std::size_t> chase_; // the entries one chase sends, last first
 };
 
-// Sends the timeline round a range of beats. It sits between a timer and the
-// clips: one transport wire in, one out, and no wire back to the timer.
+// A tempo line played as tempo steps (ADR-0012): the points of a line
+// (Line.h), each a tempo in beats per minute at a beat, turned into ordinary
+// tempo anchors, so no node that follows the beat changes. What the loop node
+// sends while its tempo line plays, and what an app works out a beat's frame
+// with (framesToBeat), so the two agree.
 //
-// Off, every anchor passes through unchanged. On, when the position reaches
-// the range's end the node sends "play from the range's start" on that frame,
-// and again each time round. The position is the one the clips hear: its last
-// anchor out, read by the formula above. So the wrap falls on
+// From the anchor in force, "at frame F the beat is B and the tempo T", the
+// next step is
+//
+// - the first point after B, on its own beat's frame, the frame a clip would
+//   send a message at that beat, F + round((beat - B) * frames per beat): a
+//   tempo anchor at that point's beat exactly, at the line's tempo there, the
+//   last point's of several on one beat;
+// - or, if sooner, inside a straight or curved segment between two points of
+//   different tempos, the next frame of the grid after F: every gridFrames()
+//   frames, the sample rate's frames in a millisecond rounded, counted from the
+//   frame of the anchor that started the line. It is a tempo anchor at the beat
+//   that frame falls on under T, at the line's tempo at that beat.
+//
+// A point wins a frame it shares with the grid. A held segment adds no step,
+// and nor does one between two equal tempos, which holds its tempo. Before its
+// first point the line holds the first point's tempo, after its last the
+// last's. Each step becomes the anchor in force, so where the steps fall
+// depends on the anchor that started the line and the points alone: never on
+// how frames are cut into blocks, and a passage started from the same beat
+// steps alike every time.
+class TempoSteps {
+public:
+  // At `frame` the beat is `beat` and the tempo `tempo`.
+  struct Anchor {
+    std::uint64_t frame = 0;
+    double beat = 0.0;
+    double tempo = 0.0;
+    bool operator==(const Anchor&) const = default;
+  };
+
+  // Each Engine is a new stream: nothing is in force until a start.
+  void prepare(double sampleRate) {
+    sample_rate_ = sampleRate;
+    grid_ = static_cast<std::uint32_t>(std::max(1.0, std::round(sampleRate / 1000.0)));
+    start_ = 0;
+    anchor_ = {};
+    per_beat_ = 0.0;
+  }
+
+  // An anchor that starts the line from its beat: the grid counts from its
+  // frame.
+  void start(const Anchor& anchor) {
+    start_ = anchor.frame;
+    retempo(anchor);
+  }
+  // A tempo anchor: the beat goes on from it at its tempo; the grid stays.
+  void retempo(const Anchor& anchor) {
+    anchor_ = anchor;
+    per_beat_ = framesPerBeat(sample_rate_, anchor.tempo);
+  }
+
+  const Anchor& anchor() const { return anchor_; }
+  std::uint32_t gridFrames() const { return grid_; }
+
+  // The beat at a stream frame, from the anchor in force.
+  double beatAt(std::uint64_t frame) const {
+    return anchor_.beat +
+           (static_cast<double>(frame) - static_cast<double>(anchor_.frame)) / per_beat_;
+  }
+  // How many frames after the anchor's a beat falls, not rounded.
+  double framesTo(double beat) const { return (beat - anchor_.beat) * per_beat_; }
+
+  // The line's next step after the anchor in force, as described above, or
+  // nothing when the line changes the tempo no more, or its next step would
+  // fall past any stream frame. `line` is as checkLine() takes it, each value
+  // a tempo.
+  std::optional<Anchor> next(std::span<const LinePoint> line) const {
+    const auto after = std::upper_bound(
+        line.begin(), line.end(), anchor_.beat,
+        [](double beat, const LinePoint& point) { return beat < point.beat; });
+    if (after == line.end()) return std::nullopt;
+    std::optional<Anchor> step;
+    const double ahead = std::round(framesTo(after->beat));
+    if (ahead < kLastFrame - static_cast<double>(anchor_.frame))
+      step = Anchor{anchor_.frame + static_cast<std::uint64_t>(ahead), after->beat,
+                    lineValueAt(line, after->beat, kNoFloor)};
+    if (after == line.begin()) return step;
+    const auto& from = *(after - 1); // the segment the anchor's beat is in
+    if (from.shape == LineShape::Hold || from.value == after->value) return step;
+    const std::uint64_t grid = start_ + ((anchor_.frame - start_) / grid_ + 1) * grid_;
+    if (step && step->frame <= grid) return step;
+    const double beat = beatAt(grid);
+    return Anchor{grid, beat, segmentValue(from, *after, beat, kNoFloor)};
+  }
+
+private:
+  // A tempo is never minus infinity, so no floor is read.
+  static constexpr double kNoFloor = 0.0;
+  // 2^63: past any stream frame a block reaches, and a double converts below
+  // it exactly.
+  static constexpr double kLastFrame = 9223372036854775808.0;
+
+  double sample_rate_ = 48000.0;
+  std::uint32_t grid_ = 48;
+  std::uint64_t start_ = 0; // the grid's first frame
+  Anchor anchor_;
+  double per_beat_ = 0.0;
+};
+
+// Where a beat falls when the timeline plays from beat 0 on frame 0 at the
+// sample rate: how many frames after frame 0 a clip counts to it, not
+// rounded. Through the steps of `line` (TempoSteps), as a loop node playing
+// it sends them, when it holds points, and at `tempo` throughout when it holds
+// none.
+inline double framesToBeat(std::span<const LinePoint> line, double tempo, double beat,
+                           double sampleRate) {
+  TempoSteps steps;
+  steps.prepare(sampleRate);
+  steps.start({0, 0.0, line.empty() ? tempo : lineValueAt(line, 0.0, 0.0)});
+  for (auto step = steps.next(line); step && step->beat <= beat; step = steps.next(line))
+    steps.retempo(*step);
+  return static_cast<double>(steps.anchor().frame) + steps.framesTo(beat);
+}
+
+// Sends the timeline round a range of beats, and plays a tempo line. It sits
+// between a timer and the clips: one transport wire in, one out, and no wire
+// back to the timer.
+//
+// Off, with no tempo line, every anchor passes through unchanged. On, when the
+// position reaches the range's end the node sends "play from the range's
+// start" on that frame, and again each time round. The position is the one
+// the clips hear: its last anchor out, read by the formula above. So the wrap
+// falls on
 //
 //   frame = F + round((end - B) * frames per beat)
 //
@@ -677,12 +802,34 @@ private:
 //   anchor, so no wrap moves. A node that follows nothing starts from it.
 // - Several wraps may fall in one block; each is computed from the last. A
 //   wrap due on the frame of the timer's play-from is not sent: the timer's
-//   jump replaces it.
+//   jump replaces it. A pass lasts at least one frame.
 //
-// The range and the switch are authored, and set between blocks, as every
-// edit is. position() and setPosition() are atomic and safe beside process();
-// a block that ends after a setPosition() overwrites it with the beat heard.
-// A new Engine is a new stream, as for the timer.
+// The tempo line holds tempo points along the timeline, each a tempo in beats
+// per minute at a beat with the shape of the segment leaving it (Line.h). The
+// timer keeps the tempo set by hand and counts by it. While the line plays,
+// held and switched on, the node sends the line's tempo instead, at the beat
+// heard, as TempoSteps describes:
+//
+// - an anchor that starts the node, the timer's play-from, a place anchor
+//   while it follows nothing, or a wrap, goes out at the line's tempo at its
+//   beat, and the grid counts from its frame: a seek lands at the line's tempo
+//   and every pass of a loop steps alike;
+// - the line's steps follow, each a tempo anchor on its own frame;
+// - the timer's tempo anchors are not sent: the line gives the tempo.
+//
+// Once the node has sent a tempo of its own, as after a wrap, it sends the
+// timer's tempo, stop and place anchors at the beat heard, until the next
+// play-from. A line switched off is kept but does not play: the timer's tempo
+// is heard, as with no line.
+//
+// The range, the switch, the tempo line and its switch are authored, and set
+// between blocks, as every edit is. When the line or its switch changed, a node
+// that runs finds the tempo again at its next block: it sends a tempo anchor on
+// that block's first frame, at the beat heard there, if the tempo in force at
+// that beat changed or a step the edit made would fall before that frame.
+// position() and setPosition() are atomic and safe beside process(); a block
+// that ends after a setPosition() overwrites it with the beat heard. A new
+// Engine is a new stream, as for the timer.
 class LoopNode : public Node {
 public:
   // A 64th note. A pass is at least one frame whatever the tempo, so the node
@@ -714,6 +861,44 @@ public:
   }
   void setOn(bool on) { on_ = on; }
 
+  // The tempo line's points, each value a tempo in beats per minute; none when
+  // empty. Throws, changing nothing, unless they are none, or a line
+  // checkLine() takes whose every tempo is finite and positive.
+  void setTempoLine(std::vector<LinePoint> points) {
+    checkTempoLine(points);
+    tempo_line_ = std::move(points);
+    tempo_edited_ = true;
+  }
+  const std::vector<LinePoint>& tempoLine() const { return tempo_line_; }
+  // The tempo line's switch: a line switched off is kept and not played. On
+  // unless switched off.
+  void setTempoLineOn(bool on) {
+    tempo_line_on_ = on;
+    tempo_edited_ = true;
+  }
+  bool tempoLineOn() const { return tempo_line_on_; }
+  // Whether the tempo heard is the line's: it has points and is switched on.
+  bool playsTempoLine() const { return !tempo_line_.empty() && tempo_line_on_; }
+
+  // Throws std::invalid_argument, saying why, unless the points are none, or
+  // a line checkLine() takes whose every value is a finite, positive tempo.
+  static void checkTempoLine(std::span<const LinePoint> points) {
+    if (points.empty()) return;
+    checkLine(points, kNoFloor);
+    for (const auto& point : points)
+      if (!(std::isfinite(point.value) && point.value > 0))
+        throw std::invalid_argument("loop: a tempo must be finite and positive");
+  }
+
+  // Where a beat falls when the timeline plays from beat 0 on frame 0 at the
+  // sample rate, as this node plays it: through its tempo line where that
+  // plays, and at `tempo`, the timer's, otherwise (framesToBeat).
+  double framesTo(double beat, double tempo, double sampleRate) const {
+    const auto line = playsTempoLine() ? std::span<const LinePoint>(tempo_line_)
+                                       : std::span<const LinePoint>();
+    return framesToBeat(line, tempo, beat, sampleRate);
+  }
+
   // The beat heard at the end of the last block, or where the last stop left
   // it, or the beat last set. A wrap due on the next block's first frame is
   // counted, so a stop there finds the same beat.
@@ -726,141 +911,188 @@ public:
   void prepare(const PrepareInfo& info) override {
     if (!std::isfinite(info.sampleRate) || info.sampleRate <= 0)
       throw std::invalid_argument("loop: invalid sample rate");
-    sample_rate_ = info.sampleRate;
+    steps_.prepare(info.sampleRate);
     running_ = false;
     jumped_ = false;
+    from_wrap_ = false;
   }
 
   void process(ProcessContext& ctx) override {
     const std::uint64_t blockStart = ctx.blockStartFrame();
     const std::uint64_t blockEnd = blockStart + ctx.numFrames();
     EventBuffer& out = ctx.eventsOut(out_);
+    if (ctx.numFrames() > 0 && std::exchange(tempo_edited_, false) && running_)
+      findTempo(out, blockStart);
     for (const Event& event : ctx.eventsIn(in_)) {
       const std::uint64_t at = blockStart + event.offset;
-      // A wrap on this frame comes first, unless the timer jumps on it anyway.
+      // A wrap or a step on this frame comes first, unless the timer jumps on
+      // it anyway.
       const auto kind = event.as<TransportAnchor>().kind;
-      wrapBefore(out, kind == TransportAnchor::Kind::PlayFrom ? at : at + 1, blockStart);
+      advance(out, kind == TransportAnchor::Kind::PlayFrom ? at : at + 1, blockStart);
       pass(out, event, at);
     }
-    wrapBefore(out, blockEnd, blockStart);
+    advance(out, blockEnd, blockStart);
     if (running_)
       position_.store(nextWrap(blockStart) == blockEnd ? start_ : beatAt(blockEnd));
   }
 
 private:
+  using Kind = TransportAnchor::Kind;
   static constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
+  // A tempo is never minus infinity, so no floor is read.
+  static constexpr double kNoFloor = 0.0;
+
+  // The tempo heard from a beat an anchor starts the node at: the line's there
+  // while it plays, else `tempo`, the timer's.
+  double tempoFrom(double beat, double tempo) const {
+    return playsTempoLine() ? lineValueAt(tempo_line_, beat, kNoFloor) : tempo;
+  }
 
   void pass(EventBuffer& out, const Event& event, std::uint64_t at) {
     const auto anchor = event.as<TransportAnchor>();
     const bool usable = std::isfinite(anchor.beat) && std::isfinite(anchor.tempo) &&
                         anchor.tempo > 0;
-    // Until the first wrap, what is heard is what the timer sends.
-    const auto send = [&](double beat) {
+    // Until the node sends a tempo of its own, what is heard is what the timer
+    // sends.
+    const auto send = [&](double beat, double tempo) {
       if (!jumped_) {
         out.push(event);
         return;
       }
-      out.push(Event::make(event.offset,
-                           TransportAnchor{anchor.kind, beat, anchor.tempo}));
+      out.push(Event::make(event.offset, TransportAnchor{anchor.kind, beat, tempo}));
     };
     switch (anchor.kind) {
-    case TransportAnchor::Kind::PlayFrom:
-      out.push(event);
-      if (!usable) return;
-      jumped_ = false;
-      follow(at, anchor.beat, anchor.tempo, false);
-      running_ = true;
+    case Kind::PlayFrom:
+      if (!usable) break;
+      startFrom(out, event, at);
       return;
-    case TransportAnchor::Kind::Tempo: {
-      if (!usable || !running_) {
-        out.push(event);
+    case Kind::Tempo: {
+      if (!usable || !running_) break;
+      hand_tempo_ = anchor.tempo;
+      if (playsTempoLine()) {
+        jumped_ = true; // the timer now counts at a tempo that is not heard
         return;
       }
       const double beat = jumped_ ? beatAt(at) : anchor.beat;
-      send(beat);
-      follow(at, beat, anchor.tempo, false);
+      send(beat, anchor.tempo);
+      steps_.retempo({at, beat, anchor.tempo});
       return;
     }
-    case TransportAnchor::Kind::Stop: {
-      if (!running_) {
-        out.push(event);
-        return;
-      }
+    case Kind::Stop: {
+      if (!running_) break;
       const double beat = jumped_ ? beatAt(at) : anchor.beat;
-      send(beat);
+      send(beat, steps_.anchor().tempo);
       position_.store(beat);
       running_ = false;
       return;
     }
-    case TransportAnchor::Kind::Place:
+    case Kind::Place:
       if (!usable) break;
       if (running_) {
-        send(jumped_ ? beatAt(at) : anchor.beat);
+        send(jumped_ ? beatAt(at) : anchor.beat, steps_.anchor().tempo);
         return;
       }
-      out.push(event);
-      jumped_ = false;
-      follow(at, anchor.beat, anchor.tempo, false);
-      running_ = true;
+      startFrom(out, event, at);
       return;
     }
     out.push(event);
+  }
+
+  // A play-from, or a place anchor while the node follows nothing: it starts
+  // the node from its beat, at the tempo heard from there.
+  void startFrom(EventBuffer& out, const Event& event, std::uint64_t at) {
+    const auto anchor = event.as<TransportAnchor>();
+    hand_tempo_ = anchor.tempo;
+    const double tempo = tempoFrom(anchor.beat, anchor.tempo);
+    jumped_ = tempo != anchor.tempo;
+    if (jumped_)
+      out.push(
+          Event::make(event.offset, TransportAnchor{anchor.kind, anchor.beat, tempo}));
+    else
+      out.push(event);
+    steps_.start({at, anchor.beat, tempo});
+    from_wrap_ = false;
+    running_ = true;
+  }
+
+  // After the tempo line or its switch changed between blocks: the tempo in
+  // force at the block's first frame, sent there when it changed or when a
+  // step the edit made would fall before that frame.
+  void findTempo(EventBuffer& out, std::uint64_t frame) {
+    const double beat = beatAt(frame);
+    const double tempo = tempoFrom(beat, hand_tempo_);
+    const auto due =
+        playsTempoLine() ? steps_.next(tempo_line_) : std::optional<TempoSteps::Anchor>();
+    if (tempo == steps_.anchor().tempo && !(due && due->frame < frame)) return;
+    out.push(Event::make(0, TransportAnchor{Kind::Tempo, beat, tempo}));
+    steps_.retempo({frame, beat, tempo});
+    jumped_ = true;
   }
 
   // The frame of the next wrap from the last anchor out, or kNever: the loop
   // is off, nothing runs, or the position is at or beyond the end (one the
   // range was moved behind before `blockStart` included).
   std::uint64_t nextWrap(std::uint64_t blockStart) const {
-    if (!on_ || !running_ || !(anchor_beat_ < end_)) return kNever;
-    double ahead = std::round((end_ - anchor_beat_) * frames_per_beat_);
-    if (from_wrap_ && ahead < 1) ahead = 1; // a pass shorter than a frame
+    const auto& anchor = steps_.anchor();
+    if (!on_ || !running_ || !(anchor.beat < end_)) return kNever;
+    const double ahead = std::round(steps_.framesTo(end_));
     // Far enough ahead to be never, compared before converting.
-    if (!(ahead < static_cast<double>(kNever - anchor_frame_) / 2)) return kNever;
-    const std::uint64_t frame = anchor_frame_ + static_cast<std::uint64_t>(ahead);
+    if (!(ahead < static_cast<double>(kNever - anchor.frame) / 2)) return kNever;
+    auto frame = anchor.frame + static_cast<std::uint64_t>(ahead);
+    if (from_wrap_ && frame <= wrap_frame_) frame = wrap_frame_ + 1; // a pass's one frame
     return frame < blockStart ? kNever : frame;
   }
 
-  // Sends every wrap before `limit`.
-  void wrapBefore(EventBuffer& out, std::uint64_t limit, std::uint64_t blockStart) {
-    for (std::uint64_t frame = nextWrap(blockStart); frame < limit;
-         frame = nextWrap(blockStart)) {
-      out.push(Event::make(static_cast<std::uint32_t>(frame - blockStart),
-                           TransportAnchor{TransportAnchor::Kind::PlayFrom, start_,
-                                           anchor_tempo_}));
-      follow(frame, start_, anchor_tempo_, true);
+  // Sends every wrap and every step of the tempo line before `limit`, in frame
+  // order: a wrap first on a frame they share, and the steps after it from the
+  // wrap.
+  void advance(EventBuffer& out, std::uint64_t limit, std::uint64_t blockStart) {
+    for (;;) {
+      const auto wrap = nextWrap(blockStart);
+      std::optional<TempoSteps::Anchor> step;
+      if (running_ && playsTempoLine()) step = steps_.next(tempo_line_);
+      if (step && step->frame < wrap) {
+        if (step->frame >= limit) return;
+        // findTempo keeps every step inside its block; held there regardless.
+        const auto frame = std::max(step->frame, blockStart);
+        out.push(Event::make(static_cast<std::uint32_t>(frame - blockStart),
+                             TransportAnchor{Kind::Tempo, step->beat, step->tempo}));
+        steps_.retempo({frame, step->beat, step->tempo});
+        jumped_ = true;
+        continue;
+      }
+      if (wrap >= limit) return;
+      const double tempo = tempoFrom(start_, steps_.anchor().tempo);
+      out.push(Event::make(static_cast<std::uint32_t>(wrap - blockStart),
+                           TransportAnchor{Kind::PlayFrom, start_, tempo}));
+      steps_.start({wrap, start_, tempo});
+      from_wrap_ = true;
+      wrap_frame_ = wrap;
       jumped_ = true;
     }
   }
 
-  void follow(std::uint64_t frame, double beat, double tempo, bool wrap) {
-    anchor_frame_ = frame;
-    anchor_beat_ = beat;
-    anchor_tempo_ = tempo;
-    frames_per_beat_ = framesPerBeat(sample_rate_, tempo);
-    from_wrap_ = wrap;
-  }
-
   // As the timer counts: straight from the last anchor out.
-  double beatAt(std::uint64_t frame) const {
-    return anchor_beat_ + static_cast<double>(frame - anchor_frame_) / frames_per_beat_;
-  }
+  double beatAt(std::uint64_t frame) const { return steps_.beatAt(frame); }
 
   PortId in_ = kNoPort, out_ = kNoPort;
   // Authored.
   double start_ = 0.0;
   double end_ = 0.0;
   bool on_;
+  std::vector<LinePoint> tempo_line_;
+  bool tempo_line_on_ = true;
   // Written by process() and kept across Engines.
   std::atomic<double> position_{0.0};
-  // The stream, and the last anchor out while running.
-  double sample_rate_ = 48000.0;
+  // Set between blocks, taken by the next one that runs.
+  bool tempo_edited_ = false;
+  // The stream: the last anchor out while running, and the tempo line's grid.
+  TempoSteps steps_;
   bool running_ = false;
-  bool jumped_ = false;    // a wrap since the last play-from the timer sent
-  bool from_wrap_ = false; // the last anchor out is a wrap
-  std::uint64_t anchor_frame_ = 0;
-  double anchor_beat_ = 0.0;
-  double anchor_tempo_ = 0.0;
-  double frames_per_beat_ = 0.0;
+  bool jumped_ = false;    // what is heard may differ from what the timer sends
+  bool from_wrap_ = false; // the anchor that last started the node is a wrap
+  std::uint64_t wrap_frame_ = 0;
+  double hand_tempo_ = 0.0; // the tempo the timer's anchors last said
 };
 
 } // namespace modular::nodes
