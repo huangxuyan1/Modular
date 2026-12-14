@@ -361,10 +361,10 @@ change.
 While the song has a tempo lane ([daw.md](daw.md#the-tempo-lane)), it is drawn under
 the signature lane, a lane's row tall, above the tracks, which move down by its height;
 without one there is none, so it is shown exactly when it exists. Beside it, in the
-headers' column, are its name, **Tempo**, and the tempos at its top and foot (`170 bpm`,
-`80 bpm`). Its line, points and curves' handles are drawn as a [lane's](#lanes), from
-the view data alone, and every gesture on it is a lane's gesture, ending in one line on
-`tempo`.
+headers' column, are its name as commands name it, `tempo`, and the tempos at its top
+and foot (`170 bpm`, `80 bpm`). Its line, points and curves' handles are drawn as a
+[lane's](#lanes), from the view data alone, and every gesture on it is a lane's
+gesture, ending in one line on `tempo`.
 
 | Gesture | Line sent |
 | --- | --- |
@@ -380,16 +380,16 @@ the view data alone, and every gesture on it is a lane's gesture, ending in one 
 
 - **The tempo's menu** opens with the right button on the Tempo field and on the lane's
   name, and on the lane away from its points and segments. It holds **Add lane** while
-  the song has no tempo lane, greyed for a project without a single transport, and
-  otherwise **Re-enable lane**, greyed unless a typed tempo overrides the lane, and
-  **Remove lane**. The tempo takes no modulator. A new project's transport becomes the
+  the song has no tempo lane, and otherwise **Re-enable lane**, greyed unless a typed
+  tempo overrides the lane, and **Remove lane**. The tempo takes no modulator. A project
+  without a single transport has no tempo: its Tempo field is greyed and opens no menu. A new project's transport becomes the
   transport supernode at `lane add tempo`, as at its first `loop`; the lane starts with
   one point at the hand-set tempo.
-- **The lane's height** spans its points and the hand-set tempo, from below the slowest
-  to above the fastest by half their distance and at least 40 bpm, out to whole tens,
-  within 1 and 1000 bpm. The span follows the points after each line, so a point dragged
-  to the top, let go, leaves room to drag it further. A point takes the whole tempo at
-  its height, and the top and foot their own.
+- **The lane's height** spans its points, from below the slowest to above the fastest by
+  half their distance and at least 40 bpm, out to whole tens, within 1 and 1000 bpm; the
+  hand-set tempo, which the lane does not draw, does not move it. The span follows the
+  points after each line, so a point dragged to the top, let go, leaves room to drag it
+  further. A point takes the whole tempo at its height, and the top and foot their own.
 - **Points** are added, moved, shaped, bent and removed as a lane's: on the grid the
   arrangement snaps to, on the song's bars through its
   [time signatures](#the-signature-lane), or with Alt to a thousandth of a beat; Ctrl with
@@ -913,7 +913,6 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the lanes' rows, scale, points and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `LaneEdits`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
 | The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
 | The tempo lane's key, menu, scale and place, and the tempo the Tempo field shows | `TempoEdits` (`modular_daw_gui_core`) | none | every platform |
-| The tempo lane's drawing | `WindowTempo` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
@@ -940,8 +939,9 @@ the lines and numbers a ruler draws, and in `SignatureLane` the lane's changes u
 pointer, the bar its menu names, where a dragged change lands and the `signature`
 lines). `LanesView` draws the lanes and holds their gestures and menus; its
 `drawLaneLine()` and the `ShownLane` it draws take any lane, and the tempo lane uses
-them: `TempoEdits` builds its `ShownLane` under the signature lane, and `WindowTempo`
-draws it there. Positions are written `bar:beat` there by the window's own code, counting bars and
+them: `TempoEdits` builds its `ShownLane` under the signature lane, and `LanesView`
+draws it there and takes its presses and menu.
+Positions are written `bar:beat` there by the window's own code, counting bars and
 each bar's own beat as the DAW counts them, since the build check keeps the DAW's own
 bars and formatting out of reach; a test checks that the session reads every position
 the window writes back as its beat.

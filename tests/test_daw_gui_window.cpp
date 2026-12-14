@@ -5357,13 +5357,10 @@ void typeTempo(Toolkit& toolkit, daw_gui::Window& window, const std::string& tem
   toolkit.retype(window, tempo);
 }
 
-// Clicks the tempo lane's Re-enable, beside it while a typed tempo overrides it.
+// Clicks the tempo lane's Re-enable, beside it while a typed tempo overrides it:
+// a lane's, with no track.
 void clickTempoReenable(Toolkit& toolkit, daw_gui::Window& window) {
-  ImGuiWindow* arrangement = ImGui::FindWindowByName("##arrangement");
-  REQUIRE(arrangement);
-  const ImGuiID id = ImHashStr("Re-enable", 0, arrangement->GetID("##tempo lane"));
-  const ImVec2 at = toolkit.find(window, "##arrangement", id, "Re-enable");
-  toolkit.click(window, at.x, at.y);
+  clickLaneButton(toolkit, window, modular::kNoNode, "tempo", "Re-enable");
 }
 
 // How many of the lane's points were drawn in the colour inside the tempo lane.
@@ -5480,6 +5477,7 @@ TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, 
   mix.finish();
   CHECK(mix.sent().back() == "point move tempo 3 9:3 " +
                                  movedWord(lane, lane.lane.points.at(2), from.y, to.y));
+  CHECK(tempoLaneOf(mix.console).points.at(2).beat == 34);
   CHECK(tempoLaneOf(mix.console).points.at(2).value == doctest::Approx(80).epsilon(0.03));
   record();
 
@@ -5490,6 +5488,8 @@ TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, 
   toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
   mix.finish();
   CHECK(mix.sent().back() == "point shape tempo 2 curve");
+  CHECK(tempoLaneOf(mix.console).points.at(1).shape ==
+        modular::daw::LanePointView::Shape::Curve);
   record();
   lane = tempoShown(toolkit, window, mix.console);
   const auto handle = daw_gui::curveHandle(lane, 1);

@@ -24,10 +24,11 @@ LaneKey tempoLaneKey();
 std::vector<ControlItem> tempoItems(const modular::daw::ViewData& view);
 
 // How the tempo lane's tempos lie up its row: from below the slowest of its
-// points and the hand-set tempo to above the fastest, with room either side
-// of half their distance and at least 40 bpm, out to whole tens, within the
-// tempos the DAW takes, 1 to 1000. The pointer gives whole beats per minute,
-// and the ends their own. A song without a tempo spans 120's.
+// points to above the fastest, with room either side of half their distance
+// and at least 40 bpm, out to whole tens, within the tempos the DAW takes, 1 to
+// 1000. The hand-set tempo, which the lane does not draw, counts only without
+// points, and 120 without that. The pointer gives whole beats per minute, and
+// the ends their own.
 LaneScale tempoScale(const modular::daw::ViewData& view);
 
 // The tempo lane as the window shows it, in the arrangement's tempo lane

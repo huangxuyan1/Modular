@@ -175,10 +175,6 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view, const Bars& bars) 
   // draws its changes).
   draw->AddRectFilled(topLeft(frame.signatureLane), bottomRight(frame.signatureLane),
                       ImGui::GetColorU32(ImGuiCol_FrameBg, 0.6f));
-  // And the tempo lane under that, while the song has one (WindowTempo.cpp).
-  if (frame.tempoLane.height > 0)
-    draw->AddRectFilled(topLeft(frame.tempoLane), bottomRight(frame.tempoLane),
-                        ImGui::GetColorU32(ImGuiCol_FrameBg, 0.35f));
   // On the song's bars: a faint line for each bar's own beat once it is
   // kBeatLinePixels wide; a line and a number on every bar, or every second or
   // fourth one of a signature when they would crowd.
@@ -506,7 +502,7 @@ void Window::drawTransport() {
   typingTempo_ = ImGui::IsItemActive();
   // The right button opens the tempo's menu, which adds and removes its lane.
   if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) tempoMenuAsked_ = true;
-  ImGui::SetItemTooltip("Right-click for the tempo lane");
+  if (view.tempo) ImGui::SetItemTooltip("Right-click for the tempo lane");
   // The tempo is sent once typed, when Enter or a click elsewhere ends it.
   if (ImGui::IsItemDeactivatedAfterEdit() && send("tempo " + numberText(tempo_)))
     tempoSent_ = tempo_;
@@ -558,7 +554,6 @@ void Window::drawArrangement() {
   draw->ChannelsSetCurrent(1);
   drawRename(view);
   drawSignatureForm(view);
-  drawTempoButton(view);
   mixer_.drawHeaders(arrangement_);
   lanes_.drawButtons(arrangement_);
   draw->ChannelsSetCurrent(0);
@@ -575,7 +570,8 @@ void Window::drawArrangement() {
   drawRuler(draw, arrangement_, barsOf(view));
   draw->PopClipRect();
   drawSignatureLane(view);
-  drawTempoLane(view);
+  // The tempo lane under it, while the song has one.
+  lanes_.drawTempo(draw, arrangement_);
   draw->PushClipRect(topLeft(frame.loopStrip), bottomRight(frame.loopStrip), true);
   if (auto loop = shownLoop(view)) {
     if (loopSent_) loop->on = *loopSent_;
@@ -651,12 +647,11 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     ctrlClip_.reset();
     // A press on a lane's row takes a point there; anywhere else, Delete
     // leaves the lanes' points alone.
+    // The tempo lane is a lane too.
     const bool automation =
-        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader;
-    // The tempo lane's points are a lane's: a press on it keeps them too.
-    const bool tempo =
+        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader ||
         hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader;
-    if (!automation && !tempo) lanes_.clearSelection();
+    if (!automation) lanes_.clearSelection();
     // What was pressed: a clip, a header, or else empty space.
     Pick pressedOn;
     if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
@@ -670,13 +665,6 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     } else if (hit.kind == Hit::Kind::SignatureLane) {
       // A time signature change, moved along the lane; its line on release.
       if (!console_.busy()) signatureDrag_.press(arrangement_, view, x, y);
-    } else if (tempo) {
-      // A tempo point, a curve's handle or a new point, as on any lane; its
-      // line on release.
-      selection_.clear();
-      const auto shown = shownTempoLane(arrangement_, view);
-      if (shown && hit.kind == Hit::Kind::TempoLane)
-        lanes_.press(*shown, x, y, io.KeyCtrl, io.KeyAlt);
     } else if (hit.kind == Hit::Kind::Clip) {
       // With Ctrl, the clip joins the selection or leaves it on release.
       if (io.KeyCtrl) ctrlClip_ = pressedOn;
@@ -685,7 +673,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       selection_.trackAlone(pressedOn.track);
     } else if (automation) {
       selection_.clear();
-      if (hit.kind == Hit::Kind::Automation)
+      if (hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::TempoLane)
         lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt);
     } else {
       // A press on empty space leaves nothing selected unless Ctrl is held;
@@ -779,14 +767,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
       selection_.trackAlone(menuTarget_.track);
       ImGui::OpenPopup("##track menu");
-    } else if (hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader) {
-      // On a tempo point it removes it, between two its point's menu opens; on
-      // the lane's name and elsewhere on it, the tempo's menu.
-      const auto shown = shownTempoLane(arrangement_, view);
-      if (shown && hit.kind == Hit::Kind::TempoLane) lanes_.rightClick(*shown, x, y);
-      else lanes_.openControlMenu(tempoLaneKey());
     } else if (hit.kind == Hit::Kind::Automation ||
-               hit.kind == Hit::Kind::AutomationHeader) {
+               hit.kind == Hit::Kind::AutomationHeader ||
+               hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader) {
       lanes_.rightClick(arrangement_, hit, x, y);
     } else if (const auto target = laneTarget(arrangement_, view, x, y)) {
       signatureTarget_ = *target;

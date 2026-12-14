@@ -29,21 +29,17 @@ constexpr double kScaleUnit = 10;
 LaneKey tempoLaneKey() { return {modular::kNoNode, "tempo"}; }
 
 std::vector<ControlItem> tempoItems(const ViewData& view) {
-  const LaneKey key = tempoLaneKey();
   const auto& lane = view.transport.tempoLane;
-  if (!lane) return {{"Add lane", laneAddLine(key), view.tempo.has_value()}};
-  return {{"Re-enable lane", laneEnableLine(key), lane->overridden},
-          {"Remove lane", laneRemoveLine(key), true}};
+  return laneItems(tempoLaneKey(), lane ? &*lane : nullptr, view.tempo.has_value());
 }
 
 LaneScale tempoScale(const ViewData& view) {
   std::vector<double> tempos;
-  if (view.tempo) tempos.push_back(*view.tempo);
   if (view.transport.tempoLane)
     for (const LanePointView& point : view.transport.tempoLane->points)
       tempos.push_back(point.value);
   std::erase_if(tempos, [](double tempo) { return !std::isfinite(tempo); });
-  if (tempos.empty()) tempos.push_back(kPlainTempo);
+  if (tempos.empty()) tempos.push_back(view.tempo.value_or(kPlainTempo));
   const auto [slowest, fastest] = std::minmax_element(tempos.begin(), tempos.end());
   const double room = std::max(kLeastRoom, (*fastest - *slowest) / 2);
   LaneScale scale;

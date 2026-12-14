@@ -247,7 +247,6 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowSignatures.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
-  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowTempo.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui

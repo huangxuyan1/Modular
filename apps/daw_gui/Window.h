@@ -132,10 +132,6 @@ private:
   void drawSignatureMenu();
   void drawSignatureForm(const modular::daw::ViewData& view);
   void startSignatureForm(const LaneTarget& target);
-  // The tempo lane under the signature lane (WindowTempo.cpp): its name, line
-  // and points, and its Re-enable while a typed tempo overrides it.
-  void drawTempoLane(const modular::daw::ViewData& view);
-  void drawTempoButton(const modular::daw::ViewData& view);
 
   Console& console_;
   // The system's soundfont chooser; the File menu has the rest.

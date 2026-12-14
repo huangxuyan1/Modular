@@ -70,14 +70,11 @@ struct Song {
     REQUIRE(lane);
     return *lane;
   }
-  const LaneView& lane() {
-    data_ = data();
-    REQUIRE(data_.transport.tempoLane);
-    return *data_.transport.tempoLane;
+  LaneView lane() const {
+    const ViewData now = data();
+    REQUIRE(now.transport.tempoLane);
+    return *now.transport.tempoLane;
   }
-
-private:
-  ViewData data_;
 };
 
 daw_gui::Spot spotOf(const daw_gui::ShownLane& lane, std::size_t number) {
@@ -181,15 +178,15 @@ TEST_CASE("the tempo lane lies under the signature lane exactly when the song ha
   CHECK(hit.kind != daw_gui::Hit::Kind::TempoLane);
 
   // In a short arrangement the lane takes what is left under the ruler.
-  daw_gui::ArrangementView short_;
-  daw_gui::place(short_, {0, 0, 800, 70}, 20, true);
-  CHECK(short_.frame.tempoLane.height == doctest::Approx(10));
-  CHECK(short_.frame.lanes.height == 0);
+  daw_gui::ArrangementView cramped;
+  daw_gui::place(cramped, {0, 0, 800, 70}, 20, true);
+  CHECK(cramped.frame.tempoLane.height == doctest::Approx(10));
+  CHECK(cramped.frame.lanes.height == 0);
 }
 
-TEST_CASE("the tempo lane's scale spans its points and the hand-set tempo with room "
-          "either side, in whole beats per minute") {
-  // A lane at the hand-set 120: from 80 to 160.
+TEST_CASE("the tempo lane's scale spans its points with room either side, in whole "
+          "beats per minute") {
+  // A lane at 120: from 80 to 160.
   auto scale = daw_gui::tempoScale(tempoData(120, {point(1, 0, 120)}));
   CHECK(scale.bottom == 80);
   CHECK(scale.top == 160);
@@ -198,7 +195,7 @@ TEST_CASE("the tempo lane's scale spans its points and the hand-set tempo with r
   CHECK(scale.high == 1000);
   CHECK_FALSE(scale.silence);
   CHECK_FALSE(scale.flag);
-  // A slowing to 90 in the last bars under a hand-set 128: from 50 to 170.
+  // A slowing from 128 to 90 in the last bars: from 50 to 170.
   scale = daw_gui::tempoScale(
       tempoData(128, {point(1, 0, 128), point(2, 28, 128), point(3, 32, 90)}));
   CHECK(scale.bottom == 50);
@@ -210,6 +207,10 @@ TEST_CASE("the tempo lane's scale spans its points and the hand-set tempo with r
   // Never above 1000 bpm.
   scale = daw_gui::tempoScale(tempoData(990, {point(1, 0, 990)}));
   CHECK(scale.top == 1000);
+  // The hand-set tempo, which the lane does not draw, leaves its height alone.
+  scale = daw_gui::tempoScale(tempoData(200, {point(1, 0, 120)}));
+  CHECK(scale.bottom == 80);
+  CHECK(scale.top == 160);
   // With no lane, the hand-set tempo alone; with no tempo, 120.
   scale = daw_gui::tempoScale(tempoData(100));
   CHECK(scale.bottom == 60);
