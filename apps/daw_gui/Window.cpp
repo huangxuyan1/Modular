@@ -591,7 +591,8 @@ void Window::drawArrangement() {
     if (const auto from = locate(view, drag_.track(), modular::kNoNode)) {
       const std::size_t to = drag_.place() - 1;
       const Area strip = rowArea(arrangement_, to);
-      const float y = to > from->row ? strip.y + strip.height : strip.y;
+      // Below a row, its lanes' rows count with it.
+      const float y = to > from->row ? rowArea(arrangement_, to + 1).y : strip.y;
       draw->AddLine({rowsArea.x, y}, {rowsArea.x + rowsArea.width, y}, kLandingColour,
                     3.0f);
     }
