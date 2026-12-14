@@ -11,7 +11,7 @@ and a fader with a lane moves with the lane.
 **Blocked by:** 07 (Modulators), 09 (Controllers reach the instrument), 10 (Lanes in the
 window).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -94,3 +94,41 @@ window).
 
 **Shared files.** The controls' menus and the track rows (10), the faders and the mixer
 strips. Ticket 13 may run beside it under the ruler.
+
+## Review
+
+**2026-12-14, `/code-review`** over `git diff origin/main...HEAD` at `67d16dd` (merge-base
+`4565297`), Standards and Spec in parallel sub-agents.
+
+*Standards.* No breach of ADR-0009, the layers or the build check: `ModulatorEdits` has
+no toolkit type, `ModulatorsView` sends only through the console, and the one new
+allowed name is `ModulatorView`. Fixed: lines past 90 columns (the CI line-length
+check); the range band drawn the same way in the mixer and a modulator's row, now one
+`drawRangeBand()`; `MixerView` took the playhead by a setter, now a parameter of
+`drawHeaders` and `drawPane` as `ModulatorsView::drawControls` takes it; a modulator
+named by three loose values, now a `ModulatorKey` for its lines and the view's menu and
+wave; `SliderDrag`'s accessors and `MixerView.h`'s file comment; `exactText` ignoring
+`to_chars`'s error; names `Under` and `seen`. Declined: `SliderDrag` repeats
+`FaderDrag`'s shape, but folding both into one class rewrites the mixer's tested drag
+for no behaviour; `shownValue` and `controlNamed` serve any control yet live in
+`ModulatorEdits`, beside the range they feed, which the mixer needs too; the kind
+compared as a string follows the view data's field; the edits to shared prose
+(`docs/daw-gui.md`'s status and the lanes' override, `Window::live()`) change what those
+lines say, so they could not be added beside them.
+
+*Spec.* Every box covered. Fixed: a controller modulation's range was drawn either side
+of the control, though its signal runs from where the controller rests (the mod wheel
+only up, the expression only down): `signalRange()` now keeps the window's copy of the
+controller node's resting values and the range is an interval product; the curve's
+check was circular, and now pins the formula `docs/node-io.md` gives; the wave and the
+release drag are checked in the view data too. Kept and reported: the **Add controller**
+list holds the seven the soundfont hears and every controller the track's clips hold,
+not all 130 (as ticket 12's lane does); the **M** follows its mute lane as faders do,
+so its click sends the opposite of what it shows; controls follow their lanes stopped
+as well as playing, as the spec's "while a lane is on" says.
+
+Found while testing, before the review: the control menu's submenu grouping looped
+forever (`any || items[end++]` stopped advancing `end`), and a right-click on a depth
+also reached the arrangement's own item, whose later `OpenPopup` replaced the depth's
+control menu with the modulator's; both fixed, the window tests cover them.
+
