@@ -234,8 +234,10 @@ projection nodes compute, not a kernel quantity. The draggable playhead displays
 _Avoid_: playhead (that's the UI widget), song position
 
 **Beat**:
-One quarter note. The unit of a timeline position, a clip's start and a note's time. It does
-not change with the time signature.
+One quarter note. The unit of a timeline position, a clip's start, a note's time and its
+length. It does not change with the time signature. Only where a position is typed or
+printed as a bar and a beat, `9:4`, does the beat after the colon count the bar's own beat,
+the note its time signature's denominator names: the fourth eighth of a bar of 6/8.
 _Avoid_: tick, pulse, count
 
 **Tempo**:
@@ -250,7 +252,8 @@ _Avoid_: measure
 
 **Time signature**:
 How many beats a bar holds from a bar on: a numerator over a denominator, numerator × 4 /
-denominator beats, since a beat stays a quarter note. The timer holds them as a list of
+denominator beats, since a beat stays a quarter note. The denominator names the bar's own
+beat, which a typed or printed position counts in the bar. The timer holds them as a list of
 changes, each at a beat, which keeps its beat when an earlier one changes. Nothing heard
 depends on one.
 _Avoid_: meter

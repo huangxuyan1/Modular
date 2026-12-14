@@ -79,7 +79,9 @@ a transport supernode. Tracks see the same single wire either way.
   (`apps/daw/Bars.h`), and so does every place that counts bars. A change keeps its beat
   when an earlier one changes, so the bar before it may come out short; no clip, anchor
   or saved position changes, and nothing the timer sends reads the list. A metronome
-  would read it too.
+  would read it too. The beat stays a quarter note on the timeline; only a position
+  typed or printed as a bar and a beat counts, after the colon, the bar's own beat, the
+  note its signature's denominator names, so `9:4` in 6/8 is the fourth eighth.
 - A MIDI file's notes are imported at their beat positions and its own tempo is ignored. The
   existing MIDI file node keeps playing a file at the file's own tempo.
 - **Loop is still open.** The user's sketch has a loop node send a jump back to the timer,
