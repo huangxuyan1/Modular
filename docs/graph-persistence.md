@@ -646,6 +646,34 @@ The codec is outside `primitiveCodecs()` for the soundfont codec's reason, as th
 nodes' are; a client that saves line nodes passes `lineCodecs()` beside the others, as
 the DAW does.
 
+### Modulator representation
+
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+
+`modulatorCodecs()` holds the codecs of the nodes in `ModulatorNodes.h` (see
+[Modulator nodes](node-io.md#modulator-nodes)), which a DAW control's modulators are.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.lfo/1` | The wave's name: `sine`, `triangle`, `square`, `rising-saw` or `falling-saw` | Empty |
+| `modular.envelope-follower/1` | `channels attack release`, the times in milliseconds with 17 significant digits | Empty |
+
+A modulator's rate and depth are value inputs, saved as wires to whatever feeds them;
+what it writes, its phase, its envelope and the follower it follows the transport with
+are execution state and are never saved. Open fails, and the caller's graph stays as it
+was, on a wave that is missing, misspelled or followed by anything; on a channel count,
+attack or release that is missing, malformed or trailing, a channel count of 0, or a
+time that is not from 0 to 10000 milliseconds (`nan` and `inf` included); on stored
+content, which neither kind has; and on any saved port whose type is not the node's,
+the follower's input included when its channel count is not the saved one. Save
+refuses a node whose ports are not its own, and each codec matches the exact concrete
+type.
+
+The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
+Windows editor has no presentation for them, so its Open refuses such a graph with
+`open: unsupported node kind`, naming the kind. A client that saves them passes
+`modulatorCodecs()` beside the others, as the DAW does.
+
 ## Edit calls and the journal
 
 `Workspace` is also how an app changes a project (ADR-0010). Its edit calls cover

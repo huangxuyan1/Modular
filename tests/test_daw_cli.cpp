@@ -298,13 +298,24 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                             "lane add Keys pan\n"
                             "point add Keys pan 4 0.5\n"
                             "track pan Keys -0.25\n";
+  // Modulators on a control, on another's depth and on an LFO's rate, with
+  // their depths, rates and waves set.
+  const std::string modulators = "mod add Keys pan lfo\n"
+                                 "mod wave Keys pan 1 square\n"
+                                 "set Keys pan.mod1.depth 0.25\n"
+                                 "set Keys pan.mod1.rate 0.5\n"
+                                 "mod add Keys pan.mod1.rate lfo\n"
+                                 "mod add Keys volume follower\n"
+                                 "set Keys volume.mod1.depth -4.5\n"
+                                 "mod add Keys volume.mod1.depth lfo\n"
+                                 "mod wave Keys volume.mod1.depth 1 falling-saw\n";
   // A pedal, and a note-on with no note-off: others and a note to the end.
   folder.write("pedal.mid", miditest::midiFile({{0, {0xb0, 64, 127}},
                                                  miditest::noteOn(240, 60, 100)},
                                                 960));
   // 6/8 from bar 5, beat 16, in bars of 3 beats; 7/8 set at bar 9, beat 28, and
   // moved to bar 10, beat 31.
-  folder.write("song.txt", songScript(folder, notes) +
+  folder.write("song.txt", songScript(folder, notes + modulators) +
                                "loop 2 4:3 on\nsignature 5 6/8\nsignature 9 7/8\n"
                                "signature move 9 10\nsave\nview\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
@@ -349,6 +360,20 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
         std::string::npos);
   CHECK(printed.find("  control name \"pan\" units \"\" value -0.25\n"
                      "    lane state overridden floor -1\n") != std::string::npos);
+  // Pan's modulator follows its lane, and its own controls follow it.
+  CHECK(printed.find("    modulator number 1 kind lfo wave square "
+                     "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\"\n"
+                     "  control name \"pan.mod1.depth\" units \"\" value 0.25\n") !=
+        std::string::npos);
+  CHECK(printed.find("  control name \"pan.mod1.rate\" units \"per beat\" value 0.5\n"
+                     "    modulator number 1 kind lfo wave sine "
+                     "depth \"pan.mod1.rate.mod1.depth\" "
+                     "rate \"pan.mod1.rate.mod1.rate\"\n") != std::string::npos);
+  CHECK(printed.find("    modulator number 1 kind follower attack 10 release 150 "
+                     "depth \"volume.mod1.depth\"\n"
+                     "  control name \"volume.mod1.depth\" units \"dB\" value -4.5\n"
+                     "    modulator number 1 kind lfo wave falling-saw ") !=
+        std::string::npos);
 
   folder.write("view.txt", std::string("view\n"));
   REQUIRE(runCli(folder, "--script " + folder.quoted("view.txt") + ' ' +

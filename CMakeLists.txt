@@ -202,6 +202,8 @@ target_sources(modular_daw PRIVATE apps/daw/Controllers.cpp
 target_sources(modular_daw PRIVATE apps/daw/Bars.cpp apps/daw/SignatureCommand.cpp)
 # A control's lanes and the commands on them.
 target_sources(modular_daw PRIVATE apps/daw/Lanes.cpp apps/daw/LaneCommands.cpp)
+# A control's modulators, an LFO and an envelope follower, and the mod commands.
+target_sources(modular_daw PRIVATE apps/daw/Modulators.cpp apps/daw/ModulatorCommands.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -341,6 +343,13 @@ target_include_directories(line_node_tests PRIVATE third_party/doctest)
 target_link_libraries(line_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME line_node_tests COMMAND line_node_tests)
+# The modulators, an LFO and an envelope follower, and their codecs, behind
+# modulatorCodecs().
+add_executable(modulator_node_tests tests/test_modulator_nodes.cpp)
+target_include_directories(modulator_node_tests PRIVATE third_party/doctest)
+target_link_libraries(modulator_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME modulator_node_tests COMMAND modulator_node_tests)
 
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
@@ -436,6 +445,13 @@ target_link_libraries(daw_lanes_tests PRIVATE modular_daw)
 target_compile_definitions(daw_lanes_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_lanes_tests COMMAND daw_lanes_tests)
+# A control's modulators and the mod commands, by command text.
+add_executable(daw_modulators_tests tests/test_daw_modulators.cpp)
+target_include_directories(daw_modulators_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_modulators_tests PRIVATE modular_daw)
+target_compile_definitions(daw_modulators_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_modulators_tests COMMAND daw_modulators_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -573,6 +589,8 @@ if(EMSCRIPTEN)
   target_link_options(daw_signatures_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
   # So do the lanes' tests.
   target_link_options(daw_lanes_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # The modulators' tests save and open projects in a folder of their own.
+  target_link_options(daw_modulators_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no

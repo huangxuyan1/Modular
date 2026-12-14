@@ -1,0 +1,938 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include "doctest.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Bounce.h"
+#include "Controls.h"
+#include "Mixer.h"
+#include "Modulators.h"
+#include "Project.h"
+#include "ProjectFile.h"
+#include "Session.h"
+#include "modular/Supernode.h"
+#include "modular/Workspace.h"
+#include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/ModulatorNodes.h"
+#include "modular/nodes/ValueNodes.h"
+
+#include "MidiTestFiles.h"
+#include "SoundFontTestFiles.h"
+
+// A control's modulators (Modulators.h) and the commands on them, `mod add`,
+// `mod remove` and `mod wave`, with `set` on a modulator's depth and rate,
+// driven by command text as the prompt drives it: what `controls` and `view`
+// print, the bounce's samples, Play's, the saved project, undo and redo.
+// Where a test says on which frame something is heard, it works the frame out
+// from the tempo and the grid itself. Every soundfont and MIDI file is built
+// here; every name is made up.
+
+using namespace modular;
+using namespace modular::nodes;
+using daw::Session;
+using sf2test::set;
+namespace gen = sf2test::gen;
+
+namespace {
+
+// --- files -------------------------------------------------------------------
+
+struct Folder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() /
+      ("modular-daw-modulators-" + std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count()));
+  Folder() {
+    if (!std::filesystem::create_directory(path))
+      throw std::runtime_error("could not reserve test directory");
+  }
+  ~Folder() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+  std::string write(const std::string& name, std::span<const std::uint8_t> bytes) const {
+    std::ofstream out(path / name, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+    return quoted(name);
+  }
+  std::string quoted(const std::string& name) const {
+    return '"' + (path / name).string() + '"';
+  }
+};
+
+// One zone looping a steady sample of `value`, under a release of about a
+// millisecond: a held note sounds one level on both channels from about a
+// millisecond after it starts, so any change in what is heard is a gain's.
+sf2test::Bytes steadyFont(std::int16_t value = 8000) {
+  sf2test::File file;
+  sf2test::Sample sample{"steady", std::vector<std::int16_t>(400, value)};
+  sample.loop = sf2test::Loop{100, 300};
+  file.samples.push_back(sample);
+  file.instruments.push_back(
+      {"steady", {{{set(gen::kReleaseVolEnv, -12000), set(gen::kSampleModes, 1),
+                    set(gen::kSampleId, 0)}}}});
+  file.presets.push_back({"steady", 0, 0, {{{set(gen::kInstrument, 0)}}}});
+  file.presets.push_back({"steady low", 33, 0, {{{set(gen::kInstrument, 0)}}}});
+  return sf2test::build(file);
+}
+
+// 480 ticks to a beat: one note of `key` held for `beats` beats from beat 0.
+sf2test::Bytes held(int beats, int key = 60) {
+  return miditest::midiFile(
+      {miditest::noteOn(0, key, 100), miditest::noteOff(480 * beats, key)},
+      480 * beats);
+}
+
+std::string runOk(Session& session, const std::string& command) {
+  const auto reply = session.run(command);
+  REQUIRE_MESSAGE(reply.rfind("error:", 0) != 0, command << " -> " << reply);
+  return reply;
+}
+
+// What a test's Play sends: every frame, both channels, interleaved.
+class TestDevice : public daw::SoundDevice {
+public:
+  explicit TestDevice(std::shared_ptr<std::vector<float>> heard)
+      : heard_(std::move(heard)) {}
+  std::string write(std::span<const float> left, std::span<const float> right) override {
+    for (std::size_t i = 0; i < left.size(); ++i) {
+      heard_->push_back(left[i]);
+      heard_->push_back(right[i]);
+    }
+    return {};
+  }
+
+private:
+  std::shared_ptr<std::vector<float>> heard_;
+};
+
+// Keys holds one steady note for `beats` beats, and Bass another, quieter,
+// for as long, at `tempo`. Play is stepped by hand in blocks of `block`.
+struct Song {
+  Folder folder;
+  std::shared_ptr<std::vector<float>> heard = std::make_shared<std::vector<float>>();
+  Session session;
+  explicit Song(const std::string& tempo = "150", int beats = 8,
+                std::uint32_t block = 500)
+      : session(Session::Options{
+            block,
+            [heard = heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+              return std::make_unique<TestDevice>(heard);
+            },
+            true}) {
+    run("tempo " + tempo);
+    run("track add Keys " + folder.write("steady.sf2", steadyFont()));
+    run("track add Bass " + folder.write("quiet.sf2", steadyFont(3000)));
+    run("clip import Keys " + folder.write("keys.mid", held(beats)));
+    run("clip import Bass " + folder.write("bass.mid", held(beats, 40)));
+  }
+  std::string run(const std::string& command) { return runOk(session, command); }
+  std::string refused(const std::string& command) { return session.run(command); }
+  Workspace& project() { return session.workspace(); }
+  NodeId track(std::size_t index) { return session.view().tracks.at(index).id; }
+  // The song rendered whole at a block size, both channels interleaved.
+  std::vector<float> render(std::uint32_t block = daw::kBounceBlockFrames) {
+    return daw::renderSong(project(), block).interleaved;
+  }
+  // Keys alone: Bass muted while it renders, and unmuted again.
+  std::vector<float> keys(std::uint32_t block = daw::kBounceBlockFrames) {
+    run("track mute Bass on");
+    auto rendering = render(block);
+    run("undo");
+    return rendering;
+  }
+  void steps(std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) REQUIRE(session.step());
+  }
+};
+
+constexpr std::array<std::uint32_t, 4> kBlocks{17, 64, 97, 512};
+
+// One channel of an interleaved rendering.
+std::vector<float> channel(const std::vector<float>& interleaved, int which) {
+  std::vector<float> samples;
+  for (std::size_t i = which; i < interleaved.size(); i += 2)
+    samples.push_back(interleaved[i]);
+  return samples;
+}
+
+// The same rendering of the song at every block size.
+template <class Render>
+void sameAtEveryBlockSize(Render render) {
+  const auto first = render(kBlocks[0]);
+  REQUIRE_FALSE(first.empty());
+  for (const auto block : kBlocks) {
+    CAPTURE(block);
+    CHECK(render(block) == first);
+  }
+}
+
+constexpr std::uint32_t kGrid = 48; // a millisecond at 48 kHz
+constexpr std::uint32_t kRamp = 240; // the gain's 5 ms at 48 kHz
+
+double framesPerBeat(double tempo) { return 48000.0 * 60.0 / tempo; }
+
+// Every annotation at every depth, taken off.
+void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath& path) {
+  for (const auto id : graph.nodeIds()) {
+    for (const auto& entry : workspace.annotations(path, id))
+      workspace.removeAnnotation(path, id, entry.port, entry.key);
+    if (const auto* supernode = dynamic_cast<const Supernode*>(&graph.node(id))) {
+      auto inner = path;
+      inner.push_back(id);
+      stripAnnotations(workspace, supernode->inner(), inner);
+    }
+  }
+}
+
+std::size_t nodesIn(Session& session, NodeId track) {
+  return static_cast<const Supernode&>(session.workspace().graph().node(track))
+      .inner()
+      .nodeCount();
+}
+
+} // namespace
+
+// --- adding modulators -----------------------------------------------------------
+
+TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls lists it "
+          "and its own controls, and no sample changes") {
+  Song song;
+  std::vector<std::vector<float>> before;
+  for (const auto block : kBlocks) before.push_back(song.render(block));
+
+  CHECK(song.run("mod add Keys pan lfo") == "added lfo pan.mod1 to Keys\n");
+  CHECK(song.run("mod add Keys volume follower") ==
+        "added follower volume.mod1 to Keys\n");
+  CHECK(song.run("mod add Keys pan follower") == "added follower pan.mod2 to Keys\n");
+  CHECK(song.run("mod add Keys mute lfo") == "added lfo mute.mod1 to Keys\n");
+  CHECK(song.run("controls Keys") ==
+        "volume: 0 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms\n"
+        "volume.mod1.depth: 0 dB, lane none, modulators none\n"
+        "pan: 0, lane none, modulators mod1 lfo sine, mod2 follower attack 10 ms "
+        "release 150 ms\n"
+        "pan.mod1.depth: 0, lane none, modulators none\n"
+        "pan.mod1.rate: 1 per beat, lane none, modulators none\n"
+        "pan.mod2.depth: 0, lane none, modulators none\n"
+        "mute: off, lane none, modulators mod1 lfo sine\n"
+        "mute.mod1.depth: 0, lane none, modulators none\n"
+        "mute.mod1.rate: 1 per beat, lane none, modulators none\n");
+  CHECK(song.run("controls Bass") ==
+        "volume: 0 dB, lane none, modulators none\n"
+        "pan: 0, lane none, modulators none\n"
+        "mute: off, lane none, modulators none\n");
+  for (std::size_t i = 0; i < kBlocks.size(); ++i) {
+    CAPTURE(kBlocks[i]);
+    CHECK(song.render(kBlocks[i]) == before[i]);
+  }
+
+  // The view data holds each modulator with its kind, its settings and its
+  // own controls.
+  const auto view = song.session.view();
+  const auto& controls = view.tracks.at(0).controls;
+  REQUIRE(controls.size() == 9);
+  CHECK(controls[2].name == "pan");
+  REQUIRE(controls[2].modulators.size() == 2);
+  const auto& lfo = controls[2].modulators[0];
+  CHECK(lfo.number == 1);
+  CHECK(lfo.kind == "lfo");
+  CHECK(lfo.wave == "sine");
+  CHECK(lfo.depth == "pan.mod1.depth");
+  CHECK(lfo.rate == "pan.mod1.rate");
+  const auto& follower = controls[2].modulators[1];
+  CHECK(follower.kind == "follower");
+  CHECK(follower.wave.empty());
+  CHECK(follower.attack == 10.0);
+  CHECK(follower.release == 150.0);
+  CHECK(follower.rate.empty());
+  CHECK(controls[1].name == "volume.mod1.depth");
+  CHECK(controls[1].units == "dB");
+  CHECK(controls[4].name == "pan.mod1.rate");
+  CHECK(controls[4].units == "per beat");
+  CHECK(controls[4].value == 1.0);
+  CHECK(controls[7].name == "mute.mod1.depth");
+  CHECK(controls[7].units.empty());
+  CHECK_FALSE(controls[7].flag);
+
+  const auto text = song.run("view");
+  CHECK(text.find("  control name \"pan\" units \"\" value 0\n"
+                  "    modulator number 1 kind lfo wave sine depth \"pan.mod1.depth\" "
+                  "rate \"pan.mod1.rate\"\n"
+                  "    modulator number 2 kind follower attack 10 release 150 "
+                  "depth \"pan.mod2.depth\"\n"
+                  "  control name \"pan.mod1.depth\" units \"\" value 0\n"
+                  "  control name \"pan.mod1.rate\" units \"per beat\" value 1\n"
+                  "  control name \"pan.mod2.depth\" units \"\" value 0\n"
+                  "  control name \"mute\" units \"flag\" value off\n") !=
+        std::string::npos);
+}
+
+TEST_CASE("an LFO's square on mute is heard on the grid frames its phase works out to, "
+          "at several tempos and rates, the same at every block size") {
+  for (const double tempo : {150.0, 127.0, 93.0}) {
+    for (const double rate : {1.0, 0.5, 3.0}) {
+      CAPTURE(tempo);
+      CAPTURE(rate);
+      Song song(daw::formatNumber(tempo), 6);
+      const auto reference = channel(song.keys(), 0);
+      song.run("mod add Keys mute lfo");
+      song.run("mod wave Keys mute 1 square");
+      song.run("set Keys mute.mod1.depth 1");
+      song.run("set Keys mute.mod1.rate " + daw::formatNumber(rate));
+      const auto heard = channel(song.keys(), 0);
+      REQUIRE(heard.size() == reference.size());
+
+      // The square, sampled on the grid from frame 0: muted (+1 at depth 1)
+      // over the first half of each cycle, and the gate's 5 ms ramp from
+      // each grid frame where that changes.
+      const double perBeat = framesPerBeat(tempo);
+      const auto muted = [&](std::uint64_t grid) {
+        const double phase = grid / perBeat * rate;
+        return phase - std::floor(phase) < 0.5;
+      };
+      const auto end = static_cast<std::uint64_t>(6 * perBeat) - kRamp - 2;
+      std::vector<std::uint64_t> edges;
+      for (std::uint64_t g = kGrid; g < end; g += kGrid)
+        if (muted(g) != muted(g - kGrid)) edges.push_back(g);
+      REQUIRE(edges.size() >= 5);
+      CHECK(muted(0));
+      std::uint64_t settledFrom = 0;
+      bool now = true;
+      for (const auto edge : edges) {
+        CAPTURE(edge);
+        // Settled before the edge: silence, or the note as it is.
+        for (auto frame = settledFrom; frame < edge; ++frame)
+          if (heard[frame] != (now ? 0.0f : reference[frame])) {
+            CAPTURE(frame);
+            FAIL_CHECK("a frame moved before the edge it belongs to");
+            break;
+          }
+        // The ramp starts on the edge's frame and ends 240 frames on.
+        CHECK(heard[edge] != (now ? 0.0f : reference[edge]));
+        now = !now;
+        CHECK(heard[edge + kRamp - 2] != (now ? 0.0f : reference[edge + kRamp - 2]));
+        CHECK(heard[edge + kRamp - 1] == (now ? 0.0f : reference[edge + kRamp - 1]));
+        settledFrom = edge + kRamp - 1;
+      }
+      sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+    }
+  }
+}
+
+TEST_CASE("a depth is typed in decibels on volume and in pan units on pan, and moves the "
+          "control around its hand-set value, held at the control's range") {
+  Song song("150", 4);
+  const auto plain = song.keys();
+  const auto left = channel(plain, 0), right = channel(plain, 1);
+  const auto at = [&](const std::vector<float>& heard, int which, double beat) {
+    return heard.at(2 * static_cast<std::size_t>(beat * 19200) + which);
+  };
+
+  // A square on volume at depth 6: +6 dB over each first half beat, -6 dB over
+  // each second.
+  song.run("mod add Keys volume lfo");
+  song.run("mod wave Keys volume 1 square");
+  CHECK(song.run("set Keys volume.mod1.depth 6") == "Keys volume.mod1.depth 6 dB\n");
+  auto heard = song.keys();
+  const auto louder = DecibelsToGainNode::gainOf(6.0f);
+  const auto quieter = DecibelsToGainNode::gainOf(-6.0f);
+  for (const double beat : {0.25, 1.25, 2.4}) {
+    CHECK(at(heard, 0, beat) == left.at(std::size_t(beat * 19200)) * louder);
+    CHECK(at(heard, 1, beat + 0.5) ==
+          right.at(std::size_t((beat + 0.5) * 19200)) * quieter);
+  }
+  // Around a hand-set -3 dB: +3 dB and -9 dB.
+  song.run("set Keys volume -3");
+  heard = song.keys();
+  CHECK(at(heard, 0, 1.25) == left.at(24000) * DecibelsToGainNode::gainOf(3.0f));
+  CHECK(at(heard, 0, 1.75) == left.at(33600) * DecibelsToGainNode::gainOf(-9.0f));
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+
+  // A square on pan at depth 0.5 around a hand-set 0.25: 0.75 and -0.25.
+  song.run("set Keys volume 0");
+  song.run("mod remove Keys volume 1");
+  song.run("mod add Keys pan lfo");
+  song.run("mod wave Keys pan 1 square");
+  CHECK(song.run("set Keys pan.mod1.depth 0.5") == "Keys pan.mod1.depth 0.5\n");
+  song.run("set Keys pan 0.25");
+  heard = song.keys();
+  CHECK(at(heard, 0, 1.25) == left.at(24000) * (1.0f - 0.75f));
+  CHECK(at(heard, 1, 1.25) == right.at(24000));
+  CHECK(at(heard, 0, 1.75) == left.at(33600));
+  CHECK(at(heard, 1, 1.75) == right.at(33600) * (1.0f - 0.25f));
+  // Past full right, the pan node holds it there.
+  song.run("set Keys pan 0.75");
+  heard = song.keys();
+  CHECK(at(heard, 0, 1.25) == 0.0f);
+  CHECK(at(heard, 1, 1.25) == right.at(24000));
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+}
+
+TEST_CASE("a follower on volume hears the instrument before the strip, never its own "
+          "result, and the same at every block size") {
+  Song song("150", 4);
+  const auto plain = song.keys();
+  song.run("mod add Keys volume follower");
+  song.run("set Keys volume.mod1.depth -24");
+  const auto heard = song.keys();
+  // Settled, the envelope is the note's own level, so the volume is that level
+  // times -24 dB, below 0 dB. Had it heard the strip's output, it would settle
+  // where its own result is its level.
+  const auto level =
+      std::max(std::abs(plain.at(2 * 40000)), std::abs(plain.at(2 * 40000 + 1)));
+  REQUIRE(level > 0.05f);
+  const auto expected = DecibelsToGainNode::gainOf(static_cast<float>(-24.0 * level));
+  for (const std::size_t frame : {40000u, 50000u, 70001u}) {
+    CAPTURE(frame);
+    CHECK(heard.at(2 * frame) ==
+          doctest::Approx(plain.at(2 * frame) * expected).epsilon(1e-5));
+  }
+  // Its attack: it ducks within tens of milliseconds, not at once.
+  CHECK(std::abs(heard.at(2 * 100)) > std::abs(plain.at(2 * 40000) * expected));
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+}
+
+TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, and a rate "
+          "that steps changes the speed without a jump") {
+  Song song("150", 8);
+  song.run("mod add Keys pan lfo");
+  song.run("set Keys pan.mod1.depth 0.5");
+  const auto steady = song.keys();
+  // A square on the rate: 1 cycle a beat, plus or minus 0.5, for two beats each.
+  CHECK(song.run("mod add Keys pan.mod1.rate lfo") ==
+        "added lfo pan.mod1.rate.mod1 to Keys\n");
+  song.run("mod wave Keys pan.mod1.rate 1 square");
+  song.run("set Keys pan.mod1.rate.mod1.depth 0.5");
+  CHECK(song.run("set Keys pan.mod1.rate.mod1.rate 0.25") ==
+        "Keys pan.mod1.rate.mod1.rate 0.25 per beat\n");
+  const auto stepping = song.keys();
+  CHECK(stepping != steady);
+  // The pan heard, from the two channels of a steady note: (right - left) /
+  // the note's level.
+  const auto level = channel(steady, 1).at(1000);
+  const auto pan = [&](const std::vector<float>& heard, std::size_t frame) {
+    return (heard[2 * frame + 1] - heard[2 * frame]) / level;
+  };
+  // No jump: frame to frame the pan moves little more than a sine at 1.5
+  // cycles a beat moves it, smoothed; a jump in the wave, smoothed over 5 ms,
+  // would move it ten times as far.
+  const double most = 0.5 * 2 * 3.14159265 * 1.5 / 19200 * 1.5;
+  double largest = 0;
+  for (std::size_t frame = 500; frame < 8 * 19200 - 500; ++frame)
+    largest = std::max(
+        largest, double(std::abs(pan(stepping, frame) - pan(stepping, frame - 1))));
+  CHECK(largest < most);
+  CHECK(largest > 0.5 * 2 * 3.14159265 * 0.5 / 19200 * 0.5);
+
+  // A modulator on a depth: the sway itself swells.
+  CHECK(song.run("mod add Keys pan.mod1.depth lfo") ==
+        "added lfo pan.mod1.depth.mod1 to Keys\n");
+  song.run("set Keys pan.mod1.depth.mod1.depth 0.5");
+  CHECK(song.keys() != stepping);
+  CHECK(song.run("controls Keys").find(
+            "pan: 0, lane none, modulators mod1 lfo sine\n"
+            "pan.mod1.depth: 0.5, lane none, modulators mod1 lfo sine\n"
+            "pan.mod1.depth.mod1.depth: 0.5, lane none, modulators none\n"
+            "pan.mod1.depth.mod1.rate: 1 per beat, lane none, modulators none\n"
+            "pan.mod1.rate: 1 per beat, lane none, modulators mod1 lfo square\n"
+            "pan.mod1.rate.mod1.depth: 0.5 per beat, lane none, modulators none\n"
+            "pan.mod1.rate.mod1.rate: 0.25 per beat, lane none, modulators none\n") !=
+        std::string::npos);
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+}
+
+TEST_CASE("a modulator's depth and rate take lanes through the same commands, a hand "
+          "overrides them, and removing the modulator takes them with it") {
+  Song song("150", 8);
+  const auto keys = song.track(0);
+  const auto plain = song.keys();
+  song.run("mod add Keys pan lfo");
+  song.run("mod wave Keys pan 1 square");
+  const auto chainOnly = nodesIn(song.session, keys) - 3;
+  // The depth held at 0 to bar 2, then 0.5: the sway starts on bar 2's frame.
+  CHECK(song.run("lane add Keys pan.mod1.depth") ==
+        "added a lane to Keys pan.mod1.depth\n");
+  song.run("point shape Keys pan.mod1.depth 1 hold");
+  CHECK(song.run("point add Keys pan.mod1.depth 2 0.5") ==
+        "added point 2 to Keys pan.mod1.depth at bar 2:1, 0.5\n");
+  // The rate doubles from bar 2's third beat.
+  CHECK(song.run("lane add Keys pan.mod1.rate") ==
+        "added a lane to Keys pan.mod1.rate\n");
+  song.run("point shape Keys pan.mod1.rate 1 hold");
+  CHECK(song.run("point add Keys pan.mod1.rate 2:3 2") ==
+        "added point 2 to Keys pan.mod1.rate at bar 2:3, 2 per beat\n");
+  CHECK(song.run("points Keys pan.mod1.rate") ==
+        "1. bar 1:1, 1 per beat, hold\n"
+        "2. bar 2:3, 2 per beat, straight\n");
+  CHECK(song.refused("point add Keys pan.mod1.rate 3 17") ==
+        "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n");
+  CHECK(song.run("controls Keys").find(
+            "pan: 0, lane none, modulators mod1 lfo square\n"
+            "pan.mod1.depth: 0, lane on with 2 points, modulators none\n"
+            "pan.mod1.rate: 1 per beat, lane on with 2 points, modulators none\n") !=
+        std::string::npos);
+
+  const auto heard = song.keys();
+  // Bar 2 is beat 4, frame 76800, a grid frame: before it, nothing moves; a
+  // quarter beat on, the square's +1 at depth 0.5 holds the pan at 0.5. From
+  // beat 6 the rate is 2: a quarter beat on is the second half of a cycle.
+  const auto frame = [](double beat) {
+    return 2 * std::size_t(std::llround(beat * 19200));
+  };
+  CHECK(std::equal(heard.begin(), heard.begin() + std::ptrdiff_t(frame(4)),
+                   plain.begin()));
+  CHECK(heard[frame(4.25)] == plain[frame(4.25)] * 0.5f);
+  CHECK(heard[frame(4.25) + 1] == plain[frame(4.25) + 1]);
+  CHECK(heard[frame(6.375)] == plain[frame(6.375)]);
+  CHECK(heard[frame(6.375) + 1] == plain[frame(6.375) + 1] * 0.5f);
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+
+  // A hand overrides a depth's lane, and enabling every lane reaches it.
+  CHECK(song.run("set Keys pan.mod1.depth 0.25") == "Keys pan.mod1.depth 0.25\n");
+  CHECK(song.run("controls Keys").find(
+            "pan.mod1.depth: 0.25, lane overridden with 2 points, modulators none\n") !=
+        std::string::npos);
+  CHECK(song.run("lane enable all") == "enabled 1 lane\n");
+  CHECK(song.keys() == heard);
+
+  // Saved and opened again, the lanes on a modulator's controls come back.
+  const auto view = song.run("view");
+  CHECK(view.find("  control name \"pan.mod1.depth\" units \"\" value 0.25\n"
+                  "    lane state on floor -3.4028234663852886e+38\n"
+                  "      point number 1 beat 0 value 0 shape hold tension 0\n"
+                  "      point number 2 beat 4 value 0.5 shape straight tension 0\n") !=
+        std::string::npos);
+  song.run("save " + song.folder.quoted("swells.modular"));
+  Session reopened;
+  runOk(reopened, "open " + song.folder.quoted("swells.modular"));
+  CHECK(runOk(reopened, "view") == view);
+  CHECK(daw::renderSong(reopened.workspace(), 97).interleaved == song.render(97));
+
+  // The modulator goes with its controls' lanes; undo brings them back.
+  const auto before = daw::projectSnapshot(song.project());
+  CHECK(song.run("mod remove Keys pan 1") == "removed pan.mod1 from Keys\n");
+  CHECK(nodesIn(song.session, keys) == chainOnly);
+  CHECK(song.run("controls Keys").find("pan: 0, lane none, modulators none\n") !=
+        std::string::npos);
+  CHECK(song.refused("points Keys pan.mod1.depth") ==
+        "error: control: Keys has no control named pan.mod1.depth\n");
+  CHECK(song.run("undo") == "undid mod remove Keys pan 1\n");
+  CHECK(daw::projectSnapshot(song.project()) == before);
+}
+
+TEST_CASE("every control the views list takes a modulator through the same commands") {
+  Song song("150", 2);
+  song.run("mod add Keys volume lfo");
+  song.run("mod add Keys pan follower");
+  // Every control listed, the modulators' own included, once over.
+  std::vector<std::string> names;
+  const auto view = song.session.view();
+  for (const auto& control : view.tracks.at(0).controls) names.push_back(control.name);
+  CHECK(names.size() == 6);
+  auto previous = song.render(97);
+  for (const auto& name : names) {
+    CAPTURE(name);
+    const auto reply = song.run("mod add Keys " + name + " lfo");
+    const auto prefix = "added lfo " + name + ".mod";
+    REQUIRE(reply.rfind(prefix, 0) == 0);
+    const auto number = reply.substr(prefix.size(), reply.find(' ', prefix.size()) -
+                                                        prefix.size());
+    song.run("mod wave Keys " + name + " " + number + " square");
+    song.run("set Keys " + name + ".mod" + number + ".depth 0.5");
+    const auto now = song.render(97);
+    CHECK(now != previous);
+    previous = now;
+  }
+  CHECK(song.render(17) == previous);
+}
+
+// --- loops, Play and editing while playing ----------------------------------------
+
+TEST_CASE("an LFO moves alike on every pass of a loop, as the bounce moves there, at "
+          "every block size") {
+  // A note of two beats and a loop of 2.5 beats from bar 1, at 127 beats a
+  // minute: no whole number of frames, and not a whole number of the LFO's
+  // cycles at 0.75 a beat either, so an LFO that went on from where it was
+  // would sway otherwise on each pass. Its rate sways too, so its phase at a
+  // wrap is not the beat times the rate unless it starts again there.
+  const auto pass = static_cast<std::size_t>(std::round(2.5 * framesPerBeat(127)));
+  std::vector<float> first;
+  for (const std::uint32_t block : {441u, 97u, 1024u}) {
+    CAPTURE(block);
+    Song song("127", 2, block);
+    song.run("mod add Keys pan lfo");
+    song.run("mod wave Keys pan 1 triangle");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("set Keys pan.mod1.rate 0.75");
+    song.run("mod add Keys pan.mod1.rate lfo");
+    song.run("set Keys pan.mod1.rate.mod1.depth 0.5");
+    song.run("track mute Bass on");
+    song.run("loop 1 1:3.5 on");
+    const auto bounce = song.render();
+    song.run("play");
+    // Each wrap falls a pass on from the last: round(2.5 beats in frames).
+    REQUIRE(bounce.size() < 2 * pass);
+    while (song.heard->size() < 2 * 3 * pass) song.steps(1);
+    song.run("stop");
+    auto heard = *song.heard;
+    heard.resize(2 * 3 * pass);
+    // The first pass is the bounce.
+    CHECK(std::equal(bounce.begin(), bounce.end(), heard.begin()));
+    // Every pass after the first is the next, sample for sample: each starts
+    // its LFO again at phase 0 on the wrap's frame.
+    const auto at = [&](std::size_t k, std::size_t frame) {
+      return heard.begin() + static_cast<std::ptrdiff_t>(2 * (k * pass + frame));
+    };
+    CHECK(std::equal(at(1, 0), at(2, 0), at(2, 0)));
+    // The first pass started still; the others start with the pan node's 5 ms
+    // ramps on their way from where the pass before left the pan. Its
+    // smoothing forgets that within a fraction of a second, and from then on
+    // the passes are the first, but for float rounding. An LFO that went on
+    // from where it was would be most of a cycle off throughout.
+    double apart = 0;
+    for (std::size_t frame = 4800; frame < pass; ++frame)
+      for (std::size_t c = 0; c < 2; ++c)
+        apart = std::max(apart,
+                         double(std::abs(*(at(0, frame) + c) - *(at(1, frame) + c))));
+    CHECK(apart < 1e-6);
+    CHECK_FALSE(std::equal(at(0, 0), at(0, kRamp), at(1, 0)));
+    // The same at every block size.
+    if (first.empty()) first = heard;
+    else CHECK(heard == first);
+  }
+}
+
+TEST_CASE("editing modulators while playing: a depth, rate or wave builds no Engine, a "
+          "modulator added or removed builds one, and another track plays on sample for "
+          "sample") {
+  const auto play = [](bool edit) {
+    Song song("150", 16);
+    song.run("mod add Keys pan lfo");
+    song.run("set Keys volume -inf");
+    song.run("play");
+    song.steps(40);
+    const auto built = song.session.enginesBuilt();
+    song.run("set Keys pan.mod1.depth 0.5");
+    song.run("set Keys pan.mod1.rate 2");
+    song.run("mod wave Keys pan 1 square");
+    song.steps(5);
+    CHECK(song.session.enginesBuilt() == built);
+    if (edit) {
+      CHECK(song.run("mod add Keys volume follower") ==
+            "added follower volume.mod1 to Keys\n");
+      song.steps(5);
+      CHECK(song.session.enginesBuilt() == built + 1);
+      song.run("mod add Keys pan.mod1.depth lfo");
+      song.steps(5);
+      CHECK(song.run("mod remove Keys pan 1") == "removed pan.mod1 from Keys\n");
+      CHECK(song.session.enginesBuilt() == built + 3);
+    } else {
+      song.steps(10);
+    }
+    song.steps(40);
+    song.run("stop");
+    return *song.heard;
+  };
+  // Keys is silent throughout, so what is heard is Bass alone.
+  const auto edited = play(true);
+  const auto plain = play(false);
+  REQUIRE(edited.size() == plain.size());
+  CHECK(edited == plain);
+  CHECK(std::any_of(plain.begin(), plain.end(), [](float s) { return s != 0.0f; }));
+}
+
+// --- removing ------------------------------------------------------------------------
+
+TEST_CASE("mod remove takes modulators off, with anything on their own controls, and "
+          "numbers those after them one lower; the chain stays") {
+  Song song("150", 2);
+  const auto keys = song.track(0);
+  const auto sound = song.render(97);
+  song.run("mod add Keys pan lfo");
+  const auto chainOnly = nodesIn(song.session, keys) - 3; // the LFO and its two sources
+  song.run("mod add Keys pan follower");
+  song.run("mod add Keys pan lfo");
+  song.run("mod wave Keys pan 3 triangle");
+  song.run("mod add Keys pan.mod1.depth lfo");
+  song.run("mod add Keys pan.mod1.depth.mod1.rate follower");
+  song.run("set Keys pan.mod1.depth 0.5");
+  song.run("set Keys pan.mod3.depth 0.25");
+  CHECK(song.run("mod remove Keys pan 1") == "removed pan.mod1 from Keys\n");
+  CHECK(song.run("controls Keys") ==
+        "volume: 0 dB, lane none, modulators none\n"
+        "pan: 0, lane none, modulators mod1 follower attack 10 ms release 150 ms, "
+        "mod2 lfo triangle\n"
+        "pan.mod1.depth: 0, lane none, modulators none\n"
+        "pan.mod2.depth: 0.25, lane none, modulators none\n"
+        "pan.mod2.rate: 1 per beat, lane none, modulators none\n"
+        "mute: off, lane none, modulators none\n");
+  CHECK(song.run("mod remove Keys pan 1-2") == "removed 2 modulators of pan from Keys\n");
+  CHECK(song.run("controls Keys") ==
+        "volume: 0 dB, lane none, modulators none\n"
+        "pan: 0, lane none, modulators none\n"
+        "mute: off, lane none, modulators none\n");
+  CHECK(nodesIn(song.session, keys) == chainOnly);
+  CHECK(daw::controlNamed(song.project(), keys, "pan")->shape ==
+        daw::Control::Shape::Chained);
+  CHECK(song.render(97) == sound);
+}
+
+// --- refusals, undo and redo ---------------------------------------------------------
+
+TEST_CASE("the mod commands and set on a modulator's controls refuse what they cannot do "
+          "and change nothing") {
+  Song song("150", 2);
+  song.run("mod add Keys pan lfo");
+  song.run("mod add Keys volume follower");
+  const auto before = daw::projectSnapshot(song.project());
+  const std::vector<std::pair<std::string, std::string>> refused{
+      {"mod", "error: usage: mod add|remove|wave ...\n"},
+      {"mod move Keys pan 1", "error: usage: mod add|remove|wave ...\n"},
+      {"mod add Keys pan", "error: usage: mod add <track> <control> lfo|follower\n"},
+      {"mod add Keys pan lfo now",
+       "error: usage: mod add <track> <control> lfo|follower\n"},
+      {"mod add Drums pan lfo", "error: track: no track named Drums\n"},
+      {"mod add Keys pan wobble", "error: mod: a modulator is lfo or follower: wobble\n"},
+      {"mod add Keys solo lfo", "error: control: Keys has no control named solo\n"},
+      {"mod add Keys pan.mod2.depth lfo",
+       "error: control: Keys has no control named pan.mod2.depth\n"},
+      {"mod remove Keys pan",
+       "error: usage: mod remove <track> <control> <modulators>\n"},
+      {"mod remove Keys pan 2", "error: mod: Keys pan has no modulator 2\n"},
+      {"mod remove Keys mute 1", "error: mod: Keys mute has no modulator 1\n"},
+      {"mod remove Keys pan 0", "error: mod: Keys pan has no modulator 0\n"},
+      {"mod remove Keys pan x",
+       "error: mod: modulators are numbers such as 2, 1,3 or 2-4: x\n"},
+      {"mod remove Keys pan 1,1", "error: mod: modulator 1 is named twice\n"},
+      {"mod wave Keys pan 1",
+       "error: usage: mod wave <track> <control> <modulator> <wave>\n"},
+      {"mod wave Keys pan one sine",
+       "error: mod: a modulator is a number such as 2: one\n"},
+      {"mod wave Keys pan 2 sine", "error: mod: Keys pan has no modulator 2\n"},
+      {"mod wave Keys pan 1 saw",
+       "error: mod: a wave is sine, triangle, square, rising-saw or falling-saw: saw\n"},
+      {"mod wave Keys volume 1 square",
+       "error: mod: Keys volume.mod1 is a follower, which has no wave\n"},
+      {"set Keys pan.mod1.depth x",
+       "error: pan.mod1.depth: must be a number a float holds: x\n"},
+      {"set Keys pan.mod1.depth inf",
+       "error: pan.mod1.depth: must be a number a float holds: inf\n"},
+      {"set Keys pan.mod1.depth 1e39",
+       "error: pan.mod1.depth: must be a number a float holds: 1e39\n"},
+      {"set Keys pan.mod1.rate 0.01",
+       "error: pan.mod1.rate: must be from 0.015625 to 16: 0.01\n"},
+      {"set Keys pan.mod1.rate 17",
+       "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n"},
+      {"set Keys volume.mod1.rate 1",
+       "error: control: Keys has no control named volume.mod1.rate\n"},
+      {"set Keys pan.mod1 1", "error: control: Keys has no control named pan.mod1\n"},
+  };
+  for (const auto& [command, reply] : refused) {
+    CAPTURE(command);
+    CHECK(song.refused(command) == reply);
+    CHECK(daw::projectSnapshot(song.project()) == before);
+  }
+  // A wave the LFO already has changes nothing and is no step of undo.
+  CHECK(song.run("mod wave Keys pan 1 sine") == "Keys pan.mod1 wave sine\n");
+  CHECK(song.run("undo") == "undid mod add Keys volume follower\n");
+  // Any depth a float holds, a negative one included, and the rate's two ends.
+  CHECK(song.run("set Keys pan.mod1.depth -250.5") == "Keys pan.mod1.depth -250.5\n");
+  CHECK(song.run("set Keys pan.mod1.rate 0.015625") ==
+        "Keys pan.mod1.rate 0.016 per beat\n");
+  CHECK(song.run("set Keys pan.mod1.rate 16") == "Keys pan.mod1.rate 16 per beat\n");
+}
+
+TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by something "
+          "else is one the DAW cannot read") {
+  Song song("150", 2);
+  auto& project = song.project();
+  const auto keys = song.track(0);
+  song.run("mod add Keys pan lfo");
+  // Another tool wires a value source into the pan's sum.
+  const auto pan = *daw::controlNamed(project, keys, "pan");
+  project.beginBatch("tool");
+  const auto input = project.addPorts({keys}, pan.sum, [](Graph& graph, NodeId sum) {
+    static_cast<SumNode&>(graph.node(sum)).appendInput();
+  }).at(0);
+  const auto stray = project.addNode<ConstFloatNode>({keys}, 0.25f);
+  project.connect({keys}, stray,
+                  static_cast<const ConstFloatNode&>(project.graphAt({keys}).node(stray))
+                      .value(),
+                  pan.sum, input);
+  project.commitBatch();
+  CHECK(song.run("controls Keys") ==
+        "volume: 0 dB, lane none, modulators none\n"
+        "pan: unknown\n"
+        "mute: off, lane none, modulators none\n");
+  const auto before = daw::projectSnapshot(project);
+  const std::string refusal =
+      "error: control: Keys pan is wired in a way the DAW cannot read\n";
+  CHECK(song.refused("mod add Keys pan lfo") == refusal);
+  CHECK(song.refused("mod remove Keys pan 1") ==
+        "error: mod: Keys pan has no modulator 1\n");
+  CHECK(song.refused("set Keys pan.mod1.depth 1") ==
+        "error: control: Keys has no control named pan.mod1.depth\n");
+  CHECK(daw::projectSnapshot(project) == before);
+  CHECK(song.run("undo") == "undid tool\n");
+  CHECK(song.run("controls Keys").find("pan: 0, lane none, modulators mod1 lfo sine\n") !=
+        std::string::npos);
+}
+
+TEST_CASE("undo and redo take each mod command back and make it again") {
+  Song song("150", 2);
+  std::vector<std::string> views{song.run("view")};
+  std::vector<std::string> snapshots{daw::projectSnapshot(song.project())};
+  const std::vector<std::string> commands{
+      "mod add Keys pan lfo",           "set Keys pan.mod1.depth 0.5",
+      "mod wave Keys pan 1 falling-saw", "set Keys pan.mod1.rate 0.25",
+      "mod add Keys pan.mod1.depth follower", "mod add Keys volume follower",
+      "mod remove Keys pan 1"};
+  for (const auto& command : commands) {
+    song.run(command);
+    views.push_back(song.run("view"));
+    snapshots.push_back(daw::projectSnapshot(song.project()));
+  }
+  for (std::size_t i = commands.size(); i-- > 0;) {
+    CAPTURE(commands[i]);
+    CHECK(song.run("undo") == "undid " + commands[i] + '\n');
+    CHECK(song.run("view") == views[i]);
+    CHECK(daw::projectSnapshot(song.project()) == snapshots[i]);
+  }
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    CAPTURE(commands[i]);
+    CHECK(song.run("redo") == "redid " + commands[i] + '\n');
+    CHECK(song.run("view") == views[i + 1]);
+    CHECK(daw::projectSnapshot(song.project()) == snapshots[i + 1]);
+  }
+  // A gesture of depth lines is one step.
+  song.run("undo");
+  song.run("gesture knob-7 set Keys pan.mod1.depth 0.1");
+  song.run("gesture knob-7 set Keys pan.mod1.depth 0.2");
+  CHECK(song.run("undo") == "undid set Keys pan.mod1.depth 0.2\n");
+  CHECK(song.run("view") == views[6]);
+}
+
+// --- saving -------------------------------------------------------------------------
+
+TEST_CASE("modulators, their settings and their controls survive save and reopen, are "
+          "found with every annotation stripped, and bounce the same bytes") {
+  Song song("127", 4);
+  for (const auto& command : std::vector<std::string>{
+           "mod add Keys pan lfo", "mod wave Keys pan 1 rising-saw",
+           "set Keys pan.mod1.depth 0.75", "set Keys pan.mod1.rate 0.25",
+           "mod add Keys pan.mod1.depth lfo", "set Keys pan.mod1.depth.mod1.depth 0.125",
+           "mod add Keys volume follower", "set Keys volume.mod1.depth -9",
+           "mod add Bass mute lfo", "mod wave Bass mute 1 square",
+           "set Bass mute.mod1.depth 1", "set Bass mute.mod1.rate 2"})
+    song.run(command);
+  const auto view = song.run("view");
+  const auto controls = song.run("controls Keys") + song.run("controls Bass");
+  const auto sound = song.render(97);
+  song.run("save " + song.folder.quoted("swaying.modular"));
+
+  Session reopened;
+  runOk(reopened, "open " + song.folder.quoted("swaying.modular"));
+  CHECK(runOk(reopened, "view") == view);
+  CHECK(runOk(reopened, "controls Keys") + runOk(reopened, "controls Bass") == controls);
+  CHECK(daw::renderSong(reopened.workspace(), 97).interleaved == sound);
+  CHECK(daw::renderSong(reopened.workspace(), 17).interleaved == sound);
+  runOk(reopened, "save " + song.folder.quoted("again.modular"));
+  CHECK(daw::projectSnapshot(reopened.workspace()) ==
+        daw::projectSnapshot(song.project()));
+
+  auto& bare = reopened.workspace();
+  stripAnnotations(bare, bare.graph(), {});
+  // Its tracks are no longer known by their role, but by their ids they are
+  // found as they were.
+  for (std::size_t t = 0; t < 2; ++t) {
+    const auto found = daw::controlsOf(bare, song.track(t));
+    const auto shown = daw::controlsOf(song.project(), song.track(t));
+    REQUIRE(found.size() == shown.size());
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      CAPTURE(found[i].name);
+      CHECK(found[i].name == shown[i].name);
+      CHECK(found[i].value == shown[i].value);
+    }
+  }
+  CHECK(daw::renderSong(bare, 64).interleaved == sound);
+}
+
+// --- the follower and the instrument -------------------------------------------------
+
+TEST_CASE("a follower is refused on a control whose wire leads into the instrument it "
+          "hears, saying why and changing nothing") {
+  // No control of this ticket's table leads into the instrument; ticket 09
+  // adds the first. Here the rule is asked of a control as such an input
+  // would read: the instrument's own input, and a strip's control beside it.
+  Song song("150", 2);
+  auto& project = song.project();
+  const auto keys = song.track(0);
+  const auto instrument = daw::instrumentOf(project, keys);
+  REQUIRE(instrument);
+  daw::Control onInstrument;
+  onInstrument.kind = daw::controlKindNamed("pan");
+  onInstrument.name = "instrument.pan";
+  onInstrument.shape = daw::Control::Shape::Direct;
+  onInstrument.input = {{keys}, *instrument,
+                        project.graphAt({keys}).node(*instrument).inputs()[0].id};
+  CHECK(daw::leadsIntoInstrument(project, keys, onInstrument));
+  CHECK_FALSE(daw::leadsIntoInstrument(project, keys,
+                                       *daw::controlNamed(project, keys, "volume")));
+  song.run("mod add Keys volume lfo");
+  CHECK_FALSE(daw::leadsIntoInstrument(
+      project, keys, *daw::controlNamed(project, keys, "volume.mod1.depth")));
+  const auto before = daw::projectSnapshot(project);
+  project.beginBatch("follower");
+  CHECK_THROWS_WITH_AS(
+      daw::addModulator(project, keys, onInstrument, daw::ModulatorKind::Follower),
+      "mod: a follower hears Keys's instrument, which instrument.pan feeds",
+      std::invalid_argument);
+  project.rollbackBatch();
+  CHECK(daw::projectSnapshot(project) == before);
+}
+
+TEST_CASE("help lists the mod commands") {
+  Session session;
+  const auto help = session.run("help");
+  CHECK(help.find("\nmod add <track> <control> lfo|follower  ") != std::string::npos);
+  CHECK(help.find("\nmod remove <track> <control> <modulators>  ") != std::string::npos);
+  CHECK(help.find("\nmod wave <track> <control> <modulator> <wave>  ") !=
+        std::string::npos);
+}
+
+TEST_CASE("mod add on a track without a strip gives every track one, in its step") {
+  // A project made before strips: the walking skeleton's (tests/fixtures).
+  Folder folder;
+  std::ifstream in(std::filesystem::path(MODULAR_TEST_FIXTURES) /
+                       "daw-project-before-transport.modular",
+                   std::ios::binary);
+  REQUIRE(in);
+  const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
+  // The font it links, by its name, made here.
+  folder.write("tone.sf2", steadyFont());
+  const auto old = folder.write("old.mg", bytes);
+  Session session;
+  runOk(session, "open " + old);
+  const auto opened = daw::projectSnapshot(session.workspace());
+  const auto bass = session.view().tracks.at(0).id;
+  CHECK_FALSE(daw::stripOf(session.workspace(), bass));
+  CHECK(runOk(session, "mod add Bass pan lfo") == "added lfo pan.mod1 to Bass\n");
+  for (const auto& track : session.view().tracks)
+    CHECK(daw::stripOf(session.workspace(), track.id));
+  CHECK(runOk(session, "undo") == "undid mod add Bass pan lfo\n");
+  CHECK(daw::projectSnapshot(session.workspace()) == opened);
+}

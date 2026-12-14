@@ -27,27 +27,30 @@ void expect(const Words& words, std::size_t least, std::size_t most, const char*
     throw std::invalid_argument(std::string("usage: ") + usage);
 }
 
-// The lane a command names by its track and its control, from words[at].
+// The lane a command names by its track and its control, from words[at]: any
+// control the track lists, a modulator's depth or rate included (controlNamed).
 struct LaneTarget {
   NodeId track = kNoNode;
   const ControlKind* kind = nullptr;
-  std::string name; // "Keys volume"
+  std::string control; // "volume", "pan.mod1.depth"
+  std::string name;    // "Keys volume"
 };
 
 LaneTarget laneTarget(const Workspace& project, const Words& words, std::size_t at,
                       const TrackFinder& findTrack) {
   const auto track = findTrack(words[at]);
   const auto trackName = nameOf(project, {}, track);
-  const auto* kind = controlKindNamed(words[at + 1]);
-  if (!kind)
+  const auto& control = words[at + 1];
+  const auto found = controlNamed(project, track, control);
+  if (!found)
     throw std::invalid_argument("control: " + trackName + " has no control named " +
-                                words[at + 1]);
-  return {track, kind, trackName + ' ' + kind->name};
+                                control);
+  return {track, found->kind, control, trackName + ' ' + control};
 }
 
 // The lane's points as the graph holds them, refused as laneControl refuses.
 std::vector<LinePoint> pointsOf(const Workspace& project, const LaneTarget& target) {
-  return laneOf(project, laneControl(project, target.track, *target.kind))->points;
+  return laneOf(project, laneControl(project, target.track, target.control))->points;
 }
 
 // "-6 dB", "on", "-0.5".
@@ -146,7 +149,7 @@ std::string laneAdd(Workspace& project, const Words& words,
   expect(words, 4, 4, kLaneAddUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
   ensureStrips(project);
-  addLane(project, target.track, *target.kind);
+  addLane(project, target.track, target.control);
   return "added a lane to " + target.name + '\n';
 }
 
@@ -154,7 +157,7 @@ std::string laneRemove(Workspace& project, const Words& words,
                        const TrackFinder& findTrack) {
   expect(words, 4, 4, kLaneRemoveUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
-  removeLane(project, target.track, *target.kind);
+  removeLane(project, target.track, target.control);
   return "removed the lane from " + target.name + '\n';
 }
 
@@ -167,7 +170,7 @@ std::string laneEnable(Workspace& project, const Words& words,
   }
   expect(words, 4, 4, kLaneEnableUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
-  enableLane(project, target.track, *target.kind);
+  enableLane(project, target.track, target.control);
   return target.name + " lane on\n";
 }
 
@@ -179,7 +182,7 @@ std::string pointAdd(Workspace& project, const Words& words,
   const auto bars = barsOf(project);
   LinePoint point = parseShape(*target.kind, words, 6);
   point.beat = parsePosition(words[4], bars);
-  point.value = parseControlValue(*target.kind, words[5]);
+  point.value = parseControlValue(*target.kind, target.control, words[5]);
   // After any point on its beat, so it holds there.
   const auto at = std::upper_bound(points.begin(), points.end(), point.beat,
                                    [](double beat, const LinePoint& each) {
@@ -187,7 +190,7 @@ std::string pointAdd(Workspace& project, const Words& words,
                                    });
   const auto number = static_cast<std::size_t>(at - points.begin()) + 1;
   points.insert(at, point);
-  setLanePoints(project, target.track, *target.kind, std::move(points));
+  setLanePoints(project, target.track, target.control, std::move(points));
   return "added point " + std::to_string(number) + " to " + target.name + " at bar " +
          formatPosition(point.beat, bars) + ", " + valueText(*target.kind, point.value) +
          '\n';
@@ -198,14 +201,14 @@ std::string pointMove(Workspace& project, const Words& words,
   expect(words, 6, 7, kPointMoveUsage);
   const auto target = laneTarget(project, words, 2, findTrack);
   const auto& kind = *target.kind;
-  const auto control = laneControl(project, target.track, kind);
+  const auto control = laneControl(project, target.track, target.control);
   const auto lane = *laneOf(project, control);
   auto points = lane.points;
   const auto numbers = parsePointNumbers(words[4], points.size(), target.name);
   const auto bars = barsOf(project);
   const double beat = parsePosition(words[5], bars);
   std::optional<double> value;
-  if (words.size() == 7) value = parseControlValue(kind, words[6]);
+  if (words.size() == 7) value = parseControlValue(kind, target.control, words[6]);
 
   // The first by number leads; the others keep their distance from it.
   const auto lead = *std::min_element(numbers.begin(), numbers.end()) - 1;
@@ -234,7 +237,7 @@ std::string pointMove(Workspace& project, const Words& words,
   });
   std::vector<LinePoint> sorted;
   for (const auto i : order) sorted.push_back(points[i]);
-  setLanePoints(project, target.track, kind, std::move(sorted));
+  setLanePoints(project, target.track, target.control, std::move(sorted));
   return "moved " + pointsText(numbers) + " of " + target.name + " to bar " +
          formatPosition(beat, bars) +
          (value ? ", " + valueText(kind, *value) : std::string()) +
@@ -252,7 +255,7 @@ std::string pointShape(Workspace& project, const Words& words,
     points[number - 1].shape = shaped.shape;
     points[number - 1].tension = shaped.tension;
   }
-  setLanePoints(project, target.track, *target.kind, std::move(points));
+  setLanePoints(project, target.track, target.control, std::move(points));
   return "set " + pointsText(numbers) + " of " + target.name + " to " +
          shapeText(shaped) + '\n';
 }
@@ -269,7 +272,7 @@ std::string pointRemove(Workspace& project, const Words& words,
   std::sort(descending.rbegin(), descending.rend());
   for (const auto number : descending)
     points.erase(points.begin() + static_cast<std::ptrdiff_t>(number - 1));
-  setLanePoints(project, target.track, *target.kind, std::move(points));
+  setLanePoints(project, target.track, target.control, std::move(points));
   return "removed " + pointsText(numbers) + " from " + target.name + '\n';
 }
 
@@ -289,11 +292,11 @@ std::string listPoints(const Workspace& project, const ViewData& view,
                        const TrackFinder& findTrack) {
   expect(words, 3, 3, kPointsUsage);
   const auto target = laneTarget(project, words, 1, findTrack);
-  laneControl(project, target.track, *target.kind);
+  laneControl(project, target.track, target.control);
   for (const auto& track : view.tracks)
     if (track.id == target.track)
       for (const auto& control : track.controls)
-        if (control.name == target.kind->name) return pointsView(control, barsOf(view));
+        if (control.name == target.control) return pointsView(control, barsOf(view));
   throw std::logic_error("points: the lane is not in the view data");
 }
 

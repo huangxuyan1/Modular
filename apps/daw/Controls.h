@@ -26,7 +26,10 @@
 // second input, and the sum has the base as its first input; so a chain with
 // neither passes the hand-set value bit for bit. A hand moving the control
 // puts the switch back on the hand-set value: it overrides the lane. The
-// select's second input is unwired or fed by one lane. Both shapes are found by node
+// select's second input is unwired or fed by one lane. Modulators
+// (Modulators.h) feed the sum's other inputs, and a modulator's depth and an
+// LFO's rate are controls of their own, named after the control they
+// modulate: `pan.mod1.depth`. Both shapes are found by node
 // types and wires alone, read upstream from the input, never by an
 // annotation. Anything else feeding the input is a shape the DAW cannot read.
 namespace modular::daw {
@@ -64,7 +67,8 @@ struct ControlKind {
   // value source holds what that node would make: a volume's holds a factor.
   UnitNode unitNode;
   // Finds the control's input in the track, by node types, wires and ports.
-  // A track with no such input sets `absent` to why it cannot be moved.
+  // A track with no such input sets `absent` to why it cannot be moved. Null
+  // for a modulator's control, which is found through its modulator.
   std::optional<ControlInput> (*find)(const Workspace& project, NodeId track,
                                       std::string& absent);
 };
@@ -89,6 +93,9 @@ struct Control {
     Unknown,
   };
   const ControlKind* kind = nullptr;
+  // Its name in commands: the row's name, or a modulator's control's,
+  // "pan.mod1.depth".
+  std::string name;
   Shape shape = Shape::Absent;
   ControlInput input;
   // The hand-set value's source, Direct and Chained; the chain's nodes,
@@ -110,13 +117,27 @@ struct Control {
 // The control of the track that the row declares, read from the graph.
 Control controlOf(const Workspace& project, NodeId track, const ControlKind& kind);
 
-// Every control of the track, in the table's order.
+// The control of the track whose input is `input`, read as a `kind` named
+// `name`: how a modulator's control is read.
+Control controlAt(const Workspace& project, NodeId track, const ControlKind& kind,
+                  std::string name, const ControlInput& input);
+
+// Every control of the track: each row's in the table's order, each followed
+// by its modulators' controls, and theirs, depth first.
 std::vector<Control> controlsOf(const Workspace& project, NodeId track);
+
+// The track's control named so in commands, a modulator's included, or
+// nothing.
+std::optional<Control> controlNamed(const Workspace& project, NodeId track,
+                                    std::string_view name);
 
 // Reads a hand-set value typed for the control: a flag's `on` or `off`, or a
 // number in its range, `-inf` where the range starts there. Throws on
 // anything else, saying what it takes.
 double parseControlValue(const ControlKind& kind, const std::string& text);
+// The same for a control named `name` in what it says.
+double parseControlValue(const ControlKind& kind, const std::string& name,
+                         const std::string& text);
 
 // Moves the control by hand to `value`, in its units and in its range: sets
 // its value source, and for a chained control the select's switch to the
@@ -125,6 +146,8 @@ double parseControlValue(const ControlKind& kind, const std::string& text);
 // what it already holds records nothing. Throws, changing nothing, for a
 // control that is Absent or Unknown, with its refusal.
 void setControl(Workspace& project, NodeId track, const ControlKind& kind, double value);
+// The same for a control read from the graph, a modulator's included.
+void setControl(Workspace& project, NodeId track, const Control& control, double value);
 
 // Builds the control's chain in one go through the workspace's edit calls:
 // the value source, a select picking it, a sum with it as its one input, the
@@ -135,6 +158,8 @@ void setControl(Workspace& project, NodeId track, const ControlKind& kind, doubl
 // through the edit calls, for one that is Absent or Unknown, or whose value
 // source feeds anything else when the chain needs a unit node.
 void buildChain(Workspace& project, NodeId track, const ControlKind& kind);
+// The same for a control read from the graph, a modulator's included.
+void buildChain(Workspace& project, NodeId track, const Control& control);
 
 // The level in decibels a volume's value source holds as a factor, read as
 // the decibels a chain would hold for it: a float number of decibels whose

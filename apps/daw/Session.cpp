@@ -18,6 +18,7 @@
 
 #include "ControlCommands.h"
 #include "ControllerCommands.h"
+#include "ModulatorCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
 #include "LaneCommands.h"
@@ -156,6 +157,10 @@ constexpr HelpLine kHelp[] = {
     {kPointMoveUsage, "moves the points together, the first to the position and value"},
     {kPointShapeUsage, "sets the segments leaving the points; a tension is -1 to 1"},
     {kPointRemoveUsage, "removes the points; a lane keeps at least one"},
+    {kModAddUsage, "adds an LFO or an envelope follower to the control, at depth 0"},
+    {kModRemoveUsage, "removes the control's modulators and what is on their controls"},
+    {kModWaveUsage,
+     "sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw"},
     {kClipImportUsage, "puts the MIDI file's notes on the track"},
     {kClipNewUsage, "adds an empty clip, 4 bars long unless told"},
     {kClipMoveUsage, "starts the clip at the position"},
@@ -1207,6 +1212,7 @@ std::string Session::batched(const Words& words) {
   if (command == "point") return pointCommand(project_, words, finder);
   if (command == "controllers") return controllersList(project_, view(), words);
   if (command == "controller") return controllerEdit(project_, words);
+  if (command == "mod") return modCommand(project_, words, finder);
   if (command == "tracks") {
     expect(words, 1, 1, "tracks");
     return tracksView(view());
