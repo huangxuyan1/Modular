@@ -274,7 +274,13 @@ TEST_CASE("every control the view data lists has a control menu, a modulator's "
     REQUIRE(items.size() == 1);
     CHECK(items[0].line == "lane add " + song.id() + ' ' + each.name);
   }
-  CHECK(names == Lines{"volume", "pan", "pan.mod1.depth", "pan.mod1.rate", "mute"});
+  Lines expected{"volume", "pan", "pan.mod1.depth", "pan.mod1.rate", "mute"};
+  for (const char* each : {"sustain", "mod-wheel", "volume", "pan", "expression",
+                           "pitch-bend", "pressure"}) {
+    expected.push_back(std::string("instrument.") + each);
+    expected.push_back(std::string("instrument.") + each + ".mod1.depth");
+  }
+  CHECK(names == expected);
   // Each line is one the session takes.
   for (const ControlView& each : controls)
     song.run(daw_gui::controlItems(song.track(), each).at(0).line);
@@ -293,6 +299,30 @@ TEST_CASE("Re-enable all has a lane to enable while any lane is overridden") {
   CHECK_FALSE(daw_gui::anyOverridden(view));
   view.tracks[0].controls[1].lane->overridden = true;
   CHECK(daw_gui::anyOverridden(view));
+  // The tempo lane too, which lane enable all re-enables with the rest.
+  view.tracks[0].controls[1].lane->overridden = false;
+  view.transport.tempoLane = LaneView{false, 1, {point(1, 0, 120)}};
+  CHECK_FALSE(daw_gui::anyOverridden(view));
+  view.transport.tempoLane->overridden = true;
+  CHECK(daw_gui::anyOverridden(view));
+}
+
+TEST_CASE("the tempo lane is found by its key, as a track's control's lane is") {
+  Song song;
+  const daw_gui::LaneKey tempo{modular::kNoNode, "tempo"};
+  const daw_gui::LaneKey loud{song.track(), "volume"};
+  CHECK(daw_gui::laneOf(song.data(), tempo) == nullptr);
+  CHECK(daw_gui::laneOf(song.data(), loud) == nullptr);
+  song.run(daw_gui::laneAddLine(tempo));
+  song.run(daw_gui::laneAddLine(loud));
+  const ViewData now = song.data();
+  CHECK(daw_gui::laneOf(now, tempo) == &*now.transport.tempoLane);
+  CHECK(daw_gui::laneOf(now, loud) == &*now.tracks.at(0).controls.at(0).lane);
+  CHECK(daw_gui::laneOf(now, {modular::kNoNode, "volume"}) == nullptr);
+  song.run("tempo 90");
+  CHECK(daw_gui::anyOverridden(song.data()));
+  song.run(daw_gui::kLaneEnableAllLine);
+  CHECK_FALSE(daw_gui::anyOverridden(song.data()));
 }
 
 TEST_CASE("every lane a track has is shown under it, unless its lanes are folded") {

@@ -33,9 +33,8 @@ struct LaneKey {
 // The lane's words in a line: "#4 volume", or "tempo".
 std::string laneWords(const LaneKey& lane);
 
-// The lane a key names in the view data, or none: a track's control's. The
-// one place a lane is looked up, so the tempo lane is found here once the view
-// data holds it.
+// The lane a key names in the view data, or none: a track's control's, or
+// the tempo lane. The one place a lane is looked up.
 const modular::daw::LaneView* laneOf(const modular::daw::ViewData& view,
                                      const LaneKey& lane);
 
@@ -75,8 +74,8 @@ struct ControlItem {
 std::vector<ControlItem> controlItems(modular::NodeId track,
                                       const modular::daw::ControlView& control);
 
-// Whether a lane of the project is overridden, so "Re-enable all" has one to
-// enable.
+// Whether a lane of the project is overridden, the tempo lane's included, so
+// "Re-enable all" has one to enable.
 bool anyOverridden(const modular::daw::ViewData& view);
 
 // The lanes shown under each track (ArrangementView::lanes): every lane each

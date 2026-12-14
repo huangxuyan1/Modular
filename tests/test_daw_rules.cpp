@@ -278,7 +278,7 @@ TEST_CASE("a track with other than one transport input or one audio output break
   CHECK(run(song.session, "arrangement") ==
         "tempo 120\n"
         "1. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #42 chorus: bar 3:1 at 4.000 s, 2 bars\n"
+        "   1. #164 chorus: bar 3:1 at 4.000 s, 2 bars\n"
         "other: node " + id + ", a supernode named Bass\n");
 
   // Nothing heard changed, and bounce renders it.

@@ -629,6 +629,10 @@ lane ────────────────▲         ▲  ▲
 - **A bar is numerator × 4 / denominator beats**, since a beat stays a quarter note: a bar
   of 6/8 is 3 beats, of 7/8 3.5. Typed bar positions read through the list, and no clip,
   note or point moves when a signature changes. **(policy)**
+- **A position's beat is the bar's own**: in `9:4` the beat after the colon counts the
+  note the signature's denominator names, an eighth in 6/8 and 7/8 and a half note in
+  2/2, so a bar of 6/8 runs from `9:1` to below `9:7`. Note lengths and the tempo stay
+  in beats, quarter notes. **(user, ticket 03's 6/8 question)**
 - **A change keeps its beat** when an earlier one changes, and still starts a bar there,
   so the bar before it may come out short. Nothing moves on the timeline. **(spec)**
 - Nothing heard depends on a time signature: no node of this spec follows bars. The LFO
@@ -659,6 +663,7 @@ spec's choice, so the slices running side by side agree. **(user, Q4, Q19; spec)
 | `mod add <track> <control> lfo\|follower\|controller <controller>` | Adds a modulator at depth 0 |
 | `mod remove <track> <control> <modulators>` | Removes modulators |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave |
+| `mod attack <track> <control> <modulator> <milliseconds>`, `mod release ...` | Sets a follower's attack or release (ticket 17, asked for by the user 2026-12-13) |
 | `controllers <track> <clip> [controller]` | Lists the clip's controller messages by number |
 | `controller add <track> <clip> <controller> <position> <value> [<position> <value>]...` | Adds messages |
 | `controller move <track> <clip> <controller> <messages> <position> [value]` | Moves messages together |

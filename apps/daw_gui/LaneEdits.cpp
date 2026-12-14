@@ -110,6 +110,9 @@ std::string laneWords(const LaneKey& lane) {
 }
 
 const LaneView* laneOf(const ViewData& view, const LaneKey& lane) {
+  const auto& tempo = view.transport.tempoLane;
+  if (lane.track == modular::kNoNode)
+    return lane.control == "tempo" && tempo ? &*tempo : nullptr;
   for (const TrackView& track : view.tracks) {
     if (track.id != lane.track) continue;
     for (const ControlView& control : track.controls)
@@ -169,6 +172,7 @@ std::vector<ControlItem> controlItems(NodeId track, const ControlView& control) 
 }
 
 bool anyOverridden(const ViewData& view) {
+  if (view.transport.tempoLane && view.transport.tempoLane->overridden) return true;
   for (const TrackView& track : view.tracks)
     for (const ControlView& control : track.controls)
       if (control.lane && control.lane->overridden) return true;

@@ -142,10 +142,13 @@ struct Song {
 };
 
 // Builds the chain of every control of every track, as one batch.
+// A chain on every control the track lists, a modulator's depth included, as
+// it lists them.
 void chainEverything(Workspace& project, const std::vector<NodeId>& tracks) {
   project.beginBatch("chain");
   for (const auto track : tracks)
-    for (const auto& kind : daw::controlTable()) daw::buildChain(project, track, kind);
+    for (const auto& listed : daw::controlsOf(project, track))
+      daw::buildChain(project, track, *daw::controlNamed(project, track, listed.name));
   project.commitBatch();
 }
 
@@ -157,10 +160,28 @@ std::vector<NodeId> trackIds(Session& session) {
 
 const std::array<std::uint32_t, 4> kBlocks{17, 64, 97, 512};
 
-constexpr char kResting[] =
+// A new soundfont track's strip, then its instrument's controls, each with the
+// controller it carries (test_daw_instrument_controls.cpp).
+constexpr char kStripResting[] =
     "volume: 0 dB, lane none, modulators none\n"
     "pan: 0, lane none, modulators none\n"
     "mute: off, lane none, modulators none\n";
+constexpr char kInstrumentResting[] =
+    "instrument.sustain: off, lane none, modulators mod1 controller cc64\n"
+    "instrument.sustain.mod1.depth: 1, lane none, modulators none\n"
+    "instrument.mod-wheel: 0, lane none, modulators mod1 controller cc1\n"
+    "instrument.mod-wheel.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.volume: 100, lane none, modulators mod1 controller cc7\n"
+    "instrument.volume.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pan: 64, lane none, modulators mod1 controller cc10\n"
+    "instrument.pan.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.expression: 127, lane none, modulators mod1 controller cc11\n"
+    "instrument.expression.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pitch-bend: 0, lane none, modulators mod1 controller pitch-bend\n"
+    "instrument.pitch-bend.mod1.depth: 8192, lane none, modulators none\n"
+    "instrument.pressure: 0, lane none, modulators mod1 controller pressure\n"
+    "instrument.pressure.mod1.depth: 127, lane none, modulators none\n";
+const std::string kResting = std::string(kStripResting) + kInstrumentResting;
 
 // Every annotation at every depth, taken off.
 void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath& path) {
@@ -179,7 +200,8 @@ void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath&
 
 // --- controls and set ----------------------------------------------------------
 
-TEST_CASE("controls lists a new track's volume, pan and mute at their resting values") {
+TEST_CASE("controls lists a new track's volume, pan and mute at their resting values, "
+          "then its instrument's") {
   Song song;
   CHECK(song.run("controls Bass") == kResting);
   CHECK(song.run("controls 2") == kResting);
@@ -189,7 +211,7 @@ TEST_CASE("controls lists a new track's volume, pan and mute at their resting va
 
   const auto data = song.session.view();
   const auto& view = data.tracks.at(0).controls;
-  REQUIRE(view.size() == 3);
+  REQUIRE(view.size() == 17);
   CHECK(view[0].name == "volume");
   CHECK(view[0].units == "dB");
   CHECK_FALSE(view[0].flag);
@@ -212,6 +234,10 @@ TEST_CASE("view prints each track's controls as new records after its own") {
                   "  control name \"volume\" units \"dB\" value -inf low -inf high 6\n"
                   "  control name \"pan\" units \"\" value -0.25 low -1 high 1\n"
                   "  control name \"mute\" units \"flag\" value on low off high on\n"
+                  "  control name \"instrument.sustain\" units \"flag\" value off"
+                  " low off high on\n") != std::string::npos);
+  CHECK(text.find("  control name \"instrument.pressure.mod1.depth\" units \"\" "
+                  "value 127 low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
                   "  clip ") != std::string::npos);
   CHECK(text.find("volume 0 pan 0 mute off solo off\n"
                   "  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
@@ -247,7 +273,8 @@ TEST_CASE("set moves each control as the mixer command does, sample for sample")
   CHECK(bySet.run("controls Keys") ==
         "volume: -6 dB, lane none, modulators none\n"
         "pan: 0.125, lane none, modulators none\n"
-        "mute: on, lane none, modulators none\n");
+        "mute: on, lane none, modulators none\n" +
+            std::string(kInstrumentResting));
   CHECK(bySet.run("mixer").find(" Keys: volume -6 dB, pan 0.125, mute on, solo off\n") !=
         std::string::npos);
 }
@@ -317,7 +344,7 @@ TEST_CASE("a track made before strips lists its strip's controls at the defaults
   runOk(session, "open " + old);
   const auto bass = session.view().tracks.at(0).id;
   CHECK_FALSE(daw::stripOf(session.workspace(), bass));
-  CHECK(runOk(session, "controls Bass") == kResting);
+  CHECK(runOk(session, "controls Bass") == kStripResting);
   CHECK(daw::controlsOf(session.workspace(), bass)[0].shape ==
         daw::Control::Shape::Absent);
   const auto opened = daw::projectSnapshot(session.workspace());
@@ -332,7 +359,7 @@ TEST_CASE("a track made before strips lists its strip's controls at the defaults
         "volume: -3 dB, lane none, modulators none\n"
         "pan: 0, lane none, modulators none\n"
         "mute: off, lane none, modulators none\n");
-  CHECK(runOk(session, "controls Keys") == kResting);
+  CHECK(runOk(session, "controls Keys") == kStripResting);
   CHECK(runOk(session, "undo") == "undid set Bass volume -3\n");
   CHECK(daw::projectSnapshot(session.workspace()) == opened);
   CHECK(daw::renderSong(session.workspace()).interleaved == sound);
@@ -357,7 +384,7 @@ TEST_CASE("set on a track that cannot take a strip is refused and changes nothin
   const auto before = daw::projectSnapshot(project);
   CHECK(session.run("set Bass volume -3") == "error: track: it has no mixer strip\n");
   CHECK(daw::projectSnapshot(project) == before);
-  CHECK(runOk(session, "controls Bass") == kResting);
+  CHECK(runOk(session, "controls Bass") == kStripResting);
   // The other track still takes one.
   CHECK(runOk(session, "set Keys pan 0.5").rfind("Keys pan 0.5\n", 0) == 0);
 }
@@ -376,7 +403,8 @@ TEST_CASE("a control wired in a way the DAW cannot read is unknown, and set and 
   CHECK(song.run("controls Keys") ==
         "volume: unknown\n"
         "pan: 0, lane none, modulators none\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentResting));
   CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none"
                               " low -inf high 6\n") !=
         std::string::npos);

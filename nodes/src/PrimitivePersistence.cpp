@@ -14,11 +14,13 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <typeinfo>
 #include <vector>
 
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/ControllerNode.h"
 #include "modular/nodes/LineNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
@@ -76,6 +78,40 @@ private:
   std::size_t size_;
   std::istringstream input_;
 };
+
+// A double as a line is written, at the stream's precision, or "-inf".
+void writeLineNumber(std::ostream& text, double value) {
+  if (std::isinf(value) && value < 0) text << "-inf";
+  else text << value;
+}
+
+// A line's points (Line.h) as the line node's and the loop node's codecs write
+// them: "beat value shape tension" per point, the shape 0 straight, 1 hold or 2
+// curve, at the stream's precision.
+void writeLinePoints(std::ostream& text, std::span<const LinePoint> points) {
+  for (const auto& point : points) {
+    text << point.beat << ' ';
+    writeLineNumber(text, point.value);
+    text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension << '\n';
+  }
+}
+
+// `count` points as writeLinePoints writes them. The shape is checked here;
+// whoever takes the points checks the rest.
+std::vector<LinePoint> readLinePoints(ContentReader& input, std::size_t count) {
+  std::vector<LinePoint> points;
+  for (std::size_t i = 0; i < count; ++i) {
+    LinePoint point;
+    point.beat = input.number<double>();
+    point.value = input.number<double>();
+    const auto shape = input.number<unsigned>();
+    if (shape > 2) throw std::invalid_argument("open: a line point's shape is 0 to 2");
+    point.shape = static_cast<LineShape>(shape);
+    point.tension = input.number<double>();
+    points.push_back(point);
+  }
+  return points;
+}
 
 NodeContent storedText(std::string settings, const std::string& text) {
   NodeContent content{std::move(settings), {}};
@@ -671,6 +707,58 @@ bool inFourFourAlone(const Node& n) {
   return signatures.size() == 1 && signatures[0] == TimeSignature{};
 }
 
+// Whether the loop node holds no tempo line and has the line's switch on: the
+// loop node saved before tempo lines, which opens so.
+bool withoutTempoLine(const Node& n) {
+  const auto& node = static_cast<const LoopNode&>(n);
+  return node.tempoLine().empty() && node.tempoLineOn();
+}
+
+// A loop node's CONTENT in either version: "start end on", the range with 17
+// significant digits and 1 or 0; then, for version 2, its tempo line.
+std::string loopContent(const Node& n, bool withLine) {
+  const auto& node = static_cast<const LoopNode&>(n);
+  const std::array transport{PortType::event(subtype::Transport)};
+  requirePorts(node, transport, transport);
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.start()
+       << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
+  if (withLine) {
+    text << (node.tempoLineOn() ? 1 : 0) << ' ' << node.tempoLine().size() << '\n';
+    writeLinePoints(text, node.tempoLine());
+  }
+  return text.str();
+}
+
+// A loop node from its saved content, in version 2 with its tempo line. The
+// node refuses a range and a line as it refuses them from any caller; both
+// are checked before it is in the graph.
+NodeId restoreLoop(Graph& g, NodeId id, const NodePorts& ports,
+                   const NodeContent& content, bool withLine) {
+  if (!content.settings.empty())
+    throw std::invalid_argument("open: unexpected loop settings");
+  ContentReader input(content);
+  const auto start = input.number<double>();
+  const auto end = input.number<double>();
+  const auto on = input.number<unsigned>();
+  unsigned lineOn = 1;
+  std::vector<LinePoint> line;
+  if (withLine) {
+    lineOn = input.number<unsigned>();
+    line = readLinePoints(input, input.count());
+  }
+  input.end();
+  if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
+  if (lineOn > 1) throw std::invalid_argument("open: a tempo line's switch is 0 or 1");
+  LoopNode::checkTempoLine(line);
+  const auto restored = g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+  auto& node = static_cast<LoopNode&>(g.node(restored));
+  node.setTempoLine(std::move(line));
+  node.setTempoLineOn(lineOn == 1);
+  return restored;
+}
+
 // A timer's SETTINGS in either version: its tempo with 17 significant digits.
 std::string timerSettings(const Node& n) {
   const auto& node = static_cast<const TimerNode&>(n);
@@ -769,29 +857,24 @@ std::span<const NodeCodec> timelineCodecs() {
        return restoreClip(g, id, ports, content, false);
      }},
     // CONTENT is "start end on": the range in beats with 17 significant digits
-    // and 1 or 0. The position is what was heard, not what was authored.
+    // and 1 or 0. The position is what was heard, not what was authored. A loop
+    // node with no tempo line and the line's switch on saves version 1, the
+    // bytes it saved before it had a tempo line; any other saves version 2.
     {"modular.loop/1",
-     [](const Node& n) { return typeid(n) == typeid(LoopNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const LoopNode&>(n);
-       const std::array transport{PortType::event(subtype::Transport)};
-       requirePorts(node, transport, transport);
-       std::ostringstream text;
-       text.imbue(std::locale::classic());
-       text << std::setprecision(std::numeric_limits<double>::max_digits10)
-            << node.start() << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
-       return storedText("", text.str());
-     },
+     [](const Node& n) { return typeid(n) == typeid(LoopNode) && withoutTempoLine(n); },
+     [](const Node& n) { return storedText("", loopContent(n, false)); },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       if (!content.settings.empty())
-         throw std::invalid_argument("open: unexpected loop settings");
-       ContentReader input(content);
-       const auto start = input.number<double>();
-       const auto end = input.number<double>();
-       const auto on = input.number<unsigned>();
-       input.end();
-       if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
-       return g.restoreNode<LoopNode>(id, ports, start, end, on == 1);
+       return restoreLoop(g, id, ports, content, false);
+     }},
+    // CONTENT is version 1's line, then "on count", the tempo line's switch, 1
+    // or 0, and how many points it holds, then "beat tempo shape tension" per
+    // point, with 17 significant digits and the shape 0 straight, 1 hold or 2
+    // curve.
+    {"modular.loop/2",
+     [](const Node& n) { return typeid(n) == typeid(LoopNode) && !withoutTempoLine(n); },
+     [](const Node& n) { return storedText("", loopContent(n, true)); },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return restoreLoop(g, id, ports, content, true);
      }},
   };
   return codecs;
@@ -878,16 +961,6 @@ std::span<const NodeCodec> mixerCodecs() {
   return codecs;
 }
 
-namespace {
-
-// A double as the line codec writes it, at the stream's precision, or "-inf".
-void writeLineNumber(std::ostream& text, double value) {
-  if (std::isinf(value) && value < 0) text << "-inf";
-  else text << value;
-}
-
-} // namespace
-
 std::span<const NodeCodec> lineCodecs() {
   // CONTENT is "floor count", then "beat value shape tension" per point, with
   // 17 significant digits and a value at minus infinity as -inf; the shape is
@@ -905,12 +978,7 @@ std::span<const NodeCodec> lineCodecs() {
        text.imbue(std::locale::classic());
        text << std::setprecision(std::numeric_limits<double>::max_digits10)
             << node.floor() << ' ' << node.points().size() << '\n';
-       for (const auto& point : node.points()) {
-         text << point.beat << ' ';
-         writeLineNumber(text, point.value);
-         text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension
-              << '\n';
-       }
+       writeLinePoints(text, node.points());
        return storedText("", text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
@@ -918,19 +986,7 @@ std::span<const NodeCodec> lineCodecs() {
          throw std::invalid_argument("open: unexpected line settings");
        ContentReader input(content);
        const auto floor = input.number<double>();
-       const auto count = input.count();
-       std::vector<LinePoint> points;
-       for (std::size_t i = 0; i < count; ++i) {
-         LinePoint point;
-         point.beat = input.number<double>();
-         point.value = input.number<double>();
-         const auto shape = input.number<unsigned>();
-         if (shape > 2)
-           throw std::invalid_argument("open: a line point's shape is 0 to 2");
-         point.shape = static_cast<LineShape>(shape);
-         point.tension = input.number<double>();
-         points.push_back(point);
-       }
+       auto points = readLinePoints(input, input.count());
        input.end();
        return g.restoreNode<LineNode>(id, ports, std::move(points), floor);
      }},
@@ -987,6 +1043,19 @@ std::span<const NodeCodec> valueCodecs() {
        requireEmpty(content);
        return g.restoreNode<DecibelsToGainNode>(id, ports);
      }},
+    {"modular.product/1",
+     [](const Node& n) { return typeid(n) == typeid(ProductNode); },
+     [](const Node& node) {
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<ProductNode>(id, ports);
+     }},
   };
   return codecs;
 }
@@ -1042,6 +1111,54 @@ std::span<const NodeCodec> modulatorCodecs() {
            !EnvelopeFollowerNode::validTime(release))
          throw input.invalid();
        return g.restoreNode<EnvelopeFollowerNode>(id, ports, channels, attack, release);
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> controllerCodecs() {
+  // SETTINGS is the controllers it follows, in its outputs' order, each named
+  // as the node names it and one space apart: "cc64 cc1 pitch-bend", or empty
+  // for none. Each output is one of them, named so; what each holds is
+  // execution state.
+  static const NodeCodec codecs[]{
+    {"modular.controller/1",
+     [](const Node& n) { return typeid(n) == typeid(ControllerNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const ControllerNode&>(n);
+       const std::array inputs{PortType::event(subtype::Transport),
+                               PortType::event(subtype::Midi)};
+       const std::vector outputs(node.followed().size(), PortType::value(subtype::Float));
+       requirePorts(node, inputs, outputs);
+       std::string settings;
+       for (const auto controller : node.followed()) {
+         if (!settings.empty()) settings += ' ';
+         settings += ControllerNode::nameOf(controller);
+       }
+       return NodeContent{settings, {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto invalid = [] {
+         return std::invalid_argument("open: invalid controller node settings");
+       };
+       if (!content.stored.empty()) throw invalid();
+       std::vector<ControllerNode::Controller> followed;
+       const auto& text = content.settings;
+       for (std::size_t from = 0; !text.empty() && from <= text.size();) {
+         const auto space = std::min(text.find(' ', from), text.size());
+         const auto word = std::string_view(text).substr(from, space - from);
+         const auto controller = ControllerNode::controllerNamed(word);
+         if (!controller ||
+             std::find(followed.begin(), followed.end(), *controller) != followed.end())
+           throw invalid();
+         followed.push_back(*controller);
+         from = space + 1;
+       }
+       if (followed.size() != ports.outputs.size()) throw invalid();
+       for (std::size_t i = 0; i < followed.size(); ++i)
+         if (ports.outputs[i].name != ControllerNode::nameOf(followed[i]))
+           throw invalid();
+       return g.restoreNode<ControllerNode>(id, ports, followed);
      }},
   };
   return codecs;

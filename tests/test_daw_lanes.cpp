@@ -131,6 +131,24 @@ std::string runOk(Session& session, const std::string& command) {
 
 double perBeat(double tempo) { return 48000.0 * 60.0 / tempo; }
 
+// What `controls` lists after a new soundfont track's strip: its instrument's
+// seven controls, each carrying its controller (test_daw_instrument_controls.cpp).
+constexpr char kInstrumentControls[] =
+    "instrument.sustain: off, lane none, modulators mod1 controller cc64\n"
+    "instrument.sustain.mod1.depth: 1, lane none, modulators none\n"
+    "instrument.mod-wheel: 0, lane none, modulators mod1 controller cc1\n"
+    "instrument.mod-wheel.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.volume: 100, lane none, modulators mod1 controller cc7\n"
+    "instrument.volume.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pan: 64, lane none, modulators mod1 controller cc10\n"
+    "instrument.pan.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.expression: 127, lane none, modulators mod1 controller cc11\n"
+    "instrument.expression.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pitch-bend: 0, lane none, modulators mod1 controller pitch-bend\n"
+    "instrument.pitch-bend.mod1.depth: 8192, lane none, modulators none\n"
+    "instrument.pressure: 0, lane none, modulators mod1 controller pressure\n"
+    "instrument.pressure.mod1.depth: 127, lane none, modulators none\n";
+
 // The frame a beat falls on from Play at beat 0, as a clip rounds it.
 std::uint64_t frameOf(double beat, double tempo) {
   return static_cast<std::uint64_t>(std::llround(beat * perBeat(tempo)));
@@ -267,11 +285,13 @@ TEST_CASE("lane add opens a lane on any control at its hand-set value, and no sa
   CHECK(song.run("controls Keys") ==
         "volume: -4.5 dB, lane on with 1 point, modulators none\n"
         "pan: -0.25, lane on with 1 point, modulators none\n"
-        "mute: off, lane on with 1 point, modulators none\n");
+        "mute: off, lane on with 1 point, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(song.run("controls Bass") ==
         "volume: -inf dB, lane on with 1 point, modulators none\n"
         "pan: 0, lane none, modulators none\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(song.run("points Keys volume") == "1. bar 1:1, -4.5 dB, straight\n");
   CHECK(song.run("points Keys pan") == "1. bar 1:1, -0.25, straight\n");
   CHECK(song.run("points Keys mute") == "1. bar 1:1, off, hold\n");
@@ -292,8 +312,10 @@ TEST_CASE("every control the table lists takes a lane and its points through the
     const auto before = song.render(97);
     song.run("lane add Keys " + name);
     CHECK(song.render(97) == before);
-    // A value from the table alone: its far end, or on for a flag.
-    const auto value = kind.flag ? std::string("on") : daw::formatNumber(kind.high);
+    // A value from the table alone: on for a flag, or its far end from its
+    // resting value, the high end unless it rests there.
+    const auto farEnd = kind.high != kind.resting ? kind.high : kind.low;
+    const auto value = kind.flag ? std::string("on") : daw::formatNumber(farEnd);
     song.run("point add Keys " + name + " 1:3.5 " + value);
     CHECK(song.run("points Keys " + name).find("2. bar 1:3.5, ") != std::string::npos);
     const auto after = song.render(97);
@@ -658,7 +680,8 @@ TEST_CASE("moving a control by hand overrides its lane until it is enabled again
   CHECK(song.run("controls Keys") ==
         "volume: -3 dB, lane overridden with 2 points, modulators none\n"
         "pan: 0.5, lane overridden with 2 points, modulators none\n"
-        "mute: off, lane overridden with 2 points, modulators none\n");
+        "mute: off, lane overridden with 2 points, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(song.run("mixer").find("Keys: volume -3 dB, pan 0.5, mute off, solo off") !=
         std::string::npos);
   plain.run("set Keys volume -3");
@@ -769,7 +792,7 @@ TEST_CASE("view prints each lane and its points as new records after its control
                   "    lane state overridden floor 0\n"
                   "      point number 1 beat 0 value off shape hold tension 0\n"
                   "      point number 2 beat 8 value on shape hold tension 0\n"
-                  "  clip ") != std::string::npos);
+                  "  control name \"instrument.sustain\" ") != std::string::npos);
   // Bass has none.
   CHECK(view.find("  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
                   "  control name \"pan\" units \"\" value 0"
