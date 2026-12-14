@@ -92,7 +92,11 @@ Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
 
   // A 16-bit stereo WAV counts its data in 32 bits: refuse a longer song
   // before rendering any of it.
-  const double song = songEnd(graph) * nodes::framesPerBeat(kBounceRate, timer.tempo());
+  // As the loop node plays it, through its tempo line while that plays.
+  const double end = songEnd(graph);
+  const double song =
+      transport->loop ? transport->loop->framesToBeat(timer.tempo(), end, kBounceRate)
+                      : end * nodes::framesPerBeat(kBounceRate, timer.tempo());
   const double mostFrames =
       (static_cast<double>(std::numeric_limits<std::uint32_t>::max()) - 36.0) / 4.0;
   if (!(song + kTailSeconds * kBounceRate <= mostFrames))

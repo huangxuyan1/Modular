@@ -197,6 +197,10 @@ struct SignatureView {
 // tracks: the largest sample magnitude of the last block played. Stopped,
 // there are none. `signatures` are the timer's time signatures, by beat, the
 // first at bar 1; none without exactly one transport.
+//
+// `tempoLane` is the tempo lane (TempoLane.h), if there is one: its points'
+// values in beats per minute, and overridden while `tempo` put the hand-set
+// tempo back. Its floor is the lowest tempo, 1, which no point goes below.
 struct TransportView {
   bool playing = false;
   std::optional<double> position;
@@ -204,6 +208,7 @@ struct TransportView {
   std::optional<double> level;
   std::vector<MeterView> levels;
   std::vector<SignatureView> signatures;
+  std::optional<LaneView> tempoLane;
 };
 
 struct ViewData {
@@ -218,6 +223,13 @@ struct ViewData {
 
 // "#12": a node's id as the views print it and commands take it.
 std::string idText(NodeId node);
+
+// The second a beat is heard at when the song plays from beat 0, as a bounce
+// plays it at 48 kHz: through the tempo lane's steps while it plays, and at the
+// hand-set tempo, beat * 60 / tempo, otherwise. 0 without a tempo.
+double secondsAt(const ViewData& view, double beat);
+// The same for several beats, in their order, the lane's steps walked once.
+std::vector<double> secondsAt(const ViewData& view, const std::vector<double>& beats);
 
 // "straight", "hold" or "curve", as commands take a shape and the views print
 // it.
@@ -239,6 +251,9 @@ ViewData readView(const Workspace& project, bool playing,
 //   transport playing position 4.5 loop on start 16 end 32 level 0.25
 //   signature bar 1 beat 0 numerator 4 denominator 4
 //   signature bar 9 beat 32 numerator 7 denominator 8
+//   tempo-lane state on
+//     point number 1 beat 0 value 128 shape straight tension 0
+//     point number 2 beat 32 value 96 shape hold tension 0
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
@@ -279,7 +294,10 @@ ViewData readView(const Workspace& project, bool playing,
 //         point number 1 beat 0 value -6 shape straight tension 0
 //         point number 2 beat 16 value -inf shape curve tension 0.5
 //
-// A lane's state is on, or overridden while a hand moved its control.
+// A lane's state is on, or overridden while a hand moved its control. The
+// tempo lane follows the time signatures, its state as a control lane's and
+// overridden while `tempo` set the tempo by hand, and its points follow it,
+// each value in beats per minute.
 //
 // A control's modulators follow its lane, each on a line of its own, and a
 // modulator's own controls follow as control records; a modulator's record is

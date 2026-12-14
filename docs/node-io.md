@@ -317,9 +317,15 @@ the timer, so there is no cycle and the kernel is unchanged.
 | `position()` | The beat heard at the end of the last block, or where the last stop left it, or the beat last set |
 | `setPosition(beat)` | Sets what `position()` reports until a block runs: the app's word for what is heard next, such as the timer's beat before Play or a seek while playing. Sends nothing |
 | `kShortestRange` | 1/16 beat, the shortest range |
+| `tempoLine()` / `setTempoLine(points)` | The tempo line: `LinePoint`s ([the line node](#the-line-node)) whose values are tempos in beats per minute; none when empty |
+| `tempoLineOn()` / `setTempoLineOn(on)` | The line's switch: a line switched off is kept and not played. On by default |
+| `playsTempoLine()` | The line has points and is switched on, so its tempo is heard rather than the timer's |
+| `checkTempoLine(points)` | Static: throws unless the points are none, or a line whose every tempo is finite and positive |
+| `framesToBeat(tempo, beat, sampleRate)` | The frames after a play from beat 0 on frame 0 at which a beat falls, not rounded: through the tempo line's steps while it plays, at `tempo`, the timer's, otherwise |
 
-- **Off.** Every anchor passes through unchanged, so a graph with the loop off renders
-  the same bytes as the same graph without it.
+- **Off.** With no tempo line, or its line switched off, every anchor passes through
+  unchanged, so a graph with the loop off renders the same bytes as the same graph
+  without it.
 - **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
   the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
   frame on which a clip would send a note at the end's beat. Each pass starts from the
@@ -343,15 +349,49 @@ the timer, so there is no cycle and the kernel is unchanged.
   each computed from the last, so the shortest range is about meaning, not exactness. A
   pass is at least one frame whatever the tempo, so the node always moves on; that floor
   matters only where the range is shorter than a frame.
-- **Edits.** The range and the switch are authored and set between blocks, as every edit
-  is; the next block uses them.
+- **The tempo line** (automation ticket 08,
+  `.scratch/automation/issues/08-the-tempo-lane.md`). The timer keeps the tempo set by
+  hand and counts by it; while the line plays, the node sends the line's tempo instead,
+  as tempo steps, each an ordinary `Tempo` anchor
+  ([ADR-0012](adr/0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)),
+  worked out by `TempoSteps` in the same header. An anchor that starts the node, the
+  timer's `PlayFrom`, a `Place` while it follows nothing, or a wrap, goes out at the
+  line's tempo at its beat, and the grid counts from its frame. From the anchor in force
+  (F, B, T), the next step is the first point after B, on its beat's frame
+  `F + round((beat − B) × frames per beat)`, as a tempo anchor at that beat exactly and
+  the line's tempo there; or, sooner, inside a straight or curved segment between two
+  different tempos, the next frame of the grid after F, every millisecond's worth of
+  frames rounded (48 at 48 kHz), at the beat that frame falls on under T and the line's
+  tempo at that beat. A point wins a frame it shares with the grid; a held segment, and
+  one between two equal tempos, steps only on its points. No node that follows the beat
+  changes, nothing depends on how frames are cut into blocks, every pass of a loop over
+  a tempo change steps alike, and a seek lands at the line's tempo. The timer's `Tempo`
+  anchors are not sent while the line plays. Once the node has sent a tempo of its own
+  it sends the timer's `Tempo`, `Stop` and `Place` anchors at the beat heard, at its own
+  tempo for `Stop` and `Place`, as after a wrap. `framesToBeats(line, tempo, beats,
+  sampleRate)` and `framesToBeat` walk the same steps from beat 0 on frame 0, for an
+  app's seconds and a song's length, once for beats in ascending order, no further
+  than 2^30 frames, over six hours at 48 kHz, and not past a step that does not move
+  the beat, so the walk ends whatever tempos a file holds.
+- **Edits.** The range, the switch, the tempo line and its switch are authored and set
+  between blocks, as every edit is; the next block uses them. When the tempo line or its
+  switch changed, a node that runs finds the tempo again on the next block's first
+  frame, after the timer's anchors on that frame: it sends a `Tempo` anchor at the beat
+  heard there, at the line's tempo at that beat, or the timer's while the line does not
+  play, if that tempo differs from the one in force or a step the edit made would fall
+  before that frame. So the line switched off with a change of the timer's tempo sends
+  the timer's anchor alone.
 - **Across Engines.** A new Engine is a new stream, as for the timer: the node follows
   again from the next `PlayFrom`. `position()` outlasts the Engine.
 - **Refusals.** A range that does not start at a finite beat from zero, or whose end is
   not at least 1/16 beat after its start, throws `std::invalid_argument` and changes
-  nothing. `process()` does not throw; an unusable anchor passes through unchanged.
-- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position;
-  see [the timeline representation](graph-persistence.md#timeline-representation).
+  nothing; so does a tempo line `checkLine` refuses, or one with a tempo that is not
+  finite and positive. `process()` does not throw; an unusable anchor passes through
+  unchanged.
+- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position,
+  for a node with no tempo line and its line switched on; `modular.loop/2` adds the
+  tempo line and its switch; see
+  [the timeline representation](graph-persistence.md#timeline-representation).
 
 ## EventMergeNode
 

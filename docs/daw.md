@@ -123,7 +123,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `open <file>` | Replaces the project with the one saved in the file |
 | `save [file]` | Writes the project to the file, or to the one it was opened from or last saved to |
 | `quit` | Ends the program |
-| `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute |
+| `tempo [bpm]` | Prints the tempo, or sets it, from 1 to 1000 beats per minute; setting it overrides a tempo lane (see [The tempo lane](#the-tempo-lane)) |
 | `loop [<start> <end>] [on\|off]` | Prints the loop, or sets its range from one position up to another and switches it on or off (see [The transport and the loop](#the-transport-and-the-loop)) |
 | `signature [<position> <numerator>/<denominator>]` | Prints the time signatures, or sets one from a bar (see [Time signatures](#time-signatures)) |
 | `signature move <position> <position>` | Moves the time signature change at a bar to another bar |
@@ -144,6 +144,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `point move <track> <control> <points> <position> [value]` | Moves the points together, the first to the position and value |
 | `point shape <track> <control> <points> straight\|hold\|curve [tension]` | Sets the shape of the segments leaving the points |
 | `point remove <track> <control> <points>` | Removes the points; a lane keeps at least one |
+| `lane add\|remove\|enable tempo` | Adds a tempo lane at the tempo, removes it, or plays it again after `tempo` overrode it (see [The tempo lane](#the-tempo-lane)) |
+| `points tempo`, `point add\|move\|shape\|remove tempo ...` | Lists and edits the tempo lane's points, each a tempo in beats per minute, as a control lane's |
 | `mod add <track> <control> lfo\|follower` | Adds an LFO or an envelope follower to the control, at depth 0 (see [Modulators](#modulators)) |
 | `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
@@ -998,7 +1000,8 @@ other: node 15
 ```
 
 A clip's start prints as its bar and beat and the seconds it falls at under the
-current tempo, to the millisecond; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
+current tempo, to the millisecond, through the [tempo lane](#the-tempo-lane) while it
+plays; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
 start of its content says where it begins, counted in the content from 1:1:
 `2. #48 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
@@ -1028,7 +1031,10 @@ node the DAW does not recognize; and the violations and node warnings. `tracks`,
 `problems` print it, and a window draws it; nothing else is read. It holds nothing the
 graph, its annotations, the timer and whether the session plays do not. The transport's
 part also holds the timer's [time signatures](#time-signatures), each with the bar it
-starts, its beat, its numerator and its denominator. Later fields are added as new members,
+starts, its beat, its numerator and its denominator, and the
+[tempo lane](#the-tempo-lane), if any: whether `tempo` overrides it and its points, each
+with its number, beat, tempo, shape and tension. `secondsAt` gives the second a beat is
+heard at, through the tempo lane while it plays. Later fields are added as new members,
 so code reading the members it knows is unchanged.
 
 `view` prints it in one stable text form, a line per record, the same bytes for the same
@@ -1040,6 +1046,9 @@ tempo 128
 transport stopped position 0 loop off start 0 end 16
 signature bar 1 beat 0 numerator 4 denominator 4
 signature bar 9 beat 32 numerator 7 denominator 8
+tempo-lane state on
+  point number 1 beat 0 value 128 shape straight tension 0
+  point number 2 beat 32 value 96 shape curve tension -0.5
 track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
   control name "volume" units "dB" value -6
     lane state on floor -96
@@ -1065,7 +1074,9 @@ violation text "clip stray: outside any track"
 ```
 
 The time signatures follow the transport's line, one `signature` record each, by beat,
-the first at bar 1. A track's controls follow its line, in the table's order, each
+the first at bar 1. The tempo lane follows them, its state `on` or `overridden`, and
+its points follow it, by number, each indented by two spaces, a value in beats per
+minute. A track's controls follow its line, in the table's order, each
 indented by two spaces and followed by its modulators' controls, depth first;
 a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A control's
 lane follows it, indented by four spaces, its state `on` or `overridden` and its floor,
@@ -1101,7 +1112,8 @@ playhead, which is where the user is and is not saved.
 `bounce <file>` runs the project's own graph as fast as it can and writes a stereo,
 16-bit WAV at 48,000 Hz, read block by block from the main output. Nothing is added
 to the graph, taken from it or swapped in it, so what is bounced is what plays. The
-song runs from beat 0 to the end of the last clip, plus the ring-out rule the web
+song runs from beat 0 to the end of the last clip, its frame worked out through the
+[tempo lane](#the-tempo-lane) while it plays, plus the ring-out rule the web
 render uses: up to two seconds more, cut after the last frame where either channel
 reaches −80 dBFS. A project with no clips writes an empty WAV with a valid header.
 
@@ -1253,7 +1265,8 @@ undid track add Pad sounds/pad.sf2
   compiled for. A **value change** (`tempo`, `clip move`, `clip trim`, a note command,
   a controller command, a rename, a track's place, its volume, pan, mute and solo, a
   control set by hand, a lane's points and override, the loop's range and switch, the
-  time signatures) leaves the
+  time signatures, the tempo lane added or removed, its points and its override) leaves
+  the
   shape as it was: the node is set between two blocks and no Engine is built. A
   **structural edit** (a track or a clip added, copied, split or removed, a lane added
   or removed, `track sound`, the first `loop` on a project saved before the loop, and
@@ -1292,9 +1305,13 @@ undid track add Pad sounds/pad.sf2
   structural edits; a new modulator starts following at the timer's place anchor, an
   LFO at the beat there times its rate and a follower at rest, and steps on a grid
   counted from that anchor.
+- **The tempo lane.** Its points edited, its override switched, or the lane added or
+  removed, are set between two blocks and build no Engine; the loop node finds the tempo
+  again at its next block, sending a tempo anchor at the beat heard where the tempo
+  there changed.
 - **The first `loop` on a project saved before the loop** replaces the timer while it
-  plays. The new timer plays on from the beat heard, which releases held notes once;
-  an `undo` gives the old timer back the same way.
+  plays; so does its first `lane add tempo`. The new timer plays on from the beat heard,
+  which releases held notes once; an `undo` gives the old timer back the same way.
 - **`track sound`** puts a new soundfont node in the old one's place, so what the old
   one was sounding stops at once and the next notes play the new sound.
 - **Undo and redo** are edits like any other. An undone removal brings the same nodes
@@ -1435,6 +1452,80 @@ bar 15: 6/8, after a short bar of 3 beats
   setting of the timer, set between two blocks while playing, so it builds no Engine.
 - **The view data** carries the list on the transport, each change with the bar it
   starts, and `view` prints one `signature` record each (see [View data](#view-data)).
+
+## The tempo lane
+
+Status: automation ticket 08 (`.scratch/automation/issues/08-the-tempo-lane.md`).
+
+The **tempo lane** draws the tempo along the timeline, as a control's [lane](#lanes)
+draws a control: points in beats, each a tempo in beats per minute from 1 to 1000, with
+the shape of the segment that leaves it, held, straight or curved. In the graph it is
+the tempo line of the transport's loop node ([node-io.md](node-io.md#loopnode)), beside
+the timer: the timer keeps the tempo set by hand and counts by it, and the loop node,
+which knows the beat heard, plays the lane into the anchors it sends
+(`apps/daw/TempoLane.h`).
+
+```
+daw> lane add tempo
+added a lane to the tempo
+daw> point add tempo 9 120
+added point 2 to the tempo at bar 9:1, 120 bpm
+daw> point add tempo 17 90
+added point 3 to the tempo at bar 17:1, 90 bpm
+daw> points tempo
+1. bar 1:1, 120 bpm, straight
+2. bar 9:1, 120 bpm, straight
+3. bar 17:1, 90 bpm, straight
+daw> tempo 100
+tempo 100
+daw> lane enable tempo
+the tempo lane on
+```
+
+- **The commands** are a control lane's with `tempo` for `<track> <control>`:
+  `lane add tempo`, `lane remove tempo`, `lane enable tempo`, `points tempo`, and
+  `point add`, `move`, `shape` and `remove` on `tempo`, each as on a control's lane, a
+  value typed and printed as a tempo, `120 bpm`. The word `tempo` where a lane is named
+  is always the tempo lane, so a track named `tempo` is named there by its number or
+  its id. A new tempo lane has one point at bar 1 holding the hand-set tempo, its
+  segment straight, so nothing heard changes; without it the hand-set tempo is heard.
+- **What is heard.** The loop node plays the lane as tempo steps, each an ordinary tempo
+  anchor ([ADR-0012](adr/0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)):
+  every point on its own beat's frame, the frame a clip would send a note at that beat,
+  and a straight or curved segment between two different tempos at each frame of the
+  lanes' grid, 48 frames at 48 kHz, counted from the frame Play, a seek or a loop's
+  wrap started from. A held segment, and one between two equal tempos, steps only on
+  its points, so the song above plays bars 1 to 8 at 120 exactly. No node that follows
+  the beat changes: every note lands where the anchors put it, on its beat, and a song
+  with a tempo lane bounces the same bytes at every block size.
+- **A loop and a seek.** The loop node knows the beat heard, which the timer does not
+  after a wrap, so a loop over a tempo change plays every pass at the tempo the lane
+  gives there, each pass alike, and a seek lands at the lane's tempo at the beat sought.
+- **`tempo` overrides it.** `tempo <bpm>` sets the hand-set tempo and, with a tempo lane
+  on, overrides it, as a hand on a control overrides its lane
+  ([Override](#override)): the hand-set tempo is heard, from the beat heard, until
+  `lane enable tempo` or `lane enable all`, which counts the tempo lane among the others.
+  A tempo equal to the hand-set one still overrides. `tempo` alone prints the hand-set
+  tempo, as before, and changes nothing; Play does not enable the lane. The override is
+  the loop node's tempo-line switch, saved and undone like any edit.
+- **Seconds follow the lane.** `arrangement`'s seconds and the bounce's length are
+  worked out by the steps the loop node plays, at 48 kHz (`secondsAt` in
+  `apps/daw/ViewData.h`, `LoopNode::framesToBeat`); overridden or absent, by the
+  hand-set tempo, as before.
+- **A bare timer.** A project whose transport is a bare timer gets the transport
+  supernode at `lane add tempo`, in that batch, as at its first `loop`, and one `undo`
+  gives the bare timer back. The other tempo lane commands are refused there,
+  `error: lane: the tempo has no lane`, and upgrade nothing.
+- **Each command is one batch** and one step of undo when it changes something; a
+  refusal changes nothing. The lane, its points and its override are settings of the
+  loop node, so while playing they build no Engine, but the upgrade of a bare timer.
+- **Saved** as the points drawn and the switch, in the loop node's `modular.loop/2`
+  ([graph-persistence.md](graph-persistence.md#timeline-representation)); a loop node
+  with no tempo lane saves `modular.loop/1`, so a project without one saves the bytes
+  it did, and one saved before the tempo lane opens with none.
+- **The view data** carries the lane on the transport, and `view` prints a `tempo-lane`
+  record after the time signatures, its points after it (see [View data](#view-data)).
+  `status` prints the hand-set tempo.
 
 ## Verification
 
@@ -1609,5 +1700,15 @@ moving; the bounce and the saved graph, but for the timer's list, unchanged; sav
 reopen; a change while playing building no Engine; the project saved before automation
 opening in 4/4 and bouncing the bytes it did; and a bare timer's list kept through the
 loop's upgrade. `daw_cli_tests`' fresh-process comparison of `view` covers them too.
+`daw_tempo_lane_tests` (`tests/test_daw_tempo_lane.cpp`) covers the tempo lane: a new
+lane changing no sample; a ramp, a held and a curved segment landing each note on the
+frame the steps put it, worked out by the test, at block sizes 17, 64, 97, 509 and 512;
+`tempo` overriding the lane and `lane enable` playing it again, Play not enabling it; a
+loop over a tempo change playing each pass alike, sample for sample; a seek into a
+ramp; the views' seconds and the bounce's length through the lane; every command, its
+refusals, undo and redo; save and reopen; edits while playing building no Engine; the
+project saved before automation opening with no lane and bouncing its bytes; and a bare
+timer upgraded at `lane add tempo` and given back by one `undo`. `daw_cli_tests`'
+fresh-process comparison of `view` covers the lane too.
 `daw_rules_tests` covers the third rule in both shapes and each way of breaking it,
 and that a project with the transport role stripped still bounces the same bytes.

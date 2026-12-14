@@ -24,12 +24,13 @@ std::string tracksView(const ViewData& view);
 //      1. #9 riff: bar 9:1 at 15.000 s, 4 bars
 //      2. #12 riff: bar 13:1 at 22.500 s, 2 bars, content from 3:1
 //
-// A clip's start is its bar and beat, and the seconds it falls at under the
-// current tempo; its length is in bars. A window that does not begin at the
-// start of the clip's content says where it does begin, as a bar and beat
-// counted in the content. Bars are read through the time signatures (Bars.h):
-// a length in bars as the ruler counts them from the clip's start, so a short
-// bar counts as one, and the content's bars as if it began at bar 1.
+// A clip's start is its bar and beat, and the seconds it falls at, through the
+// tempo lane while it plays (secondsAt); its length is in bars. A window that
+// does not begin at the start of the clip's content says where it does begin,
+// as a bar and beat counted in the content. Bars are read through the time
+// signatures (Bars.h): a length in bars as the ruler counts them from the
+// clip's start, so a short bar counts as one, and the content's bars as if it
+// began at bar 1.
 std::string arrangementView(const ViewData& view);
 
 // A clip's notes, one line each, by number, then the count of its other
