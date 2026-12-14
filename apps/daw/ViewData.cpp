@@ -1,7 +1,9 @@
 #include "ViewData.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <span>
 #include <typeinfo>
 #include <utility>
 
@@ -219,11 +221,22 @@ const char* shapeWord(LanePointView::Shape shape) {
 }
 
 double laneValueAt(const LaneView& lane, double beat) {
-  std::vector<nodes::LinePoint> points;
-  for (const auto& point : lane.points)
-    points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
+  const auto& points = lane.points;
   if (points.empty()) return 0.0;
-  return nodes::lineValueAt(points, beat, lane.floor);
+  // Only the point in force at the beat and the one after it count, so the line
+  // reads those two, or the one there is, with nothing copied: a window asks
+  // this at every pixel of a lane.
+  const auto after = std::upper_bound(
+      points.begin(), points.end(), beat,
+      [](double at, const LanePointView& point) { return at < point.beat; });
+  const auto first = after == points.begin() ? after : after - 1;
+  const auto last = after == points.end() ? after : after + 1;
+  std::array<nodes::LinePoint, 2> around;
+  std::size_t count = 0;
+  for (auto point = first; point != last; ++point)
+    around[count++] = {point->beat, point->value, lineShapeOf(point->shape),
+                       point->tension};
+  return nodes::lineValueAt(std::span(around.data(), count), beat, lane.floor);
 }
 
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
@@ -297,6 +310,8 @@ ViewData readView(const Workspace& project, bool playing,
                                 control.value});
       shown.controls.back().lane = laneViewOf(project, control);
       shown.controls.back().modulators = modulatorViews(project, control);
+      shown.controls.back().low = control.kind->low;
+      shown.controls.back().high = control.kind->high;
     }
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
@@ -366,6 +381,11 @@ std::string serializeView(const ViewData& view) {
               quoted(control.units) + " value ";
       if (control.flag && control.value) text += onOff(*control.value >= 0.5);
       else text += number(control.value);
+      if (control.flag)
+        text += std::string(" low ") + onOff(control.low >= 0.5) + " high " +
+                onOff(control.high >= 0.5);
+      else
+        text += " low " + number(control.low) + " high " + number(control.high);
       text += '\n';
       text += laneRecords(control);
       text += modulatorRecords(control);

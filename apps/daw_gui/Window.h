@@ -10,6 +10,7 @@
 #include "Console.h"
 #include "FileMenu.h"
 #include "Gestures.h"
+#include "LanesView.h"
 #include "LoopRegion.h"
 #include "MixerView.h"
 #include "PianoRollView.h"
@@ -73,6 +74,8 @@ public:
   const MixerView& mixer() const { return mixer_; }
   // The piano roll, in the bottom pane.
   const PianoRollView& pianoRoll() const { return piano_; }
+  // The controls' lanes, in rows under their tracks.
+  const LanesView& lanes() const { return lanes_; }
   // The frame as last laid out, and the bottom pane's height and fold as the
   // user set them: window layout, never in the project.
   const Layout& layout() const { return layout_; }
@@ -158,6 +161,7 @@ private:
   std::optional<SignatureForm> signatureForm_;
   MixerView mixer_;
   PianoRollView piano_;
+  LanesView lanes_;
   // The frame, the bottom pane's size as the user dragged or folded it, and
   // where on the splitter a drag of it took hold.
   Layout layout_;

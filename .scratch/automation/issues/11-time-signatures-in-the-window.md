@@ -70,11 +70,13 @@ counts the bar's own beat) merged through `origin/main` before delivery.
 
 **Decided here (report to the user).**
 - The counter's third field is the sixteenth inside the bar's own beat: two in an
-  eighth, eight in a half note, one in a beat shorter than a sixteenth (x/32).
+  eighth, eight in a half note, one in a beat shorter than a sixteenth (x/32). **The
+  user's ruling, 2026-12-14** ("keep all seven", relayed by the main session): kept.
 - Beat lines, and the arrangement's beat grid, follow each bar's own beat once it is
   16 pixels wide; narrower, that bar snaps to bar lines. So at 16 to 31 pixels a
   quarter, a 6/8 bar snaps to its bar lines where a 4/4 bar beside it snaps to
-  quarters.
+  quarters. **The user's ruling, 2026-12-14** (the same answer): kept; a bar snaps only
+  to the lines the ruler draws.
 - The piano roll's **Beat** and **Bar** snaps follow the bar's own beat and bar lines;
   **1/32**, **1/16** and **1/8** count from each bar's start, a short bar's last cell
   ending at the change.
@@ -93,6 +95,18 @@ only with the follow-up. Existing tests changed: every line function in them tak
 4/4 bars (`kFourFour`), the piano roll's tests take a grid (`snapOf`), the layout tests
 make room for the lane, and the claim's replay test sets 3/4 at bar 9 from the lane's
 menu and drags it to bar 11.
+
+**Merged after tickets 12 and 10.** `origin/main` was merged in twice more, after
+PR 109 (ticket 12, the controller lane) and PR 110 (ticket 10, lanes under the tracks),
+and their 4/4 calls converted in the merges:
+- *The controller lane*: its add and move lines write positions in the song's bars, its
+  drag snaps on the piano roll's snap grid read at the press, and its strip draws bar
+  and own-beat lines through `gridLines`.
+- *A control's lane*: `ShownLane::grid` is a `Grid` on the song's bars (`gridOf(timeline,
+  barsOf(view))`), its point drag snaps with it, and the point lines take the bars.
+- New tests for each: their lines in 6/8's eighths, a pedal block drawn on 6/8's
+  eighths, and a lane point added in 6/8 snapping to an eighth that the session reads
+  back at its beat.
 
 **Checks.** See the PR. `graph_editor_app` (desktop) fails here as it does on plain
 `main`: this machine's narrow remote display.

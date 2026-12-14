@@ -64,6 +64,11 @@ bool within(const Area& box, const Area& area) {
 
 } // namespace
 
+void MixerView::askMenu(modular::NodeId track, const char* control) {
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !console_.busy())
+    menu_ = LaneKey{track, control};
+}
+
 void MixerView::pump() {
   if (console_.busy()) return;
   if (const auto line = drag_.take()) console_.send(*line);
@@ -113,12 +118,15 @@ void MixerView::controls(const ViewData& view, const TrackView& track,
                          const MixerControls& at, bool standing) {
   ImGui::PushID(static_cast<int>(track.id));
   button("M", track.mute, kMuteColour, at.mute, muteLine(track.id, !track.mute));
+  askMenu(track.id, "mute");
   button("S", track.solo, kSoloColour, at.solo, soloLine(track.id, !track.solo));
   // A track silenced by its mute or by another's solo has faint faders.
   const bool faint = !heard(view, track);
   if (faint) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, kSilencedAlpha);
   fader(track, Fader::Volume, at.volume, standing);
+  askMenu(track.id, "volume");
   fader(track, Fader::Pan, at.pan, false);
+  askMenu(track.id, "pan");
   if (faint) ImGui::PopStyleVar();
   ImGui::PopID();
 }

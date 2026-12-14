@@ -244,11 +244,14 @@ TEST_CASE("a new soundfont track lists its instrument's seven controls, each car
   CHECK(controls[14].value == 8192.0);
 
   CHECK(song.run("view").find(
-            "  control name \"instrument.sustain\" units \"flag\" value off\n"
+            "  control name \"instrument.sustain\" units \"flag\" value off"
+            " low off high on\n"
             "    modulator number 1 kind controller controller cc64 "
             "depth \"instrument.sustain.mod1.depth\"\n"
-            "  control name \"instrument.sustain.mod1.depth\" units \"\" value 1\n"
-            "  control name \"instrument.mod-wheel\" units \"\" value 0\n") !=
+            "  control name \"instrument.sustain.mod1.depth\" units \"\" value 1"
+            " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
+            "  control name \"instrument.mod-wheel\" units \"\" value 0"
+            " low 0 high 127\n") !=
         std::string::npos);
   // The instrument's role checks only MIDI in and audio out.
   CHECK(song.run("problems") == "no problems\n");

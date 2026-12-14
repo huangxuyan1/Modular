@@ -231,18 +231,18 @@ TEST_CASE("view prints each track's controls as new records after its own") {
   song.run("set Keys mute on");
   const auto text = song.run("view");
   CHECK(text.find("volume -inf pan -0.25 mute on solo off\n"
-                  "  control name \"volume\" units \"dB\" value -inf\n"
-                  "  control name \"pan\" units \"\" value -0.25\n"
-                  "  control name \"mute\" units \"flag\" value on\n"
-                  "  control name \"instrument.sustain\" units \"flag\" value off\n") !=
-        std::string::npos);
+                  "  control name \"volume\" units \"dB\" value -inf low -inf high 6\n"
+                  "  control name \"pan\" units \"\" value -0.25 low -1 high 1\n"
+                  "  control name \"mute\" units \"flag\" value on low off high on\n"
+                  "  control name \"instrument.sustain\" units \"flag\" value off"
+                  " low off high on\n") != std::string::npos);
   CHECK(text.find("  control name \"instrument.pressure.mod1.depth\" units \"\" "
-                  "value 127\n"
+                  "value 127 low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
                   "  clip ") != std::string::npos);
   CHECK(text.find("volume 0 pan 0 mute off solo off\n"
-                  "  control name \"volume\" units \"dB\" value 0\n"
-                  "  control name \"pan\" units \"\" value 0\n"
-                  "  control name \"mute\" units \"flag\" value off\n") !=
+                  "  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
+                  "  control name \"pan\" units \"\" value 0 low -1 high 1\n"
+                  "  control name \"mute\" units \"flag\" value off low off high on\n") !=
         std::string::npos);
 }
 
@@ -405,7 +405,8 @@ TEST_CASE("a control wired in a way the DAW cannot read is unknown, and set and 
         "pan: 0, lane none, modulators none\n"
         "mute: off, lane none, modulators none\n" +
             std::string(kInstrumentResting));
-  CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none\n") !=
+  CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none"
+                              " low -inf high 6\n") !=
         std::string::npos);
   // The mixer view, whose layout has no word for it, shows its resting value.
   CHECK(song.run("mixer").find(" Keys: volume 0 dB, pan 0, mute off, solo off\n") !=

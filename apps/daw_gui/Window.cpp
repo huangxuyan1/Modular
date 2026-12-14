@@ -341,7 +341,8 @@ Window::Window(Console& console, FileChoosers choosers)
       chooseSoundFont_(choosers.soundFont),
       files_(console, std::move(choosers)),
       mixer_(console),
-      piano_(console) {}
+      piano_(console),
+      lanes_(console) {}
 
 void Window::draw() {
   console_.update();
@@ -354,6 +355,7 @@ void Window::draw() {
     edit_.settle();
     mixer_.settle();
     piano_.settle();
+    lanes_.settle();
     loopSent_.reset();
     tempoSent_.reset();
     nameSent_.reset();
@@ -367,6 +369,10 @@ void Window::draw() {
        ImGuiWindowFlags_NoScrollWithMouse);
   area("##bottom", layout_.bottom, [this] { drawBottomPane(); },
        pane_.folded ? ImGuiWindowFlags_NoScrollbar : 0);
+  // Notes, or controller items, selected in the piano roll leave no lane's point
+  // selected, as a press in the arrangement leaves none of them selected, so
+  // Delete takes what was chosen.
+  if (pianoOpen_ && piano_.anySelected()) lanes_.clearSelection();
   area("##status", layout_.status, [this] { drawStatus(); });
   drawQuestion();
   drawTrackForm();
@@ -430,11 +436,13 @@ void Window::keys() {
 }
 
 bool Window::canDelete() const {
+  if (lanes_.canDelete()) return true;
   return (pianoOpen_ && piano_.anySelected()) || !selection_.empty();
 }
 
 void Window::deleteSelected() {
   if (pianoOpen_ && piano_.removeSelected()) return;
+  if (lanes_.removeSelected()) return;
   if (const auto line = selection_.removeLine()) send(*line);
 }
 
@@ -494,6 +502,12 @@ void Window::drawTransport() {
   if (ImGui::IsItemDeactivatedAfterEdit() && send("tempo " + numberText(tempo_)))
     tempoSent_ = tempo_;
   ImGui::EndDisabled();
+
+  // Every lane a hand overrides plays again.
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!idle || !anyOverridden(view));
+  if (ImGui::Button("Re-enable all")) send(kLaneEnableAllLine);
+  ImGui::EndDisabled();
 }
 
 void Window::drawFileMenu() {
@@ -517,6 +531,8 @@ void Window::drawArrangement() {
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   const ImVec2 size = ImGui::GetContentRegionAvail();
   place(arrangement_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
+  // Every lane a track has, in a row under it, unless its lanes are folded.
+  lanes_.place(arrangement_);
   // The tracks' and others' rows, and one for the "Add track" button.
   const std::size_t rows = view.tracks.size() + view.others.size() + 1;
   // The project may have lost rows since the last frame.
@@ -533,6 +549,7 @@ void Window::drawArrangement() {
   drawRename(view);
   drawSignatureForm(view);
   mixer_.drawHeaders(arrangement_);
+  lanes_.drawButtons(arrangement_);
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
@@ -577,13 +594,15 @@ void Window::drawArrangement() {
     }
     drawTrack(draw, arrangement_, row, track, look);
   }
+  lanes_.draw(draw, arrangement_);
   // Where a dragged header would land: a line on the far edge of the row it
   // is over, as seen from where it came.
   if (drag_.kind() == Drag::Kind::Header && drag_.dragging()) {
     if (const auto from = locate(view, drag_.track(), modular::kNoNode)) {
       const std::size_t to = drag_.place() - 1;
       const Area strip = rowArea(arrangement_, to);
-      const float y = to > from->row ? strip.y + strip.height : strip.y;
+      // Below a row, its lanes' rows count with it.
+      const float y = to > from->row ? rowArea(arrangement_, to + 1).y : strip.y;
       draw->AddLine({rowsArea.x, y}, {rowsArea.x + rowsArea.width, y}, kLandingColour,
                     3.0f);
     }
@@ -618,6 +637,11 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     // A click in the arrangement leaves no note selected, so Delete acts here.
     piano_.clearSelection();
     ctrlClip_.reset();
+    // A press on a lane's row takes a point there; anywhere else, Delete
+    // leaves the lanes' points alone.
+    const bool automation =
+        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader;
+    if (!automation) lanes_.clearSelection();
     // What was pressed: a clip, a header, or else empty space.
     Pick pressedOn;
     if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
@@ -637,6 +661,10 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       else selection_.only(pressedOn);
     } else if (hit.kind == Hit::Kind::Header) {
       selection_.trackAlone(pressedOn.track);
+    } else if (automation) {
+      selection_.clear();
+      if (hit.kind == Hit::Kind::Automation)
+        lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt);
     } else {
       // A press on empty space leaves nothing selected unless Ctrl is held;
       // in the lanes it starts a box, whose clips are selected on release.
@@ -672,10 +700,12 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       edit_.cancel();
       box_.cancel();
       ctrlClip_.reset();
+      lanes_.cancel();
     } else {
       drag_.move(arrangement_, x, y);
       edit_.move(arrangement_, x, y);
       box_.move(arrangement_, view, x, y);
+      lanes_.move(x, y, io.KeyAlt);
     }
   }
   if (ImGui::IsItemActive() && ruler_.pressed()) {
@@ -701,6 +731,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (const auto line = signatureDrag_.release(); line && !send(*line))
       signatureDrag_.settle();
     box_.release(selection_);
+    lanes_.release();
   }
 
   if (!ImGui::IsItemHovered()) return;
@@ -726,6 +757,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       menuTarget_ = {view.tracks[hit.track].id, modular::kNoNode};
       selection_.trackAlone(menuTarget_.track);
       ImGui::OpenPopup("##track menu");
+    } else if (hit.kind == Hit::Kind::Automation ||
+               hit.kind == Hit::Kind::AutomationHeader) {
+      lanes_.rightClick(arrangement_, hit, x, y);
     } else if (const auto target = laneTarget(arrangement_, view, x, y)) {
       signatureTarget_ = *target;
       ImGui::OpenPopup("##signature menu");
@@ -746,6 +780,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
 void Window::drawMenus() {
   const bool idle = !console_.busy();
   const ViewData& view = console_.view();
+  // A control's menu, asked for on a fader or a button.
+  if (const auto control = mixer_.takeMenu()) lanes_.openControlMenu(*control);
+  lanes_.drawMenus();
   if (ImGui::BeginPopup("##clip menu")) {
     if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
     drawClipEditItems();
@@ -759,6 +796,9 @@ void Window::drawMenus() {
       startTrackForm(menuTarget_.track);
     if (ImGui::MenuItem("Remove", "Delete", false, idle))
       send(trackRemoveLine(menuTarget_.track));
+    // Every control of the track, each with its control's menu.
+    ImGui::Separator();
+    lanes_.drawControlList(menuTarget_.track);
     ImGui::EndPopup();
   }
   drawSignatureMenu();

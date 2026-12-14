@@ -34,6 +34,7 @@ bool Window::typing() const {
 }
 
 bool Window::pressed() const {
+  if (lanes_.pressed()) return true;
   return drag_.pressed() || edit_.pressed() || ruler_.pressed() || box_.pressed() ||
          piano_.dragging() || signatureDrag_.pressed();
 }

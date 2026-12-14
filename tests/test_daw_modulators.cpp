@@ -310,15 +310,18 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   CHECK_FALSE(controls[7].flag);
 
   const auto text = song.run("view");
-  CHECK(text.find("  control name \"pan\" units \"\" value 0\n"
+  CHECK(text.find("  control name \"pan\" units \"\" value 0 low -1 high 1\n"
                   "    modulator number 1 kind lfo wave sine depth \"pan.mod1.depth\" "
                   "rate \"pan.mod1.rate\"\n"
                   "    modulator number 2 kind follower attack 10 release 150 "
                   "depth \"pan.mod2.depth\"\n"
-                  "  control name \"pan.mod1.depth\" units \"\" value 0\n"
-                  "  control name \"pan.mod1.rate\" units \"per beat\" value 1\n"
-                  "  control name \"pan.mod2.depth\" units \"\" value 0\n"
-                  "  control name \"mute\" units \"flag\" value off\n") !=
+                  "  control name \"pan.mod1.depth\" units \"\" value 0"
+                  " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
+                  "  control name \"pan.mod1.rate\" units \"per beat\" value 1"
+                  " low 0.015625 high 16\n"
+                  "  control name \"pan.mod2.depth\" units \"\" value 0"
+                  " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
+                  "  control name \"mute\" units \"flag\" value off low off high on\n") !=
         std::string::npos);
 }
 
@@ -552,7 +555,8 @@ TEST_CASE("a modulator's depth and rate take lanes through the same commands, a 
 
   // Saved and opened again, the lanes on a modulator's controls come back.
   const auto view = song.run("view");
-  CHECK(view.find("  control name \"pan.mod1.depth\" units \"\" value 0.25\n"
+  CHECK(view.find("  control name \"pan.mod1.depth\" units \"\" value 0.25"
+                  " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
                   "    lane state on floor -3.4028234663852886e+38\n"
                   "      point number 1 beat 0 value 0 shape hold tension 0\n"
                   "      point number 2 beat 4 value 0.5 shape straight tension 0\n") !=
