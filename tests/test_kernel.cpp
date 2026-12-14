@@ -2294,6 +2294,11 @@ TEST_CASE("a removed node put back is carried if no recompile came between, and 
 
 // --- value wires carry steps (ADR-0012) ---
 
+// A reader still asks for the value at a frame of the block, as it did before value
+// wires carried steps: the claim changed what valueAt answers, not how it is asked.
+static_assert(std::is_same_v<decltype(&ValueView::valueAt<float>),
+                             float (ValueView::*)(std::uint32_t) const>);
+
 namespace {
 
 // One step as its writer was given it: from this stream frame on, the value

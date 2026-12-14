@@ -490,6 +490,17 @@ target_link_libraries(daw_tempo_lane_tests PRIVATE modular_daw)
 target_compile_definitions(daw_tempo_lane_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_tempo_lane_tests COMMAND daw_tempo_lane_tests)
+# The automation claim's demo: the falsifier's song at several block sizes, and every
+# control taking a lane and a modulator. Natively it also runs the real daw_cli.
+add_executable(daw_automation_demo_tests tests/test_daw_automation_demo.cpp)
+target_include_directories(daw_automation_demo_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_automation_demo_tests PRIVATE modular_daw)
+if(NOT CMAKE_CROSSCOMPILING)
+  target_compile_definitions(daw_automation_demo_tests PRIVATE
+    "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+  add_dependencies(daw_automation_demo_tests daw_cli)
+endif()
+add_test(NAME daw_automation_demo_tests COMMAND daw_automation_demo_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -639,6 +650,9 @@ if(EMSCRIPTEN)
                       -sNODERAWFS=1)
   # So do the tempo lane's tests, which also read the projects saved before it.
   target_link_options(daw_tempo_lane_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+  # So does the claim's demo, which writes its songs' files and bounces.
+  target_link_options(daw_automation_demo_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
+                      -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no
