@@ -163,6 +163,28 @@ void requirePorts(const Node& node, std::span<const PortType> inputs,
   check(node.outputs(), outputs);
 }
 
+// The codec of a value input set (ValueInputSet.h), the any-set node's or the
+// sum's: nothing in SETTINGS or CONTENT, and its saved input list supplies its
+// arity, order, ids and names, as the event merge's does.
+template <class T>
+NodeCodec valueInputSetCodec(std::string kind) {
+  return {std::move(kind),
+          [](const Node& n) { return typeid(n) == typeid(T); },
+          [](const Node& n) {
+            const auto& node = static_cast<const T&>(n);
+            const auto value = PortType::value(subtype::Float);
+            const std::vector inputs(node.inputCount(), value);
+            const std::array outputs{value};
+            requirePorts(node, inputs, outputs);
+            return NodeContent{};
+          },
+          [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+            requireEmpty(content);
+            return g.restoreNode<T>(id, ports,
+                                    static_cast<std::uint32_t>(ports.inputs.size()));
+          }};
+}
+
 // Reads one codec's SETTINGS text token by token in the classic locale. Every
 // failure throws the one error its codec names.
 class SettingsReader {
@@ -901,8 +923,7 @@ std::span<const NodeCodec> mainOutputCodecs() {
 
 std::span<const NodeCodec> mixerCodecs() {
   // Only the meter has a setting, its channel count. The pan node and the gate
-  // are their ports; the any-set node's saved input list supplies its arity,
-  // order, ids and names, as the event merge's does. Ramps and peaks are
+  // are their ports; the any-set node is a value input set. Ramps and peaks are
   // execution state and are not saved.
   static const NodeCodec codecs[]{
     {"modular.pan/1",
@@ -917,21 +938,7 @@ std::span<const NodeCodec> mixerCodecs() {
        requireEmpty(content);
        return g.restoreNode<PanNode>(id, ports);
      }},
-    {"modular.any-set/1",
-     [](const Node& n) { return typeid(n) == typeid(AnySetNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const AnySetNode&>(n);
-       const auto value = PortType::value(subtype::Float);
-       const std::vector inputs(node.inputCount(), value);
-       const std::array outputs{value};
-       requirePorts(node, inputs, outputs);
-       return NodeContent{};
-     },
-     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       requireEmpty(content);
-       return g.restoreNode<AnySetNode>(id, ports,
-           static_cast<std::uint32_t>(ports.inputs.size()));
-     }},
+    valueInputSetCodec<AnySetNode>("modular.any-set/1"),
     {"modular.mute-solo-gate/1",
      [](const Node& n) { return typeid(n) == typeid(MuteSoloGateNode); },
      [](const Node& node) {
@@ -996,8 +1003,8 @@ std::span<const NodeCodec> lineCodecs() {
 
 std::span<const NodeCodec> valueCodecs() {
   // The select's one setting is its switch, 0 for its first input and 1 for its
-  // second. The sum's saved input list supplies its arity, order, ids and
-  // names, as the any-set node's does. The decibels-to-gain node is its ports.
+  // second. The sum is a value input set, as the any-set node is. The
+  // decibels-to-gain node is its ports.
   static const NodeCodec codecs[]{
     {"modular.select/1",
      [](const Node& n) { return typeid(n) == typeid(SelectNode); },
@@ -1015,21 +1022,7 @@ std::span<const NodeCodec> valueCodecs() {
        return g.restoreNode<SelectNode>(
            id, ports, pick == 0 ? SelectNode::Pick::First : SelectNode::Pick::Second);
      }},
-    {"modular.sum/1",
-     [](const Node& n) { return typeid(n) == typeid(SumNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const SumNode&>(n);
-       const auto value = PortType::value(subtype::Float);
-       const std::vector inputs(node.inputCount(), value);
-       const std::array outputs{value};
-       requirePorts(node, inputs, outputs);
-       return NodeContent{};
-     },
-     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       requireEmpty(content);
-       return g.restoreNode<SumNode>(id, ports,
-                                     static_cast<std::uint32_t>(ports.inputs.size()));
-     }},
+    valueInputSetCodec<SumNode>("modular.sum/1"),
     {"modular.decibels-to-gain/1",
      [](const Node& n) { return typeid(n) == typeid(DecibelsToGainNode); },
      [](const Node& node) {

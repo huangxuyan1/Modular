@@ -977,10 +977,13 @@ in the node, and a value change never needs a compile.
   end is held there; a non-number is the centre.
 - **Flags.** A flag on a value wire is set when its value is at least 0.5; anything
   below, a non-number included, is not. The flag nodes write exactly 1 or 0.
-- **Any set.** Arity varies as the event merge's does: every input is named `in`,
+- **Any set.** Its inputs are a value input set, as the sum's are
+  (`modular/nodes/ValueInputSet.h`, `ValueInputSetNode`): every input is named `in`,
   `appendInput()` adds one after the others and `graph.removePort()` removes any one, a
-  middle one included, unless it is wired. With no inputs it writes 0. Its output
-  steps on the frames its inputs step, when that changes what it says.
+  middle one included, unless it is wired; undoing the removal puts it back where it
+  was. The two nodes share that code and each has only its own `process()`; their
+  codecs share theirs too. With no inputs it writes 0. Its output steps on the frames
+  its inputs step, when that changes what it says.
 - **The gate.** A strip sounds when it is not muted and either nothing is soloed or it
   is: `sounds = !mute && (!anySolo || solo)`. Unwired, it sounds. Its output steps on
   the frames its inputs step, and feeds a gain, whose smoothing turns a mute into a
@@ -1022,10 +1025,10 @@ them on its own frame and a gain at the chain's end starts its ramp there.
 - **The sum.** It starts from its first input as it is and adds the others in input
   order, so one input passes bit for bit and the result never depends on block size.
   It steps on every frame one of its inputs steps, unless the total stays what it was.
-  With no inputs it writes 0, and an unwired input reads zero. Arity varies as the
-  any-set node's does: every input is named `in`, `appendInput()` adds one after the
-  others and `graph.removePort()` removes any one, a middle one included, unless it is
-  wired.
+  With no inputs it writes 0, and an unwired input reads zero. Its inputs are a value
+  input set, as the [any-set node](#mixer-nodes)'s are: every input is named `in`,
+  `appendInput()` adds one after the others and `graph.removePort()` removes any one, a
+  middle one included, unless it is wired.
 - **Decibels to gain.** `DecibelsToGainNode::gainOf(decibels)` is what it writes:
   `10^(dB / 20)` worked out in double and written as a float, with a level above +6 dB
   held at +6 dB, and minus infinity, or a non-number, giving 0. An app that writes a
