@@ -17,6 +17,8 @@ constexpr float kHeaderLines = 12.0f;
 constexpr float kRulerLines = 2.0f;
 constexpr float kLoopStripShare = 0.4f;
 constexpr float kRowLines = 3.4f;
+// A modulator's row holds one line of controls with a gap above and below.
+constexpr float kModulatorRowLines = 1.4f;
 
 // A sixteenth note is a quarter of a beat.
 constexpr long long kSixteenthsPerBeat = 4;
@@ -34,55 +36,106 @@ bool inside(const Area& area, float x, float y) {
          y < area.y + area.height;
 }
 
-// The lanes' rows shown under the track in `row`.
-std::size_t lanesUnder(const ArrangementView& view, std::size_t row) {
-  return row < view.laneRows.size() ? view.laneRows[row].size() : 0;
+// A row under a track, top to bottom: one of its lanes, by its index in
+// laneRows, or one of its modulators, by its index in modulatorRows.
+struct Under {
+  std::optional<std::size_t> lane;
+  std::optional<std::size_t> modulator;
+  float height = 0;
+};
+
+// The rows under the track in `row`: each control's lane, then its
+// modulators', in the order of the track's controls.
+std::vector<Under> underRows(const ArrangementView& view, std::size_t row) {
+  static const std::vector<std::size_t> noLanes;
+  static const std::vector<ModulatorRow> noModulators;
+  const auto& lanes = row < view.laneRows.size() ? view.laneRows[row] : noLanes;
+  const auto& modulators =
+      row < view.modulatorRows.size() ? view.modulatorRows[row] : noModulators;
+  std::vector<Under> under;
+  std::size_t lane = 0, modulator = 0;
+  while (lane < lanes.size() || modulator < modulators.size()) {
+    if (lane < lanes.size() &&
+        (modulator == modulators.size() || lanes[lane] <= modulators[modulator].control))
+      under.push_back({lane++, std::nullopt, view.frame.rowHeight});
+    else
+      under.push_back({std::nullopt, modulator++, view.frame.modulatorHeight});
+  }
+  return under;
 }
 
-// How many rows lie above the row's own: the rows before it and the lanes'
-// rows under them.
-std::size_t rowsAbove(const ArrangementView& view, std::size_t row) {
-  std::size_t above = row;
-  for (std::size_t before = 0; before < row && before < view.laneRows.size(); ++before)
-    above += view.laneRows[before].size();
-  return above;
+// How tall the rows under the track in `row` are together.
+float heightUnder(const ArrangementView& view, std::size_t row) {
+  float height = 0;
+  if (row < view.laneRows.size())
+    height += static_cast<float>(view.laneRows[row].size()) * view.frame.rowHeight;
+  if (row < view.modulatorRows.size())
+    height +=
+        static_cast<float>(view.modulatorRows[row].size()) * view.frame.modulatorHeight;
+  return height;
 }
 
-Area stripAt(const ArrangementView& view, std::size_t shown) {
+// How far below the first row's top the row's own starts: the rows before it
+// and the rows under them.
+float topOf(const ArrangementView& view, std::size_t row) {
+  float top = 0;
+  for (std::size_t before = 0; before < row; ++before)
+    top += view.frame.rowHeight + heightUnder(view, before);
+  return top;
+}
+
+Area stripAt(const ArrangementView& view, float top, float height) {
   const ArrangementFrame& frame = view.frame;
-  return {frame.lanes.x,
-          frame.lanes.y - view.rowScroll + static_cast<float>(shown) * frame.rowHeight,
-          frame.lanes.width, frame.rowHeight};
+  return {frame.lanes.x, frame.lanes.y - view.rowScroll + top, frame.lanes.width, height};
 }
 
-// What the row on screen `shown` rows below the first holds: the row of a
-// track or another node, and one of the track's lanes or none.
+// The strip of the row under the track in `row` that `found` picks.
+template <class Found>
+Area underArea(const ArrangementView& view, std::size_t row, Found found) {
+  float top = topOf(view, row) + view.frame.rowHeight;
+  for (const Under& each : underRows(view, row)) {
+    if (found(each)) return stripAt(view, top, each.height);
+    top += each.height;
+  }
+  return stripAt(view, top, view.frame.rowHeight);
+}
+
+// What the row on screen `offset` pixels below the first row's top holds: the
+// row of a track or another node, and one of the track's lanes or modulators,
+// or neither.
 struct Place {
   std::size_t row = 0;
   std::optional<std::size_t> lane;
+  std::optional<std::size_t> modulator;
 };
-Place placeOf(const ArrangementView& view, std::size_t shown) {
+Place placeOf(const ArrangementView& view, float offset) {
+  const float height = view.frame.rowHeight;
+  const std::size_t withRows = std::max(view.laneRows.size(), view.modulatorRows.size());
   std::size_t row = 0;
-  for (;;) {
-    if (shown == 0) return {row, std::nullopt};
-    const std::size_t lanes = lanesUnder(view, row);
-    if (shown <= lanes) return {row, shown - 1};
-    shown -= lanes + 1;
-    ++row;
+  for (; row < withRows; ++row) {
+    if (offset < height) return {row};
+    offset -= height;
+    for (const Under& each : underRows(view, row)) {
+      if (offset < each.height) return {row, each.lane, each.modulator};
+      offset -= each.height;
+    }
   }
+  // Past them, every row is a row's height.
+  return {row + static_cast<std::size_t>(std::floor(offset / height))};
 }
 
-long long shownAt(const ArrangementView& view, float y) {
-  return static_cast<long long>(
-      std::floor((y - view.frame.lanes.y + view.rowScroll) / view.frame.rowHeight));
+// How far below the first row's top y lies; below zero above it.
+float offsetOf(const ArrangementView& view, float y) {
+  return y - view.frame.lanes.y + view.rowScroll;
 }
 
 } // namespace
 
 long long rowAt(const ArrangementView& view, float y) {
-  const long long shown = shownAt(view, y);
-  if (shown < 0) return shown;
-  return static_cast<long long>(placeOf(view, static_cast<std::size_t>(shown)).row);
+  const float offset = offsetOf(view, y);
+  if (offset < 0)
+    return static_cast<long long>(std::floor(offset / view.frame.rowHeight));
+  return static_cast<long long>(placeOf(view, offset).row);
 }
 
 float Timeline::x(double beat) const {
@@ -114,22 +167,27 @@ void place(ArrangementView& view, const Area& area, float line) {
   frame.headers = {area.x, area.y + ruler, headers, height - ruler};
   frame.lanes = {area.x + headers, area.y + ruler, width - headers, height - ruler};
   frame.rowHeight = line * kRowLines;
+  frame.modulatorHeight = line * kModulatorRowLines;
   view.timeline.left = frame.lanes.x;
 }
 
 void scrollRows(ArrangementView& view, float pixels, std::size_t rows) {
-  const float most =
-      std::max(0.0f, static_cast<float>(rowsAbove(view, rows)) * view.frame.rowHeight -
-                         view.frame.lanes.height);
+  const float most = std::max(0.0f, topOf(view, rows) - view.frame.lanes.height);
   view.rowScroll = std::clamp(view.rowScroll + pixels, 0.0f, most);
 }
 
 Area rowArea(const ArrangementView& view, std::size_t row) {
-  return stripAt(view, rowsAbove(view, row));
+  return stripAt(view, topOf(view, row), view.frame.rowHeight);
 }
 
 Area laneRowArea(const ArrangementView& view, std::size_t row, std::size_t lane) {
-  return stripAt(view, rowsAbove(view, row) + 1 + lane);
+  return underArea(view, row, [&](const Under& each) { return each.lane == lane; });
+}
+
+Area modulatorRowArea(const ArrangementView& view, std::size_t row,
+                      std::size_t modulator) {
+  return underArea(view, row,
+                   [&](const Under& each) { return each.modulator == modulator; });
 }
 
 Area clipArea(const ArrangementView& view, std::size_t row,
@@ -151,12 +209,26 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
   }
   const bool lane = inside(frame.lanes, x, y);
   if (!lane && !inside(frame.headers, x, y)) return hit;
-  const long long shown = shownAt(view, y);
-  if (shown < 0) return hit;
-  const Place place = placeOf(view, static_cast<std::size_t>(shown));
+  const float offset = offsetOf(view, y);
+  if (offset < 0) return hit;
+  const Place place = placeOf(view, offset);
   if (place.row >= data.tracks.size()) return hit;
   const auto row = place.row;
   hit.track = row;
+  if (place.modulator) {
+    // A modulator's row: its control's and its own index, if the view still
+    // has them.
+    const ModulatorRow shown = view.modulatorRows[row][*place.modulator];
+    const auto& controls = data.tracks[row].controls;
+    if (shown.control >= controls.size() ||
+        shown.modulator >= controls[shown.control].modulators.size())
+      return Hit{};
+    hit.kind = Hit::Kind::Modulator;
+    hit.control = shown.control;
+    hit.modulatorRow = *place.modulator;
+    hit.beat = view.timeline.beat(x);
+    return hit;
+  }
   if (place.lane) {
     // A control's lane: the index of its control, if the view still has it.
     const std::size_t control = view.laneRows[row][*place.lane];

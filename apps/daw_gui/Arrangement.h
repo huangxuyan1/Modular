@@ -51,6 +51,16 @@ struct ArrangementFrame {
   Area headers;
   Area lanes;
   float rowHeight = 0;
+  // A modulator's row (ModulatorEdits.h) is this tall: one control and a gap.
+  float modulatorHeight = 0;
+};
+
+// A modulator's row under its track: the index of its control among the
+// track's controls, and of the modulator among the control's modulators.
+struct ModulatorRow {
+  std::size_t control = 0;
+  std::size_t modulator = 0;
+  bool operator==(const ModulatorRow&) const = default;
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
@@ -58,11 +68,16 @@ struct ArrangementFrame {
 // under each track (LaneEdits.h), in the view data's order of tracks: for each, the
 // indexes into its controls of those whose lanes show, a row each, `rowHeight`
 // tall, under the track's own row. A track past its end shows none.
+// `modulatorRows` are the modulators' rows drawn under each track
+// (ModulatorEdits.h), `modulatorHeight` tall: each under its control's lane,
+// or where the lane would be when it has none, so the rows under a track run
+// in the order of its controls, a control's lane before its modulators.
 struct ArrangementView {
   ArrangementFrame frame;
   Timeline timeline;
   float rowScroll = 0;
   std::vector<std::vector<std::size_t>> laneRows;
+  std::vector<std::vector<ModulatorRow>> modulatorRows;
 };
 
 // Lays the arrangement out in `area`, for text lines `line` tall, and puts time's
@@ -84,6 +99,10 @@ Area rowArea(const ArrangementView& view, std::size_t row);
 // The strip across the lanes of a lane's row: the `lane`th shown under the
 // track in that row (ArrangementView::laneRows). It may lie outside the lanes.
 Area laneRowArea(const ArrangementView& view, std::size_t row, std::size_t lane);
+// The strip across the lanes of a modulator's row: the `modulator`th shown
+// under the track in that row (ArrangementView::modulatorRows).
+Area modulatorRowArea(const ArrangementView& view, std::size_t row,
+                      std::size_t modulator);
 // A clip of the track in that row: from its start, as long as its length.
 Area clipArea(const ArrangementView& view, std::size_t row,
               const modular::daw::ClipView& clip);
@@ -92,15 +111,19 @@ Area clipArea(const ArrangementView& view, std::size_t row,
 // lane; `track` indexes the view data's tracks and `clip` that track's clips.
 // A control's lane, in a row under its track, is `Automation` beside the
 // headers and `AutomationHeader` in them; `control` indexes the track's
-// controls and `laneRow` the lanes' rows under it.
+// controls and `laneRow` the lanes' rows under it. A modulator's row, in the
+// headers or beside them, is `Modulator`: `control` indexes the track's
+// controls and `modulatorRow` the modulators' rows under it.
 struct Hit {
-  enum class Kind { Nothing, Ruler, Header, Lane, Clip, Automation, AutomationHeader };
+  enum class Kind { Nothing, Ruler, Header, Lane, Clip, Automation, AutomationHeader,
+                    Modulator };
   Kind kind = Kind::Nothing;
   double beat = 0;
   std::size_t track = 0;
   std::size_t clip = 0;
   std::size_t control = 0;
   std::size_t laneRow = 0;
+  std::size_t modulatorRow = 0;
 };
 
 // Where clips overlap, the one later in the track's list, drawn on top, is hit.

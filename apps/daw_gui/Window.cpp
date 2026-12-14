@@ -341,7 +341,8 @@ Window::Window(Console& console, FileChoosers choosers)
       files_(console, std::move(choosers)),
       mixer_(console),
       piano_(console),
-      lanes_(console) {}
+      lanes_(console),
+      modulators_(console) {}
 
 void Window::draw() {
   console_.update();
@@ -354,6 +355,7 @@ void Window::draw() {
     mixer_.settle();
     piano_.settle();
     lanes_.settle();
+    modulators_.settle();
     loopSent_.reset();
     tempoSent_.reset();
     nameSent_.reset();
@@ -362,6 +364,8 @@ void Window::draw() {
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                         ImGui::GetFrameHeight(), pane_);
   keys();
+  // A control whose lane plays shows the lane's value where the playhead shows.
+  mixer_.showAt(playhead());
   area("##transport", layout_.transport, [this] { drawTransport(); });
   area("##arrangement", layout_.middle, [this] { drawArrangement(); },
        ImGuiWindowFlags_NoScrollWithMouse);
@@ -389,7 +393,8 @@ void Window::drop(const std::vector<std::string>& files, float x, float y) {
 }
 
 bool Window::live() const {
-  return console_.busy() || console_.view().transport.playing || mixer_.waiting();
+  return console_.busy() || console_.view().transport.playing || mixer_.waiting() ||
+         modulators_.waiting();
 }
 
 std::string Window::title() const {
@@ -545,6 +550,7 @@ void Window::drawArrangement() {
   drawRename(view);
   mixer_.drawHeaders(arrangement_);
   lanes_.drawButtons(arrangement_);
+  modulators_.drawControls(arrangement_, playhead());
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
@@ -589,6 +595,7 @@ void Window::drawArrangement() {
     drawTrack(draw, arrangement_, row, track, look);
   }
   lanes_.draw(draw, arrangement_);
+  modulators_.draw(draw, arrangement_);
   // Where a dragged header would land: a line on the far edge of the row it
   // is over, as seen from where it came.
   if (drag_.kind() == Drag::Kind::Header && drag_.dragging()) {
@@ -656,6 +663,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       selection_.clear();
       if (hit.kind == Hit::Kind::Automation)
         lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt);
+    } else if (hit.kind == Hit::Kind::Modulator) {
+      // A modulator's row away from its controls selects nothing.
+      selection_.clear();
     } else {
       // A press on empty space leaves nothing selected unless Ctrl is held;
       // in the lanes it starts a box, whose clips are selected on release.
@@ -739,6 +749,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     } else if (hit.kind == Hit::Kind::Automation ||
                hit.kind == Hit::Kind::AutomationHeader) {
       lanes_.rightClick(arrangement_, hit, x, y);
+    } else if (hit.kind == Hit::Kind::Modulator) {
+      modulators_.rightClick(arrangement_, hit);
     }
   }
   // The wheel scrolls the tracks; with Shift, or sideways, it scrolls time;
@@ -758,7 +770,10 @@ void Window::drawMenus() {
   const ViewData& view = console_.view();
   // A control's menu, asked for on a fader or a button.
   if (const auto control = mixer_.takeMenu()) lanes_.openControlMenu(*control);
+  // A depth's or a rate's, asked for on its slider in a modulator's row.
+  if (const auto control = modulators_.takeMenu()) lanes_.openControlMenu(*control);
   lanes_.drawMenus();
+  modulators_.drawMenus();
   if (ImGui::BeginPopup("##clip menu")) {
     if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);
     drawClipEditItems();

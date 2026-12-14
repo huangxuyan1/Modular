@@ -229,6 +229,7 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp
   apps/daw_gui/Selection.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ModulatorEdits.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -240,6 +241,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ModulatorsView.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui
@@ -516,6 +518,7 @@ add_executable(daw_gui_core_tests tests/test_daw_gui_core.cpp
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_clip_edits.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lanes.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_controller_lane.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_modulators.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
 add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "ModulatorEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -10,6 +11,7 @@ namespace daw_gui {
 
 namespace {
 
+using modular::daw::ControlView;
 using modular::daw::TrackView;
 using modular::daw::ViewData;
 
@@ -21,6 +23,8 @@ constexpr ImU32 kMeterColour = IM_COL32(80, 190, 105, 255);
 constexpr ImU32 kFullScaleColour = IM_COL32(235, 75, 65, 255);
 // A track that is not heard has its faders drawn this faint.
 constexpr float kSilencedAlpha = 0.45f;
+// A control's modulation range, across its fader, in the lanes' colour.
+constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 
 // A fader takes no typed value and keeps the value it is dragged to as it is,
 // since its text is not a number format.
@@ -90,9 +94,14 @@ void MixerView::button(const char* label, bool on, unsigned colour, const Area& 
 void MixerView::fader(const TrackView& track, Fader which, const Area& at,
                       bool standing) {
   const bool volume = which == Fader::Volume;
-  const double shown = drag_.holds(track.id, which) ? drag_.value()
-                       : volume                     ? track.volume
-                                                    : track.pan;
+  // Where its control shows: the lane's value at the playhead while its lane
+  // plays, else the hand-set value.
+  const ControlView* control = controlNamed(track, volume ? "volume" : "pan");
+  const double hand = volume ? track.volume : track.pan;
+  const double shown =
+      drag_.holds(track.id, which)
+          ? drag_.value()
+          : (control ? shownValue(*control, playhead_) : std::nullopt).value_or(hand);
   float value = static_cast<float>(volume ? std::max(shown, kFaderFloorDecibels) : shown);
   const float low = volume ? static_cast<float>(kFaderFloorDecibels) : -1.0f;
   const float high = volume ? static_cast<float>(kFaderTopDecibels) : 1.0f;
@@ -111,13 +120,29 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   if (ImGui::IsItemActivated() && !console_.busy()) drag_.press(track.id, which, shown);
   if (ImGui::IsItemActive() && drag_.holds(track.id, which)) drag_.move(value);
   if (ImGui::IsItemDeactivated() && drag_.holds(track.id, which)) drag_.release();
+  // The range its modulators move it through, around where it shows.
+  if (control) {
+    if (const auto range = modulationRange(track, *control, playhead_)) {
+      const ImVec2 min = ImGui::GetItemRectMin();
+      const ImVec2 max = ImGui::GetItemRectMax();
+      const Area box{min.x, min.y, max.x - min.x, max.y - min.y};
+      const Area band = rangeBand(box, 2.0f + ImGui::GetStyle().GrabMinSize / 2, low,
+                                  high, *range, standing);
+      ImGui::GetWindowDrawList()->AddRectFilled(topLeft(band), bottomRight(band),
+                                                kRangeColour);
+    }
+  }
   pump();
 }
 
 void MixerView::controls(const ViewData& view, const TrackView& track,
                          const MixerControls& at, bool standing) {
   ImGui::PushID(static_cast<int>(track.id));
-  button("M", track.mute, kMuteColour, at.mute, muteLine(track.id, !track.mute));
+  // The mute shows its lane's value at the playhead while its lane plays.
+  const ControlView* mute = controlNamed(track, "mute");
+  const auto muteShown = mute ? shownValue(*mute, playhead_) : std::nullopt;
+  const bool muted = muteShown ? *muteShown >= 0.5 : track.mute;
+  button("M", muted, kMuteColour, at.mute, muteLine(track.id, !muted));
   askMenu(track.id, "mute");
   button("S", track.solo, kSoloColour, at.solo, soloLine(track.id, !track.solo));
   // A track silenced by its mute or by another's solo has faint faders.

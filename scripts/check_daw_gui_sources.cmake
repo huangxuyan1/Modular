@@ -26,6 +26,8 @@ set(allowed_names
   modular::daw::TransportView modular::daw::idText modular::daw::kindWord
   # A lane's records and its value at a beat, which the window draws it with.
   modular::daw::LaneView modular::daw::LanePointView modular::daw::laneValueAt
+  # A control's modulators, which the window shows in rows under their tracks.
+  modular::daw::ModulatorView
   modular::NodeId modular::kNoNode)
 
 file(GLOB_RECURSE sources "${GUI_ROOT}/apps/daw_gui/*.h" "${GUI_ROOT}/apps/daw_gui/*.cpp")

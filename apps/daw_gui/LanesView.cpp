@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Gestures.h"
+#include "ModulatorEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -76,6 +77,13 @@ bool hasLanes(const TrackView& track) {
                      [](const ControlView& control) { return control.lane.has_value(); });
 }
 
+// Whether the track has a modulator's row to fold.
+bool hasModulators(const TrackView& track) {
+  return std::any_of(
+      track.controls.begin(), track.controls.end(),
+      [](const ControlView& control) { return !control.modulators.empty(); });
+}
+
 // A shape as its menu item names it: "Straight", "Hold", "Curve".
 std::string shapeLabel(Shape shape) {
   std::string label = shapeName(shape);
@@ -121,6 +129,7 @@ bool LanesView::send(const std::string& line) {
 void LanesView::place(ArrangementView& arrangement) {
   const ViewData& view = console_.view();
   arrangement.laneRows = shownLanes(view, folded_);
+  arrangement.modulatorRows = shownModulators(view, folded_);
   // Points a line still to be read back would move are kept until it is.
   if (console_.busy() || drag_.pending() || selection_.empty()) return;
   selection_.keepOnly(laneOf(view, selection_.lane()));
@@ -154,7 +163,7 @@ void LanesView::drawButtons(const ArrangementView& arrangement) {
   ImGui::PushID("##lanes");
   for (std::size_t row = 0; row < view.tracks.size(); ++row) {
     const TrackView& track = view.tracks[row];
-    if (!hasLanes(track)) continue;
+    if (!hasLanes(track) && !hasModulators(track)) continue;
     // At the end of the track's name, in its header.
     const Area strip = rowArea(arrangement, row);
     const Area box{frame.headers.x + frame.headers.width - line - padding.x,
@@ -279,6 +288,29 @@ void LanesView::menuItems(const LaneKey& key) {
   for (const ControlItem& item : controlItems(key.track, *control))
     if (ImGui::MenuItem(item.label.c_str(), nullptr, false, item.enabled && idle))
       send(item.line);
+  // Then its modulators: an LFO, a follower, or a controller from a submenu.
+  ImGui::Separator();
+  const auto items = modulatorItems(*trackOf(console_.view(), key.track), *control);
+  for (std::size_t i = 0; i < items.size();) {
+    if (items[i].menu.empty()) {
+      if (ImGui::MenuItem(items[i].label.c_str(), nullptr, false, items[i].enabled && idle))
+        send(items[i].line);
+      ++i;
+      continue;
+    }
+    // The items that sit in one submenu, together.
+    std::size_t end = i;
+    bool any = false;
+    for (; end < items.size() && items[end].menu == items[i].menu; ++end)
+      any = any || items[end].enabled;
+    if (ImGui::BeginMenu(items[i].menu.c_str(), any && idle)) {
+      for (std::size_t j = i; j < end; ++j)
+        if (ImGui::MenuItem(items[j].label.c_str(), nullptr, false, items[j].enabled && idle))
+          send(items[j].line);
+      ImGui::EndMenu();
+    }
+    i = end;
+  }
 }
 
 void LanesView::drawMenus() {

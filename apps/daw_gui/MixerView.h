@@ -27,6 +27,10 @@ public:
   // The mixer pane, from the toolkit's cursor to the end of the space left: a
   // strip for each track, then the song's meter.
   void drawPane();
+  // Where the playhead shows, for the frame about to be drawn: a control whose
+  // lane plays shows the lane's value there (shownValue()), with its
+  // modulation range drawn around it.
+  void showAt(std::optional<double> playhead) { playhead_ = playhead; }
 
   // Whether a fader's drag has a line it has not sent yet, so the window draws
   // the next frame, which sends it, without waiting for input.
@@ -59,6 +63,7 @@ private:
   FaderDrag drag_;
   Area pane_;
   std::optional<LaneKey> menu_;
+  std::optional<double> playhead_;
 };
 
 } // namespace daw_gui

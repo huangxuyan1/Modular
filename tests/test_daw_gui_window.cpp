@@ -29,6 +29,7 @@
 #include "ControllerLane.h"
 #include "Faders.h"
 #include "FileMenu.h"
+#include "ModulatorEdits.h"
 #include "Fonts.h"
 #include "Pacer.h"
 #include "PianoRoll.h"
@@ -4909,6 +4910,11 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   const float rowHeight = window.arrangement().frame.rowHeight;
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
   CHECK(window.arrangement().laneRows.at(0).size() == 2);
+  // Its controller modulations' rows fold with its lanes.
+  const float modulatorRows =
+      static_cast<float>(window.arrangement().modulatorRows.at(0).size()) *
+      window.arrangement().frame.modulatorHeight;
+  CHECK(modulatorRows > 0);
   const std::size_t before = mix.sent().size();
   const bool unsaved = mix.console.unsaved();
 
@@ -4917,8 +4923,9 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   toolkit.frame(window);
   CHECK(window.lanes().folded().contains(bassId));
   CHECK(window.arrangement().laneRows.at(0).empty());
+  CHECK(window.arrangement().modulatorRows.at(0).empty());
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
-        doctest::Approx(keysTop - 2 * rowHeight));
+        doctest::Approx(keysTop - 2 * rowHeight - modulatorRows));
   CHECK(controlOf(mix.console, 0, "volume").lane);
 
   clickLaneButton(toolkit, window, bassId, "", "##fold");
@@ -5029,6 +5036,450 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   std::string script;
   for (const std::string& line : lines) script += line + '\n';
   const auto scriptFile = studio.folder.write("lanes.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  const std::string replayed = textOf(out);
+  CAPTURE(replayed);
+  CHECK(replayed.find("error:") == std::string::npos);
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
+
+  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
+  CHECK(withoutPlayhead(textOf(out), "0") ==
+        "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
+}
+
+// --- modulators: a control's modulators in rows under its track ------------------------
+
+namespace {
+
+// A modulator's range across its control's fader or slider, as MixerView.cpp and
+// ModulatorsView.cpp draw it.
+constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
+
+// The track's control named so, or none.
+const modular::daw::ControlView* findControl(const Console& console, std::size_t row,
+                                             const std::string& name) {
+  for (const auto& control : console.view().tracks.at(row).controls)
+    if (control.name == name) return &control;
+  return nullptr;
+}
+
+// The index among the modulators' rows under the track in `row` of the control's
+// modulator `number`, as the window shows them in a frame drawn now.
+std::size_t modulatorRowOf(Toolkit& toolkit, daw_gui::Window& window,
+                           const Console& console, std::size_t row,
+                           const std::string& control, std::size_t number) {
+  toolkit.frame(window);
+  const auto& track = console.view().tracks.at(row);
+  const auto& rows = window.arrangement().modulatorRows.at(row);
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (track.controls.at(rows[i].control).name == control &&
+        rows[i].modulator + 1 == number)
+      return i;
+  FAIL("no row for " << control << " modulator " << number);
+  return 0;
+}
+
+// Where that modulator's row's controls lie, as last drawn.
+daw_gui::ModulatorControls modulatorAt(Toolkit& toolkit, daw_gui::Window& window,
+                                       const Console& console, std::size_t row,
+                                       const std::string& control, std::size_t number) {
+  const std::size_t index = modulatorRowOf(toolkit, window, console, row, control, number);
+  return daw_gui::modulatorControls(
+      daw_gui::modulatorRowArea(window.arrangement(), row, index),
+      ImGui::GetFrameHeight());
+}
+
+// A point on that modulator's row's header, where its menu opens.
+ImVec2 modulatorHeader(Toolkit& toolkit, daw_gui::Window& window, const Console& console,
+                       std::size_t row, const std::string& control, std::size_t number) {
+  const std::size_t index = modulatorRowOf(toolkit, window, console, row, control, number);
+  const auto strip = daw_gui::modulatorRowArea(window.arrangement(), row, index);
+  return {window.arrangement().frame.headers.x + 12, middle(strip)};
+}
+
+// The number the last word of a line holds.
+double lastNumber(const std::string& line) {
+  return std::stod(line.substr(line.rfind(' ') + 1));
+}
+
+} // namespace
+
+TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller chosen from "
+          "a list, each in a row of its own under its track") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  std::string drawn = toolkit.frame(window);
+  // A soundfont track's clips reach its instrument through a controller
+  // modulation on each of its seven controls: a row each.
+  const std::size_t given = window.arrangement().modulatorRows.at(0).size();
+  CHECK(given == 7);
+  CHECK(contains(drawn, "instrument.sustain.mod1"));
+  CHECK(contains(drawn, "cc64 sustain"));
+  const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
+  const float step = window.arrangement().frame.modulatorHeight;
+
+  // The pan fader's menu adds an LFO: a row with its depth, rate and wave.
+  const auto pan = mix.header(0).pan;
+  toolkit.rightClick(window, centre(pan), middle(pan));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add LFO");
+  mix.finish();
+  CHECK(mix.sent() == Lines{"mod add " + bass + " pan lfo"});
+  REQUIRE(controlOf(mix.console, 0, "pan").modulators.size() == 1);
+  drawn = toolkit.frame(window);
+  for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per beat", "Sine"})
+    CHECK_MESSAGE(contains(drawn, part), part);
+  CHECK(window.arrangement().modulatorRows.at(0).size() == given + 1);
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop + step));
+
+  // The volume fader's menu adds an envelope follower.
+  const auto volume = mix.header(0).volume;
+  toolkit.rightClick(window, centre(volume), middle(volume));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add envelope follower");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod add " + bass + " volume follower");
+  drawn = toolkit.frame(window);
+  for (const char* part : {"volume.mod1", "follower", "depth 0 dB", "attack 10 ms",
+                           "release 150 ms"})
+    CHECK_MESSAGE(contains(drawn, part), part);
+
+  // A controller, chosen from the list under Add controller.
+  toolkit.rightClick(window, centre(pan), middle(pan));
+  clickSubmenuItem(toolkit, window, "##arrangement", "##control menu", "Add controller",
+                   "cc1 mod wheel");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod add " + bass + " pan controller cc1");
+  REQUIRE(controlOf(mix.console, 0, "pan").modulators.size() == 2);
+  CHECK(controlOf(mix.console, 0, "pan").modulators[1].controller == "cc1");
+  CHECK(contains(toolkit.frame(window), "pan.mod2"));
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+
+  // A follower on what feeds the instrument would hear itself: the session
+  // refuses it, the console shows why, and nothing changes. The sustain's
+  // controller depth, a control of its own, opens its menu from its slider.
+  const auto sustain = modulatorAt(toolkit, window, mix.console, 0, "instrument.sustain", 1);
+  toolkit.rightClick(window, centre(sustain.depth), middle(sustain.depth));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu",
+                        "Add envelope follower");
+  mix.finish();
+  const auto& refused = mix.console.entries().back();
+  CHECK(refused.line == "mod add " + bass + " instrument.sustain.mod1.depth follower");
+  CHECK(refused.failed);
+  CHECK(contains(toolkit.frame(window), "a follower hears"));
+  CHECK(controlOf(mix.console, 0, "instrument.sustain.mod1.depth").modulators.empty());
+  CHECK(window.arrangement().modulatorRows.at(0).size() == given + 3);
+}
+
+TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its row, each "
+          "drag one step of undo; its menu removes it; Ctrl+Z takes each gesture back") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const auto number = mix.number(0);
+  mix.run("mod add " + bass + " pan lfo");
+  mix.run("mod add " + bass + " volume follower");
+  // What the gestures change, to compare each undo with.
+  struct State {
+    std::size_t lfos = 0;
+    double depth = 0, rate = 0;
+    std::string wave;
+    bool depthLane = false;
+    double attack = 0, release = 0;
+    bool operator==(const State&) const = default;
+  };
+  const auto state = [&] {
+    for (const auto& entry : mix.console.entries())
+      REQUIRE_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    State now;
+    now.lfos = controlOf(mix.console, 0, "pan").modulators.size();
+    if (now.lfos) {
+      now.wave = controlOf(mix.console, 0, "pan").modulators[0].wave;
+      now.depth = *controlOf(mix.console, 0, "pan.mod1.depth").value;
+      now.rate = *controlOf(mix.console, 0, "pan.mod1.rate").value;
+      now.depthLane = controlOf(mix.console, 0, "pan.mod1.depth").lane.has_value();
+    }
+    const auto& follower = controlOf(mix.console, 0, "volume").modulators.at(0);
+    now.attack = follower.attack;
+    now.release = follower.release;
+    return now;
+  };
+  std::vector<State> states{state()};
+  // The lines a gesture sent since `from`.
+  const auto since = [&](std::size_t from) {
+    const Lines all = mix.sent();
+    return Lines(all.begin() + static_cast<std::ptrdiff_t>(from), all.end());
+  };
+
+  // The depth dragged: a line each time it moves, all under one key, the last
+  // the value it holds.
+  auto at = modulatorAt(toolkit, window, mix.console, 0, "pan", 1);
+  std::size_t from = mix.sent().size();
+  mix.drag({across(at.depth, 0.55f), across(at.depth, 0.65f), across(at.depth, 0.8f)});
+  Lines lines = since(from);
+  REQUIRE(lines.size() >= 2);
+  const std::string depthKey = "gesture mod-" + number + "-1 set " + bass + " pan.mod1.depth ";
+  for (const auto& line : lines) CHECK_MESSAGE(startsWith(line, depthKey), line);
+  // A depth is held as a float.
+  CHECK(*controlOf(mix.console, 0, "pan.mod1.depth").value ==
+        doctest::Approx(lastNumber(lines.back())).epsilon(1e-6));
+  CHECK(lastNumber(lines.back()) > 0.5);
+  CHECK(contains(toolkit.frame(window), "depth " + lines.back().substr(depthKey.size())));
+  states.push_back(state());
+
+  // The rate dragged down, a drag of its own.
+  at = modulatorAt(toolkit, window, mix.console, 0, "pan", 1);
+  from = mix.sent().size();
+  mix.drag({across(at.rate, 0.5f), across(at.rate, 0.4f), across(at.rate, 0.3f)});
+  lines = since(from);
+  REQUIRE_FALSE(lines.empty());
+  for (const auto& line : lines)
+    CHECK_MESSAGE(startsWith(line, "gesture mod-" + number + "-2 set " + bass +
+                                       " pan.mod1.rate "),
+                  line);
+  CHECK(*controlOf(mix.console, 0, "pan.mod1.rate").value < 1);
+  states.push_back(state());
+
+  // The wave chosen from its list.
+  at = modulatorAt(toolkit, window, mix.console, 0, "pan", 1);
+  toolkit.click(window, centre(at.wave), middle(at.wave));
+  toolkit.clickItem(window, "##Combo_00", "Square");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod wave " + bass + " pan 1 square");
+  CHECK(contains(toolkit.frame(window), "Square"));
+  states.push_back(state());
+
+  // The follower's attack and release, each a drag of its own.
+  at = modulatorAt(toolkit, window, mix.console, 0, "volume", 1);
+  from = mix.sent().size();
+  mix.drag({across(at.attack, 0.5f), across(at.attack, 0.6f)});
+  lines = since(from);
+  REQUIRE_FALSE(lines.empty());
+  for (const auto& line : lines)
+    CHECK_MESSAGE(startsWith(line, "gesture mod-" + number + "-3 mod attack " + bass +
+                                       " volume 1 "),
+                  line);
+  CHECK(controlOf(mix.console, 0, "volume").modulators[0].attack ==
+        doctest::Approx(lastNumber(lines.back())));
+  states.push_back(state());
+  at = modulatorAt(toolkit, window, mix.console, 0, "volume", 1);
+  from = mix.sent().size();
+  mix.drag({across(at.release, 0.3f), across(at.release, 0.2f)});
+  lines = since(from);
+  REQUIRE_FALSE(lines.empty());
+  for (const auto& line : lines)
+    CHECK_MESSAGE(startsWith(line, "gesture mod-" + number + "-4 mod release " + bass +
+                                       " volume 1 "),
+                  line);
+  states.push_back(state());
+
+  // The depth is a control: its slider's menu gives it a lane.
+  at = modulatorAt(toolkit, window, mix.console, 0, "pan", 1);
+  toolkit.rightClick(window, centre(at.depth), middle(at.depth));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane add " + bass + " pan.mod1.depth");
+  states.push_back(state());
+  CHECK(states.back().depthLane);
+
+  // The LFO's menu, on its row's header, removes it, its depth's lane with it.
+  const auto header = modulatorHeader(toolkit, window, mix.console, 0, "pan", 1);
+  toolkit.rightClick(window, header.x, header.y);
+  CHECK(contains(toolkit.frame(window), "pan.mod1 LFO"));
+  toolkit.clickMenuItem(window, "##arrangement", "##modulator menu", "Remove");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod remove " + bass + " pan 1");
+  states.push_back(state());
+  CHECK(states.back().lfos == 0);
+  CHECK_FALSE(findControl(mix.console, 0, "pan.mod1.depth"));
+
+  // Ctrl+Z takes each gesture back in turn.
+  for (std::size_t step = states.size() - 1; step > 0; --step) {
+    toolkit.key(window, ImGuiKey_Z, true);
+    mix.finish();
+    CHECK(mix.sent().back() == "undo");
+    CHECK_MESSAGE(state() == states[step - 1], "undoing step " << step);
+  }
+}
+
+TEST_CASE("faders and the mute button move with their lanes while the song plays, with "
+          "their modulation range drawn around them, and a hand overrides them") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("track volume " + bass + " -1");
+  // A volume lane holding -12 dB for bar 1, then -3 dB.
+  mix.run("lane add " + bass + " volume");
+  mix.run("point move " + bass + " volume 1 1:1 -12");
+  mix.run("point shape " + bass + " volume 1 hold");
+  mix.run("point add " + bass + " volume 2:1 -3 hold");
+  // Stopped at the song's start, the fader shows the lane there, not the
+  // hand-set -1 dB.
+  std::string drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "-12.0 dB"));
+  CHECK_FALSE(contains(drawn, "-1.0 dB"));
+
+  // Played past bar 2, with a device stepped by hand: the lane's next point.
+  mix.run("play");
+  REQUIRE(mix.console.view().transport.playing);
+  for (int block = 0; block < 200; ++block) REQUIRE(mix.session.step());
+  drawn = toolkit.frame(window);
+  REQUIRE(*mix.console.view().transport.position > 4);
+  CHECK(contains(drawn, "-3.0 dB"));
+  CHECK_FALSE(contains(drawn, "-12.0 dB"));
+
+  // An LFO on the volume at 6 dB: its range is drawn across the fader around
+  // the lane's -3 dB, from -9 to 3 dB.
+  mix.run("mod add " + bass + " volume lfo");
+  mix.run("set " + bass + " volume.mod1.depth 6");
+  toolkit.frame(window);
+  const auto fader = mix.header(0).volume;
+  const auto band = daw_gui::rangeBand(fader, 2 + ImGui::GetStyle().GrabMinSize / 2, -60,
+                                       6, {-9, 3}, false);
+  bool banded = false;
+  // Within a pixel and a half: an edge off the pixel grid is found half a pixel
+  // inside, and the toolkit places the fader on whole pixels.
+  for (const auto& rect : filledIn(drawnBy("##arrangement"), kRangeColour))
+    if (std::abs(rect[0] - band.x) <= 1.5f &&
+        std::abs(rect[2] - (band.x + band.width)) <= 1.5f)
+      banded = true;
+  CHECK(banded);
+
+  // The fader dragged: a hand overrides the lane, and the fader shows its
+  // hand-set value while the song plays on past the lane's points.
+  mix.drag({across(fader, 0.5f), across(fader, 0.6f)});
+  REQUIRE(controlOf(mix.console, 0, "volume").lane->overridden);
+  const double hand = mix.track(0).volume;
+  for (int block = 0; block < 50; ++block) REQUIRE(mix.session.step());
+  drawn = toolkit.frame(window);
+  CHECK(contains(drawn, daw_gui::volumeText(hand)));
+  CHECK_FALSE(contains(drawn, "-3.0 dB"));
+
+  // A mute lane switched on from bar 1: the M shows it lit, so its click sends
+  // the opposite, off, which overrides the lane.
+  mix.run("lane add " + bass + " mute");
+  mix.run("point move " + bass + " mute 1 1:1 on");
+  REQUIRE_FALSE(mix.track(0).mute);
+  const auto mute = mix.header(0).mute;
+  toolkit.click(window, centre(mute), middle(mute));
+  mix.finish();
+  CHECK(mix.sent().back() == "track mute " + bass + " off");
+  CHECK(controlOf(mix.console, 0, "mute").lane->overridden);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("modulators added and shaped by gestures, replayed from the console by daw_cli "
+          "--script, give the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  REQUIRE(studio.console.view().tracks.size() == 1);
+  const auto tone = studio.trackId(0);
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + tone + ' ' + quoted(studio.riff) + " 1:1");
+
+  // An LFO on the pan from its fader's menu: its depth and rate dragged, its
+  // wave chosen.
+  const auto pan = studio.header(0).pan;
+  toolkit.rightClick(window, centre(pan), middle(pan));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add LFO");
+  studio.finish();
+  CHECK(studio.last() == "mod add " + tone + " pan lfo");
+  auto at = modulatorAt(toolkit, window, studio.console, 0, "pan", 1);
+  studio.drag({across(at.depth, 0.5f), across(at.depth, 0.7f), across(at.depth, 0.8f)});
+  CHECK(startsWith(studio.last(), "gesture mod-"));
+  at = modulatorAt(toolkit, window, studio.console, 0, "pan", 1);
+  studio.drag({across(at.rate, 0.5f), across(at.rate, 0.75f)});
+  CHECK(startsWith(studio.last(), "gesture mod-"));
+  at = modulatorAt(toolkit, window, studio.console, 0, "pan", 1);
+  toolkit.click(window, centre(at.wave), middle(at.wave));
+  toolkit.clickItem(window, "##Combo_00", "Triangle");
+  studio.finish();
+  CHECK(studio.last() == "mod wave " + tone + " pan 1 triangle");
+
+  // An envelope follower on the volume, its depth, attack and release dragged.
+  const auto volume = studio.header(0).volume;
+  toolkit.rightClick(window, centre(volume), middle(volume));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu",
+                        "Add envelope follower");
+  studio.finish();
+  CHECK(studio.last() == "mod add " + tone + " volume follower");
+  at = modulatorAt(toolkit, window, studio.console, 0, "volume", 1);
+  studio.drag({across(at.depth, 0.5f), across(at.depth, 0.4f)});
+  at = modulatorAt(toolkit, window, studio.console, 0, "volume", 1);
+  studio.drag({across(at.attack, 0.5f), across(at.attack, 0.3f)});
+  at = modulatorAt(toolkit, window, studio.console, 0, "volume", 1);
+  studio.drag({across(at.release, 0.5f), across(at.release, 0.7f)});
+  CHECK(startsWith(studio.last(), "gesture mod-"));
+
+  // A controller from the list, and removed again by its menu.
+  toolkit.rightClick(window, centre(pan), middle(pan));
+  clickSubmenuItem(toolkit, window, "##arrangement", "##control menu", "Add controller",
+                   "cc11 expression");
+  studio.finish();
+  CHECK(studio.last() == "mod add " + tone + " pan controller cc11");
+  const auto header = modulatorHeader(toolkit, window, studio.console, 0, "pan", 2);
+  toolkit.rightClick(window, header.x, header.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##modulator menu", "Remove");
+  studio.finish();
+  CHECK(studio.last() == "mod remove " + tone + " pan 2");
+
+  // The LFO's depth given a lane from its slider's menu, and a point on it.
+  at = modulatorAt(toolkit, window, studio.console, 0, "pan", 1);
+  toolkit.rightClick(window, centre(at.depth), middle(at.depth));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add " + tone + " pan.mod1.depth");
+  const auto& depthControl = controlOf(studio.console, 0, "pan.mod1.depth");
+  REQUIRE(depthControl.lane);
+  std::size_t lane = 0;
+  toolkit.frame(window);
+  const auto& laneRows = window.arrangement().laneRows.at(0);
+  const auto& controls = studio.track(0).controls;
+  while (lane < laneRows.size() && controls.at(laneRows[lane]).name != "pan.mod1.depth")
+    ++lane;
+  REQUIRE(lane < laneRows.size());
+  const auto shown = laneShown(toolkit, window, studio.console, 0, lane);
+  const auto point = inLane(shown, 4, 0);
+  studio.click(point.x, point.y);
+  CHECK(startsWith(studio.last(), "point add " + tone + " pan.mod1.depth 2:1 "));
+
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  const Lines lines = linesOf(studio.console);
+  for (const auto& entry : studio.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  const std::string view = studio.session.run("view");
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  std::string script;
+  for (const std::string& line : lines) script += line + '\n';
+  const auto scriptFile = studio.folder.write("modulators.txt", bytesOfText(script));
   const auto out = studio.folder.file("out.txt");
   CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
   const std::string replayed = textOf(out);

@@ -1,0 +1,212 @@
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "Arrangement.h"
+#include "LaneEdits.h"
+#include "Layout.h"
+#include "ViewData.h"
+
+// A control's modulators as plain C++, with no toolkit type: the lines a
+// control's menu, a modulator's row and a modulator's menu send, which
+// modulators show under each track, where a control shows while its lane
+// moves it and the range its modulators move it through, how a row's sliders
+// span and round their values, and the drag of one slider as one gesture. A
+// drag in progress is where the user is looking; only its lines reach the
+// project.
+namespace daw_gui {
+
+// A modulator's name in commands: the control's with `.mod` and its number,
+// "pan.mod1".
+std::string modulatorName(const std::string& control, std::size_t number);
+
+// The lines. A control is named as commands name it ("pan",
+// "pan.mod1.depth"), its track by id, and a modulator by its number among
+// the control's modulators.
+// "mod add #4 pan lfo", "mod add #4 volume follower".
+std::string modAddLine(modular::NodeId track, const std::string& control,
+                       const std::string& kind);
+// "mod add #4 pan controller cc1".
+std::string modControllerLine(modular::NodeId track, const std::string& control,
+                              const std::string& controller);
+// "mod remove #4 pan 2".
+std::string modRemoveLine(modular::NodeId track, const std::string& control,
+                          std::size_t number);
+// "mod wave #4 pan 1 square".
+std::string modWaveLine(modular::NodeId track, const std::string& control,
+                        std::size_t number, const std::string& wave);
+// "set #4 pan.mod1.depth 0.5": a control set by hand, as any control is.
+std::string setLine(modular::NodeId track, const std::string& control,
+                    const std::string& value);
+// A follower's attack or release, in milliseconds: "mod attack #4 volume 2 20".
+enum class FollowerTime { Attack, Release };
+std::string modTimeLine(modular::NodeId track, const std::string& control,
+                        std::size_t number, FollowerTime time,
+                        const std::string& milliseconds);
+
+// An LFO's waves, as `mod wave` names them and its row's list labels them.
+struct WaveChoice {
+  const char* name;
+  const char* label;
+};
+inline constexpr WaveChoice kWaves[] = {{"sine", "Sine"},
+                                        {"triangle", "Triangle"},
+                                        {"square", "Square"},
+                                        {"rising-saw", "Rising saw"},
+                                        {"falling-saw", "Falling saw"}};
+// The label of a wave named so, or the name itself.
+std::string waveLabel(const std::string& wave);
+
+// A modulator's kind as its row names it: "LFO", "follower", or the
+// controller a controller modulation follows, "cc64 sustain".
+std::string modulatorKindLabel(const modular::daw::ModulatorView& modulator);
+
+// The items a control's menu holds after its lane's (controlItems()): "Add
+// LFO", "Add envelope follower", and, in the submenu "Add controller", one for
+// each controller the track's clips can send it, by its label: the seven the
+// soundfont hears and every other the track's clips hold, in the
+// controllers' order. None can be chosen for a control the DAW cannot read. A
+// modulator the session refuses, such as a follower on an instrument's
+// control, which would hear itself, is the session's refusal.
+std::vector<ControlItem> modulatorItems(const modular::daw::TrackView& track,
+                                        const modular::daw::ControlView& control);
+
+// The modulators shown under each track (ArrangementView::modulatorRows):
+// every modulator of each of its controls, in the order of its controls and
+// then by number; none for a track whose id is in `folded`.
+std::vector<std::vector<ModulatorRow>> shownModulators(
+    const modular::daw::ViewData& view, const std::set<modular::NodeId>& folded);
+
+// The track's control named so, or none.
+const modular::daw::ControlView* controlNamed(const modular::daw::TrackView& track,
+                                              const std::string& name);
+
+// Where a control shows: while its lane plays and the playhead is known, the
+// lane's value at the playhead, worked out from its points as the lane's node
+// plays them (laneValueAt()); otherwise, and while a hand overrides the lane,
+// its hand-set value. None for a control the DAW cannot read.
+std::optional<double> shownValue(const modular::daw::ControlView& control,
+                                 std::optional<double> playhead);
+
+// The values a control's modulators move it through, around where it shows:
+// each modulator adds its signal times its depth, an LFO's and a controller's
+// signal from -1 to 1 and a follower's from 0 to 1, and a depth is where it
+// shows itself, widened by its own modulators. Held to the control's range.
+// None for a control without modulators, or one the DAW cannot read.
+struct ValueRange {
+  double low = 0;
+  double high = 0;
+};
+std::optional<ValueRange> modulationRange(const modular::daw::TrackView& track,
+                                          const modular::daw::ControlView& control,
+                                          std::optional<double> playhead);
+
+// The band a modulation range is drawn as on a fader whose values run from
+// `low` to `high`: across a lying fader's run, which starts and ends `inset`
+// pixels in from its edges, and up a standing one's from its foot. The range
+// is held to the fader's ends.
+Area rangeBand(const Area& fader, float inset, double low, double high,
+               const ValueRange& range, bool standing);
+
+// How a slider in a modulator's row spans a value: from `low` to `high`, on a
+// logarithmic scale or a straight one. A value it gives is rounded, to `step`
+// on a straight scale and to three significant figures, but no finer than a
+// thousandth, on a logarithmic one, and held to its ends, which it reaches
+// exactly.
+struct SliderScale {
+  double low = 0;
+  double high = 1;
+  bool logarithmic = false;
+  double step = 0.01;
+};
+// A depth's: either side of 0 as far as the control it modulates spans in its
+// lane (laneScale()), or as far as the depth stands when that is further, in
+// the steps that lane takes values in.
+SliderScale depthScale(const modular::daw::ControlView& modulated,
+                       const modular::daw::ControlView& depth);
+// A rate's, across its range on a logarithmic scale.
+SliderScale rateScale(const modular::daw::ControlView& rate);
+// A follower's attack's or release's, from 0 to 10000 milliseconds on a
+// logarithmic scale.
+SliderScale timeScale();
+// A value as the slider gives it, rounded and held.
+double sliderValue(const SliderScale& scale, double value);
+// The same as a line writes it: "0.25", "-6.5", "0.015625".
+std::string sliderWord(const SliderScale& scale, double value);
+// What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
+// "attack 10 ms".
+std::string sliderText(const std::string& what, const std::string& word,
+                       const std::string& units);
+
+// Where a modulator's row holds its controls, left to right from the start of
+// its strip across the lanes, each a control `line` tall in the middle of the
+// row: its depth; then an LFO's rate and wave, or in the same places a
+// follower's attack and release. A controller modulation has its depth alone.
+struct ModulatorControls {
+  Area depth, rate, wave, attack, release;
+};
+ModulatorControls modulatorControls(const Area& row, float line);
+
+// What a slider in a modulator's row sets: a control, by `set` (a depth or a
+// rate), or a follower's attack or release, named by the control the
+// follower modulates and its number.
+struct SliderTarget {
+  enum class Kind { Control, Attack, Release };
+  Kind kind = Kind::Control;
+  modular::NodeId track = modular::kNoNode;
+  std::string control;
+  std::size_t number = 0;
+  bool operator==(const SliderTarget&) const = default;
+};
+// The line setting the target to a value as a line writes it.
+std::string sliderLine(const SliderTarget& target, const std::string& word);
+
+// A drag of one slider in a modulator's row, from press to release: one
+// gesture, as a fader's is (FaderDrag). Each value it moves to becomes a line
+// under one merge key of its own, so the session hears it while it moves and
+// undoes the whole drag as one step. Lines are taken one at a time, when the
+// caller can send one; the value released is always sent last. Let go, it
+// still shows that value until settle(), once the project has been read after
+// its last line.
+class SliderDrag {
+public:
+  // A press on a slider showing `value`. Refused, and nothing changes, while
+  // an earlier drag is busy().
+  bool press(const SliderTarget& target, const SliderScale& scale, double value);
+  // The slider moved to `value`; it is rounded as the scale says.
+  void move(double value);
+  // The button let go. A drag that sent nothing ends at once; one that did
+  // ends at settle() once its last line is taken.
+  void release();
+  // The line to send now, if the slider moved since the last one was taken.
+  std::optional<std::string> take();
+  // Every line taken has run and the project has been read after it.
+  void settle();
+
+  bool busy() const { return busy_; }
+  bool waiting() const { return busy_ && value_ != sent_; }
+  // Whether this slider is being dragged: it then shows value().
+  bool holds(const SliderTarget& target) const { return busy_ && target == target_; }
+  double value() const { return value_; }
+  // The scale it was pressed with, kept while it lasts, so the slider keeps
+  // its span under the pointer.
+  const SliderScale& scale() const { return scale_; }
+
+private:
+  bool busy_ = false;
+  bool released_ = false;
+  bool sentAny_ = false;
+  SliderTarget target_;
+  SliderScale scale_;
+  double value_ = 0;
+  double sent_ = 0;
+  std::string key_;
+  // Gestures started so far; each gets a key of its own.
+  std::size_t gestures_ = 0;
+};
+
+} // namespace daw_gui
