@@ -498,12 +498,15 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
         "   5. #58 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
   const auto before = fingerprint(song.session);
   for (const auto* bad :
-       {"0", "-1", "2:0", "2:5", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
+       {"0", "-1", "2:0", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
     CAPTURE(bad);
     CHECK(song.session.run("clip import Keys " + song.hook + ' ' + bad) ==
           "error: position: must be a bar, or bar:beat, counted from 1: " +
               std::string(bad) + '\n');
   }
+  // A beat past its bar's end says how many beats the bar holds.
+  CHECK(song.session.run("clip import Keys " + song.hook + " 2:5") ==
+        "error: position: bar 2 holds beats from 1 to below 5: 2:5\n");
   CHECK(fingerprint(song.session) == before);
 }
 
@@ -1274,6 +1277,7 @@ TEST_CASE("view prints the view data in one stable form") {
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"
+        "signature bar 1 beat 0 numerator 4 denominator 4\n"
         "track " + ids.bass + " number 1 name \"Bass\" instrument \"soundfont tone.sf2, "
         "preset 0:33\" volume 0 pan 0 mute off solo off\n" + controls +
         "  clip " + ids.riff + " number 1 name \"riff\" start 0 length 16 offset 0 "
@@ -1301,7 +1305,8 @@ TEST_CASE("view prints the view data in one stable form") {
 
   Session empty;
   CHECK(empty.run("view") ==
-        "tempo 120\ntransport stopped position 0 loop off start 0 end 16\n");
+        "tempo 120\ntransport stopped position 0 loop off start 0 end 16\n"
+        "signature bar 1 beat 0 numerator 4 denominator 4\n");
 }
 
 TEST_CASE("the same commands on a new project mint the same ids") {

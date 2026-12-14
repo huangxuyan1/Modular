@@ -26,6 +26,12 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   // The value nodes a control's chain is built from (Controls.h).
   const auto values = nodes::valueCodecs();
   codecs.insert(codecs.end(), values.begin(), values.end());
+  // A control's lane (Lanes.h).
+  const auto lines = nodes::lineCodecs();
+  codecs.insert(codecs.end(), lines.begin(), lines.end());
+  // The modulators that feed a control's chain (Modulators.h).
+  const auto modulators = nodes::modulatorCodecs();
+  codecs.insert(codecs.end(), modulators.begin(), modulators.end());
   return codecs;
 }
 
@@ -37,8 +43,8 @@ std::vector<NodeCodec> projectCodecs(const std::filesystem::path& file) {
 // path in place of the relative one, so it needs no project file. It only has
 // to tell projects apart, so it need not follow the link codec's text. A node
 // loaded whole, which the DAW never makes, is described as the whole-file
-// kind, the one codec soundFontCodecs() holds, saves it. Snapshots are never
-// opened.
+// kind saves it: soundFontCodecs()'s versions differ in the node's ports
+// alone and save a node's content alike. Snapshots are never opened.
 NodeCodec snapshotSoundFontCodec() {
   return {"daw.snapshot.soundfont",
           [](const Node& n) { return typeid(n) == typeid(nodes::SoundFontNode); },

@@ -36,6 +36,53 @@ inline double framesPerBeat(double sampleRate, double tempo) {
   return sampleRate * 60.0 / tempo;
 }
 
+// A time signature change: from `beat` on, bars of `numerator` notes of
+// 1/`denominator`. A beat stays a quarter note (ADR-0006), so a bar is
+// numerator × 4 / denominator beats: 3 for 6/8, 3.5 for 7/8.
+struct TimeSignature {
+  double beat = 0.0;
+  std::uint32_t numerator = 4;
+  std::uint32_t denominator = 4;
+
+  constexpr double barBeats() const { return numerator * 4.0 / denominator; }
+  bool operator==(const TimeSignature&) const = default;
+};
+
+// Whether a numerator and a denominator make a time signature: a numerator
+// from 1 to 64 and a denominator of 1, 2, 4, 8, 16 or 32.
+inline bool isTimeSignature(std::uint32_t numerator, std::uint32_t denominator) {
+  return numerator >= 1 && numerator <= 64 && denominator >= 1 && denominator <= 32 &&
+         (denominator & (denominator - 1)) == 0;
+}
+
+// Throws std::invalid_argument unless `signatures` is a list of time signature
+// changes: the first at beat 0; every numerator from 1 to 64 and denominator
+// 1, 2, 4, 8, 16 or 32; every beat a whole number of 32nd notes, which every
+// bar line is, below 2^50 beats, where 32nd notes stop being exact doubles;
+// and the beats in order, one change to a beat. A change need not fall on a
+// bar line of the one before it: an earlier change edited later may leave a
+// short bar before it.
+inline void checkTimeSignatures(const std::vector<TimeSignature>& signatures) {
+  if (signatures.empty() || signatures.front().beat != 0.0)
+    throw std::invalid_argument("timer: the first time signature must be at beat 0");
+  constexpr double kLatestBeat = 1125899906842624.0; // 2^50
+  double previous = -1.0;
+  for (const auto& signature : signatures) {
+    if (!isTimeSignature(signature.numerator, signature.denominator))
+      throw std::invalid_argument("timer: a time signature is a numerator from 1 to 64 "
+                                  "over a denominator of 1, 2, 4, 8, 16 or 32");
+    const double thirtySeconds = signature.beat * 8.0;
+    if (!(signature.beat >= 0.0 && signature.beat < kLatestBeat) ||
+        thirtySeconds != std::floor(thirtySeconds))
+      throw std::invalid_argument(
+          "timer: a time signature starts on a whole 32nd note, from beat 0");
+    if (!(signature.beat > previous))
+      throw std::invalid_argument(
+          "timer: time signatures are in order of beat, one to a beat");
+    previous = signature.beat;
+  }
+}
+
 // The transport: holds the timeline position in beats and the tempo, and sends
 // an anchor when either is changed or playback starts or stops.
 //
@@ -46,7 +93,8 @@ inline double framesPerBeat(double sampleRate, double tempo) {
 // nothing, and a seek made with a tempo change is one play-from anchor.
 //
 // The position is where the user is. It survives Stop and a rebuilt Engine,
-// and so does a wanted Play. The tempo is authored data.
+// and so does a wanted Play. The tempo is authored data, and so are the time
+// signatures it holds for the app's bars, which change nothing it sends.
 class TimerNode : public Node {
 public:
   explicit TimerNode(Graph& graph, double tempo = 120.0)
@@ -76,6 +124,16 @@ public:
   // the beat reached, so the timeline does not jump.
   void setTempo(double tempo) { tempo_.store(checkedTempo(tempo)); }
   double tempo() const noexcept { return tempo_.load(); }
+
+  // The time signatures, a list checkTimeSignatures takes: 4/4 from beat 0
+  // until set. Authored data, saved; nothing the timer sends depends on them,
+  // so process() never reads them, and they are set and read on the app's side
+  // only. A list refused throws and leaves the one held.
+  void setSignatures(std::vector<TimeSignature> signatures) {
+    checkTimeSignatures(signatures);
+    signatures_ = std::move(signatures);
+  }
+  const std::vector<TimeSignature>& signatures() const noexcept { return signatures_; }
 
   // Says where the timeline is again, for a follower that joined late: a node
   // added while this one plays (ADR-0011). While playing, the next block sends
@@ -158,6 +216,7 @@ private:
   std::atomic<double> seek_{kNoSeek}; // a position waiting for the next block
   std::atomic<bool> playing_{false};
   std::atomic<bool> announce_{false}; // a place anchor is wanted
+  std::vector<TimeSignature> signatures_{TimeSignature{}};
   // Written by process() and kept across Engines.
   std::atomic<double> position_{0.0};
   // The last anchor sent, while running.

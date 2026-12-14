@@ -24,8 +24,9 @@ std::string listControls(const ViewData& view, const std::vector<std::string>& w
 
 // Runs `set <track> <control> <value>`, its words the first being "set",
 // inside the batch the session opened for it, and replies with what the
-// control now holds: "Keys volume -6 dB". The value is what the control's
-// range takes (parseControlValue). A track without a strip gains one, as does
+// control now holds: "Keys volume -6 dB". The control may be a modulator's,
+// "pan.mod1.depth" (Modulators.h). The value is what the control's range takes
+// (parseControlValue). A track without a strip gains one, as does
 // every other such track, as the mixer commands do. Refused, changing nothing:
 // a control the track does not have, a value it does not take, and a control
 // the DAW cannot read.

@@ -324,7 +324,10 @@ default piano plays two voices, the left sample panned −500 and the right +500
 
   A note-off starts the release and frees nothing. Once the last voice has ended, the node
   writes exact zeros.
-- **Modulators** are evaluated once per voice, at its note-on (09, D2):
+- **Modulators** are evaluated once per voice, at its note-on (09, D2). Since
+  automation ticket 05 this holds only for a node without control inputs; one built
+  with them evaluates its modulators again on sounding voices when a controller steps
+  ([the automation spec](../automation/spec.md), "The soundfont's controls"):
   - With controllers held, every source is constant for a note's life (velocity, key number, a
     constant or a held controller). Each modulator is then a fixed offset to its destination
     generator, and nothing is evaluated per sample.
@@ -344,7 +347,8 @@ default piano plays two voices, the left sample panned −500 and the right +500
     127, the pitch wheel centred, every other source 0, the sustain pedal (CC64) included. In
     effect a constant 4.2 dB of attenuation from CC7, and nothing else.
 
-  The sustain pedal is not followed.
+  The sustain pedal is not followed. Since automation ticket 05 this holds only for a
+  node without control inputs; one built with them follows its `sustain` input.
 - **Exclusive class** (09, D8):
   - When a note starts a zone with a non-zero `exclusiveClass`, every other sounding voice of
     that class ends. The voices the note itself starts are spared.

@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <typeinfo>
 
+#include "Lanes.h"
 #include "Mixer.h"
+#include "Modulators.h"
 #include "Project.h"
 #include "Wiring.h"
 #include "modular/Supernode.h"
@@ -29,6 +31,7 @@ using nodes::SelectNode;
 using nodes::SumNode;
 
 constexpr double kMinusInfinity = -std::numeric_limits<double>::infinity();
+constexpr double kHighestFloat = std::numeric_limits<float>::max();
 
 template <class T>
 const T& nodeAs(const Graph& graph, NodeId node) {
@@ -98,8 +101,8 @@ double directValueOf(const ControlKind& kind, float held) {
 
 // --- reading the wire into a control ---------------------------------------------
 
-std::string unreadable(const Workspace& project, NodeId track, const ControlKind& kind) {
-  return "control: " + nameOf(project, {}, track) + ' ' + kind.name +
+std::string unreadable(const Workspace& project, NodeId track, const std::string& name) {
+  return "control: " + nameOf(project, {}, track) + ' ' + name +
          " is wired in a way the DAW cannot read";
 }
 
@@ -131,6 +134,8 @@ bool readChain(const Graph& graph, const ControlInput& input, const ControlKind&
   const auto source =
       feeder<ConstFloatNode>(graph, *select, nodeAs<SelectNode>(graph, *select).first());
   if (!source) return false;
+  // The select's second input is the lane's.
+  if (!readLane(graph, *select, control)) return false;
   control.sum = *sum;
   control.select = *select;
   control.source = *source;
@@ -151,6 +156,20 @@ std::optional<double> decimal(const std::string& text) {
   return value;
 }
 
+// Whether a row takes any finite number, its range being every float's, as a
+// modulator's depth's is (Modulators.h).
+bool takesAnyFinite(const ControlKind& kind) {
+  return kind.low == -kHighestFloat && kind.high == kHighestFloat;
+}
+
+// An end of a range as a refusal says it: exactly, in the fewest digits,
+// "-1", "0.015625".
+std::string boundText(double value) {
+  char text[32];
+  const auto result = std::to_chars(text, text + sizeof text, value);
+  return std::string(text, result.ptr);
+}
+
 // The step that sets a select's switch, for the journal.
 SettingStep pickStep(SelectNode::Pick pick) {
   return [pick](Graph& graph, NodeId node) {
@@ -169,45 +188,72 @@ const ControlKind* controlKindNamed(std::string_view name) {
 }
 
 Control controlOf(const Workspace& project, NodeId track, const ControlKind& kind) {
-  Control control;
-  control.kind = &kind;
+  if (!kind.find)
+    throw std::logic_error(std::string("control: ") + kind.name +
+                           " is found through its modulator");
   std::string absent;
   const auto input = kind.find(project, track, absent);
-  if (!input) {
-    control.shape = Control::Shape::Absent;
-    control.value = kind.resting;
-    control.refusal = absent;
-    return control;
-  }
-  control.input = *input;
-  const auto& graph = project.graphAt(input->path);
-  if (const auto source = feeder<ConstFloatNode>(graph, input->node, input->port)) {
+  if (input) return controlAt(project, track, kind, kind.name, *input);
+  Control control;
+  control.kind = &kind;
+  control.name = kind.name;
+  control.shape = Control::Shape::Absent;
+  control.value = kind.resting;
+  control.refusal = absent;
+  return control;
+}
+
+Control controlAt(const Workspace& project, NodeId track, const ControlKind& kind,
+                  std::string name, const ControlInput& input) {
+  Control control;
+  control.kind = &kind;
+  control.name = std::move(name);
+  control.input = input;
+  const auto& graph = project.graphAt(input.path);
+  if (const auto source = feeder<ConstFloatNode>(graph, input.node, input.port)) {
     control.shape = Control::Shape::Direct;
     control.source = *source;
     control.value =
         directValueOf(kind, nodeAs<ConstFloatNode>(graph, *source).constant());
     return control;
   }
-  if (readChain(graph, *input, kind, control)) {
+  // A chain whose sum is fed by something other than its base and its
+  // modulators cannot be read either.
+  if (readChain(graph, input, kind, control) && modulatorsReadable(graph, control)) {
     control.shape = Control::Shape::Chained;
     return control;
   }
   Control unknown;
   unknown.kind = &kind;
+  unknown.name = control.name;
   unknown.shape = Control::Shape::Unknown;
-  unknown.input = *input;
-  unknown.refusal = unreadable(project, track, kind);
+  unknown.input = input;
+  unknown.refusal = unreadable(project, track, unknown.name);
   return unknown;
 }
 
 std::vector<Control> controlsOf(const Workspace& project, NodeId track) {
   std::vector<Control> controls;
-  for (const auto& kind : kTable) controls.push_back(controlOf(project, track, kind));
+  for (const auto& kind : kTable) {
+    controls.push_back(controlOf(project, track, kind));
+    appendModulatorControls(project, track, Control(controls.back()), controls);
+  }
   return controls;
 }
 
+std::optional<Control> controlNamed(const Workspace& project, NodeId track,
+                                    std::string_view name) {
+  for (auto& control : controlsOf(project, track))
+    if (control.name == name) return std::move(control);
+  return std::nullopt;
+}
+
 double parseControlValue(const ControlKind& kind, const std::string& text) {
-  const std::string name = kind.name;
+  return parseControlValue(kind, kind.name, text);
+}
+
+double parseControlValue(const ControlKind& kind, const std::string& name,
+                         const std::string& text) {
   if (kind.flag) {
     if (text == "on") return 1.0;
     if (text == "off") return 0.0;
@@ -217,19 +263,25 @@ double parseControlValue(const ControlKind& kind, const std::string& text) {
   if (silence && text == "-inf") return kMinusInfinity;
   const auto value = decimal(text);
   if (value && *value <= kind.high && (silence || *value >= kind.low)) return *value;
+  if (takesAnyFinite(kind))
+    throw std::invalid_argument(name + ": must be a number a float holds: " + text);
   if (silence) {
     const std::string what = kind.unitNode == UnitNode::DecibelsToGain ? "decibels " : "";
     throw std::invalid_argument(name + ": must be " + what + "up to " +
                                 formatNumber(kind.high) + ", or -inf: " + text);
   }
-  throw std::invalid_argument(name + ": must be from " + formatNumber(kind.low) +
-                              " to " + formatNumber(kind.high) + ": " + text);
+  throw std::invalid_argument(name + ": must be from " + boundText(kind.low) + " to " +
+                              boundText(kind.high) + ": " + text);
 }
 
 void setControl(Workspace& project, NodeId track, const ControlKind& kind, double value) {
-  const auto control = controlOf(project, track, kind);
+  setControl(project, track, controlOf(project, track, kind), value);
+}
+
+void setControl(Workspace& project, NodeId, const Control& control, double value) {
   if (control.shape == Control::Shape::Absent || control.shape == Control::Shape::Unknown)
     throw std::invalid_argument(control.refusal);
+  const auto& kind = *control.kind;
   const auto& path = control.input.path;
   if (control.shape == Control::Shape::Direct) {
     setValueSource(project, path, control.source, directOf(kind, value));
@@ -243,8 +295,12 @@ void setControl(Workspace& project, NodeId track, const ControlKind& kind, doubl
 }
 
 void buildChain(Workspace& project, NodeId track, const ControlKind& kind) {
-  const auto control = controlOf(project, track, kind);
+  buildChain(project, track, controlOf(project, track, kind));
+}
+
+void buildChain(Workspace& project, NodeId track, const Control& control) {
   if (control.shape == Control::Shape::Chained) return;
+  const auto& kind = *control.kind;
   if (control.shape != Control::Shape::Direct)
     throw std::invalid_argument(control.refusal);
   const auto& path = control.input.path;
@@ -255,7 +311,7 @@ void buildChain(Workspace& project, NodeId track, const ControlKind& kind) {
     // Its value changes units, so nothing else may read it.
     if (graph.connectionsOf(control.source, sourceOut).size() != 1)
       throw std::invalid_argument("control: " + nameOf(project, {}, track) + ' ' +
-                                  kind.name + "'s value source feeds more than it");
+                                  control.name + "'s value source feeds more than it");
     setValueSource(project, path, control.source, storedOf(kind, *control.value));
   }
   const auto& input = control.input;

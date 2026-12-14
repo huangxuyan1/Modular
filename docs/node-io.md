@@ -165,7 +165,19 @@ Nothing is added up block by block, so timing does not depend on block size.
   refuses a sample rate that is not finite and positive.
 - **Not here.** No loop and no position output (ADR-0006). The loop is
   [its own node](#loopnode), after the timer.
-- **Saving.** `modular.timer/1` saves the tempo and not the position; see
+- **Time signatures.** `setSignatures(list)` and `signatures()` hold a list of
+  `TimeSignature` changes: a beat, a numerator and a denominator, a bar being
+  numerator × 4 / denominator beats (`barBeats()`). It is 4/4 from beat 0 until set.
+  `checkTimeSignatures` says what a list must be: the first at beat 0; numerators from
+  1 to 64 and denominators 1, 2, 4, 8, 16 or 32; each beat a whole number of 32nd notes,
+  as every bar line is, below 2^50; the beats in order, one change to a beat. A change
+  need not fall on a bar line of the one before it, so a short bar may come before it.
+  A list refused throws and leaves the one held. They are authored data for an app's
+  bars, and nothing the timer sends depends on them: `process()` never reads them (see
+  [Time signatures](daw.md#time-signatures)).
+- **Saving.** `modular.timer/1` saves the tempo and not the position;
+  `modular.timer/2` saves the time signatures too, and a timer in 4/4 alone still
+  saves version 1; see
   [the timeline representation](graph-persistence.md#timeline-representation).
 
 ### ClipNode
@@ -408,7 +420,8 @@ Status: soundfont-node ticket 01, the tracer, ticket 02, loops and the piano's t
 ticket 03, the voice policy, ticket 04, the rest of the voice and the ignored list,
 ticket 05, the file's own modulators and exclusive class, ticket 06, persistence,
 and ticket 08, portable maths. See `.scratch/soundfont-node/spec.md` for the end
-state. Walking-skeleton ticket 06 added the link to a file and the warning.
+state. Walking-skeleton ticket 06 added the link to a file and the warning, and
+automation ticket 05 the [control inputs](#control-inputs).
 
 Include `modular/nodes/SoundFontNode.h` and link `modular_soundfont`. That library
 holds the SoundFont 2 reader (`SoundFont`) and the node, and links only the
@@ -425,7 +438,7 @@ zones, such as a kit's hi-hats, of which one sounds at a time.
 
 | Surface | Behavior |
 | --- | --- |
-| Construction | Empty and not ready, or holding an already parsed `SoundFont` |
+| Construction | Empty and not ready, or holding an already parsed `SoundFont`; with `Controls::kInputs` as the last argument, with its seven control inputs |
 | `load(bytes)` / `load(path)` | Edit-only; parses and checks the whole file |
 | `loadLinked(file, bytes)` | Edit-only; as `load(bytes)`, and links the node to `file` |
 | `linked()` / `linkedFile()` | Whether the node is linked, and where its file is; the second throws while not linked |
@@ -434,6 +447,8 @@ zones, such as a kit's hi-hats, of which one sounds at a time.
 | `ready()` | Whether the node holds a soundfont |
 | `soundFont()` | The loaded file, whose `bytes()` are the node's content; throws while empty. Copies of a `SoundFont` share its bytes, so loading a copy into another node neither parses nor copies the file |
 | `midiIn()` input | `midi`, `event<midi>`: notes on every channel |
+| `hasControlInputs()` | Whether the node was built with its control inputs |
+| `controlIn(control)` inputs | Seven `value<float>` inputs after `midi`, on a node built with them: `sustain`, `mod-wheel`, `volume`, `pan`, `expression`, `pitch-bend` and `pressure`. `kNoPort` on a node without. See [Control inputs](#control-inputs) |
 | `out()` output | `out`, `audio<2>`: the voices' sum, dry |
 | `setPreset(bank, program)` | Edit-only; throws for a preset the file lacks |
 | `bank()` / `program()` | The selected preset; zero while empty; the wanted preset while a linked file cannot be played |
@@ -493,6 +508,10 @@ A client that links soundfonts passes `soundFontLinkCodecs(...)` instead, codec
 preset and the voice limit, and no bytes, and a graph whose file is missing still
 opens. See
 [graph-persistence.md](graph-persistence.md#linked-soundfont-representation).
+A node with control inputs saves as version 2 of either codec,
+`modular.soundfont/2` or `modular.soundfont-link/2`, which holds the same settings
+and has the seven inputs in its saved port list. A node without them still saves as
+version 1.
 
 **Errors.** Authoring errors throw `std::invalid_argument` with a short
 `soundfont: ...` message. A load refuses:
@@ -624,17 +643,21 @@ velocity still choose the zones.
   a positive depth raises each as the LFO rises. The vibrato LFO moves only the
   pitch, by `vibLfoToPitch` cents. Neither decides when a voice ends.
 
-**Modulators.** A voice's modulators are evaluated once, at its note-on (map ticket
-09, D2). The node follows no controller, so every source is constant for a note's
-life, and each modulator is a fixed offset to its destination generator: nothing is
-evaluated per frame. A note-on adds each modulator's output to the zone's generator
-and derives the voice from the sums.
+**Modulators.** On a node without control inputs, a voice's modulators are
+evaluated once, at its note-on (map ticket 09, D2). Such a node follows no
+controller, so every source is constant for a note's life, and each modulator is a
+fixed offset to its destination generator: nothing is evaluated per frame. A note-on
+adds each modulator's output to the zone's generator and derives the voice from the
+sums. A node with [control inputs](#control-inputs) evaluates them the same way at a
+note-on, and again on each sounding voice when a controller they read steps.
 
 - *Sources:* the note's velocity and key number (the zone's, where `velocity` or
   `keynum` replaces them), no controller, which is the constant 1, and controllers
   held at General MIDI's power-on value: CC7 at 100, CC10 at 64, CC11 at 127, the
   pitch wheel centred, its sensitivity at 2 semitones, and every other one at 0,
-  the sustain pedal included. Controllers in the MIDI stream change nothing.
+  the sustain pedal included. Controllers in the MIDI stream change nothing. On a
+  node with control inputs, CC1, CC7, CC10, CC11, the pitch wheel and channel
+  pressure are as its inputs have them; the others stay held.
 - *Curves:* linear, concave, convex or switch, each unipolar (0 to 1) or bipolar
   (-1 to 1), rising or falling. Concave and convex are the specification's 96 dB
   curves: concave is `-20/96 log10((1 - x)^2)` and convex `1 + 20/96 log10(x^2)`,
@@ -682,9 +705,14 @@ and derives the voice from the sums.
 - the controller defaults: CC7 at 100 attenuates every voice by a constant 4.2 dB on
   the same concave curve. CC11 to attenuation, CC10 to pan, and CC1 and channel
   pressure to the vibrato LFO add nothing at their power-on values. The defaults to
-  the effects sends, which the node does not have, and the pitch wheel's, whose
-  destination is the pitch itself and which adds nothing with the wheel centred, are
-  left out.
+  the effects sends, which the node does not have, are left out. So is the pitch
+  wheel's, whose destination is the pitch itself and which adds nothing with the
+  wheel centred, on a node without control inputs; a node with them plays it;
+- CC10's amount is 500 tenths of a percent, FluidSynth's reading of section 8.4.6.
+  The specification's 1000, on a source that runs from -1 to 1, would reach each
+  side at a quarter of the controller's travel. With 500, pan 0 is the left, 64 the
+  centre and 127 just short of the right, as General MIDI pans. At the power-on 64
+  either amount adds nothing.
 
 A voice ends once its volume envelope has fallen 96 dB below its peak after its
 attack, held or released, or when, with no loop left, it passes its sample's end. A
@@ -694,7 +722,9 @@ exact zeros, and its slot is free from the frame after its last sound.
 **Notes.** Every channel, channel 10 included, plays the one preset. Velocity is the
 note-on's byte, and velocity 0 is a note-off. Program changes, controllers, pitch
 bend and note-off velocity do nothing, and neither does a message with a data byte of
-128 or more, which is not MIDI. A key is a channel and a key number. A key
+128 or more, which is not MIDI. That holds for a node with control inputs too: a
+controller reaches it through its inputs and never through its MIDI. A key is a
+channel and a key number. A key
 struck again starts a new note beside the old one, so two parts in unison, on one
 channel or two, both sound.
 
@@ -714,7 +744,8 @@ loses one side to a take.
 
 - *Which note goes:* released notes first, the one whose note-off came first. Only
   when none is left, held notes, the one whose note-on came first. Every note-on and
-  note-off is numbered in stream order, so there are no ties.
+  note-off is numbered in stream order, so there are no ties. A note whose note-off
+  the sustain pedal holds is a held note.
 - *The fade:* a taken voice ramps linearly to zero over 6 ms, rounded to whole
   frames at the graph's rate, from full on the new note's frame. The new note starts
   at its own frame.
@@ -746,8 +777,8 @@ node one, such as the editor's, counts held notes per channel and key in
 `process()` allocates nothing: `prepare()` allocates the voices, their tails, room
 for the most voices one note starts and the counts of held notes, 16 channels of 128
 keys. Each zone's list of modulators is made when the preset is chosen. Voices and
-tails render in slot order between events, so the output is bit-identical at every
-block size.
+tails render in slot order between events and control steps, so the output is
+bit-identical at every block size, also while the controls move.
 
 **Portable maths.** The node computes its output without the platform's maths
 library. Maths libraries disagree on `exp2`, `pow`, `log10`, `sin` and `cos` in the
@@ -770,12 +801,86 @@ or C form); `floor`, `ceil`, `fmod`, `llround`, `isfinite`, `ldexp`, `frexp` and
 pin the bits: three clips that between them take every maths path the node has (the
 second the LFOs, resonance, tuning and key scaling, the third file modulators and
 exclusive classes), at 44.1, 48 and 22.05 kHz, as each render's frame count and a
-hash of every 4,096 frames (`tests/GoldenRender.h`).
+hash of every 4,096 frames (`tests/GoldenRender.h`). A fourth plays the third's notes
+on a node with [control inputs](#control-inputs) while the pedal and every controller
+move, and pins the paths the controls add.
 A change that alters them, such as a new maths path, updates their values in the
 same commit, so review sees every change to the node's rendered bits. The web render
 surface's [golden clips](web.md#golden-clips) pin the node's output through the render
 core too, in every build: a change to what the node renders updates their values in
 that same commit as well.
+
+### Control inputs
+
+A node built with `SoundFontNode::Controls::kInputs` has seven `value<float>` inputs
+after `midi`, and follows them. A node built without them, as `midi_cli`, the web
+render and every project saved before automation build it, has none and plays exactly
+as before: every controller held at its power-on value and the pedal not followed.
+
+| Input | `Control` | Units and range | Rests at |
+| --- | --- | --- | --- |
+| `sustain` | `kSustain` | a flag, on from 0.5 | off |
+| `mod-wheel` | `kModWheel` | CC1, 0 to 127 | 0 |
+| `volume` | `kVolume` | CC7, 0 to 127 | 100 |
+| `pan` | `kPan` | CC10, 0 to 127 | 64 |
+| `expression` | `kExpression` | CC11, 0 to 127 | 127 |
+| `pitch-bend` | `kPitchBend` | -8192 to 8191 | 0 |
+| `pressure` | `kPressure` | channel pressure, 0 to 127 | 0 |
+
+The resting values are General MIDI's power-on values. With every input at rest the
+node renders the bits a node without inputs renders. A value past a controller's
+range is held at its end, a value need not be whole, and a non-number is the resting
+value. The flag is read as the mixer's flags are: anything below 0.5, a non-number
+included, is off.
+
+**An unwired input reads zero**, as every value input does. That is the resting
+value for the pedal, the mod wheel, the pitch bend and the pressure. For `volume` and
+`expression` it is 96 dB down each, all but silence, and for `pan` the left, so whoever
+builds the node wires those three, as the DAW wires every control.
+
+**Steps.** Each input is read with its steps (Buffers.h), so a change is heard from
+its own frame at any block size. On one frame the controllers are taken first, then
+the pedal, then that frame's MIDI: a note-on or a note-off on a step's frame sees the
+new values.
+
+**The sustain pedal** follows SoundFont 2.04, section 9.2. While it is on, a
+note-off that finds a held note on its key is held: it is spent on that note, which
+keeps sounding, loops on if its loop lasts while held, and counts as held when the
+pool takes notes. On the frame the pedal goes off, every held note-off runs, in the
+order they came. A note released before the pedal went on keeps releasing, and a
+note-off with no held note on its key is dropped as ever. The render is the one a
+node without inputs gives the same notes with each held note-off moved to the pedal's
+last frame. The pedal is no modulator source: CC64 as a source stays 0.
+
+**The six controllers** are the sources of every modulator that reads them, the
+default ones and the file's own, as a source or as an amount source. The default
+ones are CC7 and CC11 to attenuation, each `40 log10(value / 127)` dB; CC10 to pan;
+CC1 and channel pressure to the vibrato LFO's depth, 50 cents each at 128; and the
+pitch wheel to the pitch, 12700 cents scaled by its sensitivity of 2 semitones:
+198.4 cents at the wheel's full travel. When a controller steps, each sounding voice
+whose modulators read it works out its generators again, summing in the note-on's
+order, and plays on from them:
+
+- its pitch, its filter's cutoff and resonance, its LFOs' rates and what its
+  envelopes and LFOs move, from the step's frame. A voice's sample on that frame is
+  where it already was; the new pitch is in how far it moves on;
+- its gain (attenuation and the filter's gain at DC) and its place (pan), in a
+  straight line over 5 ms from the step's frame, the mixer gain's ramp
+  ([ValueRamp](#mixer-nodes)), so a step in the volume does not click. A new step
+  starts a new line from wherever the last one reached. A note-on takes the values in
+  force at once;
+- the time and level of each stage of an envelope that has not yet begun. A stage
+  takes them when it begins, so a release already under way keeps its time, and one
+  that begins after the step has the new one;
+- not what its note-on settled: the points it plays, its exclusive class, a stage
+  already begun and the LFOs' delays.
+
+Once its gain and place have arrived, a voice moved to a controller's value plays what
+a voice struck under that value plays. A voice begun under a preset that `setPreset`
+or a load has since replaced, on a node that runs on, has no zone left to be worked
+out from: it plays on as the controllers last left it.
+Per-voice modulation is not followed: polyphonic pressure stays 0. The other
+controllers stay held, sostenuto, soft pedal and the effects sends among them.
 
 ## Mixer nodes
 
@@ -917,6 +1022,127 @@ they step alike.
   `gridAtOrAfter(frame)` is the first grid frame at or after a frame. A tempo anchor
   does not move the grid. So where the grid falls never depends on how frames are cut
   into blocks, and a passage played from the same anchor steps alike every time.
+
+### The line node
+
+Status: automation ticket 06 (`.scratch/automation/issues/06-lanes-and-overrides.md`).
+
+A line drawn through points, and the node that plays one on a value wire as steps
+(ADR-0012). The DAW's lane is a line node ([daw.md](daw.md#lanes)); the words lane and
+automation are the DAW's, and the node knows nothing of what it feeds.
+
+| Header | What it holds |
+| --- | --- |
+| `modular/nodes/Line.h` | `LinePoint`, `LineShape`, `curveShare`, `segmentValue`, `lineValueAt`, `checkLine`: the line itself, shared by whoever plays or draws one |
+| `modular/nodes/LineNode.h` | `LineNode(graph, points, floor)`: `transport` event in; `out` value out (float) |
+
+- **Points.** A point has a beat, zero or later, a value, and the shape of the segment
+  that leaves it toward the next point: `Straight`, the default, `Hold`, or `Curve` with
+  a tension from -1 to 1 (0 for the other two). Points are kept in beat order, and
+  several may share a beat. A line has at least one. `checkLine(points, floor)` throws,
+  saying why, for anything else, and the node's constructor and `setPoints` refuse
+  what it refuses, changing nothing.
+- **The line's value at a beat** (`lineValueAt`). Before the first point, the first
+  point's value; after the last, the last one's; on a point's beat, its value, the last
+  one's where several share the beat. Between two points:
+  - straight: `a + (b - a) · x`, where `x` is how far along the segment the beat is, in
+    beats, from 0 to 1;
+  - held: `a`;
+  - curved: `a + (b - a) · share(x)`, where, for `k = 6 · tension`,
+
+    `share(x) = (1 - e^(-k·x)) / (1 - e^(-k))`, and `share(x) = x` for a tension of 0.
+
+    A positive tension moves fast at first and settles into the next value; a negative
+    one starts slowly and moves fast at the end. A tension and its negative mirror each
+    other about the segment's middle, `share_t(x) = 1 - share_-t(1 - x)`, and at the
+    middle `share(1/2) = 1 / (1 + e^(-3 · tension))`, about 0.95 for a tension of 1.
+    `curveShare` works it out with `expm1`.
+- **Minus infinity.** A point's value may be minus infinity, as a level in decibels may
+  be silence. It is minus infinity on its own beat and through a held segment, and
+  counts as the line's **floor**, a finite value the node holds as a setting, inside a
+  straight or curved segment, so a ramp to or from it is a ramp to or from the floor.
+  The DAW gives a volume lane a floor of -96 dB, and any other lane the bottom of its
+  control's range.
+- **Steps.** The node follows its transport input with a
+  [transport follower](#the-transport-follower). While it follows, every point's value
+  is a step on its own beat's frame, the frame a clip would send a message at that beat,
+  and the last of several points on one frame holds. A straight or curved segment adds
+  a step at each frame of the follower's grid strictly between its two points' frames,
+  at the line's value at that grid frame's beat; a held segment adds none. So the value
+  at a frame is the line's value at the later of the last grid frame and the last point
+  frame at or before it. The grid counts from the frame of the anchor that started the
+  follower, Play, a seek or a loop's wrap, so a play and a bounce from the same start
+  step alike, every pass of a loop steps alike, and nothing depends on how the frames
+  are cut into blocks. A tempo anchor moves the frames of the points after it with the
+  beat, and the beat of a grid frame is read from the anchor in force, so a tempo
+  anchor that lands between two grid frames, a tempo typed while playing, steps a ramp
+  there to its value under the new tempo. Tempo steps made on the grid land on grid
+  frames.
+- **Stopped**, or before any anchor, it writes the line's value at the beat the
+  follower stands at: beat 0 before Play, the beat it stopped at after a stop.
+- **Editing.** `setPoints` replaces the points whole, between blocks, as every setting
+  is set: no recompile. The next block works its value out again from the anchor it
+  follows, so a play edited part way through is, from that block on, the play of the
+  new points from the same start.
+- **Saving.** Its codec, `modular.line/1`, saves its floor and its points as drawn,
+  never the steps; it is in `lineCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#line-representation).
+
+## Modulator nodes
+
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+
+Nodes that move a value by themselves, in `modular/nodes/ModulatorNodes.h`, both
+header-only: an LFO that follows the beat and an envelope follower that hears audio. An
+app wires one's output into whatever value it moves, such as an input of a sum after a
+value source; the DAW makes them a control's modulators
+([daw.md](daw.md#modulators)). They know no DAW word.
+
+| Node | Ports | Behavior |
+| --- | --- | --- |
+| `LfoNode(graph, wave)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beat times the rate, times the depth |
+| `EnvelopeFollowerNode(graph, channels, attack, release)` | `transport` event, `in` audio, `depth` in; `out` | The envelope of the input's largest magnitude, times the depth |
+
+- **Following the transport.** Each keeps a [transport follower](#the-transport-follower)
+  on its `transport` input, as a clip follows the timer. While it follows, it writes a
+  step at each frame of the follower's grid, every millisecond counted from the anchor
+  that started it, and at each frame one of its value inputs steps, so a step of its
+  depth or its rate is taken on its own frame. A block's first value is the one it last
+  wrote, and a wave set between blocks is taken from the next block's first frame. So
+  where it steps never depends on how frames are cut into blocks. Before any anchor it
+  writes 0, and while stopped it holds what it last wrote. Its output is its signal
+  times its depth, written without the sign of a zero, so a modulator at depth 0 writes
+  +0 alone and a sum it feeds passes its other inputs bit for bit.
+- **The LFO's phase**, in cycles, is the beat times its rate. At an anchor that starts
+  it following (Play, a seek, a loop's wrap) it takes the beat the anchor gives times
+  the rate it reads there; from there it moves on by the beats that pass times the rate
+  it reads, so a rate that steps changes the speed from its frame, not the place in the
+  wave. A passage played from the same beat at the same rates moves alike every time,
+  and with a rate that never steps the phase is the beat times the rate exactly. A
+  tempo anchor changes how fast beats pass, not the phase.
+- **The LFO's waves**, at a phase `p` in the cycle (its fraction), from -1 to 1:
+  `sine` is sin(2πp); `triangle` rises from 0 to 1 at a quarter, falls to -1 at three
+  quarters and back to 0; `square` is 1 for the first half and -1 for the second;
+  `rising-saw` is 2p - 1 and `falling-saw` 1 - 2p. So at the start of each cycle a sine,
+  a triangle and a square are at 0, 0 and 1, and the saws jump there. Sine is the
+  default; the wave is a setting, `setWave` between blocks. `LfoNode::nameOf` and
+  `waveNamed` spell the waves as the codec and the DAW do.
+- **The LFO's rate** is in cycles per beat, held from 1/64 to 16 (`LfoNode::kSlowest`
+  and `kFastest`); a non-number reads as 1.
+- **The follower's envelope** follows the largest sample magnitude across the channels
+  of `in`, a louder sample than 1 counting as 1 and a non-number as silence, so the
+  signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
+  to that frame's magnitude: the attack's time toward a louder one, the release's toward
+  a quieter one, 10 ms and 150 ms by default and from 0 to 10000 ms, a time of 0 taking
+  it at once. They are settings, `setAttack` and `setRelease` between blocks; each
+  refuses a time out of range, changing nothing. At each anchor that starts it the
+  envelope starts at rest, 0, before that frame's sample, so a bounce does not depend
+  on what was played before it. While stopped it neither hears nor moves.
+- **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
+  the soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
+  the envelope and what they write are execution state and never saved.
 
 ## MainOutputNode
 

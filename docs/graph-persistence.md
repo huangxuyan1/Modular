@@ -374,6 +374,17 @@ content each fail Open with an explicit error, and the caller's graph stays as i
 was. Like the other codecs, it matches the exact concrete type and saves only the
 node's own ports, `midi` (`event<midi>`) in and `out` (`audio<2>`).
 
+**Two versions.** `modular.soundfont/1` is a node without
+[control inputs](node-io.md#control-inputs), and `modular.soundfont/2` a node with
+them. Their settings and content are the same; they differ in the node's ports
+alone. Version 2's saved input list holds the seven control inputs after `midi`,
+`value<float>` each, with their ids and names, so their wires reopen. A node saves as
+the version it is: one without control inputs still writes `/1`, so a project saved
+before the inputs existed saves the same bytes again, and `/1` still opens, as a node
+without them. A record whose ports do not fit its version fails Open: `/1` with
+control inputs, or `/2` with an input missing, of another type or with none.
+`soundFontCodecs()` holds both, `/1` first.
+
 **A separate accessor.** The codec is not in `primitiveCodecs()`. If it were, the
 Windows editor's Open would accept a soundfont graph and then fail while drawing
 it, since the editor has no presentation for the node. So the editor, which passes
@@ -451,6 +462,11 @@ absolute, on a drive or written with a backslash
 65535 and on stored content. The codec matches the exact concrete type and saves
 only the node's own ports, as the owned form does.
 
+**Two versions**, as the owned form has: `modular.soundfont-link/1` is a node without
+control inputs and `modular.soundfont-link/2` one with them, the same settings with
+the seven inputs in the saved port list. `soundFontLinkCodecs(...)` returns both, and
+a node saves as the version it is.
+
 Not built: collecting linked files into the graph's folder, searching for a file
 that moved, noticing that a file's contents changed, and sharing one loaded
 soundfont between nodes in memory.
@@ -486,7 +502,8 @@ and tempo is a `double` written with 17 significant digits, so it reopens exactl
 
 | Kind | Settings | Decoded CONTENT |
 | --- | --- | --- |
-| `modular.timer/1` | The tempo in beats per minute | Empty |
+| `modular.timer/2` | The tempo in beats per minute | `count`, then `beat numerator denominator` per time signature change |
+| `modular.timer/1` | The tempo in beats per minute | Empty: in 4/4 |
 | `modular.clip/2` | Empty | `start length offset count`, then `beat status data1 data2` per entry |
 | `modular.clip/1` | Empty | Opened only: `start length count`, then the entries; no offset |
 | `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
@@ -503,13 +520,23 @@ and cursors are execution state, so saving during Run writes the same bytes as s
 idle. A clip imported from a MIDI file is saved as its entries; the file is not named
 or needed again.
 
+A timer saves its time signatures in `modular.timer/2`, each change's beat with 17
+significant digits. A timer in 4/4 alone, from beat 0 with no other change, still saves
+`modular.timer/1`, the bytes it saved before it had time signatures, so a project in
+4/4 saves the bytes it did; Open reads version 1 as 4/4. The list holds beats, never a
+bar: a bar is worked out from it (see [Time signatures](daw.md#time-signatures)).
+
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length,
 an offset or a beat that is not finite or is below zero; entries out of beat order; a message that
-is not a MIDI channel message; and a loop range that does not start at a finite beat
-from zero or is shorter than 1/16 beat. A loop switch other than `0` or `1`, malformed
+is not a MIDI channel message; a loop range that does not start at a finite beat
+from zero or is shorter than 1/16 beat; and time signatures that are not a list the
+timer takes: the first at beat 0, the beats in order and one change to a beat, each a
+whole number of 32nd notes below 2^50, each numerator from 1 to 64 and each
+denominator 1, 2, 4, 8, 16 or 32. A loop switch other than `0` or `1`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
-content on a timer and trailing content also fail. Each is an explicit error, and the
+content on a version 1 timer, a count of changes the content does not fill and
+trailing content also fail. Each is an explicit error, and the
 caller's graph stays as it was. Save matches the exact concrete type and refuses a node
 whose ports are not its own: the timer's `transport` output, the clip's `transport`
 input and `midi` output, and the loop's `transport` input and output.
@@ -585,6 +612,67 @@ The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
 Windows editor has no presentation for them, so its Open refuses such a graph with
 `open: unsupported node kind`, naming the kind. A client that saves them passes
 `valueCodecs()` beside the others, as the DAW does.
+
+### Line representation
+
+`lineCodecs()` holds the codec of the line node in `LineNode.h` (see
+[The line node](node-io.md#the-line-node)), which a DAW control's lane is.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.line/1` | Empty | `floor count`, then `beat value shape tension` per point |
+
+Numbers have 17 significant digits; a value at minus infinity is written `-inf`. The
+shape is `0` straight, `1` hold, `2` curve. For example, a volume lane fading from
+-6 dB at beat 0 to silence at beat 16 along a curve, then holding:
+
+```
+-96 2
+0 -6 2 0.5
+16 -inf 1 0
+```
+
+The points saved are the ones drawn, never the steps the node plays from them, which
+are execution state (ADR-0012). Open fails, and the caller's graph stays as it was, on
+settings; on a count that is missing, malformed or larger than the content; on a point
+missing, malformed or trailing; on a shape other than 0 to 2; and on whatever the
+node's constructor refuses from any caller (`checkLine`, `Line.h`): no point, a beat
+that is not finite or before 0, points out of beat order, a value that is a non-number
+or plus infinity, a tension on a straight or held segment, a curve's tension outside -1
+to 1, and a floor that is not finite. Save refuses a node whose ports are not its own:
+one transport event input and one float value output.
+
+The codec is outside `primitiveCodecs()` for the soundfont codec's reason, as the value
+nodes' are; a client that saves line nodes passes `lineCodecs()` beside the others, as
+the DAW does.
+
+### Modulator representation
+
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+
+`modulatorCodecs()` holds the codecs of the nodes in `ModulatorNodes.h` (see
+[Modulator nodes](node-io.md#modulator-nodes)), which a DAW control's modulators are.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.lfo/1` | The wave's name: `sine`, `triangle`, `square`, `rising-saw` or `falling-saw` | Empty |
+| `modular.envelope-follower/1` | `channels attack release`, the times in milliseconds with 17 significant digits | Empty |
+
+A modulator's rate and depth are value inputs, saved as wires to whatever feeds them;
+what it writes, its phase, its envelope and the follower it follows the transport with
+are execution state and are never saved. Open fails, and the caller's graph stays as it
+was, on a wave that is missing, misspelled or followed by anything; on a channel count,
+attack or release that is missing, malformed or trailing, a channel count of 0, or a
+time that is not from 0 to 10000 milliseconds (`nan` and `inf` included); on stored
+content, which neither kind has; and on any saved port whose type is not the node's,
+the follower's input included when its channel count is not the saved one. Save
+refuses a node whose ports are not its own, and each codec matches the exact concrete
+type.
+
+The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
+Windows editor has no presentation for them, so its Open refuses such a graph with
+`open: unsupported node kind`, naming the kind. A client that saves them passes
+`modulatorCodecs()` beside the others, as the DAW does.
 
 ## Edit calls and the journal
 

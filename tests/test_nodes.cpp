@@ -1347,6 +1347,71 @@ TEST_CASE("a timer refuses a tempo that is not finite and positive") {
   CHECK(timer->position() == 0.0);
 }
 
+TEST_CASE("a timer holds its time signatures, 4/4 from beat 0 unless told, and refuses "
+          "a list that is not one") {
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  REQUIRE(timer->signatures().size() == 1);
+  CHECK(timer->signatures()[0] == TimeSignature{0.0, 4, 4});
+  CHECK(TimeSignature{0.0, 4, 4}.barBeats() == 4.0);
+  CHECK(TimeSignature{0.0, 3, 4}.barBeats() == 3.0);
+  CHECK(TimeSignature{0.0, 6, 8}.barBeats() == 3.0);
+  CHECK(TimeSignature{0.0, 7, 8}.barBeats() == 3.5);
+  CHECK(TimeSignature{0.0, 1, 32}.barBeats() == 0.125);
+  CHECK(TimeSignature{0.0, 64, 1}.barBeats() == 256.0);
+
+  const std::vector<TimeSignature> waltz{{0.0, 4, 4}, {32.0, 3, 4}, {43.125, 7, 8}};
+  timer->setSignatures(waltz);
+  CHECK(timer->signatures() == waltz);
+
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::vector<TimeSignature>> refused{
+      {},                                        // none at all
+      {{1.0, 4, 4}},                             // the first not at beat 0
+      {{0.0, 0, 4}}, {{0.0, 65, 4}},             // numerators
+      {{0.0, 4, 0}}, {{0.0, 4, 3}}, {{0.0, 4, 64}}, {{0.0, 4, 12}}, // denominators
+      {{0.0, 4, 4}, {8.0, 3, 4}, {8.0, 6, 8}},   // two on one beat
+      {{0.0, 4, 4}, {8.0, 3, 4}, {4.0, 6, 8}},   // out of order
+      {{0.0, 4, 4}, {-4.0, 3, 4}}, {{0.0, 4, 4}, {inf, 3, 4}},
+      {{0.0, 4, 4}, {nan, 3, 4}},
+      {{0.0, 4, 4}, {8.1, 3, 4}},                // not on a 32nd note
+      {{0.0, 4, 4}, {std::ldexp(1.0, 51), 3, 4}}, // past exact 32nd notes
+  };
+  for (const auto& list : refused) {
+    CAPTURE(list.size());
+    CHECK_THROWS_AS(timer->setSignatures(list), std::invalid_argument);
+    CHECK_THROWS_AS(checkTimeSignatures(list), std::invalid_argument);
+    CHECK(timer->signatures() == waltz);
+  }
+  CHECK_NOTHROW(checkTimeSignatures(waltz));
+}
+
+TEST_CASE("a timer's time signatures change no anchor it sends") {
+  std::vector<AnchorRec> plain;
+  for (const bool signed_ : {false, true}) {
+    CAPTURE(signed_);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 133.0);
+    const auto log = place<AnchorLog>(graph);
+    graph.connect(timer.id, timer->transport(), log.id, log->in);
+    if (signed_) timer->setSignatures({{0.0, 7, 8}, {3.5, 3, 4}});
+    Engine engine(graph, 48000, 97);
+    timer->play();
+    render(engine, 10001, 97);
+    if (signed_) timer->setSignatures({{0.0, 6, 8}}); // while playing
+    timer->setTempo(90.0);
+    render(engine, 20011, 97);
+    timer->setPosition(5.25);
+    render(engine, 30011, 97);
+    timer->stop();
+    render(engine, 30107, 97);
+    REQUIRE(log->seen.size() == 4);
+    if (plain.empty()) plain = log->seen;
+    CHECK(log->seen == plain);
+  }
+}
+
 TEST_CASE("a timer and a clip play, change tempo, seek and stop at any block size") {
   for (const std::uint32_t block : kBlocks) {
     CAPTURE(block);

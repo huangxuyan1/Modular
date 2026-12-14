@@ -83,7 +83,10 @@ counter follows the playhead being dragged, as the piano roll's playhead does. A
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
 thousandth first, as the console writes it, so where the console names `2:1` the
-counter reads `2.1.1`, never `1.4.4`. A bar is four beats: a project is always in 4/4.
+counter reads `2.1.1`, never `1.4.4`. The window counts four beats to a bar: it does not
+read the [time signatures](daw.md#time-signatures) yet (automation ticket 11), so in a
+project given others from its console, its bars, and the positions its gestures send, are
+not the DAW's.
 The counter sits in a slot as wide as `999.4.4` with every digit the font's widest, so
 the Tempo field beside it stays put, playing or stopped, whatever the digits (past bar
 999 the slot widens). Only the counter reads this way: the console's replies, `status`

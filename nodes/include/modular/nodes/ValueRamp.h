@@ -19,10 +19,15 @@ class ValueRamp {
 public:
   static constexpr double kSeconds = 0.005;
 
+  // The ramp's length at a rate, in frames: at least one.
+  static std::uint32_t framesAt(double sampleRate) {
+    return static_cast<std::uint32_t>(
+        std::max(1.0, std::round(sampleRate * kSeconds)));
+  }
+
   // Called from prepare(): the next target() is the start value, with no ramp.
   void prepare(double sampleRate) {
-    frames_ = static_cast<std::uint32_t>(
-        std::max(1.0, std::round(sampleRate * kSeconds)));
+    frames_ = framesAt(sampleRate);
     started_ = false;
     remaining_ = 0;
   }

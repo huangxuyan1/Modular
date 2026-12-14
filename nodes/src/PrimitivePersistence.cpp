@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -18,9 +19,11 @@
 #include <vector>
 
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/LineNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/MixerNodes.h"
+#include "modular/nodes/ModulatorNodes.h"
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -161,8 +164,8 @@ private:
   const char* error_;
 };
 
-// modular.soundfont/1 SETTINGS: "loaded bank program voiceLimit", or "empty
-// voiceLimit" for a node with no soundfont, in classic-locale decimal.
+// modular.soundfont/1 and /2 SETTINGS: "loaded bank program voiceLimit", or
+// "empty voiceLimit" for a node with no soundfont, in classic-locale decimal.
 struct SoundFontSettings {
   std::optional<SoundFont::PresetNumber> preset; // none for an empty node
   std::uint32_t voiceLimit = 0;
@@ -184,10 +187,11 @@ SoundFontSettings soundFontSettings(const std::string& text) {
   return settings;
 }
 
-// modular.soundfont-link/1 SETTINGS: `linked "path" bank program voiceLimit`,
-// or `empty voiceLimit` for a node never given a file. The path is the linked
-// file's, relative to the graph file's folder, in UTF-8 with forward slashes
-// and std::quoted escaping; the numbers are classic-locale decimal.
+// modular.soundfont-link/1 and /2 SETTINGS: `linked "path" bank program
+// voiceLimit`, or `empty voiceLimit` for a node never given a file. The path
+// is the linked file's, relative to the graph file's folder, in UTF-8 with
+// forward slashes and std::quoted escaping; the numbers are classic-locale
+// decimal.
 struct SoundFontLinkSettings {
   std::optional<std::string> link; // none for an empty node
   SoundFont::PresetNumber preset;
@@ -256,10 +260,102 @@ std::string relativeLink(const std::filesystem::path& file,
   return link;
 }
 
-void requireSoundFontPorts(const Node& node) {
-  const std::array inputs{PortType::event(subtype::Midi)};
+// A soundfont node's own ports: `midi`, then its seven control inputs if it
+// has them, and `out`.
+void requireSoundFontPorts(const SoundFontNode& node) {
+  std::vector inputs{PortType::event(subtype::Midi)};
+  if (node.hasControlInputs())
+    inputs.insert(inputs.end(), SoundFontNode::kControlCount,
+                  PortType::value(subtype::Float));
   const std::array outputs{PortType::audio(2)};
   requirePorts(node, inputs, outputs);
+}
+
+// Each soundfont codec has two versions, which differ in the node's ports
+// alone: version 1 is a node without control inputs and version 2 one with
+// them, its saved input list holding the seven. A node saves as the version
+// it is, so a project saved before control inputs existed saves the same
+// bytes again.
+using SoundFontControls = SoundFontNode::Controls;
+
+bool isSoundFontNode(const Node& node, SoundFontControls controls) {
+  return typeid(node) == typeid(SoundFontNode) &&
+         static_cast<const SoundFontNode&>(node).hasControlInputs() ==
+             (controls == SoundFontControls::kInputs);
+}
+
+NodeContent saveWholeSoundFont(const Node& n) {
+  const auto& node = static_cast<const SoundFontNode&>(n);
+  requireSoundFontPorts(node);
+  // "empty" would drop the link and the preset the node still remembers.
+  if (!node.ready() && node.linked())
+    throw std::invalid_argument("save: linked soundfont file cannot be played");
+  std::ostringstream settings;
+  settings.imbue(std::locale::classic());
+  if (!node.ready()) {
+    settings << "empty " << node.voiceLimit();
+    return NodeContent{settings.str(), {}};
+  }
+  settings << "loaded " << node.bank() << ' ' << node.program() << ' '
+           << node.voiceLimit();
+  const auto bytes = std::as_bytes(node.soundFont().bytes());
+  return NodeContent{settings.str(), std::vector<std::byte>(bytes.begin(), bytes.end())};
+}
+
+NodeId restoreWholeSoundFont(Graph& g, NodeId id, const NodePorts& ports,
+                             const NodeContent& content, SoundFontControls controls) {
+  const auto settings = soundFontSettings(content.settings);
+  if (!settings.preset) {
+    if (!content.stored.empty())
+      throw std::invalid_argument("open: empty soundfont node has content");
+    g.restoreNode<SoundFontNode>(id, ports, controls);
+  } else {
+    std::vector<std::uint8_t> bytes(content.stored.size());
+    std::transform(content.stored.begin(), content.stored.end(), bytes.begin(),
+                   [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
+    // The same parser as a load, so a file that no longer parses fails here.
+    g.restoreNode<SoundFontNode>(id, ports, SoundFont::parse(bytes), controls);
+    static_cast<SoundFontNode&>(g.node(id))
+        .setPreset(settings.preset->bank, settings.preset->program);
+  }
+  static_cast<SoundFontNode&>(g.node(id)).setVoiceLimit(settings.voiceLimit);
+  return id;
+}
+
+NodeContent saveLinkedSoundFont(const Node& n, const std::filesystem::path& folder) {
+  const auto& node = static_cast<const SoundFontNode&>(n);
+  requireSoundFontPorts(node);
+  std::ostringstream settings;
+  settings.imbue(std::locale::classic());
+  if (node.linked()) {
+    // The link and the wanted preset, also while the file cannot be played.
+    settings << "linked " << std::quoted(relativeLink(node.linkedFile(), folder)) << ' '
+             << node.bank() << ' ' << node.program() << ' ' << node.voiceLimit();
+  } else if (node.ready()) {
+    throw std::invalid_argument("save: soundfont node has no linked file");
+  } else {
+    settings << "empty " << node.voiceLimit();
+  }
+  return NodeContent{settings.str(), {}};
+}
+
+NodeId restoreLinkedSoundFont(Graph& g, NodeId id, const NodePorts& ports,
+                              const NodeContent& content, const LinkedFiles& files,
+                              SoundFontControls controls) {
+  const auto settings = soundFontLinkSettings(content.settings);
+  if (!content.stored.empty())
+    throw std::invalid_argument("open: soundfont link has stored content");
+  g.restoreNode<SoundFontNode>(id, ports, controls);
+  auto& node = static_cast<SoundFontNode&>(g.node(id));
+  if (settings.link) {
+    const auto bytes = files.load(*settings.link);
+    node.restoreLink(
+        (files.folder / std::filesystem::u8path(*settings.link)).lexically_normal(),
+        bytes ? std::optional<std::span<const std::uint8_t>>(*bytes) : std::nullopt,
+        settings.preset.bank, settings.preset.program);
+  }
+  node.setVoiceLimit(settings.voiceLimit);
+  return id;
 }
 
 } // namespace
@@ -468,45 +564,18 @@ std::span<const NodeCodec> primitiveCodecs() {
 }
 
 std::span<const NodeCodec> soundFontCodecs() {
+  const auto codec = [](const char* kind, SoundFontControls controls) {
+    return NodeCodec{
+        kind, [controls](const Node& n) { return isSoundFontNode(n, controls); },
+        saveWholeSoundFont,
+        [controls](Graph& g, NodeId id, const NodePorts& ports,
+                   const NodeContent& content) {
+          return restoreWholeSoundFont(g, id, ports, content, controls);
+        }};
+  };
   static const NodeCodec codecs[]{
-    {"modular.soundfont/1",
-     [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const SoundFontNode&>(n);
-       requireSoundFontPorts(node);
-       // "empty" would drop the link and the preset the node still remembers.
-       if (!node.ready() && node.linked())
-         throw std::invalid_argument("save: linked soundfont file cannot be played");
-       std::ostringstream settings;
-       settings.imbue(std::locale::classic());
-       if (!node.ready()) {
-         settings << "empty " << node.voiceLimit();
-         return NodeContent{settings.str(), {}};
-       }
-       settings << "loaded " << node.bank() << ' ' << node.program() << ' '
-                << node.voiceLimit();
-       const auto bytes = std::as_bytes(node.soundFont().bytes());
-       return NodeContent{settings.str(),
-                          std::vector<std::byte>(bytes.begin(), bytes.end())};
-     },
-     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       const auto settings = soundFontSettings(content.settings);
-       if (!settings.preset) {
-         if (!content.stored.empty())
-           throw std::invalid_argument("open: empty soundfont node has content");
-         g.restoreNode<SoundFontNode>(id, ports);
-       } else {
-         std::vector<std::uint8_t> bytes(content.stored.size());
-         std::transform(content.stored.begin(), content.stored.end(), bytes.begin(),
-                        [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
-         // The same parser as a load, so a file that no longer parses fails here.
-         g.restoreNode<SoundFontNode>(id, ports, SoundFont::parse(bytes));
-         static_cast<SoundFontNode&>(g.node(id))
-             .setPreset(settings.preset->bank, settings.preset->program);
-       }
-       static_cast<SoundFontNode&>(g.node(id)).setVoiceLimit(settings.voiceLimit);
-       return id;
-     }},
+      codec("modular.soundfont/1", SoundFontControls::kHeld),
+      codec("modular.soundfont/2", SoundFontControls::kInputs),
   };
   return codecs;
 }
@@ -538,43 +607,17 @@ LinkedFiles linkedFilesBeside(const std::filesystem::path& graphFile) {
 std::vector<NodeCodec> soundFontLinkCodecs(LinkedFiles files) {
   if (!files.load)
     throw std::invalid_argument("persistence: a link codec needs a loader");
-  return {
-    {"modular.soundfont-link/1",
-     [](const Node& n) { return typeid(n) == typeid(SoundFontNode); },
-     [folder = files.folder](const Node& n) {
-       const auto& node = static_cast<const SoundFontNode&>(n);
-       requireSoundFontPorts(node);
-       std::ostringstream settings;
-       settings.imbue(std::locale::classic());
-       if (node.linked()) {
-         // The link and the wanted preset, also while the file cannot be played.
-         settings << "linked " << std::quoted(relativeLink(node.linkedFile(), folder))
-                  << ' ' << node.bank() << ' ' << node.program() << ' '
-                  << node.voiceLimit();
-       } else if (node.ready()) {
-         throw std::invalid_argument("save: soundfont node has no linked file");
-       } else {
-         settings << "empty " << node.voiceLimit();
-       }
-       return NodeContent{settings.str(), {}};
-     },
-     [files](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       const auto settings = soundFontLinkSettings(content.settings);
-       if (!content.stored.empty())
-         throw std::invalid_argument("open: soundfont link has stored content");
-       g.restoreNode<SoundFontNode>(id, ports);
-       auto& node = static_cast<SoundFontNode&>(g.node(id));
-       if (settings.link) {
-         const auto bytes = files.load(*settings.link);
-         node.restoreLink(
-             (files.folder / std::filesystem::u8path(*settings.link)).lexically_normal(),
-             bytes ? std::optional<std::span<const std::uint8_t>>(*bytes) : std::nullopt,
-             settings.preset.bank, settings.preset.program);
-       }
-       node.setVoiceLimit(settings.voiceLimit);
-       return id;
-     }},
+  const auto codec = [&files](const char* kind, SoundFontControls controls) {
+    return NodeCodec{
+        kind, [controls](const Node& n) { return isSoundFontNode(n, controls); },
+        [folder = files.folder](const Node& n) { return saveLinkedSoundFont(n, folder); },
+        [files, controls](Graph& g, NodeId id, const NodePorts& ports,
+                          const NodeContent& content) {
+          return restoreLinkedSoundFont(g, id, ports, content, files, controls);
+        }};
   };
+  return {codec("modular.soundfont-link/1", SoundFontControls::kHeld),
+          codec("modular.soundfont-link/2", SoundFontControls::kInputs)};
 }
 
 std::span<const NodeCodec> eventMergeCodecs() {
@@ -621,26 +664,73 @@ NodeId restoreClip(Graph& g, NodeId id, const NodePorts& ports,
   return g.restoreNode<ClipNode>(id, ports, start, length, std::move(entries), offset);
 }
 
+// Whether the timer holds 4/4 from beat 0 and no other time signature: the
+// list a timer saved before time signatures opens with.
+bool inFourFourAlone(const Node& n) {
+  const auto& signatures = static_cast<const TimerNode&>(n).signatures();
+  return signatures.size() == 1 && signatures[0] == TimeSignature{};
+}
+
+// A timer's SETTINGS in either version: its tempo with 17 significant digits.
+std::string timerSettings(const Node& n) {
+  const auto& node = static_cast<const TimerNode&>(n);
+  const std::array outputs{PortType::event(subtype::Transport)};
+  requirePorts(node, {}, outputs);
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << node.tempo();
+  return text.str();
+}
+
 } // namespace
 
 std::span<const NodeCodec> timelineCodecs() {
   static const NodeCodec codecs[]{
     // SETTINGS is the tempo in beats per minute with 17 significant digits;
-    // the position is where the user is, not what they authored.
+    // the position is where the user is, not what they authored. A timer in
+    // 4/4 alone saves version 1, with no CONTENT, the bytes it saved before it
+    // had time signatures; any other list saves version 2.
     {"modular.timer/1",
-     [](const Node& n) { return typeid(n) == typeid(TimerNode); },
+     [](const Node& n) { return typeid(n) == typeid(TimerNode) && inFourFourAlone(n); },
+     [](const Node& n) { return NodeContent{timerSettings(n), {}}; },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
+     }},
+    // CONTENT is "count", then "beat numerator denominator" per time signature
+    // change, beats with 17 significant digits. The timer checks the list as
+    // it checks one from any caller.
+    {"modular.timer/2",
+     [](const Node& n) { return typeid(n) == typeid(TimerNode) && !inFourFourAlone(n); },
      [](const Node& n) {
        const auto& node = static_cast<const TimerNode&>(n);
-       const std::array outputs{PortType::event(subtype::Transport)};
-       requirePorts(node, {}, outputs);
+       const auto settings = timerSettings(node);
        std::ostringstream text;
        text.imbue(std::locale::classic());
        text << std::setprecision(std::numeric_limits<double>::max_digits10)
-            << node.tempo();
-       return NodeContent{text.str(), {}};
+            << node.signatures().size() << '\n';
+       for (const auto& signature : node.signatures())
+         text << signature.beat << ' ' << signature.numerator << ' '
+              << signature.denominator << '\n';
+       return storedText(settings, text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
-       return g.restoreNode<TimerNode>(id, ports, setting<double>(content));
+       // The tempo, read as version 1 reads its SETTINGS alone.
+       const auto tempo = setting<double>(NodeContent{content.settings, {}});
+       ContentReader input(content);
+       const auto count = input.count();
+       std::vector<TimeSignature> signatures;
+       for (std::size_t i = 0; i < count; ++i) {
+         TimeSignature signature;
+         signature.beat = input.number<double>();
+         signature.numerator = input.number<std::uint32_t>();
+         signature.denominator = input.number<std::uint32_t>();
+         signatures.push_back(signature);
+       }
+       input.end();
+       checkTimeSignatures(signatures); // before the node is in the graph
+       const auto restored = g.restoreNode<TimerNode>(id, ports, tempo);
+       static_cast<TimerNode&>(g.node(restored)).setSignatures(std::move(signatures));
+       return restored;
      }},
     // CONTENT is "start length offset count", then "beat status data1 data2"
     // per entry, beats with 17 significant digits. The clip's constructor
@@ -788,6 +878,66 @@ std::span<const NodeCodec> mixerCodecs() {
   return codecs;
 }
 
+namespace {
+
+// A double as the line codec writes it, at the stream's precision, or "-inf".
+void writeLineNumber(std::ostream& text, double value) {
+  if (std::isinf(value) && value < 0) text << "-inf";
+  else text << value;
+}
+
+} // namespace
+
+std::span<const NodeCodec> lineCodecs() {
+  // CONTENT is "floor count", then "beat value shape tension" per point, with
+  // 17 significant digits and a value at minus infinity as -inf; the shape is
+  // 0 straight, 1 hold, 2 curve. The node's constructor refuses what checkLine
+  // refuses from any caller.
+  static const NodeCodec codecs[]{
+    {"modular.line/1",
+     [](const Node& n) { return typeid(n) == typeid(LineNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LineNode&>(n);
+       const std::array inputs{PortType::event(subtype::Transport)};
+       const std::array outputs{PortType::value(subtype::Float)};
+       requirePorts(node, inputs, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.floor() << ' ' << node.points().size() << '\n';
+       for (const auto& point : node.points()) {
+         text << point.beat << ' ';
+         writeLineNumber(text, point.value);
+         text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension
+              << '\n';
+       }
+       return storedText("", text.str());
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       if (!content.settings.empty())
+         throw std::invalid_argument("open: unexpected line settings");
+       ContentReader input(content);
+       const auto floor = input.number<double>();
+       const auto count = input.count();
+       std::vector<LinePoint> points;
+       for (std::size_t i = 0; i < count; ++i) {
+         LinePoint point;
+         point.beat = input.number<double>();
+         point.value = input.number<double>();
+         const auto shape = input.number<unsigned>();
+         if (shape > 2)
+           throw std::invalid_argument("open: a line point's shape is 0 to 2");
+         point.shape = static_cast<LineShape>(shape);
+         point.tension = input.number<double>();
+         points.push_back(point);
+       }
+       input.end();
+       return g.restoreNode<LineNode>(id, ports, std::move(points), floor);
+     }},
+  };
+  return codecs;
+}
+
 std::span<const NodeCodec> valueCodecs() {
   // The select's one setting is its switch, 0 for its first input and 1 for its
   // second. The sum's saved input list supplies its arity, order, ids and
@@ -836,6 +986,62 @@ std::span<const NodeCodec> valueCodecs() {
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        requireEmpty(content);
        return g.restoreNode<DecibelsToGainNode>(id, ports);
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> modulatorCodecs() {
+  static const NodeCodec codecs[]{
+    // SETTINGS is the wave's name: sine, triangle, square, rising-saw or
+    // falling-saw. Its rate and depth are value inputs, fed by whatever feeds
+    // them; the phase is execution state.
+    {"modular.lfo/1",
+     [](const Node& n) { return typeid(n) == typeid(LfoNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LfoNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{PortType::event(subtype::Transport), value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{LfoNode::nameOf(node.wave()), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto wave = LfoNode::waveNamed(content.settings);
+       if (!wave || !content.stored.empty())
+         throw std::invalid_argument("open: invalid lfo settings");
+       return g.restoreNode<LfoNode>(id, ports, *wave);
+     }},
+    // SETTINGS is "channels attack release", the times in milliseconds with 17
+    // significant digits. The envelope is execution state.
+    {"modular.envelope-follower/1",
+     [](const Node& n) { return typeid(n) == typeid(EnvelopeFollowerNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const EnvelopeFollowerNode&>(n);
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{PortType::event(subtype::Transport),
+                               PortType::audio(node.channels()), value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       std::ostringstream text;
+       text.imbue(std::locale::classic());
+       text << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << node.channels() << ' ' << node.attack() << ' ' << node.release();
+       return NodeContent{text.str(), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       SettingsReader input(content.settings, "open: invalid envelope follower settings");
+       std::uint32_t channels = 0;
+       double attack = 0.0, release = 0.0;
+       input.number(channels);
+       input.number(attack);
+       input.number(release);
+       input.end();
+       if (!content.stored.empty() || channels == 0 ||
+           !EnvelopeFollowerNode::validTime(attack) ||
+           !EnvelopeFollowerNode::validTime(release))
+         throw input.invalid();
+       return g.restoreNode<EnvelopeFollowerNode>(id, ports, channels, attack, release);
      }},
   };
   return codecs;
