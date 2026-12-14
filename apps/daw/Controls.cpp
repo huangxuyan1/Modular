@@ -14,6 +14,7 @@
 #include "Modulators.h"
 #include "Project.h"
 #include "Wiring.h"
+#include "modular/FromChars.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MixerNodes.h"
@@ -151,7 +152,7 @@ std::optional<double> decimal(const std::string& text) {
     return std::nullopt;
   double value = 0;
   const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
+  const auto result = modular::fromChars(text.data(), end, value);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
   return value;
 }

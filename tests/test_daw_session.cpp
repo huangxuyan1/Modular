@@ -1856,8 +1856,8 @@ TEST_CASE("play without a sound device says so") {
   Session session(Session::Options{512, {}, true});
   CHECK(session.run("play") == "error: play: there is no sound device\n");
   CHECK(session.run("status") == "bar 1:1, tempo 120, stopped\n");
-#ifndef _WIN32
-  // Real sound is Windows only.
+#if !defined(_WIN32) && !defined(__APPLE__)
+  // Real sound is Windows and macOS only.
   Session plain;
   CHECK(plain.run("play") == "error: play: there is no sound device\n");
 #endif

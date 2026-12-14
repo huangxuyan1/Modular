@@ -11,6 +11,8 @@
 #include "Project.h"
 #include "Transport.h"
 
+#include "modular/FromChars.h"
+
 namespace modular::daw {
 namespace {
 
@@ -139,7 +141,7 @@ double parsePosition(const std::string& text, const Bars& bars) {
     // Digits first: no sign, no "nan", no "inf".
     if (beatText.empty() || beatText[0] < '0' || beatText[0] > '9') return refuse();
     const auto end = beatText.data() + beatText.size();
-    const auto result = std::from_chars(beatText.data(), end, beat);
+    const auto result = modular::fromChars(beatText.data(), end, beat);
     if (result.ec != std::errc{} || result.ptr != end || !(beat >= 1.0)) return refuse();
   }
   const double length = bars.length(*bar);

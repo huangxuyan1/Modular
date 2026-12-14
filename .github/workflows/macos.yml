@@ -1,0 +1,47 @@
+# The macOS build (docs/macos.md): every target, the test suite, and daw_gui.app as one
+# universal (Apple silicon and Intel) application, zipped for a Mac checked by hand. Apart
+# from ci.yml, whose gate does not wait for it.
+name: macOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (universal)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure
+        run: >
+          cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+      - name: Build
+        run: cmake --build build/macos --parallel
+      # Tests labelled "desktop" open a real window; none of them build on macOS.
+      - name: Test
+        run: ctest --test-dir build/macos --output-on-failure --label-exclude desktop
+      # Each architecture of the program, and the bundle signed ad hoc as one, so macOS
+      # checks the whole of it; ditto keeps the executable's mode, which an artifact
+      # would lose.
+      - name: Package daw_gui.app
+        run: |
+          lipo -info build/macos/daw_gui.app/Contents/MacOS/daw_gui
+          codesign --force --deep --sign - build/macos/daw_gui.app
+          codesign --verify --deep --strict build/macos/daw_gui.app
+          mkdir -p build/package
+          ditto -c -k --keepParent build/macos/daw_gui.app build/package/daw_gui-macos.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daw_gui-macos-${{ github.sha }}
+          path: build/package/daw_gui-macos.zip
+          if-no-files-found: error

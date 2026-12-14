@@ -31,6 +31,7 @@
 #include "SignatureCommand.h"
 #include "Transport.h"
 #include "Views.h"
+#include "modular/FromChars.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFont.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -209,7 +210,7 @@ double parseTempo(const std::string& text) {
   double tempo = 0;
   const auto end = text.data() + text.size();
   const bool number = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
-                      std::from_chars(text.data(), end, tempo).ptr == end;
+                      modular::fromChars(text.data(), end, tempo).ptr == end;
   if (!number || !(tempo >= kSlowestTempo && tempo <= kFastestTempo))
     throw std::invalid_argument("tempo: must be from " + formatNumber(kSlowestTempo) +
                                 " to " + formatNumber(kFastestTempo) +
@@ -469,7 +470,7 @@ std::optional<double> decimal(const std::string& text) {
     return std::nullopt;
   double value = 0;
   const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
+  const auto result = modular::fromChars(text.data(), end, value);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
   return value;
 }
@@ -550,7 +551,7 @@ double parseBars(const std::string& text) {
   const auto end = text.data() + text.size();
   // Digits first: no sign, no "nan", no "inf".
   const bool number = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
-                      std::from_chars(text.data(), end, bars).ptr == end;
+                      modular::fromChars(text.data(), end, bars).ptr == end;
   if (!number || !(bars > 0 && bars <= kMostBars))
     throw std::invalid_argument("bars: must be more than 0 and at most " +
                                 formatNumber(kMostBars) + ": " + text);
@@ -671,7 +672,7 @@ double parseBeats(const std::string& text, bool withSign, int* sign = nullptr) {
   const auto begin = text.data() + from, end = text.data() + text.size();
   // Digits first: no sign, no "nan", no "inf".
   const bool number = begin < end && *begin >= '0' && *begin <= '9' &&
-                      std::from_chars(begin, end, beats).ptr == end;
+                      modular::fromChars(begin, end, beats).ptr == end;
   if (!number || !(beats > 0 && beats <= kMostBeats))
     throw std::invalid_argument("beats: must be more than 0 and at most " +
                                 formatNumber(kMostBeats) + ": " + text);

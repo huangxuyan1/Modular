@@ -1,6 +1,6 @@
 #include "Playback.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 #include <algorithm>
 
 #include "modular/Engine.h"
@@ -11,7 +11,7 @@
 
 namespace modular::daw {
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 namespace {
 
 // The private device graph's source: it hands on the one block the play loop
@@ -44,13 +44,14 @@ private:
   std::span<const float> left_, right_;
 };
 
-// The Windows default output: a private graph, a source wired into the
-// existing audio output node, never authored and never saved. Its Engine
+// The system's default output, WinMM's on Windows and Core Audio's on macOS: a
+// private graph, a source wired into the audio output node, never authored and
+// never saved. Its Engine
 // waits when the device queue is full, and so paces Play. It runs once the
 // device has played a block it was given.
-class WindowsDevice : public SoundDevice {
+class SystemDevice : public SoundDevice {
 public:
-  WindowsDevice(double sampleRate, std::uint32_t maxBlockFrames) {
+  SystemDevice(double sampleRate, std::uint32_t maxBlockFrames) {
     const auto sourceId = graph_.addNode<BlockSourceNode>();
     const auto outputId = graph_.addNode<nodes::AudioOutputNode>(2u);
     source_ = &static_cast<BlockSourceNode&>(graph_.node(sourceId));
@@ -90,7 +91,7 @@ private:
 OpenDevice defaultDevice() {
   return [](double sampleRate,
             std::uint32_t maxBlockFrames) -> std::unique_ptr<SoundDevice> {
-    return std::make_unique<WindowsDevice>(sampleRate, maxBlockFrames);
+    return std::make_unique<SystemDevice>(sampleRate, maxBlockFrames);
   };
 }
 #else

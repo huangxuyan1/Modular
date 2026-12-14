@@ -28,7 +28,9 @@ usage and exits with status 2. Closing the window sends `quit`, after asking abo
 unsaved changes (below), and `quit` typed in the console ends the program too.
 
 Build it with the normal Windows build ([windows.md](windows.md)); it is
-`build/windows/Debug/daw_gui.exe`. It builds on Windows only, never under Emscripten.
+`build/windows/Debug/daw_gui.exe`. On macOS it is `daw_gui.app`, which
+[macos.md](macos.md) describes, with what differs there. It never builds under
+Emscripten.
 
 ## The window
 
@@ -595,8 +597,9 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
-| The drawing code and the window's font | `Window`, `WindowEdits`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
+| The drawing code and the window's font | `Window`, `WindowEdits`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and the system's calls to find and map the font files | Windows, macOS |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
+| The program on macOS: a GLFW window drawn with OpenGL 3, AppKit's file choosers and drag and drop ([macos.md](macos.md)) | `main_glfw.cpp`, `SystemChoosers` (`daw_gui.app`) | Dear ImGui's GLFW and OpenGL 3 backends | macOS |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
 pixels and back, what is under the pointer) and the lines its gestures send (a ruler

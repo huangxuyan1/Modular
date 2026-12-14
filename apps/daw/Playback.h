@@ -17,8 +17,8 @@
 
 // Play: the project's own Engine run in step with a sound device, block by
 // block from the main output, as Bounce runs it into a file. The project
-// graph gains no device node; the device is the app's own, and on Windows it
-// is a private graph holding the Windows audio output node (DefaultDevice.cpp).
+// graph gains no device node; the device is the app's own, and on Windows and
+// macOS it is a private graph holding the audio output node (DefaultDevice.cpp).
 //
 // The device has a thread of its own and, by default, stays on: once open it
 // plays silence while stopped, and Play only hands it the song (docs/daw.md,
@@ -69,8 +69,8 @@ public:
 using OpenDevice = std::function<std::unique_ptr<SoundDevice>(
     double sampleRate, std::uint32_t maxBlockFrames)>;
 
-// The default sound device: the Windows default output on Windows, and
-// nothing elsewhere.
+// The default sound device: the system's default output on Windows and macOS,
+// and nothing elsewhere.
 OpenDevice defaultDevice();
 
 // The play loop and the sound device it plays on. Each turn makes one block,

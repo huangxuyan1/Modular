@@ -7,10 +7,11 @@ lists what the build fetches instead of committing.
 ## Dear ImGui
 
 The DAW's window, `daw_gui` (see [daw-gui.md](docs/daw-gui.md)), is drawn with
-Dear ImGui. On Windows, CMake fetches Dear ImGui release v1.93.1 at configure time, as
-the archive of commit `1ddd7ee13d12cf2663ca175141e38398fab39711` checked against its
-SHA-256 (`cmake/DearImGui.cmake`), and compiles its core, its `std::string` helper and
-its Win32, Direct3D 11 and null backends into `daw_gui` and its tests. No Dear ImGui
+Dear ImGui. On Windows and macOS, CMake fetches Dear ImGui release v1.93.1 at configure
+time, as the archive of commit `1ddd7ee13d12cf2663ca175141e38398fab39711` checked
+against its SHA-256 (`cmake/DearImGui.cmake`), and compiles its core, its `std::string`
+helper, its null backend and the platform's own backends, Win32 and Direct3D 11 or
+GLFW and OpenGL 3, into `daw_gui` and its tests. No Dear ImGui
 source is committed. The repository carries this licence as `LICENSE.txt`:
 
 ```
@@ -39,3 +40,36 @@ SOFTWARE.
 
 Dear ImGui's test engine, a separate repository under its own licence, is not fetched
 or used.
+
+## GLFW
+
+`daw_gui` on macOS ([macos.md](docs/macos.md)) opens its window with GLFW. CMake
+fetches GLFW release 3.4 at configure time, as the archive of commit
+`7b6aead9fb88b3623e3b3725ebb42670cbe4c579` checked against its SHA-256
+(`cmake/DearImGui.cmake`), and builds it as a static library into `daw_gui`. No GLFW
+source is committed. Its licence, the zlib licence, from `LICENSE.md`:
+
+```
+Copyright (c) 2002-2006 Marcus Geelnard
+
+Copyright (c) 2006-2019 Camilla Löwy
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would
+   be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not
+   be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source
+   distribution.
+```

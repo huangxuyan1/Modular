@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Bars.h"
+#include "modular/FromChars.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/SoundFont.h"
@@ -202,7 +203,7 @@ std::optional<T> wholeNumber(const std::string& text) {
     return std::nullopt;
   T value{};
   const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
+  const auto result = modular::fromChars(text.data(), end, value);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
   return value;
 }

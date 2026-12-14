@@ -853,7 +853,7 @@ TEST_CASE("the follower reads the beat at odd frames after Play and a seek, the 
     CHECK(first.beats[frame].first == frame);
     CHECK(first.beats[frame].second == doctest::Approx(frame / perBeat).epsilon(1e-12));
   }
-  for (const std::uint64_t frame : {kSeek, kSeek + 2, 2999ull}) {
+  for (const std::uint64_t frame : {kSeek, kSeek + 2, std::uint64_t{2999}}) {
     CAPTURE(frame);
     CHECK(first.beats[frame].second ==
           doctest::Approx(kSeekTo + (frame - kSeek) / perBeat).epsilon(1e-12));

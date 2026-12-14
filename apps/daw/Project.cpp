@@ -14,6 +14,7 @@
 #include "Mixer.h"
 #include "Transport.h"
 #include "Wiring.h"
+#include "modular/FromChars.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -86,7 +87,7 @@ std::optional<long long> orderOf(const Workspace& project, NodeId track) {
   if (!text || text->empty()) return std::nullopt;
   long long order = 0;
   const auto end = text->data() + text->size();
-  const auto result = std::from_chars(text->data(), end, order);
+  const auto result = modular::fromChars(text->data(), end, order);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
   return order;
 }

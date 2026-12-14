@@ -1,5 +1,6 @@
 #include "Fonts.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,6 +10,12 @@
 #include <windows.h>
 
 #include <shlobj.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <climits>
 #include <cstdint>
@@ -27,6 +34,7 @@ namespace daw_gui {
 // opened.
 class FontFiles::Mapped {
 public:
+#ifdef _WIN32
   explicit Mapped(const std::filesystem::path& path) : name_(path.filename().string()) {
     const HANDLE file =
         CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
@@ -49,6 +57,27 @@ public:
   ~Mapped() {
     if (bytes_) UnmapViewOfFile(bytes_);
   }
+#else
+  // The same with POSIX calls: the mapping keeps the file once it is closed.
+  explicit Mapped(const std::filesystem::path& path) : name_(path.filename().string()) {
+    const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return;
+    struct stat status {};
+    if (fstat(file, &status) == 0 && S_ISREG(status.st_mode) && status.st_size > 0 &&
+        status.st_size <= INT_MAX) {
+      void* view = mmap(nullptr, static_cast<std::size_t>(status.st_size), PROT_READ,
+                        MAP_PRIVATE, file, 0);
+      if (view != MAP_FAILED) {
+        bytes_ = static_cast<unsigned char*>(view);
+        size_ = static_cast<int>(status.st_size);
+      }
+    }
+    close(file);
+  }
+  ~Mapped() {
+    if (bytes_) munmap(bytes_, static_cast<std::size_t>(size_));
+  }
+#endif
   Mapped(const Mapped&) = delete;
   Mapped& operator=(const Mapped&) = delete;
 
@@ -93,17 +122,37 @@ struct Face {
   unsigned place;
 };
 
+#ifdef _WIN32
 // The toolkit sizes each face by its ascent and descent, so of a collection's faces
 // these are the ones whose characters come out Segoe UI's size: Yu Gothic UI has
 // Segoe UI's ascent and descent, and Microsoft YaHei's em comes within a hundredth of
 // Segoe UI's. Yu Gothic's own faces would come out a fifth bigger, and Microsoft YaHei
 // UI a twentieth. Yu Gothic UI is taken from the first of its files found: Regular,
 // Semilight, Light or Semibold.
-constexpr Face kSegoeUi[] = {{"segoeui.ttf", 0}};
+constexpr Face kInterface[] = {{"segoeui.ttf", 0}};                    // Segoe UI
 constexpr Face kChinese[] = {{"msyh.ttc", 0}};                         // Microsoft YaHei
 constexpr Face kJapanese[] = {{"YuGothM.ttc", 1}, {"YuGothR.ttc", 1}, // Yu Gothic UI
                                {"YuGothL.ttc", 1}, {"YuGothB.ttc", 2}};
 constexpr Face kKorean[] = {{"malgun.ttf", 0}};                        // Malgun Gothic
+#elif defined(__APPLE__)
+// macOS, in /System/Library/Fonts: San Francisco, the system's interface font, or
+// Helvetica; Hiragino Sans GB for Chinese, Hiragino Kaku Gothic for Japanese and
+// Apple SD Gothic Neo for Korean.
+constexpr Face kInterface[] = {{"SFNS.ttf", 0}, {"Helvetica.ttc", 0}};
+constexpr Face kChinese[] = {{"Hiragino Sans GB.ttc", 0}, {"STHeiti Light.ttc", 0}};
+constexpr Face kJapanese[] = {{"\xe3\x83\x92\xe3\x83\xa9\xe3\x82\xae\xe3\x83\x8e"
+                               "\xe8\xa7\x92\xe3\x82\xb4\xe3\x82\xb7\xe3\x83\x83"
+                               "\xe3\x82\xaf W3.ttc", 0}}; // ヒラギノ角ゴシック W3.ttc
+constexpr Face kKorean[] = {{"AppleSDGothicNeo.ttc", 0}};
+#else
+// Elsewhere, in /usr/share/fonts as Debian and its kin lay it out: DejaVu Sans, and
+// Noto Sans CJK's faces for Chinese, Japanese and Korean.
+constexpr Face kInterface[] = {{"truetype/dejavu/DejaVuSans.ttf", 0}};
+constexpr Face kChinese[] = {{"opentype/noto/NotoSansCJK-Regular.ttc", 2},
+                             {"truetype/wqy/wqy-microhei.ttc", 0}};
+constexpr Face kJapanese[] = {{"opentype/noto/NotoSansCJK-Regular.ttc", 0}};
+constexpr Face kKorean[] = {{"opentype/noto/NotoSansCJK-Regular.ttc", 1}};
+#endif
 
 // Kana, which Microsoft YaHei has as well, are drawn in Yu Gothic UI where it is
 // found: hiragana, katakana, katakana's phonetic extensions and half-width katakana.
@@ -151,27 +200,33 @@ bool addFace(ImFontAtlas& atlas, Found& found, float size, bool merged,
 
 FontFiles addWindowFont(ImFontAtlas& atlas, const std::filesystem::path& folder,
                         float size) {
-  Found segoeUi = findFace(folder, kSegoeUi);
+  Found interface = findFace(folder, kInterface);
   Found chinese = findFace(folder, kChinese);
   Found japanese = findFace(folder, kJapanese);
   Found korean = findFace(folder, kKorean);
-  if (!addFace(atlas, segoeUi, size, false)) atlas.AddFontDefault();
+  if (!addFace(atlas, interface, size, false)) atlas.AddFontDefault();
   addFace(atlas, chinese, size, true, japanese ? kKana : nullptr);
   addFace(atlas, japanese, size, true);
   addFace(atlas, korean, size, true);
 
   FontFiles files;
-  for (Found* found : {&segoeUi, &chinese, &japanese, &korean})
+  for (Found* found : {&interface, &chinese, &japanese, &korean})
     if (*found) files.files_.push_back(std::move(found->file));
   return files;
 }
 
 std::filesystem::path systemFontFolder() {
+#ifdef _WIN32
   PWSTR folder = nullptr;
   std::filesystem::path found;
   if (SHGetKnownFolderPath(FOLDERID_Fonts, 0, nullptr, &folder) == S_OK) found = folder;
   CoTaskMemFree(folder);
   return found;
+#elif defined(__APPLE__)
+  return "/System/Library/Fonts";
+#else
+  return "/usr/share/fonts";
+#endif
 }
 
 } // namespace daw_gui

@@ -3095,8 +3095,10 @@ namespace {
 int runCli(const std::string& arguments, const std::string& out) {
   auto command =
       std::string("\"") + DAW_CLI + "\" " + arguments + " > " + quoted(out) + " 2>&1";
+#ifdef _WIN32
   // cmd.exe drops the first and last quote of a line that starts with one.
   command = '"' + command + '"';
+#endif
   return std::system(command.c_str());
 }
 

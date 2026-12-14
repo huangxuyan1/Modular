@@ -1,3 +1,4 @@
+#include "modular/FromChars.h"
 #include "modular/GraphPersistence.h"
 
 #include <algorithm>
@@ -92,7 +93,7 @@ public:
     std::string text;
     T value{};
     if (!(input_ >> text)) throw std::invalid_argument("open: missing number");
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    const auto parsed = modular::fromChars(text.data(), text.data() + text.size(), value);
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
       throw std::invalid_argument("open: invalid number");
     return value;

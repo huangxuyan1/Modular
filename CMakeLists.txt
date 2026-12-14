@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
+# macOS 13.3 is the first whose C++ library writes a double with std::to_chars
+# (docs/macos.md). Set before project(), which reads it; other systems ignore it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS to run on")
 project(Modular CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -57,8 +60,9 @@ add_library(modular_recorder nodes/src/WavRecorderNode.cpp)
 target_link_libraries(modular_recorder PUBLIC modular_nodes)
 
 # Shared authoring and presentation, with no GUI dependency.
-add_library(modular_workspace workspace/src/GraphPersistence.cpp
-  workspace/src/GraphFiles.cpp workspace/src/Workspace.cpp)
+add_library(modular_workspace workspace/src/FromChars.cpp
+  workspace/src/GraphPersistence.cpp workspace/src/GraphFiles.cpp
+  workspace/src/Workspace.cpp)
 target_include_directories(modular_workspace PUBLIC workspace/include)
 target_link_libraries(modular_workspace PUBLIC modular_kernel)
 
@@ -175,6 +179,11 @@ if(WIN32)
   add_library(modular_windows_audio nodes/src/AudioOutputNode.cpp)
   target_link_libraries(modular_windows_audio PUBLIC modular_nodes PRIVATE winmm)
   target_link_libraries(modular_primitive_persistence PUBLIC modular_windows_audio)
+elseif(APPLE)
+  # The same node on Core Audio, for the DAW's sound device only (docs/macos.md).
+  add_library(modular_mac_audio nodes/src/AudioOutputNodeMac.cpp)
+  target_link_libraries(modular_mac_audio PUBLIC modular_nodes
+    PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 
 # --- milestone 1: offline render CLI ---
@@ -210,6 +219,9 @@ target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular
 if(WIN32)
   # Play's default device: the Windows audio output node in a private graph.
   target_link_libraries(modular_daw PRIVATE modular_windows_audio)
+elseif(APPLE)
+  # And on macOS, the Core Audio one.
+  target_link_libraries(modular_daw PRIVATE modular_mac_audio)
 endif()
 
 add_executable(daw_cli apps/daw/main.cpp)
@@ -225,8 +237,16 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp
   apps/daw_gui/Selection.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
-# The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
-if(WIN32 AND NOT EMSCRIPTEN)
+# The window itself, drawn with Dear ImGui: on Win32 and Direct3D 11 on Windows, and on
+# GLFW and OpenGL 3 on macOS (docs/macos.md), or on another system that asks for it.
+if(APPLE)
+  set(modular_glfw_window_default ON)
+else()
+  set(modular_glfw_window_default OFF)
+endif()
+option(MODULAR_DAW_GUI_GLFW "Build daw_gui on GLFW and OpenGL 3 where it is not Windows"
+  ${modular_glfw_window_default})
+if(NOT EMSCRIPTEN AND (WIN32 OR MODULAR_DAW_GUI_GLFW))
   include(cmake/DearImGui.cmake)
   # The drawing code, apart from the program, so a test runs it with no window.
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
@@ -234,13 +254,35 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
-  target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui
-    PRIVATE shell32 ole32)
+  target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui)
+endif()
+if(WIN32 AND NOT EMSCRIPTEN)
+  target_link_libraries(modular_daw_gui_window PRIVATE shell32 ole32)
   add_executable(daw_gui WIN32 apps/daw_gui/main.cpp)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window modular_imgui_win32_dx11
     shell32 ole32 uuid)
   target_compile_definitions(daw_gui PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+elseif(MODULAR_DAW_GUI_GLFW AND NOT EMSCRIPTEN)
+  # The same window on GLFW: on macOS an application bundle, daw_gui.app, whose file
+  # choosers are AppKit's; elsewhere a program whose choosers are zenity's.
+  add_executable(daw_gui MACOSX_BUNDLE apps/daw_gui/main_glfw.cpp)
+  target_link_libraries(daw_gui PRIVATE modular_daw_gui_window
+    modular_imgui_glfw_opengl3)
+  if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(daw_gui PRIVATE apps/daw_gui/SystemChoosersMac.mm)
+    target_link_libraries(daw_gui PRIVATE "-framework AppKit"
+      "-framework UniformTypeIdentifiers")
+    set_target_properties(daw_gui PROPERTIES
+      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/apps/daw_gui/Info.plist.in"
+      MACOSX_BUNDLE_BUNDLE_NAME daw_gui
+      MACOSX_BUNDLE_GUI_IDENTIFIER local.modular.daw-gui
+      MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1
+      MACOSX_BUNDLE_BUNDLE_VERSION 0.1)
+  else()
+    target_sources(daw_gui PRIVATE apps/daw_gui/SystemChoosersLinux.cpp)
+  endif()
 endif()
 
 add_executable(midi_cli apps/midi_cli/main.cpp)
@@ -292,12 +334,35 @@ endif()
 modular_web_exclusion_arguments(node_arguments ${node_excluded_cases})
 add_test(NAME node_tests COMMAND node_tests ${node_arguments})
 
+# The authoring tests run a graph on a worker, a std::jthread (GraphExecution.h). The
+# libc++ of some Xcode releases offers it only with -fexperimental-library; where
+# neither way builds it, the macOS build goes without these tests (docs/macos.md).
+include(CheckCXXSourceCompiles)
+set(modular_jthread_probe "#include <thread>
+int main() { std::jthread t([](std::stop_token) {}); }")
+check_cxx_source_compiles("${modular_jthread_probe}" MODULAR_HAS_JTHREAD)
+set(modular_jthread_options "")
+if(NOT MODULAR_HAS_JTHREAD)
+  set(CMAKE_REQUIRED_FLAGS -fexperimental-library)
+  set(CMAKE_REQUIRED_LINK_OPTIONS -fexperimental-library)
+  check_cxx_source_compiles("${modular_jthread_probe}" MODULAR_HAS_EXPERIMENTAL_JTHREAD)
+  unset(CMAKE_REQUIRED_FLAGS)
+  unset(CMAKE_REQUIRED_LINK_OPTIONS)
+  if(MODULAR_HAS_EXPERIMENTAL_JTHREAD)
+    set(modular_jthread_options -fexperimental-library)
+  else()
+    message(WARNING "No std::jthread in this C++ library: authoring_tests is not built")
+  endif()
+endif()
+if(MODULAR_HAS_JTHREAD OR MODULAR_HAS_EXPERIMENTAL_JTHREAD)
 add_executable(authoring_tests tests/test_authoring.cpp)
 target_include_directories(authoring_tests PRIVATE third_party/doctest)
 target_link_libraries(authoring_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence modular_midi)
 target_compile_definitions(authoring_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+target_compile_options(authoring_tests PRIVATE ${modular_jthread_options})
+target_link_options(authoring_tests PRIVATE ${modular_jthread_options})
 if(WIN32)
   target_link_libraries(authoring_tests PRIVATE modular_windows_audio)
 endif()
@@ -313,6 +378,7 @@ if(CMAKE_HOST_WIN32)
 endif()
 modular_web_exclusion_arguments(authoring_arguments ${authoring_excluded_cases})
 add_test(NAME authoring_tests COMMAND authoring_tests ${authoring_arguments})
+endif()
 
 # The timeline nodes' codecs, behind timelineCodecs().
 add_executable(timeline_persistence_tests tests/test_timeline_persistence.cpp)
@@ -375,6 +441,12 @@ if(WIN32)
   # Both open a real window: hosted CI excludes them with --label-exclude desktop.
   set_tests_properties(graph_editor_app graph_editor_gesture PROPERTIES LABELS desktop)
 endif()
+
+# The floating-point reader macOS reads numbers with, against std::from_chars.
+add_executable(from_chars_tests tests/test_from_chars.cpp)
+target_include_directories(from_chars_tests PRIVATE third_party/doctest)
+target_link_libraries(from_chars_tests PRIVATE modular_workspace)
+add_test(NAME from_chars_tests COMMAND from_chars_tests)
 
 add_executable(midi_file_tests tests/test_midi_file.cpp)
 target_include_directories(midi_file_tests PRIVATE third_party/doctest)
@@ -490,10 +562,12 @@ target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
 add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)
 # The real window's drawing code in process, with Dear ImGui's null backend performing
 # no output: keys typed into the console and the text it then draws. No window and no
-# graphics device, so hosted CI runs it.
-if(WIN32 AND NOT EMSCRIPTEN)
-  add_executable(daw_gui_window_tests tests/test_daw_gui_window.cpp
-    tests/test_daw_gui_fonts.cpp)
+# graphics device, so hosted CI runs it. The font tests read Windows' own fonts.
+if(TARGET modular_daw_gui_window)
+  add_executable(daw_gui_window_tests tests/test_daw_gui_window.cpp)
+  if(WIN32)
+    target_sources(daw_gui_window_tests PRIVATE tests/test_daw_gui_fonts.cpp)
+  endif()
   target_include_directories(daw_gui_window_tests PRIVATE third_party/doctest)
   target_link_libraries(daw_gui_window_tests PRIVATE modular_daw_gui_window
     modular_imgui_null)

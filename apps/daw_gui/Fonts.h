@@ -25,7 +25,8 @@ public:
   ~FontFiles();
 
   // The files' names, in the order the font looks in them for a glyph. Without
-  // Segoe UI, the toolkit's built-in font, which no file holds, comes first.
+  // the interface font, the toolkit's built-in font, which no file holds, comes
+  // first.
   std::vector<std::string> names() const;
 
 private:
@@ -35,14 +36,16 @@ private:
 };
 
 // Adds the window's one font to the atlas, `size` pixels high, from the font files in
-// `folder`: Segoe UI, the system's interface font, or without it the toolkit's built-in
-// font; and behind it, for the characters it lacks, Microsoft YaHei for Chinese, Yu
-// Gothic UI for Japanese and Malgun Gothic for Korean. A font whose file is not in the
+// `folder`: the system's interface font, or without it the toolkit's built-in font;
+// and behind it, for the characters it lacks, a Chinese, a Japanese and a Korean font.
+// On Windows they are Segoe UI, Microsoft YaHei, Yu Gothic UI and Malgun Gothic;
+// Fonts.cpp names those of macOS and of other systems. A font whose file is not in the
 // folder is left out. The atlas loads each glyph when it is first drawn.
 FontFiles addWindowFont(ImFontAtlas& atlas, const std::filesystem::path& folder,
                         float size);
 
 // The system's fonts folder, or an empty path when Windows does not name one.
+// /System/Library/Fonts on macOS and /usr/share/fonts elsewhere.
 std::filesystem::path systemFontFolder();
 
 } // namespace daw_gui

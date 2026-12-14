@@ -1,3 +1,4 @@
+#include "modular/FromChars.h"
 #include "modular/nodes/PrimitivePersistence.h"
 
 #include <algorithm>
@@ -52,7 +53,7 @@ public:
     T value{};
     if (!(input_ >> text))
       throw std::invalid_argument("open: missing stored node content");
-    const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+    const auto result = modular::fromChars(text.data(), text.data() + text.size(), value);
     if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
       throw std::invalid_argument("open: invalid stored node number");
     return value;
@@ -107,7 +108,7 @@ template <class T>
 T setting(const NodeContent& content) {
   T value{};
   const auto& text = content.settings;
-  const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+  const auto result = modular::fromChars(text.data(), text.data() + text.size(), value);
   if (!content.stored.empty() || result.ec != std::errc{} ||
       result.ptr != text.data() + text.size())
     throw std::invalid_argument("open: invalid primitive authored content");
@@ -144,7 +145,8 @@ public:
   }
   template <class T> void number(T& value) {
     const auto token = word();
-    const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
+    const auto result =
+        modular::fromChars(token.data(), token.data() + token.size(), value);
     if (token.empty() || result.ec != std::errc{} ||
         result.ptr != token.data() + token.size())
       throw invalid();

@@ -15,6 +15,8 @@
 #include "Project.h"
 #include "Views.h"
 
+#include "modular/FromChars.h"
+
 namespace modular::daw {
 namespace {
 
@@ -113,7 +115,7 @@ double parseTension(const std::string& text) {
   const auto first = text.size() > 1 && text[0] == '-' ? 1u : 0u;
   double tension = 0;
   const auto end = text.data() + text.size();
-  const auto read = std::from_chars(text.data(), end, tension);
+  const auto read = modular::fromChars(text.data(), end, tension);
   const bool number = text.size() > first && text[first] >= '0' && text[first] <= '9' &&
                       read.ec == std::errc{} && read.ptr == end;
   if (!number || !(tension >= -1.0 && tension <= 1.0))

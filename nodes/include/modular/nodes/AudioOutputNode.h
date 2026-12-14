@@ -9,7 +9,8 @@
 
 namespace modular::nodes {
 
-// Windows default-device sink. Buffered playback applies backpressure to the
+// The system's default-device sink: WinMM on Windows (AudioOutputNode.cpp), Core
+// Audio on macOS (AudioOutputNodeMac.cpp). Buffered playback applies backpressure to the
 // processing thread: run the Engine on an application worker, not the GUI thread
 // or a hard-realtime callback. No device vocabulary reaches the kernel.
 class AudioOutputNode : public Node {
