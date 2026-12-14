@@ -45,10 +45,15 @@ public:
   // The lanes' rows: their headers, their lines and their points, a drag's
   // preview in place of what it changes.
   void draw(ImDrawList* draw, const ArrangementView& arrangement);
+  // The tempo lane under the signature lane, while the song has one, drawn as
+  // a lane's row with its name, `tempo`, and the tempos at its top and foot
+  // beside it; its Re-enable is among drawButtons()'s.
+  void drawTempo(ImDrawList* draw, const ArrangementView& arrangement);
 
-  // The left button pressed on a lane's row (Hit::Kind::Automation): a point,
-  // a curve's handle or a new point, as PointDrag takes it. `modifier` (Ctrl)
-  // selects, `free` (Alt) places off the grid. Nothing while a line runs.
+  // The left button pressed on a lane's row (Hit::Kind::Automation) or on the
+  // tempo lane (TempoLane): a point, a curve's handle or a new point, as
+  // PointDrag takes it. `modifier` (Ctrl) selects, `free` (Alt) places off the
+  // grid. Nothing while a line runs.
   void press(const ArrangementView& arrangement, const Hit& hit, float x, float y,
              bool modifier, bool free);
   // The same on a lane the caller shows, such as the tempo lane.
@@ -58,14 +63,15 @@ public:
   void release();
   // Escape during a drag.
   void cancel() { drag_.cancel(); }
-  // The right button on a lane's row: on a point it removes the point; on a
-  // segment it opens the point's menu; anywhere else, and on the lane's
-  // header, it opens its control's menu.
+  // The right button on a lane's row, or the tempo lane: on a point it removes
+  // the point; on a segment it opens the point's menu; anywhere else, and on the
+  // lane's header or the tempo lane's name, it opens its control's menu.
   void rightClick(const ArrangementView& arrangement, const Hit& hit, float x, float y);
   // The same on a lane the caller shows.
   void rightClick(const ShownLane& lane, float x, float y);
 
   // Opens the control's menu, as its fader, its button or its lane's header do.
+  // The tempo lane's key opens the tempo's menu (tempoItems()).
   void openControlMenu(const LaneKey& control);
   // The menus opened here, in the toolkit window where they were opened.
   void drawMenus();
@@ -91,6 +97,16 @@ public:
   const std::set<modular::NodeId>& folded() const { return folded_; }
 
 private:
+  // The lane a hit is on: the tempo lane, or a track's lane by shownLane().
+  std::optional<ShownLane> shownAt(const ArrangementView& arrangement,
+                                   const Hit& hit) const;
+  // A lane's header, line and points: its row's line and points clipped to
+  // `visible`, its name and, while overridden, `overridden` in `header`.
+  void drawLane(ImDrawList* draw, const ShownLane& shown, const Area& header,
+                const Area& visible) const;
+  // An overridden lane's Re-enable, along the foot of its row, while it lies
+  // inside `visible`: the headers' column, or the tempo lane's name.
+  void drawReenable(const ShownLane& shown, const Area& visible);
   // The lane in the `lane`th row under the track in `row`, as shown now.
   std::optional<ShownLane> shownLane(const ArrangementView& arrangement, std::size_t row,
                                      std::size_t lane) const;
