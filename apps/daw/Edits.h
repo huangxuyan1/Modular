@@ -41,6 +41,12 @@ void removeTrack(Workspace& project, NodeId track);
 // change. An instrument without one, whose soundfont node feeds its audio
 // output directly, is given one there (addLevelStage); any other is left as it
 // is.
+//
+// The new node has control inputs (InstrumentControls.h), on the old one's
+// wires where it had them. An instrument made before control inputs gains its
+// seven controls here, each at rest and carrying its clips' controller
+// (wireDefaultControllers), so that from now on it hears its clips' pedal and
+// controllers.
 void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path& file,
                    nodes::SoundFont font, std::uint16_t bank, std::uint16_t program,
                    float gain);

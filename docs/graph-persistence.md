@@ -465,7 +465,9 @@ only the node's own ports, as the owned form does.
 **Two versions**, as the owned form has: `modular.soundfont-link/1` is a node without
 control inputs and `modular.soundfont-link/2` one with them, the same settings with
 the seven inputs in the saved port list. `soundFontLinkCodecs(...)` returns both, and
-a node saves as the version it is.
+a node saves as the version it is. The DAW saves a soundfont track made or given a new
+sound since automation ticket 09 as `/2`, and one made before it, which it leaves
+alone until `track sound`, as `/1`.
 
 Not built: collecting linked files into the graph's folder, searching for a file
 that moved, noticing that a file's contents changed, and sharing one loaded
@@ -610,8 +612,9 @@ Windows editor has no presentation for them, so its Open refuses such a graph wi
 | `modular.select/1` | The switch: `0` picks the first input, `1` the second | Empty |
 | `modular.sum/1` | Empty | Empty |
 | `modular.decibels-to-gain/1` | Empty | Empty |
+| `modular.product/1` | Empty | Empty |
 
-The decibels-to-gain node is its ports. The sum's saved input list supplies its arity,
+The decibels-to-gain node and the product (automation ticket 09) are their ports. The sum's saved input list supplies its arity,
 order, ids and names, as the any-set node's does, so a sum whose middle input was
 removed reopens with the same gap in its ids, and zero inputs reopens writing 0. What
 the nodes pass is execution state and is not saved. Open fails, and the caller's
@@ -685,6 +688,32 @@ The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
 Windows editor has no presentation for them, so its Open refuses such a graph with
 `open: unsupported node kind`, naming the kind. A client that saves them passes
 `modulatorCodecs()` beside the others, as the DAW does.
+
+### Controller representation
+
+Status: automation ticket 09 (`.scratch/automation/issues/09-controllers-reach-the-instrument.md`).
+
+`controllerCodecs()` holds the codec of the node in `ControllerNode.h` (see
+[Controller node](node-io.md#controller-node)), which a DAW track's controller
+modulations follow.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.controller/1` | The controllers it follows, in its outputs' order, named `cc0` to `cc127`, `pitch-bend` and `pressure`, one space apart; empty for none | Empty |
+
+For example, a new soundfont track's node, which follows the seven its instrument's
+controls carry, saves `cc64 cc1 cc7 cc10 cc11 pitch-bend pressure`. Its outputs are in
+the saved port list, one per controller, each named as its controller. What each
+controller holds is execution state and is never saved. Open fails, and the caller's
+graph stays as it was, on a name that names no controller (`cc128`, `cc01`, `64`), a
+controller named twice, a space too many or too few, outputs other than one per
+controller or not named as their controllers, stored content, and any saved port whose
+type is not the node's: a transport event input, a MIDI event input and float value
+outputs. Save refuses a node whose ports are not its own, and the codec matches the
+exact concrete type.
+
+The codec is outside `primitiveCodecs()` for the soundfont codec's reason; a client that
+saves controller nodes passes `controllerCodecs()` beside the others, as the DAW does.
 
 ## Edit calls and the journal
 

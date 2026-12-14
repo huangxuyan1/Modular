@@ -85,12 +85,14 @@ struct LaneView {
 };
 
 // A modulator of a control (Modulators.h), by its number among the control's
-// modulators, counted from 1. `kind` is "lfo" or "follower". Its settings: an
-// LFO's `wave` ("sine", "triangle", "square", "rising-saw" or "falling-saw",
-// empty for a follower), and a follower's `attack` and `release` in
-// milliseconds (0 for an LFO). Its own controls by their names, each listed
-// among the track's controls: `depth`, "pan.mod1.depth", and an LFO's `rate`,
-// "pan.mod1.rate" (empty for a follower).
+// modulators, counted from 1. `kind` is "lfo", "follower" or "controller". Its
+// settings: an LFO's `wave` ("sine", "triangle", "square", "rising-saw" or
+// "falling-saw", empty for any other), a follower's `attack` and `release` in
+// milliseconds (0 for any other), and the `controller` a controller
+// modulation follows ("cc64", "pitch-bend", "pressure"; empty for any other).
+// Its own controls by their names, each listed among the track's controls:
+// `depth`, "pan.mod1.depth", and an LFO's `rate`, "pan.mod1.rate" (empty for
+// any other).
 struct ModulatorView {
   std::size_t number = 0;
   std::string kind;
@@ -99,6 +101,7 @@ struct ModulatorView {
   double release = 0.0;
   std::string depth;
   std::string rate;
+  std::string controller;
 };
 
 // A control of a track (Controls.h), in the order the table lists them, each

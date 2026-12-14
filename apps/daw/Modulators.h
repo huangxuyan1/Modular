@@ -8,6 +8,7 @@
 
 #include "Controls.h"
 #include "modular/Workspace.h"
+#include "modular/nodes/ControllerNode.h"
 #include "modular/nodes/ModulatorNodes.h"
 
 // A control's modulators (docs/daw.md, "Modulators"): nodes in the control's
@@ -24,11 +25,22 @@
 // An LFO (nodes::LfoNode) follows the track's transport input; an envelope
 // follower (nodes::EnvelopeFollowerNode) follows it too and hears the track's
 // instrument output, before the strip, so a follower on the track's volume
-// never hears its own result. A modulator's output is its signal times its
-// depth, and its depth and an LFO's rate are controls of their own, read and
-// moved as every control is and named after the control they modulate:
-// `pan.mod1.depth`, `pan.mod1.rate`. A depth is in the modulated control's
-// units, decibels for a volume, so the sum adds it as it is.
+// never hears its own result. A controller modulation is a product
+// (nodes::ProductNode) of one output of the track's controller node
+// (nodes::ControllerNode) and its depth: the node, one per track, follows the
+// clips' MIDI, the merge's output that also feeds the instrument, and the
+// transport input, with an output for each controller its modulations follow.
+//
+//   clips --> merge --> controller node --cc1--> product --> (a control's sum)
+//                            ^                     ^
+//                     transport input        depth source
+//
+// A modulator's output is its signal times its depth, which the product
+// multiplies beside a controller node, and its depth and an LFO's rate are
+// controls of their own, read and moved as every control is and named after
+// the control they modulate: `pan.mod1.depth`, `pan.mod1.rate`. A depth is in
+// the modulated control's units, decibels for a volume, so the sum adds it as
+// it is.
 //
 // A modulator is numbered among its control's modulators, from 1, in the
 // order of the sum's inputs it feeds: a new one is last, and removing one
@@ -36,9 +48,9 @@
 // found by node types and wires alone, never by an annotation.
 namespace modular::daw {
 
-enum class ModulatorKind { Lfo, Follower };
+enum class ModulatorKind { Lfo, Follower, Controller };
 
-// "lfo" or "follower", and the kind such a word names.
+// "lfo", "follower" or "controller", and the kind such a word names.
 const char* modulatorKindName(ModulatorKind kind);
 std::optional<ModulatorKind> modulatorKindNamed(std::string_view word);
 
@@ -54,10 +66,12 @@ struct Modulator {
   // the control's sum it feeds.
   NodeId node = kNoNode;
   PortId sumInput = kNoPort;
-  // An LFO's wave; a follower's attack and release, in milliseconds.
+  // An LFO's wave; a follower's attack and release, in milliseconds; the
+  // controller a controller modulation follows.
   nodes::LfoNode::Wave wave = nodes::LfoNode::Wave::Sine;
   double attack = 0.0;
   double release = 0.0;
+  nodes::ControllerNode::Controller controller = 0;
 };
 
 // The rows a modulator's controls are read as: a depth, in the units of the
@@ -93,14 +107,37 @@ void appendModulatorControls(const Workspace& project, NodeId track,
 // for a control that is Absent or Unknown, with its refusal; for a follower
 // on a control whose wire leads into the track's instrument, which it would
 // hear; and for a track whose graph there lacks the transport input, or for a
-// follower the instrument output, it needs.
+// follower the instrument output, it needs. A controller modulation is added
+// by addControllerModulator.
 std::size_t addModulator(Workspace& project, NodeId track, const Control& control,
                          ModulatorKind kind);
+
+// Adds a modulation of the control by the clips' `controller`, at `depth`, 0
+// unless given, so nothing heard changes: a product of the track's controller
+// node's output for it and a depth source, into the control's sum. Makes the
+// controller node, fed by the track's MIDI merge and transport input, if the
+// track has none, and has it follow the controller if it does not. Builds the
+// control's chain first if it has none. Through the workspace's edit calls: a
+// structural edit. Returns its number. Throws, changing nothing it has not
+// changed through the edit calls, for a control that is Absent or Unknown,
+// with its refusal, and for one outside the track's own graph or a track that
+// canFollowControllers says cannot.
+std::size_t addControllerModulator(Workspace& project, NodeId track,
+                                   const Control& control,
+                                   nodes::ControllerNode::Controller controller,
+                                   float depth = 0.0f);
+
+// Whether the track's graph can hold a controller modulation: it has exactly
+// one transport input, and a controller node, at most one, or exactly one MIDI
+// merge for a new one to follow.
+bool canFollowControllers(const Workspace& project, NodeId track);
 
 // Removes the control's modulators numbered so, each with its depth and rate
 // and anything on them: every node that feeds only what goes, but the track's
 // boundaries and its instrument; and the sum inputs they fed. The chain stays.
-// A structural edit. Throws for a number the control has no modulator for.
+// The controller node goes with its last modulation, and stops following a
+// controller no modulation that stays follows. A structural edit. Throws for
+// a number the control has no modulator for.
 void removeModulators(Workspace& project, NodeId track, const Control& control,
                       const std::vector<std::size_t>& numbers);
 
@@ -126,7 +163,8 @@ bool setFollowerTime(Workspace& project, NodeId track, const Control& control,
 // Whether the control's wire leads into the track's instrument: its input is
 // the instrument's or inside it, or its input's node feeds the instrument
 // through the track's wires. A follower hears that instrument, so it may not
-// modulate such a control.
+// modulate such a control. The instrument is the one the track's clips play,
+// found by wires (InstrumentControls.h), or else the one declaring the role.
 bool leadsIntoInstrument(const Workspace& project, NodeId track, const Control& control);
 
 } // namespace modular::daw

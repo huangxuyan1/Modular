@@ -6,11 +6,15 @@
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
+#include <utility>
+#include <vector>
 
+#include "InstrumentControls.h"
 #include "Mixer.h"
 #include "Project.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/ControllerNode.h"
 #include "modular/nodes/Payloads.h"
 #include "modular/nodes/ValueNodes.h"
 
@@ -18,9 +22,12 @@ namespace modular::daw {
 namespace {
 
 using nodes::ConstFloatNode;
+using nodes::ControllerNode;
 using nodes::EnvelopeFollowerNode;
+using nodes::EventMergeNode;
 using nodes::GainNode;
 using nodes::LfoNode;
+using nodes::ProductNode;
 using nodes::SumNode;
 
 constexpr double kHighestFloat = std::numeric_limits<float>::max();
@@ -51,21 +58,6 @@ const std::vector<ControlKind>& depthKinds() {
   return kinds;
 }
 
-// The modulator kind of a node, if it is one.
-std::optional<ModulatorKind> kindOf(const Node& node) {
-  if (typeid(node) == typeid(LfoNode)) return ModulatorKind::Lfo;
-  if (typeid(node) == typeid(EnvelopeFollowerNode)) return ModulatorKind::Follower;
-  return std::nullopt;
-}
-
-// The output of a node of a modulator kind.
-PortId outOf(const Graph& graph, NodeId node) {
-  const auto kind = kindOf(graph.node(node));
-  if (!kind) throw std::logic_error("mod: the node is no modulator");
-  if (*kind == ModulatorKind::Lfo) return nodeAs<LfoNode>(graph, node).out();
-  return nodeAs<EnvelopeFollowerNode>(graph, node).out();
-}
-
 // The one wire into an input, if exactly one comes in.
 std::optional<Connection> wireInto(const Graph& graph, NodeId node, PortId port) {
   std::optional<Connection> found;
@@ -74,6 +66,52 @@ std::optional<Connection> wireInto(const Graph& graph, NodeId node, PortId port)
     if (found) return std::nullopt;
     found = wire;
   }
+  return found;
+}
+
+// The wire from a controller node's output into a product's `in`, if that is
+// what feeds it: a controller modulation.
+std::optional<Connection> controllerWireInto(const Graph& graph, NodeId product) {
+  const auto wire = wireInto(graph, product, nodeAs<ProductNode>(graph, product).in());
+  if (!wire || typeid(graph.node(wire->srcNode)) != typeid(ControllerNode))
+    return std::nullopt;
+  return wire;
+}
+
+// The modulator kind of a node, if it is one.
+std::optional<ModulatorKind> kindOf(const Graph& graph, NodeId id) {
+  const auto& node = graph.node(id);
+  if (typeid(node) == typeid(LfoNode)) return ModulatorKind::Lfo;
+  if (typeid(node) == typeid(EnvelopeFollowerNode)) return ModulatorKind::Follower;
+  if (typeid(node) == typeid(ProductNode) && controllerWireInto(graph, id))
+    return ModulatorKind::Controller;
+  return std::nullopt;
+}
+
+// The output of a node of a modulator kind.
+PortId outOf(const Graph& graph, NodeId node) {
+  const auto kind = kindOf(graph, node);
+  if (!kind) throw std::logic_error("mod: the node is no modulator");
+  if (*kind == ModulatorKind::Lfo) return nodeAs<LfoNode>(graph, node).out();
+  if (*kind == ModulatorKind::Controller) return nodeAs<ProductNode>(graph, node).out();
+  return nodeAs<EnvelopeFollowerNode>(graph, node).out();
+}
+
+// The nodes of type T in the graph.
+template <class T>
+std::vector<NodeId> nodesOf(const Graph& graph) {
+  std::vector<NodeId> found;
+  for (const auto id : graph.nodeIds())
+    if (typeid(graph.node(id)) == typeid(T)) found.push_back(id);
+  return found;
+}
+
+// The graph's MIDI merges: what the track's clips feed.
+std::vector<NodeId> midiMergesOf(const Graph& graph) {
+  std::vector<NodeId> found;
+  for (const auto id : nodesOf<EventMergeNode>(graph))
+    if (nodeAs<EventMergeNode>(graph, id).eventSubtype() == nodes::subtype::Midi)
+      found.push_back(id);
   return found;
 }
 
@@ -127,12 +165,18 @@ std::string modulatorName(const Control& control, std::size_t number) {
 }
 
 const char* modulatorKindName(ModulatorKind kind) {
-  return kind == ModulatorKind::Lfo ? "lfo" : "follower";
+  switch (kind) {
+  case ModulatorKind::Lfo: return "lfo";
+  case ModulatorKind::Follower: return "follower";
+  case ModulatorKind::Controller: return "controller";
+  }
+  return "lfo";
 }
 
 std::optional<ModulatorKind> modulatorKindNamed(std::string_view word) {
   if (word == "lfo") return ModulatorKind::Lfo;
   if (word == "follower") return ModulatorKind::Follower;
+  if (word == "controller") return ModulatorKind::Controller;
   return std::nullopt;
 }
 
@@ -153,7 +197,7 @@ bool modulatorsReadable(const Graph& graph, const Control& control) {
     const auto wire = wireInto(graph, control.sum, sum.in(i));
     if (!wire) return false;
     if (wire->srcNode == control.select) continue;
-    if (!kindOf(graph.node(wire->srcNode))) return false;
+    if (!kindOf(graph, wire->srcNode)) return false;
     if (graph.connectionsOf(wire->srcNode, outOf(graph, wire->srcNode)).size() != 1)
       return false;
   }
@@ -168,7 +212,7 @@ std::vector<Modulator> modulatorsOf(const Workspace& project, const Control& con
   for (std::uint32_t i = 0; i < sum.inputCount(); ++i) {
     const auto wire = wireInto(graph, control.sum, sum.in(i));
     if (!wire || wire->srcNode == control.select) continue;
-    const auto kind = kindOf(graph.node(wire->srcNode));
+    const auto kind = kindOf(graph, wire->srcNode);
     if (!kind) continue;
     Modulator modulator;
     modulator.kind = *kind;
@@ -177,6 +221,10 @@ std::vector<Modulator> modulatorsOf(const Workspace& project, const Control& con
     modulator.sumInput = sum.in(i);
     if (*kind == ModulatorKind::Lfo) {
       modulator.wave = nodeAs<LfoNode>(graph, wire->srcNode).wave();
+    } else if (*kind == ModulatorKind::Controller) {
+      const auto from = controllerWireInto(graph, wire->srcNode);
+      modulator.controller =
+          *nodeAs<ControllerNode>(graph, from->srcNode).controllerOf(from->srcPort);
     } else {
       const auto& follower = nodeAs<EnvelopeFollowerNode>(graph, wire->srcNode);
       modulator.attack = follower.attack();
@@ -201,6 +249,10 @@ std::vector<Control> modulatorControls(const Workspace& project, NodeId track,
                                  {path, modulator.node, lfo.depth()}));
     controls.push_back(controlAt(project, track, kRate, name + ".rate",
                                  {path, modulator.node, lfo.rate()}));
+  } else if (modulator.kind == ModulatorKind::Controller) {
+    const auto& product = nodeAs<ProductNode>(graph, modulator.node);
+    controls.push_back(controlAt(project, track, depth, name + ".depth",
+                                 {path, modulator.node, product.by()}));
   } else {
     const auto& follower = nodeAs<EnvelopeFollowerNode>(graph, modulator.node);
     controls.push_back(controlAt(project, track, depth, name + ".depth",
@@ -219,7 +271,10 @@ void appendModulatorControls(const Workspace& project, NodeId track,
 }
 
 bool leadsIntoInstrument(const Workspace& project, NodeId track, const Control& control) {
-  const auto instrument = instrumentOf(project, track);
+  // Found by wires, as its controls are, so a project stripped of its
+  // annotations refuses alike; by the role only where no clips play one.
+  auto instrument = controlledInstrument(project, track);
+  if (!instrument) instrument = instrumentOf(project, track);
   if (!instrument) return false;
   const auto& path = control.input.path;
   if (path.size() > 1 && path[0] == track && path[1] == *instrument) return true;
@@ -240,6 +295,8 @@ bool leadsIntoInstrument(const Workspace& project, NodeId track, const Control& 
 
 std::size_t addModulator(Workspace& project, NodeId track, const Control& control,
                          ModulatorKind kind) {
+  if (kind == ModulatorKind::Controller)
+    throw std::logic_error("mod: a controller modulation names its controller");
   if (control.shape == Control::Shape::Absent || control.shape == Control::Shape::Unknown)
     throw std::invalid_argument(control.refusal);
   const auto trackName = nameOf(project, {}, track);
@@ -296,6 +353,64 @@ std::size_t addModulator(Workspace& project, NodeId track, const Control& contro
   return modulatorsOf(project, *controlNamed(project, track, control.name)).size();
 }
 
+bool canFollowControllers(const Workspace& project, NodeId track) {
+  const auto& graph = project.graphAt({track});
+  if (transportInOf(graph) == kNoNode) return false;
+  const auto controllers = nodesOf<ControllerNode>(graph).size();
+  return controllers == 1 || (controllers == 0 && midiMergesOf(graph).size() == 1);
+}
+
+std::size_t addControllerModulator(Workspace& project, NodeId track,
+                                   const Control& control,
+                                   ControllerNode::Controller controller, float depth) {
+  if (control.shape == Control::Shape::Absent || control.shape == Control::Shape::Unknown)
+    throw std::invalid_argument(control.refusal);
+  if (!ControllerNode::valid(controller))
+    throw std::logic_error("mod: no controller " + std::to_string(controller));
+  const auto trackName = nameOf(project, {}, track);
+  const auto& path = control.input.path;
+  if (path != GraphPath{track} || !canFollowControllers(project, track))
+    throw std::invalid_argument("mod: " + trackName +
+                                " needs one transport input and one MIDI merge beside " +
+                                control.name + " for a controller to follow");
+
+  buildChain(project, track, control);
+  const auto chained = controlNamed(project, track, control.name);
+  if (!chained || chained->shape != Control::Shape::Chained)
+    throw std::logic_error("mod: " + control.name + " has no chain after building one");
+  const auto& graph = project.graphAt(path);
+  // The track's one controller node, made where it has none.
+  NodeId follower = kNoNode;
+  if (const auto found = nodesOf<ControllerNode>(graph); !found.empty()) {
+    follower = found[0];
+  } else {
+    const auto transport = transportInOf(graph);
+    const auto merge = midiMergesOf(graph).at(0);
+    follower = project.addNode<ControllerNode>(path);
+    const auto& made = nodeAs<ControllerNode>(graph, follower);
+    project.connect(path, transport, nodeAs<BoundaryNode>(graph, transport).port(),
+                    follower, made.transport());
+    project.connect(path, merge, nodeAs<EventMergeNode>(graph, merge).out(), follower,
+                    made.midi());
+  }
+  if (!nodeAs<ControllerNode>(graph, follower).follows(controller))
+    project.addPorts(path, follower, [controller](Graph& inner, NodeId node) {
+      static_cast<ControllerNode&>(inner.node(node)).follow(controller);
+    });
+  const auto source = project.addNode<ConstFloatNode>(path, depth);
+  const auto product = project.addNode<ProductNode>(path);
+  const auto& productNode = nodeAs<ProductNode>(graph, product);
+  project.connect(path, follower, nodeAs<ControllerNode>(graph, follower).out(controller),
+                  product, productNode.in());
+  project.connect(path, source, nodeAs<ConstFloatNode>(graph, source).value(), product,
+                  productNode.by());
+  const auto input = project.addPorts(path, chained->sum, [](Graph& inner, NodeId sum) {
+    static_cast<SumNode&>(inner.node(sum)).appendInput();
+  }).at(0);
+  project.connect(path, product, productNode.out(), chained->sum, input);
+  return modulatorsOf(project, *controlNamed(project, track, control.name)).size();
+}
+
 void removeModulators(Workspace& project, NodeId track, const Control& control,
                       const std::vector<std::size_t>& numbers) {
   const auto modulators = modulatorsOf(project, control);
@@ -329,7 +444,23 @@ void removeModulators(Workspace& project, NodeId track, const Control& control,
         }
       }
   }
+  // A controller node that stays stops following a controller whose output
+  // feeds only what goes.
+  std::vector<std::pair<NodeId, PortId>> unfollowed;
+  for (const auto id : nodesOf<ControllerNode>(graph)) {
+    if (going.count(id)) continue;
+    const auto& node = nodeAs<ControllerNode>(graph, id);
+    for (const auto controller : node.followed()) {
+      const auto out = node.out(controller);
+      bool fedGoing = false, fedOther = false;
+      for (const auto& wire : graph.connectionsOf(id, out))
+        if (wire.srcNode == id && wire.srcPort == out)
+          (going.count(wire.dstNode) ? fedGoing : fedOther) = true;
+      if (fedGoing && !fedOther) unfollowed.emplace_back(id, out);
+    }
+  }
   for (const auto node : going) project.deleteNodeWithConnections(path, node);
+  for (const auto& [node, out] : unfollowed) project.removePort(path, node, out);
   for (const auto input : inputs) project.removePort(path, control.sum, input);
 }
 
@@ -339,8 +470,9 @@ bool setWave(Workspace& project, NodeId track, const Control& control,
   const auto& modulator = numbered(project, track, control, modulators, number);
   if (modulator.kind != ModulatorKind::Lfo)
     throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
-                                modulatorName(control, number) +
-                                " is a follower, which has no wave");
+                                modulatorName(control, number) + " is a " +
+                                modulatorKindName(modulator.kind) +
+                                ", which has no wave");
   if (modulator.wave == wave) return false;
   const auto step = [](LfoNode::Wave to) {
     return [to](Graph& graph, NodeId node) {
@@ -362,9 +494,10 @@ bool setFollowerTime(Workspace& project, NodeId track, const Control& control,
   const auto& modulator = numbered(project, track, control, modulators, number);
   const std::string what = followerTimeName(time);
   if (modulator.kind != ModulatorKind::Follower)
-    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
-                                modulatorName(control, number) +
-                                " is an lfo, which has no " + what);
+    throw std::invalid_argument(
+        "mod: " + nameOf(project, {}, track) + ' ' + modulatorName(control, number) +
+        (modulator.kind == ModulatorKind::Lfo ? " is an lfo" : " is a controller") +
+        ", which has no " + what);
   if (!EnvelopeFollowerNode::validTime(milliseconds))
     throw std::invalid_argument("mod: " + what + " is from 0 to " +
                                 formatNumber(EnvelopeFollowerNode::kLongest) + " ms");

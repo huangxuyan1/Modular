@@ -157,7 +157,9 @@ constexpr HelpLine kHelp[] = {
     {kTempoLaneUsage, "adds a tempo lane at the tempo, removes it, or plays it again"},
     {kTempoPointsUsage, "lists the tempo lane's points by number"},
     {kTempoPointUsage, "edits the tempo lane's points, in beats per minute, as a lane's"},
-    {kModAddUsage, "adds an LFO or an envelope follower to the control, at depth 0"},
+    {kModAddUsage,
+     "adds an LFO, an envelope follower or a clip's controller to the control, at "
+     "depth 0"},
     {kModRemoveUsage, "removes the control's modulators and what is on their controls"},
     {kModWaveUsage,
      "sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw"},

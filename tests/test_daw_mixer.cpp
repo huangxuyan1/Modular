@@ -457,7 +457,9 @@ ConstFloatNode* levelSource(Session& session, NodeId track) {
   CHECK(as<BoundaryNode>(graph, out[0].dstNode).direction() == BoundaryDirection::Output);
   const auto source = into(graph, next, gain.gain());
   REQUIRE(source);
-  CHECK(graph.nodeCount() == 5);
+  // With control inputs, an input boundary for each of the seven
+  // (test_daw_instrument_controls.cpp).
+  CHECK(graph.nodeCount() == (font.hasControlInputs() ? 12u : 5u));
   return &static_cast<ConstFloatNode&>(graph.node(source->srcNode));
 }
 
@@ -1330,10 +1332,12 @@ TEST_CASE("an instrument of another shape is given no level stage") {
   CHECK(runOk(old, "track sound Keys " + font) ==
         "Keys plays soundfont tone.sf2, preset 0:0\n");
   CHECK_FALSE(daw::levelPlaceOf(old.workspace(), keys));
-  CHECK(instrumentGraph(old, keys).nodeCount() == 3);
+  // No stage; only the input boundaries of its seven controls, which every
+  // soundfont node track sound makes has (test_daw_instrument_controls.cpp).
+  CHECK(instrumentGraph(old, keys).nodeCount() == 3 + 7);
   CHECK(daw::instrumentGainOf(old.workspace(), keys) == 1.0f);
   CHECK_FALSE(daw::addLevelStage(old.workspace(), keys, 2.0f));
-  CHECK(instrumentGraph(old, keys).nodeCount() == 3);
+  CHECK(instrumentGraph(old, keys).nodeCount() == 3 + 7);
 }
 
 TEST_CASE("an audition sounds at its track's level, with a level stage or without") {

@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <typeinfo>
 
+#include "InstrumentControls.h"
 #include "Lanes.h"
 #include "Mixer.h"
 #include "Modulators.h"
@@ -54,8 +55,18 @@ std::optional<ControlInput> stripInput(const Workspace& project, NodeId track,
   return ControlInput{{track}, node, (nodeAs<T>(inner, node).*port)()};
 }
 
+// --- the table's rows: a soundfont instrument's controls (InstrumentControls.h) ---
+
+// The input on the instrument's face named as the soundfont node's control `I`.
+template <std::size_t I>
+std::optional<ControlInput> instrumentRow(const Workspace& project, NodeId track,
+                                          std::string& absent) {
+  return instrumentInput(project, track, kInstrumentPorts[I], absent);
+}
+
 // The table. Solo is not a control: the DAW keeps it out of automation as a
-// listening switch.
+// listening switch. The instrument's rest at General MIDI's power-on values,
+// the ones a soundfont node without control inputs holds.
 const ControlKind kTable[] = {
     {"volume", "dB", kMinusInfinity, kLoudestVolume, 0.0, false, UnitNode::DecibelsToGain,
      stripInput<GainNode, &StripPlace::volume, &GainNode::gain>},
@@ -63,6 +74,20 @@ const ControlKind kTable[] = {
      stripInput<PanNode, &StripPlace::pan, &PanNode::pan>},
     {"mute", "flag", 0.0, 1.0, 0.0, true, UnitNode::None,
      stripInput<MuteSoloGateNode, &StripPlace::gate, &MuteSoloGateNode::mute>},
+    {"instrument.sustain", "flag", 0.0, 1.0, 0.0, true, UnitNode::None, instrumentRow<0>,
+     false},
+    {"instrument.mod-wheel", "", 0.0, 127.0, 0.0, false, UnitNode::None, instrumentRow<1>,
+     false},
+    {"instrument.volume", "", 0.0, 127.0, 100.0, false, UnitNode::None, instrumentRow<2>,
+     false},
+    {"instrument.pan", "", 0.0, 127.0, 64.0, false, UnitNode::None, instrumentRow<3>,
+     false},
+    {"instrument.expression", "", 0.0, 127.0, 127.0, false, UnitNode::None,
+     instrumentRow<4>, false},
+    {"instrument.pitch-bend", "", -8192.0, 8191.0, 0.0, false, UnitNode::None,
+     instrumentRow<5>, false},
+    {"instrument.pressure", "", 0.0, 127.0, 0.0, false, UnitNode::None, instrumentRow<6>,
+     false},
 };
 
 // --- values: what a value source holds -------------------------------------------
@@ -235,7 +260,9 @@ Control controlAt(const Workspace& project, NodeId track, const ControlKind& kin
 std::vector<Control> controlsOf(const Workspace& project, NodeId track) {
   std::vector<Control> controls;
   for (const auto& kind : kTable) {
-    controls.push_back(controlOf(project, track, kind));
+    auto control = controlOf(project, track, kind);
+    if (control.shape == Control::Shape::Absent && !kind.listedWhenAbsent) continue;
+    controls.push_back(std::move(control));
     appendModulatorControls(project, track, Control(controls.back()), controls);
   }
   return controls;

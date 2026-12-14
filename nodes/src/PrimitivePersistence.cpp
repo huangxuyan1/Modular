@@ -14,11 +14,13 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <typeinfo>
 #include <vector>
 
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/ControllerNode.h"
 #include "modular/nodes/LineNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
@@ -1041,6 +1043,19 @@ std::span<const NodeCodec> valueCodecs() {
        requireEmpty(content);
        return g.restoreNode<DecibelsToGainNode>(id, ports);
      }},
+    {"modular.product/1",
+     [](const Node& n) { return typeid(n) == typeid(ProductNode); },
+     [](const Node& node) {
+       const auto value = PortType::value(subtype::Float);
+       const std::array inputs{value, value};
+       const std::array outputs{value};
+       requirePorts(node, inputs, outputs);
+       return NodeContent{};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       requireEmpty(content);
+       return g.restoreNode<ProductNode>(id, ports);
+     }},
   };
   return codecs;
 }
@@ -1096,6 +1111,54 @@ std::span<const NodeCodec> modulatorCodecs() {
            !EnvelopeFollowerNode::validTime(release))
          throw input.invalid();
        return g.restoreNode<EnvelopeFollowerNode>(id, ports, channels, attack, release);
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> controllerCodecs() {
+  // SETTINGS is the controllers it follows, in its outputs' order, each named
+  // as the node names it and one space apart: "cc64 cc1 pitch-bend", or empty
+  // for none. Each output is one of them, named so; what each holds is
+  // execution state.
+  static const NodeCodec codecs[]{
+    {"modular.controller/1",
+     [](const Node& n) { return typeid(n) == typeid(ControllerNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const ControllerNode&>(n);
+       const std::array inputs{PortType::event(subtype::Transport),
+                               PortType::event(subtype::Midi)};
+       const std::vector outputs(node.followed().size(), PortType::value(subtype::Float));
+       requirePorts(node, inputs, outputs);
+       std::string settings;
+       for (const auto controller : node.followed()) {
+         if (!settings.empty()) settings += ' ';
+         settings += ControllerNode::nameOf(controller);
+       }
+       return NodeContent{settings, {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto invalid = [] {
+         return std::invalid_argument("open: invalid controller node settings");
+       };
+       if (!content.stored.empty()) throw invalid();
+       std::vector<ControllerNode::Controller> followed;
+       const auto& text = content.settings;
+       for (std::size_t from = 0; !text.empty() && from <= text.size();) {
+         const auto space = std::min(text.find(' ', from), text.size());
+         const auto word = std::string_view(text).substr(from, space - from);
+         const auto controller = ControllerNode::controllerNamed(word);
+         if (!controller ||
+             std::find(followed.begin(), followed.end(), *controller) != followed.end())
+           throw invalid();
+         followed.push_back(*controller);
+         from = space + 1;
+       }
+       if (followed.size() != ports.outputs.size()) throw invalid();
+       for (std::size_t i = 0; i < followed.size(); ++i)
+         if (ports.outputs[i].name != ControllerNode::nameOf(followed[i]))
+           throw invalid();
+       return g.restoreNode<ControllerNode>(id, ports, followed);
      }},
   };
   return codecs;

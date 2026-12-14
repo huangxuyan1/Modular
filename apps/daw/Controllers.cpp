@@ -9,6 +9,7 @@
 
 #include "Notes.h"
 #include "Project.h"
+#include "modular/nodes/ControllerNode.h"
 
 namespace modular::daw {
 namespace {
@@ -22,9 +23,9 @@ constexpr int kBendCentre = 8192;
 
 // Where a controller is counted among them all: cc0 to cc127 by their numbers,
 // then the pitch bend, then the channel pressure.
-constexpr std::size_t kPitchBendPlace = 128;
-constexpr std::size_t kPressurePlace = 129;
-constexpr std::size_t kPlaces = 130;
+constexpr std::size_t kPitchBendPlace = nodes::ControllerNode::kPitchBend;
+constexpr std::size_t kPressurePlace = nodes::ControllerNode::kPressure;
+constexpr std::size_t kPlaces = nodes::ControllerNode::kControllers;
 
 // The controller the message sets, if any.
 std::optional<Controller> controllerOf(const MidiMsg& message) {
@@ -144,25 +145,17 @@ std::vector<Entry> without(const std::vector<Entry>& entries,
 
 } // namespace
 
+// Named as the controller node names them, by their places there, which are
+// the places here.
 std::optional<Controller> controllerNamed(const std::string& word) {
-  if (word == "pitch-bend") return Controller{Controller::Kind::PitchBend};
-  if (word == "pressure") return Controller{Controller::Kind::Pressure};
-  if (word.size() < 3 || word.compare(0, 2, "cc") != 0) return std::nullopt;
-  const auto digits = word.substr(2);
-  // As printed: no leading zero but in cc0.
-  if (digits.size() > 1 && digits[0] == '0') return std::nullopt;
-  const auto number = wholeNumber<int>(digits);
-  if (!number || *number > 127) return std::nullopt;
-  return Controller{Controller::Kind::Change, *number};
+  const auto named = nodes::ControllerNode::controllerNamed(word);
+  if (!named) return std::nullopt;
+  return controllerAt(*named);
 }
 
 std::string controllerName(Controller controller) {
-  switch (controller.kind) {
-  case Controller::Kind::PitchBend: return "pitch-bend";
-  case Controller::Kind::Pressure: return "pressure";
-  case Controller::Kind::Change: break;
-  }
-  return "cc" + std::to_string(controller.number);
+  return nodes::ControllerNode::nameOf(
+      static_cast<nodes::ControllerNode::Controller>(place(controller)));
 }
 
 int leastValue(Controller controller) {

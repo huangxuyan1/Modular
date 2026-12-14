@@ -115,7 +115,8 @@ std::string controlValueText(const ControlView& control) {
 namespace {
 
 // "modulators none", or each modulator by number with its kind and settings:
-// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms".
+// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms, mod3
+// controller cc1".
 std::string modulatorsText(const ControlView& control) {
   if (control.modulators.empty()) return "modulators none";
   std::string text = "modulators ";
@@ -125,6 +126,8 @@ std::string modulatorsText(const ControlView& control) {
     if (modulator.kind == "follower")
       text += " attack " + formatNumber(modulator.attack) + " ms release " +
               formatNumber(modulator.release) + " ms";
+    else if (modulator.kind == "controller")
+      text += ' ' + modulator.controller;
     else
       text += ' ' + modulator.wave;
   }
