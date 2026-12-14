@@ -89,14 +89,20 @@ so each command is recorded in the journal (see [Undo and redo](#undo-and-redo))
 A beat is a quarter note and a position is kept in beats. A bar exists only in the
 views and in what the user types, read through the project's
 [time signatures](#time-signatures); a new project is in 4/4, four beats to a bar. A
-position is typed as a bar, `9`, or as a bar and a beat, `9:3`, both counted from 1;
-the beat may have a fraction, `9:2.5`, and lies from 1 to below 1 plus the bar's
-beats: below 5 in 4/4, below 4 in 3/4 and 6/8, below 4.5 in 7/8, and below 3 in a
-short bar of 2 beats. The beat in a bar is the quarter note in every signature, the
-beat that positions, note lengths and the tempo count, so the eighth notes of a bar of
-6/8 are its beats 1, 1.5, 2 and on to 3.5. A beat past its bar's end is refused with
-the bar's beats: `error: position: bar 10 holds beats from 1 to below 4: 10:4`.
-Positions print the same way, to a thousandth of a beat.
+position is typed as a bar, `9`, or as a bar and a beat, `9:3`, both counted from 1.
+The beat after the colon is the bar's own beat, the note its signature's denominator
+names: a quarter note in 4/4 and 3/4, an eighth in 6/8 and 7/8, a half note in 2/2. So
+`9:4` in a bar of 6/8 is its fourth eighth, a beat and a half after the bar line. That
+beat may have a fraction of its own, `9:4.5`, halfway through the fourth eighth, and
+lies from 1 to below 1 plus the bar's own beats: below 5 in 4/4, below 4 in 3/4, below
+7 in 6/8, below 8 in 7/8, below 3 in 2/2, and below 5 in a short bar of 6/8 that holds
+4 eighths. Note lengths, a clip's length in bars and the tempo are not positions: a
+note's length is in beats, quarter notes, in every signature. A beat past its bar's end
+is refused with the bar's own beats:
+`error: position: bar 10 holds beats from 1 to below 7: 10:7` in 6/8. Positions print
+the same way, to a thousandth of the bar's own beat, or of a beat where the bar's own
+beat is longer, so every 32nd note prints exactly and reads back to its beat: a 32nd
+note into a bar of 2/2 is `9:1.0625`.
 
 ## The session and the program
 
@@ -143,6 +149,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `mod add <track> <control> lfo\|follower` | Adds an LFO or an envelope follower to the control, at depth 0 (see [Modulators](#modulators)) |
 | `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
+| `mod attack <track> <control> <modulator> <milliseconds>` | Sets a follower's attack, from 0 to 10000 milliseconds |
+| `mod release <track> <control> <modulator> <milliseconds>` | Sets a follower's release, from 0 to 10000 milliseconds |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
@@ -811,19 +819,28 @@ mute: off, lane none, modulators none
   follower on the track's volume never hears its own result. Its signal, from 0 to 1,
   full scale being 1, rises with an attack of 10 ms and falls with a release of 150 ms;
   it starts at rest at Play, a seek and a loop's wrap, so a bounce does not depend on
-  what was played before. Its attack and release are settings, saved, that no command
-  sets yet. It is refused on any control whose wire leads into the instrument it hears,
-  saying why: `error: mod: a follower hears Keys's instrument, which instrument.pan
-  feeds`. No control of today's table does; the instrument's controls will.
+  what was played before. `mod attack` and `mod release` set its two times. It is
+  refused on any control whose wire leads into the instrument it hears, saying why:
+  `error: mod: a follower hears Keys's instrument, which instrument.pan feeds`. No
+  control of today's table does; the instrument's controls will.
 - **`mod remove <track> <control> <modulators>`** removes modulators, named by number
   as notes are, `2`, `1,3` or `2-4`, each with its depth and rate and anything on them,
   their own modulators included. The control keeps its chain, which passes the
   hand-set value bit for bit.
 - **`mod wave <track> <control> <modulator> <wave>`** sets an LFO's wave, and is
   refused for a follower, which has none.
+- **`mod attack <track> <control> <modulator> <milliseconds>`** and **`mod release ...`**
+  set a follower's attack and release, from 0 to 10000 milliseconds, 0 taking the
+  envelope to each sample at once: `mod attack Keys volume 1 2` replies `Keys
+  volume.mod1 attack 2 ms`. A time is a plain decimal, no exponent. They are refused
+  for an LFO, which has neither, and for a time out of range: `error: mod: attack is
+  from 0 to 10000 ms: 20000`. The two times
+  are settings of the follower, not controls: they take no lane and no modulator, as
+  a wave takes none, and `controls` and `view` print them with the follower.
 - Each command is one step of undo, refuses what it cannot do and changes nothing then,
-  and is no step of undo when it changes nothing, as a wave the LFO already has. While
-  playing, a depth, a rate and a wave are value changes and build no Engine; adding or
+  and is no step of undo when it changes nothing, as a wave the LFO already has or a
+  time the follower already holds. While playing, a depth, a rate, a wave, an attack and
+  a release are value changes and build no Engine; adding or
   removing a modulator is a structural edit, and the next Engine carries the running
   nodes over, the new modulator starting from the timer's place anchor
   ([Editing while playing](#editing-while-playing)).
@@ -1283,17 +1300,18 @@ undid track add Pad sounds/pad.sf2
   are set between two blocks and build no Engine; the lane works its value out again
   at its next block, from the anchor it follows. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
-- **Modulators.** `set` on a depth or a rate and `mod wave` are value changes, taken at
-  the next block. `mod add` and `mod remove` are structural edits; a new modulator
-  starts following at the timer's place anchor, an LFO at the beat there times its
-  rate and a follower at rest, and steps on a grid counted from that anchor.
+- **Modulators.** `set` on a depth or a rate, `mod wave`, `mod attack` and `mod release`
+  are value changes, taken at the next block. `mod add` and `mod remove` are
+  structural edits; a new modulator starts following at the timer's place anchor, an
+  LFO at the beat there times its rate and a follower at rest, and steps on a grid
+  counted from that anchor.
 - **The tempo lane.** Its points edited, its override switched, or the lane added or
   removed, are set between two blocks and build no Engine; the loop node finds the tempo
   again at its next block, sending a tempo anchor at the beat heard where the tempo
   there changed.
 - **The first `loop` on a project saved before the loop** replaces the timer while it
-  plays; so does its first `lane add tempo`. The new timer plays on from the beat heard, which releases held notes once;
-  an `undo` gives the old timer back the same way.
+  plays; so does its first `lane add tempo`. The new timer plays on from the beat heard,
+  which releases held notes once; an `undo` gives the old timer back the same way.
 - **`track sound`** puts a new soundfont node in the old one's place, so what the old
   one was sounding stops at once and the next notes play the new sound.
 - **Undo and redo** are edits like any other. An undone removal brings the same nodes
@@ -1387,15 +1405,15 @@ bar 9: 3/4
 bar 13: 6/8
 daw> signature 1 7/8
 bar 1: 7/8
-bar 11: 3/4, after a short bar of 0.5 beats
+bar 11: 3/4, after a short bar of 1 beat
 bar 15: 6/8
 daw> signature move 15 16
 bar 1: 7/8
-bar 11: 3/4, after a short bar of 0.5 beats
+bar 11: 3/4, after a short bar of 1 beat
 bar 16: 6/8
 daw> signature remove 11
 bar 1: 7/8
-bar 15: 6/8, after a short bar of 1.5 beats
+bar 15: 6/8, after a short bar of 3 beats
 ```
 
 - **Each command prints the list**, one change a line, by bar. `signature <position>
@@ -1409,14 +1427,17 @@ bar 15: 6/8, after a short bar of 1.5 beats
   first.
 - **A change keeps its beat** when an earlier one changes, and still starts a bar there.
   The bars of the change before it may then not reach it exactly, and the last of them
-  is short: the list says so, and a position in a short bar holds only its beats. Above,
-  `signature 1 7/8` makes bars of 3.5 beats from bar 1, and the 3/4 change, still at
-  beat 32, now starts bar 11, after a bar 10 of half a beat. Nothing on the timeline
-  moves: clips, notes, the loop's range and the playhead are all kept in beats.
+  is short: the list says so, counted in that bar's own beats, and a position in a
+  short bar holds only those. Above, `signature 1 7/8` makes bars of 3.5 beats from
+  bar 1, and the 3/4 change, still at beat 32, now starts bar 11, after a bar 10 of one
+  eighth, half a beat. Nothing on the timeline moves: clips, notes, the loop's range and
+  the playhead are all kept in beats.
 - **Bars everywhere.** Every typed position and every view that prints one reads its bar
-  through the list, with the views' layouts otherwise unchanged: `status`, `seek`,
-  `arrangement`, `notes`, `controllers`, `loop`, the replies of the clip, note and
-  controller commands. A clip's
+  through the list, and its beat in the bar's own beat ([Units](#units)), with the
+  views' layouts otherwise unchanged: `status`, `seek`, `arrangement`, `notes`,
+  `controllers`, `points`, `loop`, the replies of the clip, note, controller and point
+  commands. A signature change moves no beat, so it may print a position again in
+  other numbers: beat 22 is `6:3` in 4/4, `8:3` in 6/8 and `6:2` in 2/2. A clip's
   length in bars, in `arrangement` and in `clip new`, is counted as the ruler counts
   bars from the clip's start: a short bar counts as one bar, and a bar of another
   signature as one of its own, so `clip new Bass 8 2` before a change to 3/4 at bar 9
@@ -1669,8 +1690,11 @@ either order.
 
 `daw_signatures_tests` (`tests/test_daw_signatures.cpp`) covers the time signatures:
 each `signature` command, each refusal changing nothing, undo and redo; typed positions
-and printed bars through changes to 3/4, 6/8 and 7/8, worked out by the test, a clip's
-controller messages among them; a change
+and printed bars through changes to 3/4, 6/8, 7/8 and 2/2, worked out by the test, each
+beat counted in its bar's own and a clip's controller messages among them; every 32nd
+note printed and read back to its beat; a change that prints every position again,
+in `notes`, `points`, `controllers`, `status`, `loop` and `arrangement`, and moves no
+beat; short bars counted in their own beats; a change
 keeping its beat when an earlier one changes; no clip, note, loop range or playhead
 moving; the bounce and the saved graph, but for the timer's list, unchanged; save and
 reopen; a change while playing building no Engine; the project saved before automation

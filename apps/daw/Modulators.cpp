@@ -352,4 +352,35 @@ bool setWave(Workspace& project, NodeId track, const Control& control,
   return true;
 }
 
+const char* followerTimeName(FollowerTime time) {
+  return time == FollowerTime::Attack ? "attack" : "release";
+}
+
+bool setFollowerTime(Workspace& project, NodeId track, const Control& control,
+                     std::size_t number, FollowerTime time, double milliseconds) {
+  const auto modulators = modulatorsOf(project, control);
+  const auto& modulator = numbered(project, track, control, modulators, number);
+  const std::string what = followerTimeName(time);
+  if (modulator.kind != ModulatorKind::Follower)
+    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
+                                modulatorName(control, number) +
+                                " is an lfo, which has no " + what);
+  if (!EnvelopeFollowerNode::validTime(milliseconds))
+    throw std::invalid_argument("mod: " + what + " is from 0 to " +
+                                formatNumber(EnvelopeFollowerNode::kLongest) + " ms");
+  const double held =
+      time == FollowerTime::Attack ? modulator.attack : modulator.release;
+  if (held == milliseconds) return false;
+  const auto step = [time](double to) {
+    return [time, to](Graph& graph, NodeId node) {
+      auto& follower = static_cast<EnvelopeFollowerNode&>(graph.node(node));
+      if (time == FollowerTime::Attack) follower.setAttack(to);
+      else follower.setRelease(to);
+    };
+  };
+  project.changeSetting(control.input.path, modulator.node, step(milliseconds),
+                        step(held));
+  return true;
+}
+
 } // namespace modular::daw
