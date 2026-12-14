@@ -1823,5 +1823,20 @@ refusals, undo and redo; save and reopen; edits while playing building no Engine
 project saved before automation opening with no lane and bouncing its bytes; and a bare
 timer upgraded at `lane add tempo` and given back by one `undo`. `daw_cli_tests`'
 fresh-process comparison of `view` covers the lane too.
+`daw_automation_demo_tests` (`tests/test_daw_automation_demo.cpp`) is the automation
+claim's demo (ADR-0012). The falsifier's song, a script with a volume lane, a tempo
+curve, a pan LFO, a clip with a sustain pedal and an envelope follower, bounces the same
+bytes through the real `daw_cli` and through the session at block sizes 17, 64, 97, 509
+and 4093, each a fresh graph; each held point of its volume lane is heard from the frame
+its beat falls on, worked out by the test from the tempo lane; stripped of every
+annotation, or with the clip's pedal drawn as a sustain lane and the pedal's controller
+modulation removed, it bounces the same bytes. A track given an LFO, a follower and a
+controller modulation lists its controls with `controls`, and every one takes a lane and
+an LFO through the same commands, each heard first inside a stretch of the song of its
+own, the same at two block sizes a step; a control added to the table later is covered
+with no change to the test. A script using every feature saves and prints `view`, and a
+fresh `daw_cli` opening the file prints it again, but the timeline position, and bounces
+the same bytes. The cases that run the real `daw_cli` are native only. Against the
+block-latched kernel kept beside the spec as a diff, every case but the last fails.
 `daw_rules_tests` covers the third rule in both shapes and each way of breaking it,
 and that a project with the transport role stripped still bounces the same bytes.

@@ -17,7 +17,8 @@ transport follower (`value_node_tests`), the line node (`line_node_tests`), the
 modulator nodes (`modulator_node_tests`) and the command-line DAW's session
 (`daw_tests`), mixer (`daw_mixer_tests`), controls (`daw_controls_tests`), time
 signatures (`daw_signatures_tests`), lanes (`daw_lanes_tests`), modulators
-(`daw_modulators_tests`), the tempo lane (`daw_tempo_lane_tests`), project
+(`daw_modulators_tests`), the tempo lane (`daw_tempo_lane_tests`), the automation
+claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), plus the CLI smoke tests
