@@ -77,6 +77,40 @@ private:
   std::istringstream input_;
 };
 
+// A double as a line is written, at the stream's precision, or "-inf".
+void writeLineNumber(std::ostream& text, double value) {
+  if (std::isinf(value) && value < 0) text << "-inf";
+  else text << value;
+}
+
+// A line's points (Line.h) as the line node's and the loop node's codecs write
+// them: "beat value shape tension" per point, the shape 0 straight, 1 hold or 2
+// curve, at the stream's precision.
+void writeLinePoints(std::ostream& text, std::span<const LinePoint> points) {
+  for (const auto& point : points) {
+    text << point.beat << ' ';
+    writeLineNumber(text, point.value);
+    text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension << '\n';
+  }
+}
+
+// `count` points as writeLinePoints writes them. The shape is checked here;
+// whoever takes the points checks the rest.
+std::vector<LinePoint> readLinePoints(ContentReader& input, std::size_t count) {
+  std::vector<LinePoint> points;
+  for (std::size_t i = 0; i < count; ++i) {
+    LinePoint point;
+    point.beat = input.number<double>();
+    point.value = input.number<double>();
+    const auto shape = input.number<unsigned>();
+    if (shape > 2) throw std::invalid_argument("open: a line point's shape is 0 to 2");
+    point.shape = static_cast<LineShape>(shape);
+    point.tension = input.number<double>();
+    points.push_back(point);
+  }
+  return points;
+}
+
 NodeContent storedText(std::string settings, const std::string& text) {
   NodeContent content{std::move(settings), {}};
   content.stored.reserve(text.size());
@@ -690,9 +724,7 @@ std::string loopContent(const Node& n, bool withLine) {
        << ' ' << node.end() << ' ' << (node.on() ? 1 : 0) << '\n';
   if (withLine) {
     text << (node.tempoLineOn() ? 1 : 0) << ' ' << node.tempoLine().size() << '\n';
-    for (const auto& point : node.tempoLine())
-      text << point.beat << ' ' << point.value << ' '
-           << static_cast<unsigned>(point.shape) << ' ' << point.tension << '\n';
+    writeLinePoints(text, node.tempoLine());
   }
   return text.str();
 }
@@ -712,17 +744,7 @@ NodeId restoreLoop(Graph& g, NodeId id, const NodePorts& ports,
   std::vector<LinePoint> line;
   if (withLine) {
     lineOn = input.number<unsigned>();
-    const auto count = input.count();
-    for (std::size_t i = 0; i < count; ++i) {
-      LinePoint point;
-      point.beat = input.number<double>();
-      point.value = input.number<double>();
-      const auto shape = input.number<unsigned>();
-      if (shape > 2) throw std::invalid_argument("open: a tempo point's shape is 0 to 2");
-      point.shape = static_cast<LineShape>(shape);
-      point.tension = input.number<double>();
-      line.push_back(point);
-    }
+    line = readLinePoints(input, input.count());
   }
   input.end();
   if (on > 1) throw std::invalid_argument("open: a loop's switch is 0 or 1");
@@ -937,16 +959,6 @@ std::span<const NodeCodec> mixerCodecs() {
   return codecs;
 }
 
-namespace {
-
-// A double as the line codec writes it, at the stream's precision, or "-inf".
-void writeLineNumber(std::ostream& text, double value) {
-  if (std::isinf(value) && value < 0) text << "-inf";
-  else text << value;
-}
-
-} // namespace
-
 std::span<const NodeCodec> lineCodecs() {
   // CONTENT is "floor count", then "beat value shape tension" per point, with
   // 17 significant digits and a value at minus infinity as -inf; the shape is
@@ -964,12 +976,7 @@ std::span<const NodeCodec> lineCodecs() {
        text.imbue(std::locale::classic());
        text << std::setprecision(std::numeric_limits<double>::max_digits10)
             << node.floor() << ' ' << node.points().size() << '\n';
-       for (const auto& point : node.points()) {
-         text << point.beat << ' ';
-         writeLineNumber(text, point.value);
-         text << ' ' << static_cast<unsigned>(point.shape) << ' ' << point.tension
-              << '\n';
-       }
+       writeLinePoints(text, node.points());
        return storedText("", text.str());
      },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
@@ -977,19 +984,7 @@ std::span<const NodeCodec> lineCodecs() {
          throw std::invalid_argument("open: unexpected line settings");
        ContentReader input(content);
        const auto floor = input.number<double>();
-       const auto count = input.count();
-       std::vector<LinePoint> points;
-       for (std::size_t i = 0; i < count; ++i) {
-         LinePoint point;
-         point.beat = input.number<double>();
-         point.value = input.number<double>();
-         const auto shape = input.number<unsigned>();
-         if (shape > 2)
-           throw std::invalid_argument("open: a line point's shape is 0 to 2");
-         point.shape = static_cast<LineShape>(shape);
-         point.tension = input.number<double>();
-         points.push_back(point);
-       }
+       auto points = readLinePoints(input, input.count());
        input.end();
        return g.restoreNode<LineNode>(id, ports, std::move(points), floor);
      }},

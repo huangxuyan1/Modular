@@ -519,6 +519,39 @@ TEST_CASE("a loop over a tempo change plays each pass alike, sample for sample, 
                            heard.begin() + static_cast<std::ptrdiff_t>(3 * length)));
 }
 
+TEST_CASE("seek into a tempo ramp while playing lands at the lane's tempo, and the beat "
+          "heard goes on by its steps") {
+  Player player;
+  player.run("lane add tempo");
+  player.run("point add tempo 2 120");
+  player.run("point add tempo 4 90");
+  player.run("play");
+  player.steps(20);
+  CHECK(player.run("seek 3") == "at bar 3:1\n");
+  // The seek is heard from the next block on: from beat 8 at 105, halfway down
+  // the ramp, stepping on the grid from its frame.
+  const std::vector<LinePoint> line{tempoAt(0, 120), tempoAt(4, 120), tempoAt(12, 90)};
+  const auto steps = stepsFrom(line, 0, 8.0);
+  CHECK(steps[0].tempo == 105.0);
+  const auto beatAfter = [&](std::uint64_t frames) {
+    const Heard* in = &steps[0];
+    for (const auto& step : steps)
+      if (step.frame < frames) in = &step;
+    return in->beat + static_cast<double>(frames - in->frame) /
+                          (48000.0 * 60.0 / in->tempo);
+  };
+  std::size_t played = 0;
+  for (const std::size_t blocks : {1u, 40u, 100u}) {
+    CAPTURE(blocks);
+    player.steps(blocks - played);
+    played = blocks;
+    REQUIRE(player.session.view().transport.position);
+    CHECK(*player.session.view().transport.position ==
+          doctest::Approx(beatAfter(blocks * 500)).epsilon(1e-12));
+  }
+  player.run("stop");
+}
+
 TEST_CASE("a seek into a tempo ramp lands at the lane's tempo, and steps on from there") {
   Song song;
   song.run("lane add tempo");
@@ -578,6 +611,9 @@ TEST_CASE("the views' seconds and the bounce's length follow the tempo lane") {
   CHECK(song.run("bounce " + song.folder.quoted("held.wav"))
             .find("bounced 1344000 frames (28.000 s) to ") == 0);
   CHECK(daw::secondsAt(song.session.view(), 16.0) == 12.0);
+  // Several beats at once, in any order, as each alone.
+  CHECK(daw::secondsAt(song.session.view(), std::vector<double>{16.0, 0.0, 9.0}) ==
+        std::vector<double>{12.0, 0.0, 5.0});
 
   // A ramp: as the steps play it.
   song.run("point shape tempo 1 straight");

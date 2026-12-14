@@ -1489,8 +1489,8 @@ the tempo lane on
   the loop node's tempo-line switch, saved and undone like any edit.
 - **Seconds follow the lane.** `arrangement`'s seconds and the bounce's length are
   worked out by the steps the loop node plays, at 48 kHz (`secondsAt` in
-  `apps/daw/ViewData.h`, `LoopNode::framesTo`); overridden or absent, by the hand-set
-  tempo, as before.
+  `apps/daw/ViewData.h`, `LoopNode::framesToBeat`); overridden or absent, by the
+  hand-set tempo, as before.
 - **A bare timer.** A project whose transport is a bare timer gets the transport
   supernode at `lane add tempo`, in that batch, as at its first `loop`, and one `undo`
   gives the bare timer back. The other tempo lane commands are refused there,

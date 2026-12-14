@@ -321,7 +321,7 @@ the timer, so there is no cycle and the kernel is unchanged.
 | `tempoLineOn()` / `setTempoLineOn(on)` | The line's switch: a line switched off is kept and not played. On by default |
 | `playsTempoLine()` | The line has points and is switched on, so its tempo is heard rather than the timer's |
 | `checkTempoLine(points)` | Static: throws unless the points are none, or a line whose every tempo is finite and positive |
-| `framesTo(beat, tempo, sampleRate)` | The frames after a play from beat 0 on frame 0 at which a beat falls, not rounded: through the tempo line's steps while it plays, at `tempo`, the timer's, otherwise |
+| `framesToBeat(tempo, beat, sampleRate)` | The frames after a play from beat 0 on frame 0 at which a beat falls, not rounded: through the tempo line's steps while it plays, at `tempo`, the timer's, otherwise |
 
 - **Off.** With no tempo line, or its line switched off, every anchor passes through
   unchanged, so a graph with the loop off renders the same bytes as the same graph
@@ -368,15 +368,19 @@ the timer, so there is no cycle and the kernel is unchanged.
   a tempo change steps alike, and a seek lands at the line's tempo. The timer's `Tempo`
   anchors are not sent while the line plays. Once the node has sent a tempo of its own
   it sends the timer's `Tempo`, `Stop` and `Place` anchors at the beat heard, at its own
-  tempo for `Stop` and `Place`, as after a wrap. `framesToBeat(line, tempo, beat,
-  sampleRate)` walks the same steps from beat 0 on frame 0, for an app's seconds and a
-  song's length.
+  tempo for `Stop` and `Place`, as after a wrap. `framesToBeats(line, tempo, beats,
+  sampleRate)` and `framesToBeat` walk the same steps from beat 0 on frame 0, for an
+  app's seconds and a song's length, once for beats in ascending order, no further
+  than 2^30 frames, over six hours at 48 kHz, and not past a step that does not move
+  the beat, so the walk ends whatever tempos a file holds.
 - **Edits.** The range, the switch, the tempo line and its switch are authored and set
   between blocks, as every edit is; the next block uses them. When the tempo line or its
   switch changed, a node that runs finds the tempo again on the next block's first
-  frame: it sends a `Tempo` anchor at the beat heard there, at the line's tempo at that
-  beat, or the timer's while the line does not play, if that tempo differs from the one
-  in force or a step the edit made would fall before that frame.
+  frame, after the timer's anchors on that frame: it sends a `Tempo` anchor at the beat
+  heard there, at the line's tempo at that beat, or the timer's while the line does not
+  play, if that tempo differs from the one in force or a step the edit made would fall
+  before that frame. So the line switched off with a change of the timer's tempo sends
+  the timer's anchor alone.
 - **Across Engines.** A new Engine is a new stream, as for the timer: the node follows
   again from the next `PlayFrom`. `position()` outlasts the Engine.
 - **Refusals.** A range that does not start at a finite beat from zero, or whose end is

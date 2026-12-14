@@ -29,18 +29,16 @@ TransportPlace placeOf(const Workspace& project) {
   return *place;
 }
 
-// The transport whose loop node holds the tempo lane, refused without one.
+// The transport whose loop node holds the tempo lane, refused as heldTempoLane
+// refuses.
 TransportPlace laneHeld(const Workspace& project) {
-  const auto place = placeOf(project);
-  const auto* loop = loopAt(project, place);
-  if (!loop || loop->tempoLine().empty())
-    throw std::invalid_argument("lane: the tempo has no lane");
-  return place;
+  heldTempoLane(project);
+  return *transportOf(project);
 }
 
 // Sets the loop node's line and switch, recording the change; nothing when it
 // holds them already.
-void change(Workspace& project, const TransportPlace& place,
+void setLine(Workspace& project, const TransportPlace& place,
             std::vector<LinePoint> points, bool on) {
   const auto& loop = *loopAt(project, place);
   if (points == loop.tempoLine() && on == loop.tempoLineOn()) return;
@@ -64,6 +62,12 @@ std::optional<TempoLane> tempoLaneOf(const Workspace& project) {
   return TempoLane{!loop->tempoLineOn(), loop->tempoLine()};
 }
 
+TempoLane heldTempoLane(const Workspace& project) {
+  auto lane = tempoLaneOf(project);
+  if (!lane) throw std::invalid_argument("lane: the tempo has no lane");
+  return std::move(*lane);
+}
+
 void addTempoLane(Workspace& project) {
   if (tempoLaneOf(project))
     throw std::invalid_argument("lane: the tempo already has a lane");
@@ -71,25 +75,25 @@ void addTempoLane(Workspace& project) {
   const auto place = upgradeTransport(project);
   const LinePoint first{0.0, timerAt(project, place).tempo(), nodes::LineShape::Straight,
                         0.0};
-  change(project, place, {first}, true);
+  setLine(project, place, {first}, true);
 }
 
 void removeTempoLane(Workspace& project) {
-  change(project, laneHeld(project), {}, true);
+  setLine(project, laneHeld(project), {}, true);
 }
 
 bool enableTempoLane(Workspace& project) {
   const auto place = laneHeld(project);
   const auto& loop = *loopAt(project, place);
   if (loop.tempoLineOn()) return false;
-  change(project, place, loop.tempoLine(), true);
+  setLine(project, place, loop.tempoLine(), true);
   return true;
 }
 
 void overrideTempoLane(Workspace& project) {
   const auto lane = tempoLaneOf(project);
   if (!lane || lane->overridden) return;
-  change(project, *transportOf(project), lane->points, false);
+  setLine(project, *transportOf(project), lane->points, false);
 }
 
 void setTempoPoints(Workspace& project, std::vector<LinePoint> points) {
@@ -99,7 +103,7 @@ void setTempoPoints(Workspace& project, std::vector<LinePoint> points) {
     if (!(point.value >= kind.low && point.value <= kind.high))
       throw std::invalid_argument("point: a value is outside the tempo's range");
   nodes::checkLine(points, kind.low);
-  change(project, place, std::move(points), loopAt(project, place)->tempoLineOn());
+  setLine(project, place, std::move(points), loopAt(project, place)->tempoLineOn());
 }
 
 } // namespace modular::daw

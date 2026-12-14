@@ -228,6 +228,8 @@ std::string idText(NodeId node);
 // plays it at 48 kHz: through the tempo lane's steps while it plays, and at the
 // hand-set tempo, beat * 60 / tempo, otherwise. 0 without a tempo.
 double secondsAt(const ViewData& view, double beat);
+// The same for several beats, in their order, the lane's steps walked once.
+std::vector<double> secondsAt(const ViewData& view, const std::vector<double>& beats);
 
 // "straight", "hold" or "curve", as commands take a shape and the views print
 // it.

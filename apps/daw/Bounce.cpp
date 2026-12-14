@@ -95,7 +95,7 @@ Rendering renderSong(Workspace& project, std::uint32_t blockFrames) {
   // As the loop node plays it, through its tempo line while that plays.
   const double end = songEnd(graph);
   const double song =
-      transport->loop ? transport->loop->framesTo(end, timer.tempo(), kBounceRate)
+      transport->loop ? transport->loop->framesToBeat(timer.tempo(), end, kBounceRate)
                       : end * nodes::framesPerBeat(kBounceRate, timer.tempo());
   const double mostFrames =
       (static_cast<double>(std::numeric_limits<std::uint32_t>::max()) - 36.0) / 4.0;

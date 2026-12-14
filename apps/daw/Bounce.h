@@ -20,7 +20,7 @@ struct Rendering {
 };
 
 // Renders from beat 0 to the end of the last clip, anywhere in the graph, its
-// frame worked out by the tempo steps the loop node plays (LoopNode::framesTo),
+// frame worked out by the tempo steps the loop node plays (LoopNode::framesToBeat),
 // plus the ring-out rule the web render uses: at most two seconds more, cut
 // after the last frame where either channel reaches -80 dBFS. A project with
 // no clip renders no frames. The timer is played from beat 0 and afterwards

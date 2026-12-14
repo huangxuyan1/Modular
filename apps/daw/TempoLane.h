@@ -50,6 +50,9 @@ struct TempoLane {
 // tempo line, the transport is a bare timer, or there is not exactly one.
 std::optional<TempoLane> tempoLaneOf(const Workspace& project);
 
+// The tempo lane, refused without one: "lane: the tempo has no lane".
+TempoLane heldTempoLane(const Workspace& project);
+
 // Adds a tempo lane at the hand-set tempo through the workspace's edit calls:
 // one point at beat 0 holding the timer's tempo, its segment straight, and the
 // lane on, so nothing heard changes. A bare timer is first replaced by a

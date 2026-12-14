@@ -46,7 +46,9 @@ std::size_t laneWords(const Words& words, std::size_t at) {
 std::string usageFor(const char* usage, const Words& words, std::size_t at) {
   std::string text = usage;
   constexpr std::string_view control = "<track> <control>";
-  if (namesTempo(words, at)) text.replace(text.find(control), control.size(), "tempo");
+  const auto named = text.find(control);
+  if (namesTempo(words, at) && named != std::string::npos)
+    text.replace(named, control.size(), "tempo");
   return text;
 }
 
@@ -71,13 +73,6 @@ LaneTarget laneTarget(const Workspace& project, const Words& words, std::size_t 
     throw std::invalid_argument("control: " + trackName + " has no control named " +
                                 control);
   return {track, found->kind, control, trackName + ' ' + control};
-}
-
-// The tempo lane, refused without one.
-TempoLane heldTempoLane(const Workspace& project) {
-  auto lane = tempoLaneOf(project);
-  if (!lane) throw std::invalid_argument("lane: the tempo has no lane");
-  return std::move(*lane);
 }
 
 // The lane's points as the graph holds them, and what a point at minus

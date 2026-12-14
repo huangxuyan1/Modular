@@ -225,13 +225,32 @@ double laneValueAt(const LaneView& lane, double beat) {
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
 double secondsAt(const ViewData& view, double beat) {
+  return secondsAt(view, std::vector<double>{beat}).front();
+}
+
+std::vector<double> secondsAt(const ViewData& view, const std::vector<double>& beats) {
   const double tempo = view.tempo.value_or(0.0);
   const auto& lane = view.transport.tempoLane;
-  if (!lane || lane->overridden) return tempo > 0 ? beat * 60.0 / tempo : 0.0;
+  std::vector<double> seconds(beats.size(), 0.0);
+  if (!lane || lane->overridden) {
+    for (std::size_t i = 0; tempo > 0 && i < beats.size(); ++i)
+      seconds[i] = beats[i] * 60.0 / tempo;
+    return seconds;
+  }
   std::vector<nodes::LinePoint> points;
   for (const auto& point : lane->points)
     points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
-  return nodes::framesToBeat(points, tempo, beat, kBounceRate) / kBounceRate;
+  // Walked once, in beat order.
+  std::vector<std::size_t> order(beats.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::sort(order.begin(), order.end(),
+            [&](std::size_t a, std::size_t b) { return beats[a] < beats[b]; });
+  std::vector<double> sorted;
+  for (const auto i : order) sorted.push_back(beats[i]);
+  const auto frames = nodes::framesToBeats(points, tempo, sorted, kBounceRate);
+  for (std::size_t i = 0; i < order.size(); ++i)
+    seconds[order[i]] = frames[i] / kBounceRate;
+  return seconds;
 }
 
 const char* kindWord(ProblemView::Kind kind) {

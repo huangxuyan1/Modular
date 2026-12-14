@@ -2228,7 +2228,7 @@ TEST_CASE("a straight segment steps the tempo on the grid counted from the play-
       // Where an app puts the beat, played from frame 0: the same frame.
       CHECK(std::get<0>(midi[i]) ==
             101 + static_cast<std::uint64_t>(
-                      std::llround(rig.loop->framesTo(beat, 133.0, 48000.0))));
+                      std::llround(rig.loop->framesToBeat(133.0, beat, 48000.0))));
     }
   }
 }
@@ -2362,6 +2362,35 @@ TEST_CASE("while the tempo line plays the timer's tempo is not heard, and switch
   }
 }
 
+TEST_CASE("the tempo line switched off with a change of the timer's tempo sends the "
+          "timer's anchor alone, and switched on again the line's alone") {
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Hold),
+                                    tempoAt(2.0, 60.0, LineShape::Hold)};
+  const double at60 = 2.0 + (60013.0 - 48101.0) / 48000.0;
+  const double at80 = at60 + (80021.0 - 60013.0) / framesPerBeat(48000, 90.0);
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    LoopRig rig(133.0, kLoopStart, kLoopEnd, false);
+    rig.loop->setTempoLine(line);
+    Engine engine(rig.graph, 48000, block);
+    render(engine, 101, block);
+    rig.timer->play();
+    render(engine, 60013, block);
+    // What `tempo 90` does with a tempo lane on.
+    rig.timer->setTempo(90.0);
+    rig.loop->setTempoLineOn(false);
+    render(engine, 80021, block);
+    // And its undo.
+    rig.timer->setTempo(133.0);
+    rig.loop->setTempoLineOn(true);
+    render(engine, 100003, block);
+    CHECK(rig.anchors->seen == std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
+                                                      {48101, Kind::Tempo, 2.0, 60.0},
+                                                      {60013, Kind::Tempo, at60, 90.0},
+                                                      {80021, Kind::Tempo, at80, 60.0}});
+  }
+}
+
 TEST_CASE("an edit to the tempo line while playing finds the tempo again at the next "
           "block, and changes nothing more") {
   const double beat30 = 29910.0 / 24000.0;
@@ -2407,6 +2436,25 @@ TEST_CASE("an edit to the tempo line while playing finds the tempo again at the 
           std::vector<AnchorRec>{{101, Kind::PlayFrom, 0.0, 120.0},
                                  {30011, Kind::Tempo, beat30, 120.0}});
   }
+}
+
+TEST_CASE("framesToBeats walks the steps once for beats in order, and ends whatever the "
+          "tempos") {
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0),
+                                    tempoAt(4.0, 60.0, LineShape::Hold)};
+  const std::vector<double> beats{0.0, 1.0 / 3.0, 2.5, 4.0, 7.75};
+  const auto frames = framesToBeats(line, 133.0, beats, 48000.0);
+  REQUIRE(frames.size() == beats.size());
+  for (std::size_t i = 0; i < beats.size(); ++i)
+    CHECK(frames[i] == framesToBeat(line, 133.0, beats[i], 48000.0));
+  CHECK(frames[4] - frames[3] == 3.75 * 48000.0);
+  // No line: the tempo throughout, as before.
+  CHECK(framesToBeat({}, 133.0, 7.75, 48000.0) == 7.75 * framesPerBeat(48000.0, 133.0));
+  // A ramp from a tempo so slow that a frame moves the beat by nothing, as a
+  // file may hold: the walk stops at once, and the beat is never reached.
+  const std::vector<LinePoint> crawl{tempoAt(0.0, 1e-320), tempoAt(1.0, 120.0)};
+  CHECK(framesToBeat(crawl, 120.0, 1.0, 48000.0) ==
+        std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("a tempo point whose frame is a grid frame of the ramp before it wins that "
