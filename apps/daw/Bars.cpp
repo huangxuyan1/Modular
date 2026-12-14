@@ -24,6 +24,25 @@ std::int64_t barThirtySeconds(const TimeSignature& signature) {
   return static_cast<std::int64_t>(signature.numerator) * 32 / signature.denominator;
 }
 
+// A position prints in steps of a thousandth of the bar's own beat, or of a
+// beat where its own beat is longer (2/2, x/1): never coarser than before a
+// bar counted its own beat. Every bar line and every 32nd note is a whole
+// number of steps.
+std::int64_t stepsPerOwnBeat(double ownBeat) {
+  return std::llround(std::max(ownBeat, 1.0) * 1000.0);
+}
+
+// Steps of an own beat as a decimal of own beats, with the digits its steps
+// need and none trailing: 2125 steps of 2000 to an own beat are "1.0625".
+std::string ownBeatsText(std::int64_t steps, std::int64_t perOwnBeat) {
+  std::int64_t scale = 1000;
+  while (scale % perOwnBeat != 0) scale *= 10;
+  auto fraction =
+      std::to_string(scale + steps % perOwnBeat * (scale / perOwnBeat)).substr(1);
+  while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+  return std::to_string(steps / perOwnBeat) + (fraction.empty() ? "" : '.' + fraction);
+}
+
 } // namespace
 
 Bars::Bars() : Bars(std::vector<TimeSignature>{TimeSignature{}}) {}
@@ -57,6 +76,10 @@ double Bars::length(std::int64_t bar) const {
   const double beats = signatures_[change].barBeats();
   if (change + 1 == signatures_.size()) return beats;
   return std::min(beats, signatures_[change + 1].beat - start(bar));
+}
+
+double Bars::ownBeat(std::int64_t bar) const {
+  return 4.0 / signatures_[changeOfBar(bar)].denominator;
 }
 
 Bars::Place Bars::place(double beat) const {
@@ -133,31 +156,39 @@ double parsePosition(const std::string& text, const Bars& bars) {
   const auto barText = text.substr(0, colon);
   const auto bar = wholeNumber<std::uint32_t>(barText);
   if (!bar || *bar < 1 || *bar > 1000000) return refuse();
-  double beat = 1.0;
+  // The beat in the bar, in its own beats from 1.
+  double inBar = 1.0;
   if (colon != std::string::npos) {
     const auto beatText = text.substr(colon + 1);
     // Digits first: no sign, no "nan", no "inf".
     if (beatText.empty() || beatText[0] < '0' || beatText[0] > '9') return refuse();
     const auto end = beatText.data() + beatText.size();
-    const auto result = std::from_chars(beatText.data(), end, beat);
-    if (result.ec != std::errc{} || result.ptr != end || !(beat >= 1.0)) return refuse();
+    const auto result = std::from_chars(beatText.data(), end, inBar);
+    if (result.ec != std::errc{} || result.ptr != end || !(inBar >= 1.0)) return refuse();
   }
-  const double length = bars.length(*bar);
-  if (!(beat < 1.0 + length))
+  if (!(inBar < 1.0 + bars.ownLength(*bar)))
     throw std::invalid_argument("position: bar " + barText +
                                 " holds beats from 1 to below " +
-                                formatNumber(1.0 + length) + ": " + text);
-  return bars.start(*bar) + (beat - 1.0);
+                                formatOwnBeats(bars.length(*bar) + bars.ownBeat(*bar),
+                                               *bar, bars) +
+                                ": " + text);
+  // An own beat of a power of two scales exactly.
+  return bars.start(*bar) + (inBar - 1.0) * bars.ownBeat(*bar);
 }
 
 std::string formatPosition(double beat, const Bars& bars) {
-  // To a thousandth of a beat before splitting, so 3.9999 reads 2:1, not 1:5.
-  // Every bar line is a whole number of thousandths, so the split is exact.
-  const auto thousandths = std::llround(beat * 1000.0);
-  const auto bar = bars.barAt(static_cast<double>(thousandths) / 1000.0);
-  const auto start = std::llround(bars.start(bar) * 1000.0);
-  return std::to_string(bar) + ':' +
-         formatNumber(static_cast<double>(thousandths - start + 1000) / 1000.0);
+  const auto bar = bars.barAt(beat);
+  const auto per = stepsPerOwnBeat(bars.ownBeat(bar));
+  const double steps = (beat - bars.start(bar)) / bars.ownBeat(bar) * per;
+  // Nearer the bar's end than half a step: the next bar's first, so 3.9999 in
+  // 4/4 reads 2:1, not 1:5.
+  if (steps >= bars.ownLength(bar) * per - 0.5) return std::to_string(bar + 1) + ":1";
+  return std::to_string(bar) + ':' + ownBeatsText(std::llround(steps) + per, per);
+}
+
+std::string formatOwnBeats(double beats, std::int64_t bar, const Bars& bars) {
+  const auto per = stepsPerOwnBeat(bars.ownBeat(bar));
+  return ownBeatsText(std::llround(beats / bars.ownBeat(bar) * per), per);
 }
 
 } // namespace modular::daw
