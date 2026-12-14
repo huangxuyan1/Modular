@@ -104,6 +104,14 @@ struct Folder {
 
 std::string quoted(const std::string& path) { return '"' + path + '"'; }
 
+// The key the window's Ctrl shortcuts are pressed with: Command on macOS, where Dear
+// ImGui swaps Command and Control as a key arrives, so Command becomes its Ctrl.
+#ifdef __APPLE__
+constexpr ImGuiKey kCommand = ImGuiMod_Super;
+#else
+constexpr ImGuiKey kCommand = ImGuiMod_Ctrl;
+#endif
+
 // A looping square tone on presets 0:0 and 0:33.
 std::vector<std::uint8_t> toneFont() {
   sf2test::File file;
@@ -227,12 +235,12 @@ public:
   // its character, as the Win32 backend would.
   void key(daw_gui::Window& window, ImGuiKey key, bool ctrl = false) {
     ImGuiIO& io = ImGui::GetIO();
-    if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    if (ctrl) io.AddKeyEvent(kCommand, true);
     io.AddKeyEvent(key, true);
     if (key == ImGuiKey_Space) io.AddInputCharacter(' ');
     input(window);
     io.AddKeyEvent(key, false);
-    if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    if (ctrl) io.AddKeyEvent(kCommand, false);
     input(window);
   }
 
@@ -857,7 +865,7 @@ TEST_CASE("selection, scroll and zoom stay in the window and never reach the pro
   const float y = middle(daw_gui::rowArea(arrangement, 0));
 
   const float zoom = arrangement.timeline.pixelsPerBeat;
-  toolkit.wheel(window, x, y, 1, ImGuiMod_Ctrl);
+  toolkit.wheel(window, x, y, 1, kCommand);
   CHECK(arrangement.timeline.pixelsPerBeat > zoom);
   toolkit.wheel(window, x, y, -1, ImGuiMod_Shift);
   CHECK(arrangement.timeline.scroll > 0);
@@ -1838,7 +1846,7 @@ struct HeldCtrl {
   HeldCtrl(const HeldCtrl&) = delete;
   HeldCtrl& operator=(const HeldCtrl&) = delete;
   void press(bool down) {
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, down);
+    ImGui::GetIO().AddKeyEvent(kCommand, down);
     const ImVec2 at = ImGui::GetIO().MousePos;
     song.toolkit.move(song.window, at.x, at.y);
   }
@@ -2385,12 +2393,12 @@ struct Roll {
   // Presses at the first point, moves through the others and lets go at the
   // last, with Ctrl held when asked.
   void drag(const std::vector<ImVec2>& points, bool ctrl = false) {
-    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(kCommand, true);
     toolkit.press(window, points.front().x, points.front().y);
     for (std::size_t i = 1; i < points.size(); ++i)
       toolkit.move(window, points[i].x, points[i].y);
     toolkit.release(window);
-    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(kCommand, false);
     finish();
   }
   void click(float atX, float atY, bool ctrl = false) { drag({{atX, atY}}, ctrl); }
@@ -2718,7 +2726,7 @@ TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending noth
   phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Shift);
   CHECK(roll.timeline.scroll > time);
   const float beatWidth = roll.timeline.pixelsPerBeat;
-  phrase.toolkit.wheel(phrase.window, x, y, -1, ImGuiMod_Ctrl);
+  phrase.toolkit.wheel(phrase.window, x, y, -1, kCommand);
   CHECK(roll.timeline.pixelsPerBeat < beatWidth);
   const float keyHeight = roll.keys.pixelsPerKey;
   phrase.toolkit.wheel(phrase.window, x, y, 1, ImGuiMod_Alt);
@@ -2857,7 +2865,7 @@ const std::vector<Turn>& everyTurn() {
   static const std::vector<Turn> turns = [] {
     const std::pair<ImGuiKey, std::string> keys[] = {{ImGuiKey_None, ""},
                                                      {ImGuiMod_Shift, "Shift and "},
-                                                     {ImGuiMod_Ctrl, "Ctrl and "},
+                                                     {kCommand, "Ctrl and "},
                                                      {ImGuiMod_Alt, "Alt and "}};
     std::vector<Turn> all;
     for (const auto& [held, with] : keys) {
@@ -2958,7 +2966,7 @@ TEST_CASE("every turn of the wheel over the piano roll moves the roll and no pan
   // and of the keys with Alt, else the keys.
   const auto moved = [&roll](const Turn& turn) -> double {
     if (turn.sideways != 0 || turn.held == ImGuiMod_Shift) return roll.timeline.scroll;
-    if (turn.held == ImGuiMod_Ctrl) return roll.timeline.pixelsPerBeat;
+    if (turn.held == kCommand) return roll.timeline.pixelsPerBeat;
     if (turn.held == ImGuiMod_Alt) return roll.keys.pixelsPerKey;
     return roll.keys.scroll;
   };
@@ -3013,7 +3021,7 @@ TEST_CASE("every turn of the wheel over the arrangement moves the arrangement al
   const auto moved = [&arrangement](const Turn& turn) -> double {
     if (turn.sideways != 0 || turn.held == ImGuiMod_Shift)
       return arrangement.timeline.scroll;
-    if (turn.held == ImGuiMod_Ctrl) return arrangement.timeline.pixelsPerBeat;
+    if (turn.held == kCommand) return arrangement.timeline.pixelsPerBeat;
     return arrangement.rowScroll;
   };
   const auto& lanes = arrangement.frame.lanes;
@@ -3075,7 +3083,12 @@ TEST_CASE("the wheel still scrolls the console's log, and the mixer sideways") {
   ImGuiWindow* mixer =
       paneChildAt(toolkit, mix.window, centre(name), middle(name), "##mixer");
   REQUIRE(mixer->ScrollMax.x > 0);
+#ifdef __APPLE__
+  // macOS turns a wheel turned with Shift sideways itself, so the window gets it so.
+  toolkit.wheel(mix.window, centre(name), middle(name), 0, ImGuiMod_Shift, -1);
+#else
   toolkit.wheel(mix.window, centre(name), middle(name), -1, ImGuiMod_Shift);
+#endif
   const float across = mixer->Scroll.x;
   CHECK(across > 0);
   toolkit.swipe(mix.window, centre(name), middle(name), -1);
@@ -3219,7 +3232,7 @@ struct Studio {
   // last, letting each line the drag sends run before the next move, with Ctrl
   // held when asked.
   void drag(const std::vector<ImVec2>& points, bool ctrl = false) {
-    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(kCommand, true);
     toolkit.press(window, points.front().x, points.front().y);
     finish();
     for (std::size_t i = 1; i < points.size(); ++i) {
@@ -3227,7 +3240,7 @@ struct Studio {
       finish();
     }
     toolkit.release(window);
-    if (ctrl) ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    if (ctrl) ImGui::GetIO().AddKeyEvent(kCommand, false);
     finish();
   }
   void click(float x, float y) { drag({{x, y}}); }
@@ -3972,11 +3985,11 @@ TEST_CASE("a clip moved, trimmed or copied stays where it was let go while its l
   SUBCASE("copied") {
     // Bass's first clip, copied to Keys at beat 32.
     const auto clip = song.track(0).clips.at(0);
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    ImGui::GetIO().AddKeyEvent(kCommand, true);
     toolkit.press(window, song.beatX(4), y);
     toolkit.move(window, song.beatX(20), song.rowMiddle(1));
     toolkit.move(window, song.beatX(36.3), song.rowMiddle(1));
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    ImGui::GetIO().AddKeyEvent(kCommand, false);
     toolkit.frame(window);
     letGoAndWatch(toolkit, window, console, record);
     steady();
