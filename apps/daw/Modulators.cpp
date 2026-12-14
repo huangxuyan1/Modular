@@ -366,9 +366,8 @@ bool setFollowerTime(Workspace& project, NodeId track, const Control& control,
                                 modulatorName(control, number) +
                                 " is an lfo, which has no " + what);
   if (!EnvelopeFollowerNode::validTime(milliseconds))
-    throw std::invalid_argument(
-        "mod: " + what + " is from 0 to " +
-        std::to_string(static_cast<int>(EnvelopeFollowerNode::kLongest)) + " ms");
+    throw std::invalid_argument("mod: " + what + " is from 0 to " +
+                                formatNumber(EnvelopeFollowerNode::kLongest) + " ms");
   const double held =
       time == FollowerTime::Attack ? modulator.attack : modulator.release;
   if (held == milliseconds) return false;

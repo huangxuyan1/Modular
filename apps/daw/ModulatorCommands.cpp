@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <stdexcept>
+#include <system_error>
 
 #include "Controls.h"
 #include "Mixer.h"
@@ -12,6 +13,7 @@
 namespace modular::daw {
 namespace {
 
+using nodes::EnvelopeFollowerNode;
 using nodes::LfoNode;
 
 void expect(const std::vector<std::string>& words, std::size_t count, const char* usage) {
@@ -123,16 +125,18 @@ std::string modTime(Workspace& project, const std::vector<std::string>& words,
   if (!number)
     throw std::invalid_argument("mod: a modulator is a number such as 2: " + words[4]);
   const std::string what = followerTimeName(time);
-  // A number and nothing else: digits first, so no "nan", "inf" or "+1".
+  // A plain decimal and nothing else: digits first and no exponent, so no
+  // "nan", "inf", "+1" or "1e3", and none too large for a double.
   const auto& text = words[5];
   double milliseconds = 0;
   const auto end = text.data() + text.size();
+  const auto read =
+      std::from_chars(text.data(), end, milliseconds, std::chars_format::fixed);
   const bool isNumber = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
-                       std::from_chars(text.data(), end, milliseconds).ptr == end;
-  if (!isNumber || !nodes::EnvelopeFollowerNode::validTime(milliseconds))
+                        read.ec == std::errc{} && read.ptr == end;
+  if (!isNumber || !EnvelopeFollowerNode::validTime(milliseconds))
     throw std::invalid_argument("mod: " + what + " is from 0 to " +
-                                std::to_string(static_cast<int>(
-                                    nodes::EnvelopeFollowerNode::kLongest)) +
+                                formatNumber(EnvelopeFollowerNode::kLongest) +
                                 " ms: " + text);
   setFollowerTime(project, track, control, *number, time, milliseconds);
   return name + ' ' + modulatorName(control, *number) + ' ' + what + ' ' +
@@ -148,8 +152,7 @@ std::string modCommand(Workspace& project, const std::vector<std::string>& words
   if (sub == "remove") return modRemove(project, words, findTrack);
   if (sub == "wave") return modWave(project, words, findTrack);
   if (sub == "attack") return modTime(project, words, findTrack, FollowerTime::Attack);
-  if (sub == "release")
-    return modTime(project, words, findTrack, FollowerTime::Release);
+  if (sub == "release") return modTime(project, words, findTrack, FollowerTime::Release);
   throw std::invalid_argument(std::string("usage: ") + kModUsage);
 }
 

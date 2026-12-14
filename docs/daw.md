@@ -812,9 +812,9 @@ mute: off, lane none, modulators none
   full scale being 1, rises with an attack of 10 ms and falls with a release of 150 ms;
   it starts at rest at Play, a seek and a loop's wrap, so a bounce does not depend on
   what was played before. `mod attack` and `mod release` set its two times. It is
-  refused on any control whose wire leads into the instrument it hears,
-  saying why: `error: mod: a follower hears Keys's instrument, which instrument.pan
-  feeds`. No control of today's table does; the instrument's controls will.
+  refused on any control whose wire leads into the instrument it hears, saying why:
+  `error: mod: a follower hears Keys's instrument, which instrument.pan feeds`. No
+  control of today's table does; the instrument's controls will.
 - **`mod remove <track> <control> <modulators>`** removes modulators, named by number
   as notes are, `2`, `1,3` or `2-4`, each with its depth and rate and anything on them,
   their own modulators included. The control keeps its chain, which passes the
@@ -824,8 +824,9 @@ mute: off, lane none, modulators none
 - **`mod attack <track> <control> <modulator> <milliseconds>`** and **`mod release ...`**
   set a follower's attack and release, from 0 to 10000 milliseconds, 0 taking the
   envelope to each sample at once: `mod attack Keys volume 1 2` replies `Keys
-  volume.mod1 attack 2 ms`. They are refused for an LFO, which has neither, and for a
-  time out of range: `error: mod: attack is from 0 to 10000 ms: 20000`. The two times
+  volume.mod1 attack 2 ms`. A time is a plain decimal, no exponent. They are refused
+  for an LFO, which has neither, and for a time out of range: `error: mod: attack is
+  from 0 to 10000 ms: 20000`. The two times
   are settings of the follower, not controls: they take no lane and no modulator, as
   a wave takes none, and `controls` and `view` print them with the follower.
 - Each command is one step of undo, refuses what it cannot do and changes nothing then,

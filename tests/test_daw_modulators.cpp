@@ -1018,6 +1018,13 @@ TEST_CASE("mod attack and mod release refuse what they cannot do, change nothing
       {"mod attack Keys volume 1 inf", "error: mod: attack is from 0 to 10000 ms: inf\n"},
       {"mod attack Keys volume 1 nan", "error: mod: attack is from 0 to 10000 ms: nan\n"},
       {"mod attack Keys volume 1 5ms", "error: mod: attack is from 0 to 10000 ms: 5ms\n"},
+      {"mod attack Keys volume 1 1e3", "error: mod: attack is from 0 to 10000 ms: 1e3\n"},
+      {"mod release Keys volume 1 1e400",
+       "error: mod: release is from 0 to 10000 ms: 1e400\n"},
+      {"mod release Keys volume 1 99999999999999999999999999999999999999999999",
+       "error: mod: release is from 0 to 10000 ms: "
+       "99999999999999999999999999999999999999999999\n"},
+      {"mod attack Keys solo 1 5", "error: control: Keys has no control named solo\n"},
       {"mod attack Keys pan.mod1.depth 1 5",
        "error: mod: Keys pan.mod1.depth has no modulator 1\n"},
   };
@@ -1062,18 +1069,34 @@ TEST_CASE("mod attack and mod release refuse what they cannot do, change nothing
 }
 
 TEST_CASE("mod attack and mod release while playing are value changes: they build no "
-          "Engine") {
-  Song song("150", 16);
-  song.run("mod add Keys volume follower");
-  song.run("set Keys volume.mod1.depth -12");
-  song.run("play");
-  song.steps(20);
-  const auto built = song.session.enginesBuilt();
-  song.run("mod attack Keys volume 1 1");
-  song.steps(5);
-  song.run("mod release Keys volume 1 2000");
-  song.steps(5);
-  CHECK(song.session.enginesBuilt() == built);
-  song.run("stop");
+          "Engine, and are heard from the next block") {
+  // Two notes of one beat, at beats 0 and 2, under a slow attack. A release
+  // made long during the first note keeps the follower ducked into the second.
+  const auto play = [](bool lengthen) {
+    Song song("150", 4);
+    song.run("note resize Keys keys 1 1");
+    song.run("note add Keys keys 1:3 1 60");
+    song.run("mod add Keys volume follower");
+    song.run("set Keys volume.mod1.depth -24");
+    song.run("mod attack Keys volume 1 500");
+    song.run("track mute Bass on");
+    song.run("play");
+    song.steps(20); // 10000 frames, inside the first note
+    const auto built = song.session.enginesBuilt();
+    if (lengthen) {
+      song.run("mod release Keys volume 1 10000");
+      song.run("mod attack Keys volume 1 400");
+    }
+    song.steps(70); // past the second note's start, frame 38400
+    CHECK(song.session.enginesBuilt() == built);
+    song.run("stop");
+    return *song.heard;
+  };
+  const auto changed = play(true);
+  const auto plain = play(false);
+  REQUIRE(changed.size() == plain.size());
+  // The same up to the block the change came before, and not after it.
+  CHECK(std::equal(changed.begin(), changed.begin() + 2 * 10000, plain.begin()));
+  const std::size_t second = 2 * (38400 + 300);
+  CHECK(std::abs(changed.at(second)) < std::abs(plain.at(second)) * 0.9f);
 }
-

@@ -659,6 +659,7 @@ spec's choice, so the slices running side by side agree. **(user, Q4, Q19; spec)
 | `mod add <track> <control> lfo\|follower\|controller <controller>` | Adds a modulator at depth 0 |
 | `mod remove <track> <control> <modulators>` | Removes modulators |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave |
+| `mod attack <track> <control> <modulator> <milliseconds>`, `mod release ...` | Sets a follower's attack or release (ticket 17, asked for by the user 2026-12-13) |
 | `controllers <track> <clip> [controller]` | Lists the clip's controller messages by number |
 | `controller add <track> <clip> <controller> <position> <value> [<position> <value>]...` | Adds messages |
 | `controller move <track> <clip> <controller> <messages> <position> [value]` | Moves messages together |

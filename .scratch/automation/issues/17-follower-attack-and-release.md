@@ -50,8 +50,9 @@ attack/release".
 
 - **The range** is the node's own, from 0 to 10000 milliseconds (07's
   `EnvelopeFollowerNode::kLongest`), any decimal in it; 0 takes the envelope to each
-  sample at once. A time is typed as a plain number of milliseconds, digits first, so
-  `-1`, `inf`, `nan` and `5ms` are refused: `mod: attack is from 0 to 10000 ms: 5ms`.
+  sample at once. A time is typed as a plain decimal number of milliseconds, digits
+  first and no exponent, so `-1`, `inf`, `nan`, `5ms`, `1e3` and a number too large for
+  a double are refused: `mod: attack is from 0 to 10000 ms: 5ms`.
 - **Settings, not controls.** The two times stay settings of the follower, as the spec
   calls them, set by command like an LFO's wave: they take no lane and no modulator.
   Controls would give the follower two more value inputs, a new codec version and a
@@ -80,6 +81,25 @@ default 10 ms has come about half way, and a release of 10000 ms must keep the f
 ducked through a beat of silence where 0 lets the next note start at full level; a
 command that changed nothing fails both.
 
-**Checks.** See the PR: the full Windows suite and `check_docs.py`,
-`check_line_length.py`, `check_public_content.py` and `git diff --check`.
+**Review.** `/code-review` in one sub-agent over both axes (the diff is small). Fixed: a
+time too large for a double, `1e400`, was read as 0 and taken, since the parse did not
+check `from_chars`'s error; it now does, and reads plain decimals only, so `1e3` is
+refused too. The range's end is printed with `formatNumber`, as the DAW's other ranges
+are. Added the proof the review found missing: a control the track does not have, and a
+change made while playing heard from the next block (two plays the same up to the
+change and apart after it). Declined: the reply prints the time to a thousandth, as
+`controls` and every other reply do, while `view` prints it exactly; the library's
+`setFollowerTime` keeps its own range check beside the command's, since it refuses a
+caller that is not the command; the digits-first parse is the session's pattern and
+stays local to its command, as ticket 07's review left `decimal` and `parseTempo`.
 
+**Checks.** `scripts/build_windows.ps1` (Debug, every target, the desktop tests
+included): 34 of 35, before the review fixes and after them. The one failure is
+`graph_editor_app`, a desktop test that drives the Windows graph editor by clicks; it
+fails the same way on this machine built at plain `origin/main` and at `d6715b9`
+(ticket 07's record), and hosted CI leaves desktop tests out. Two runs before that
+stopped at link errors, `LNK1236` (a corrupt section) in `modular_soundfont.lib`, on a
+few targets one time and others the next; rebuilding the object and linking again
+cleared them, so they were this machine's, not the code's. `check_docs.py`,
+`check_line_length.py`, `check_public_content.py` and `git diff --check` are clean. Not
+run here: the `web` build, which CI runs, and Release.
