@@ -147,6 +147,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `mod add <track> <control> lfo\|follower` | Adds an LFO or an envelope follower to the control, at depth 0 (see [Modulators](#modulators)) |
 | `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
+| `mod attack <track> <control> <modulator> <milliseconds>` | Sets a follower's attack, from 0 to 10000 milliseconds |
+| `mod release <track> <control> <modulator> <milliseconds>` | Sets a follower's release, from 0 to 10000 milliseconds |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
 | `clip import <track> <MIDI file> [position] [name]` | Puts the file's notes on the track as one clip, at bar 1 by default, named after the file by default |
 | `tracks` | Lists the tracks |
@@ -815,19 +817,28 @@ mute: off, lane none, modulators none
   follower on the track's volume never hears its own result. Its signal, from 0 to 1,
   full scale being 1, rises with an attack of 10 ms and falls with a release of 150 ms;
   it starts at rest at Play, a seek and a loop's wrap, so a bounce does not depend on
-  what was played before. Its attack and release are settings, saved, that no command
-  sets yet. It is refused on any control whose wire leads into the instrument it hears,
-  saying why: `error: mod: a follower hears Keys's instrument, which instrument.pan
-  feeds`. No control of today's table does; the instrument's controls will.
+  what was played before. `mod attack` and `mod release` set its two times. It is
+  refused on any control whose wire leads into the instrument it hears, saying why:
+  `error: mod: a follower hears Keys's instrument, which instrument.pan feeds`. No
+  control of today's table does; the instrument's controls will.
 - **`mod remove <track> <control> <modulators>`** removes modulators, named by number
   as notes are, `2`, `1,3` or `2-4`, each with its depth and rate and anything on them,
   their own modulators included. The control keeps its chain, which passes the
   hand-set value bit for bit.
 - **`mod wave <track> <control> <modulator> <wave>`** sets an LFO's wave, and is
   refused for a follower, which has none.
+- **`mod attack <track> <control> <modulator> <milliseconds>`** and **`mod release ...`**
+  set a follower's attack and release, from 0 to 10000 milliseconds, 0 taking the
+  envelope to each sample at once: `mod attack Keys volume 1 2` replies `Keys
+  volume.mod1 attack 2 ms`. A time is a plain decimal, no exponent. They are refused
+  for an LFO, which has neither, and for a time out of range: `error: mod: attack is
+  from 0 to 10000 ms: 20000`. The two times
+  are settings of the follower, not controls: they take no lane and no modulator, as
+  a wave takes none, and `controls` and `view` print them with the follower.
 - Each command is one step of undo, refuses what it cannot do and changes nothing then,
-  and is no step of undo when it changes nothing, as a wave the LFO already has. While
-  playing, a depth, a rate and a wave are value changes and build no Engine; adding or
+  and is no step of undo when it changes nothing, as a wave the LFO already has or a
+  time the follower already holds. While playing, a depth, a rate, a wave, an attack and
+  a release are value changes and build no Engine; adding or
   removing a modulator is a structural edit, and the next Engine carries the running
   nodes over, the new modulator starting from the timer's place anchor
   ([Editing while playing](#editing-while-playing)).
@@ -1276,10 +1287,11 @@ undid track add Pad sounds/pad.sf2
   are set between two blocks and build no Engine; the lane works its value out again
   at its next block, from the anchor it follows. A track added or removed is wired into or out of the
   solo node as part of that structural edit.
-- **Modulators.** `set` on a depth or a rate and `mod wave` are value changes, taken at
-  the next block. `mod add` and `mod remove` are structural edits; a new modulator
-  starts following at the timer's place anchor, an LFO at the beat there times its
-  rate and a follower at rest, and steps on a grid counted from that anchor.
+- **Modulators.** `set` on a depth or a rate, `mod wave`, `mod attack` and `mod release`
+  are value changes, taken at the next block. `mod add` and `mod remove` are
+  structural edits; a new modulator starts following at the timer's place anchor, an
+  LFO at the beat there times its rate and a follower at rest, and steps on a grid
+  counted from that anchor.
 - **The first `loop` on a project saved before the loop** replaces the timer while it
   plays. The new timer plays on from the beat heard, which releases held notes once;
   an `undo` gives the old timer back the same way.
