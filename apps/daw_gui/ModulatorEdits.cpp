@@ -1,0 +1,393 @@
+#include "ModulatorEdits.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <iterator>
+#include <system_error>
+
+#include "ControllerLane.h"
+#include "Faders.h"
+
+namespace daw_gui {
+
+namespace {
+
+using modular::NodeId;
+using modular::daw::ControlView;
+using modular::daw::ModulatorView;
+using modular::daw::TrackView;
+using modular::daw::ViewData;
+using modular::daw::idText;
+
+// The widths of a modulator's row's controls, in controls' heights, and the
+// gap between two, as a share of one.
+constexpr float kSliderLines = 9.0f;
+constexpr float kWaveLines = 6.0f;
+constexpr float kGapShare = 0.4f;
+
+// A control's modulators reach at most this deep: a depth's depth's depth...
+// The names in the view data never loop, so this only guards a broken view.
+constexpr int kDeepestModulation = 16;
+
+// The longest attack or release a follower takes, in milliseconds.
+constexpr double kLongestTime = 10000.0;
+
+// 1, 2 or 5 of a power of ten, the least at or above `value`, which is
+// positive.
+double roundUp(double value) {
+  const double power = std::pow(10.0, std::floor(std::log10(value)));
+  for (const double times : {1.0, 2.0, 5.0})
+    if (times * power >= value) return times * power;
+  return 10.0 * power;
+}
+
+// About a two-hundredth of the span, as a power of ten, no finer than a
+// thousandth, as a lane's scale steps.
+double stepOf(double span) {
+  if (!(span > 0) || !std::isfinite(span)) return 0.001;
+  return std::max(0.001, std::pow(10.0, std::floor(std::log10(span / 200.0))));
+}
+
+// A value with `decimals` decimals, without trailing zeros and never "-0".
+std::string decimalText(double value, int decimals) {
+  char text[64];
+  std::snprintf(text, sizeof text, "%.*f", std::max(decimals, 0), value + 0.0);
+  std::string word = text;
+  if (word.find('.') != std::string::npos) {
+    while (word.back() == '0') word.pop_back();
+    if (word.back() == '.') word.pop_back();
+  }
+  if (word == "-0") word = "0";
+  return word;
+}
+
+// A value in its shortest exact form, written out in full: "0.015625".
+std::string exactText(double value) {
+  char text[400];
+  const auto result =
+      std::to_chars(text, text + sizeof text, value + 0.0, std::chars_format::fixed);
+  if (result.ec != std::errc{}) return decimalText(value, 3);
+  return std::string(text, result.ptr);
+}
+
+// A control change's resting value, as the controller node rests it: General
+// MIDI's power-on value.
+int restingValue(const std::string& controller) {
+  if (controller == "cc7") return 100;
+  if (controller == "cc10") return 64;
+  if (controller == "cc11") return 127;
+  return 0;
+}
+
+// The decimals a value is written with: on a straight scale its step's, on a
+// logarithmic one three significant figures', no finer than a thousandth. A
+// negative count rounds to tens, hundreds and so on.
+int decimalsOf(const SliderScale& scale, double value) {
+  if (!scale.logarithmic)
+    return static_cast<int>(std::max(0.0, -std::floor(std::log10(scale.step) + 1e-9)));
+  if (value == 0) return 0;
+  const int figures = 2 - static_cast<int>(std::floor(std::log10(std::abs(value))));
+  return std::min(figures, 3);
+}
+
+double roundTo(double value, int decimals) {
+  const double scale = std::pow(10.0, decimals);
+  return std::round(value * scale) / scale;
+}
+
+// Where a value lies along a fader from `low`, 0, to `high`, 1.
+double shareOf(double value, double low, double high) {
+  if (!(high > low)) return 0;
+  if (std::isinf(value)) return value < 0 ? 0 : 1;
+  return std::clamp((value - low) / (high - low), 0.0, 1.0);
+}
+
+// The product of two spans: every value one times every value of the other.
+ValueRange times(const ValueRange& a, const ValueRange& b) {
+  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
+                            a.high * b.high};
+  return {*std::min_element(std::begin(corners), std::end(corners)),
+          *std::max_element(std::begin(corners), std::end(corners))};
+}
+
+std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& control,
+                                  std::optional<double> playhead, int depth) {
+  const auto value = shownValue(control, playhead);
+  if (!value || control.modulators.empty()) return std::nullopt;
+  ValueRange range{*value, *value};
+  for (const ModulatorView& modulator : control.modulators) {
+    const ControlView* depthControl = controlNamed(track, modulator.depth);
+    if (!depthControl) continue;
+    // The depth's own reach: where it shows, widened by its modulators.
+    std::optional<ValueRange> reach;
+    if (depth < kDeepestModulation)
+      reach = rangeOf(track, *depthControl, playhead, depth + 1);
+    if (!reach) {
+      const auto at = shownValue(*depthControl, playhead);
+      if (!at) continue;
+      reach = ValueRange{*at, *at};
+    }
+    const ValueRange moved = times(*reach, signalRange(modulator));
+    range.low += moved.low;
+    range.high += moved.high;
+  }
+  range.low = std::clamp(range.low, control.low, control.high);
+  range.high = std::clamp(range.high, control.low, control.high);
+  return range;
+}
+
+} // namespace
+
+std::string modulatorName(const std::string& control, std::size_t number) {
+  return control + ".mod" + std::to_string(number);
+}
+
+std::string modAddLine(NodeId track, const std::string& control,
+                       const std::string& kind) {
+  return "mod add " + idText(track) + ' ' + control + ' ' + kind;
+}
+
+std::string modControllerLine(NodeId track, const std::string& control,
+                              const std::string& controller) {
+  return modAddLine(track, control, "controller") + ' ' + controller;
+}
+
+// The modulator's words in a line: "#4 pan 2".
+std::string modulatorWords(const ModulatorKey& modulator) {
+  return idText(modulator.track) + ' ' + modulator.control + ' ' +
+         std::to_string(modulator.number);
+}
+
+std::string modRemoveLine(const ModulatorKey& modulator) {
+  return "mod remove " + modulatorWords(modulator);
+}
+
+std::string modWaveLine(const ModulatorKey& modulator, const std::string& wave) {
+  return "mod wave " + modulatorWords(modulator) + ' ' + wave;
+}
+
+std::string setLine(NodeId track, const std::string& control, const std::string& value) {
+  return "set " + idText(track) + ' ' + control + ' ' + value;
+}
+
+std::string modTimeLine(const ModulatorKey& modulator, FollowerTime time,
+                        const std::string& milliseconds) {
+  return std::string(time == FollowerTime::Attack ? "mod attack " : "mod release ") +
+         modulatorWords(modulator) + ' ' + milliseconds;
+}
+
+std::string waveLabel(const std::string& wave) {
+  for (const WaveChoice& choice : kWaves)
+    if (wave == choice.name) return choice.label;
+  return wave;
+}
+
+ValueRange signalRange(const ModulatorView& modulator) {
+  if (modulator.kind == "follower") return {0, 1};
+  if (modulator.kind != "controller") return {-1, 1};
+  if (isPedal(modulator.controller)) return {0, 1};
+  // Its least and most values, less its resting value, as a share of its span.
+  const double rest = restingValue(modulator.controller);
+  const double least = leastControllerValue(modulator.controller);
+  const double most = mostControllerValue(modulator.controller);
+  const double span = least < 0 ? -least : most;
+  return {(least - rest) / span, (most - rest) / span};
+}
+
+std::string modulatorKindLabel(const ModulatorView& modulator) {
+  if (modulator.kind == "lfo") return "LFO";
+  if (modulator.kind == "controller") return controllerLabel(modulator.controller);
+  return modulator.kind;
+}
+
+std::vector<ControlItem> modulatorItems(const TrackView& track,
+                                        const ControlView& control) {
+  const bool readable = control.value.has_value();
+  std::vector<ControlItem> items{
+      {"Add LFO", modAddLine(track.id, control.name, "lfo"), readable},
+      {"Add envelope follower", modAddLine(track.id, control.name, "follower"),
+       readable}};
+  // The seven the soundfont hears, and every controller any clip of the track
+  // holds, once each, in the controllers' order: the controller lane's list
+  // of a clip holding all of them.
+  modular::daw::ClipView all;
+  for (const auto& clip : track.clips)
+    all.controllers.insert(all.controllers.end(), clip.controllers.begin(),
+                           clip.controllers.end());
+  for (const ControllerChoice& choice : controllerChoices(all)) {
+    const std::string line = modControllerLine(track.id, control.name, choice.controller);
+    items.push_back({choice.label, line, readable, "Add controller"});
+  }
+  return items;
+}
+
+std::vector<std::vector<ModulatorRow>> shownModulators(const ViewData& view,
+                                                       const std::set<NodeId>& folded) {
+  std::vector<std::vector<ModulatorRow>> shown;
+  for (const TrackView& track : view.tracks) {
+    std::vector<ModulatorRow> rows;
+    if (!folded.contains(track.id))
+      for (std::size_t i = 0; i < track.controls.size(); ++i)
+        for (std::size_t m = 0; m < track.controls[i].modulators.size(); ++m)
+          rows.push_back({i, m});
+    shown.push_back(std::move(rows));
+  }
+  return shown;
+}
+
+const ControlView* controlNamed(const TrackView& track, const std::string& name) {
+  for (const ControlView& control : track.controls)
+    if (control.name == name) return &control;
+  return nullptr;
+}
+
+std::optional<double> shownValue(const ControlView& control,
+                                 std::optional<double> playhead) {
+  if (!control.value) return std::nullopt;
+  if (control.lane && !control.lane->overridden && !control.lane->points.empty() &&
+      playhead)
+    return modular::daw::laneValueAt(*control.lane, *playhead);
+  return control.value;
+}
+
+std::optional<ValueRange> modulationRange(const TrackView& track,
+                                          const ControlView& control,
+                                          std::optional<double> playhead) {
+  return rangeOf(track, control, playhead, 0);
+}
+
+Area rangeBand(const Area& fader, float inset, double low, double high,
+               const ValueRange& range, bool standing) {
+  const double from = shareOf(range.low, low, high);
+  const double to = shareOf(range.high, low, high);
+  if (standing) {
+    const float foot = fader.y + fader.height - inset;
+    const float run = std::max(0.0f, fader.height - 2 * inset);
+    const float top = foot - static_cast<float>(to) * run;
+    return {fader.x, top, fader.width, static_cast<float>(to - from) * run};
+  }
+  const float left = fader.x + inset;
+  const float run = std::max(0.0f, fader.width - 2 * inset);
+  return {left + static_cast<float>(from) * run, fader.y,
+          static_cast<float>(to - from) * run, fader.height};
+}
+
+ModulatorControls modulatorControls(const Area& row, float line) {
+  const float gap = line * kGapShare;
+  const float y = row.y + (row.height - line) / 2;
+  ModulatorControls controls;
+  controls.depth = {row.x + gap, y, line * kSliderLines, line};
+  controls.rate = {controls.depth.x + controls.depth.width + gap, y,
+                   line * kSliderLines, line};
+  controls.wave = {controls.rate.x + controls.rate.width + gap, y, line * kWaveLines,
+                   line};
+  controls.attack = controls.rate;
+  controls.release = {controls.wave.x, y, line * kSliderLines, line};
+  return controls;
+}
+
+SliderScale depthScale(const ControlView& modulated, const ControlView& depth) {
+  const LaneScale lane = laneScale(modulated);
+  double reach = lane.top - lane.bottom;
+  if (!(reach > 0) || !std::isfinite(reach)) reach = 1;
+  // A depth typed beyond it widens the slider, so the slider shows it.
+  if (depth.value && std::isfinite(*depth.value) && std::abs(*depth.value) > reach)
+    reach = roundUp(std::abs(*depth.value));
+  SliderScale scale;
+  scale.low = -reach;
+  scale.high = reach;
+  scale.step = modulated.units == "dB" ? 0.1 : stepOf(2 * reach);
+  return scale;
+}
+
+SliderScale rateScale(const ControlView& rate) {
+  SliderScale scale;
+  scale.low = rate.low;
+  scale.high = rate.high;
+  scale.logarithmic = true;
+  return scale;
+}
+
+SliderScale timeScale() {
+  SliderScale scale;
+  scale.low = 0;
+  scale.high = kLongestTime;
+  scale.logarithmic = true;
+  return scale;
+}
+
+double sliderValue(const SliderScale& scale, double value) {
+  if (std::isnan(value) || value <= scale.low) return scale.low;
+  if (value >= scale.high) return scale.high;
+  const double rounded = scale.logarithmic
+                             ? roundTo(value, decimalsOf(scale, value))
+                             : std::round(value / scale.step) * scale.step;
+  return std::clamp(rounded, scale.low, scale.high) + 0.0;
+}
+
+std::string sliderWord(const SliderScale& scale, double value) {
+  const double held = sliderValue(scale, value);
+  // The ends exactly, however they round.
+  if (held == scale.low || held == scale.high) return exactText(held);
+  return decimalText(held, decimalsOf(scale, held));
+}
+
+std::string sliderText(const std::string& what, const std::string& word,
+                       const std::string& units) {
+  std::string text = what + ' ' + word;
+  if (!units.empty()) text += ' ' + units;
+  return text;
+}
+
+std::string sliderLine(const SliderTarget& target, const std::string& word) {
+  switch (target.kind) {
+  case SliderTarget::Kind::Control: return setLine(target.track, target.control, word);
+  case SliderTarget::Kind::Attack:
+    return modTimeLine({target.track, target.control, target.number},
+                       FollowerTime::Attack, word);
+  case SliderTarget::Kind::Release:
+    return modTimeLine({target.track, target.control, target.number},
+                       FollowerTime::Release, word);
+  }
+  return {};
+}
+
+bool SliderDrag::press(const SliderTarget& target, const SliderScale& scale,
+                       double value) {
+  if (busy_) return false;
+  ++gestures_;
+  busy_ = true;
+  released_ = false;
+  sentAny_ = false;
+  target_ = target;
+  scale_ = scale;
+  value_ = sent_ = sliderValue(scale, value);
+  key_ = "mod-" + std::to_string(target.track) + '-' + std::to_string(gestures_);
+  return true;
+}
+
+void SliderDrag::move(double value) {
+  if (!busy_ || released_) return;
+  value_ = sliderValue(scale_, value);
+}
+
+void SliderDrag::release() {
+  if (!busy_) return;
+  released_ = true;
+  if (!sentAny_ && value_ == sent_) busy_ = false;
+}
+
+std::optional<std::string> SliderDrag::take() {
+  if (!busy_ || value_ == sent_) return std::nullopt;
+  sent_ = value_;
+  sentAny_ = true;
+  return gestureLine(key_, sliderLine(target_, sliderWord(scale_, value_)));
+}
+
+void SliderDrag::settle() {
+  if (released_ && value_ == sent_) busy_ = false;
+}
+
+} // namespace daw_gui

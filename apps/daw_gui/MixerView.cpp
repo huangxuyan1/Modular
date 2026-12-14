@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <string>
 
+#include "ModulatorEdits.h"
+#include "ModulatorsView.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -10,6 +12,7 @@ namespace daw_gui {
 
 namespace {
 
+using modular::daw::ControlView;
 using modular::daw::TrackView;
 using modular::daw::ViewData;
 
@@ -90,9 +93,14 @@ void MixerView::button(const char* label, bool on, unsigned colour, const Area& 
 void MixerView::fader(const TrackView& track, Fader which, const Area& at,
                       bool standing) {
   const bool volume = which == Fader::Volume;
-  const double shown = drag_.holds(track.id, which) ? drag_.value()
-                       : volume                     ? track.volume
-                                                    : track.pan;
+  // Where its control shows: the lane's value at the playhead while its lane
+  // plays, else the hand-set value.
+  const ControlView* control = controlNamed(track, volume ? "volume" : "pan");
+  const double hand = volume ? track.volume : track.pan;
+  const double shown =
+      drag_.holds(track.id, which)
+          ? drag_.value()
+          : (control ? shownValue(*control, playhead_) : std::nullopt).value_or(hand);
   float value = static_cast<float>(volume ? std::max(shown, kFaderFloorDecibels) : shown);
   const float low = volume ? static_cast<float>(kFaderFloorDecibels) : -1.0f;
   const float high = volume ? static_cast<float>(kFaderTopDecibels) : 1.0f;
@@ -111,13 +119,21 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   if (ImGui::IsItemActivated() && !console_.busy()) drag_.press(track.id, which, shown);
   if (ImGui::IsItemActive() && drag_.holds(track.id, which)) drag_.move(value);
   if (ImGui::IsItemDeactivated() && drag_.holds(track.id, which)) drag_.release();
+  // The range its modulators move it through, around where it shows.
+  if (control)
+    if (const auto range = modulationRange(track, *control, playhead_))
+      drawRangeBand(*range, low, high, standing);
   pump();
 }
 
 void MixerView::controls(const ViewData& view, const TrackView& track,
                          const MixerControls& at, bool standing) {
   ImGui::PushID(static_cast<int>(track.id));
-  button("M", track.mute, kMuteColour, at.mute, muteLine(track.id, !track.mute));
+  // The mute shows its lane's value at the playhead while its lane plays.
+  const ControlView* mute = controlNamed(track, "mute");
+  const auto muteShown = mute ? shownValue(*mute, playhead_) : std::nullopt;
+  const bool muted = muteShown ? *muteShown >= 0.5 : track.mute;
+  button("M", muted, kMuteColour, at.mute, muteLine(track.id, !muted));
   askMenu(track.id, "mute");
   button("S", track.solo, kSoloColour, at.solo, soloLine(track.id, !track.solo));
   // A track silenced by its mute or by another's solo has faint faders.
@@ -131,7 +147,9 @@ void MixerView::controls(const ViewData& view, const TrackView& track,
   ImGui::PopID();
 }
 
-void MixerView::drawHeaders(const ArrangementView& arrangement) {
+void MixerView::drawHeaders(const ArrangementView& arrangement,
+                            std::optional<double> playhead) {
+  playhead_ = playhead;
   pump();
   const ViewData& view = console_.view();
   const float line = ImGui::GetFrameHeight();
@@ -145,7 +163,8 @@ void MixerView::drawHeaders(const ArrangementView& arrangement) {
   ImGui::PopID();
 }
 
-void MixerView::drawPane() {
+void MixerView::drawPane(std::optional<double> playhead) {
+  playhead_ = playhead;
   pump();
   const ViewData& view = console_.view();
   const float line = ImGui::GetFrameHeight();
