@@ -1,6 +1,7 @@
 #include "ModulatorCommands.h"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 #include "Controls.h"
@@ -65,16 +66,31 @@ std::vector<std::size_t> parseModulatorNumbers(const std::string& text, std::siz
 
 std::string modAdd(Workspace& project, const std::vector<std::string>& words,
                    const TrackFinder& findTrack) {
-  expect(words, 5, kModAddUsage);
+  const bool following = words.size() > 4 && words[4] == "controller";
+  expect(words, following ? 6 : 5, kModAddUsage);
   const auto track = findTrack(words[2]);
   const auto kind = modulatorKindNamed(words[4]);
   if (!kind)
-    throw std::invalid_argument("mod: a modulator is lfo or follower: " + words[4]);
+    throw std::invalid_argument("mod: a modulator is lfo, follower or controller: " +
+                                words[4]);
+  std::optional<nodes::ControllerNode::Controller> controller;
+  if (following) {
+    controller = nodes::ControllerNode::controllerNamed(words[5]);
+    if (!controller)
+      throw std::invalid_argument(
+          "mod: a controller is cc0 to cc127, pitch-bend or pressure: " + words[5]);
+  }
   ensureStrips(project);
   const auto control = controlFor(project, track, words[3]);
+  const auto name = nameOf(project, {}, track);
+  if (controller) {
+    const auto number = addControllerModulator(project, track, control, *controller);
+    return "added controller " + words[5] + " as " + modulatorName(control, number) +
+           " to " + name + '\n';
+  }
   const auto number = addModulator(project, track, control, *kind);
   return std::string("added ") + modulatorKindName(*kind) + ' ' +
-         modulatorName(control, number) + " to " + nameOf(project, {}, track) + '\n';
+         modulatorName(control, number) + " to " + name + '\n';
 }
 
 std::string modRemove(Workspace& project, const std::vector<std::string>& words,

@@ -154,7 +154,9 @@ public:
     }
   }
   // Its span: 8192 for the pitch bend, 127 for every other.
-  static int spanOf(Controller controller) { return controller == kPitchBend ? 8192 : 127; }
+  static int spanOf(Controller controller) {
+    return controller == kPitchBend ? 8192 : 127;
+  }
 
   // The signal of a value of the controller: the pedal's switch, 0 below 64
   // and 1 from 64; any other's value less its resting value, as a share of

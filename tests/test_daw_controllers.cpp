@@ -170,7 +170,8 @@ struct Part {
   std::string saved() const {
     std::vector<NodeCodec> codecs;
     for (const auto list : {primitiveCodecs(), eventMergeCodecs(), timelineCodecs(),
-                            mainOutputCodecs(), mixerCodecs()})
+                            mainOutputCodecs(), mixerCodecs(), valueCodecs(),
+                            modulatorCodecs(), controllerCodecs()})
       codecs.insert(codecs.end(), list.begin(), list.end());
     const auto links = soundFontLinkCodecs(linkedFilesBeside(folder.path / "song.mg"));
     codecs.insert(codecs.end(), links.begin(), links.end());
@@ -501,20 +502,23 @@ TEST_CASE("undo gives back the views, the saved bytes and the bounce from before
   CHECK(part.run("undo") == "undid controller remove Keys played cc64 1-5\n");
 }
 
-TEST_CASE("today's soundfont node ignores controllers: no controller command changes "
-          "the bounce") {
+TEST_CASE("a new soundfont track hears its clips' controllers: each command that "
+          "changes what they set changes the bounce") {
+  // A soundfont track made before control inputs ignores them, until `track
+  // sound` (test_daw_instrument_controls.cpp).
   Part part;
   part.run("note add Keys empty 9 1 67");
-  const auto sound = part.bounce("before.wav");
+  auto sound = part.bounce("before.wav");
   for (const auto& command : std::vector<std::string>{
-           "controller add Keys played cc64 5:2 127 5:3.5 0",
            "controller add Keys empty pitch-bend 9 8191 9:2 -8192",
-           "controller add Keys empty cc7 9 0",
+           "controller add Keys empty cc7 9:1.5 0",
            "controller move Keys played cc1 1,2 5:2 10",
-           "controller remove Keys played cc64 1-5"}) {
+           "controller remove Keys played cc64 1-3"}) {
     CAPTURE(command);
     part.run(command);
-    CHECK(part.bounce("after.wav") == sound);
+    const auto after = part.bounce("after.wav");
+    CHECK(after != sound);
+    sound = after;
   }
 }
 

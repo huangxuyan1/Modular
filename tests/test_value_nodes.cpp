@@ -960,8 +960,10 @@ TEST_CASE("a product steps wherever either input steps, worked out in double, an
     Graph graph;
     const auto product = graph.addNode<ProductNode>();
     auto& node = nodeAt<ProductNode>(graph, product);
-    stepsInto(graph, product, node.in(), 0.5f, {{101, -0.25f}, {1009, 3.0f}, {1100, share}});
-    stepsInto(graph, product, node.by(), 127.0f, {{211, 0.0f}, {307, -0.5f}, {1100, 127.0f}});
+    stepsInto(graph, product, node.in(), 0.5f,
+              {{101, -0.25f}, {1009, 3.0f}, {1100, share}});
+    stepsInto(graph, product, node.by(), 127.0f,
+              {{211, 0.0f}, {307, -0.5f}, {1100, 127.0f}});
     const auto trace = traced(graph, product, node.out(), block, 1200);
     REQUIRE(trace.size() == 1200);
     checkEveryFrame(trace, expected);

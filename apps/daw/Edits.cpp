@@ -1,14 +1,17 @@
 #include "Edits.h"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
 #include <utility>
 #include <vector>
 
+#include "InstrumentControls.h"
 #include "Mixer.h"
 #include "Project.h"
+#include "Wiring.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/MainOutputNode.h"
@@ -83,27 +86,40 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
   const auto oldMidi = was.midiIn();
   const auto oldOut = was.out();
   const auto voices = was.voiceLimit();
+  const bool hadControls = was.hasControlInputs();
+  std::array<PortId, SoundFontNode::kControlCount> oldControls{};
+  for (std::size_t c = 0; c < oldControls.size(); ++c)
+    oldControls[c] = was.controlIn(static_cast<SoundFontNode::Control>(c));
 
   for (const auto& wire : wires) project.disconnect(path, wire.dstNode, wire.dstPort);
   project.removeNode(path, old); // kept by the journal, with what it had loaded
   // The preset is chosen here, after the old node went: a file that lacks it
-  // throws, and the command's batch puts the old node back.
+  // throws, and the command's batch puts the old node back. The new node has
+  // control inputs, whatever the old one had.
   const auto fresh = project.addNode(path, [&](Graph& inner) {
-    const auto id = inner.addNode<SoundFontNode>();
+    const auto id = inner.addNode<SoundFontNode>(SoundFontNode::Controls::kInputs);
     auto& node = static_cast<SoundFontNode&>(inner.node(id));
     node.setVoiceLimit(voices);
     node.loadLinked(file, std::move(font));
     node.setPreset(bank, program);
     return id;
   });
-  // A soundfont node has one input and one output; the new node's ports are
-  // its own, so each wire end is mapped to its counterpart.
+  // The new node's ports are its own, so each wire end is mapped to its
+  // counterpart: the MIDI input, the output, and each control input.
   const auto& node = static_cast<const SoundFontNode&>(graph.node(fresh));
+  const auto freshControl = [&](PortId port) -> PortId {
+    for (std::size_t c = 0; c < oldControls.size(); ++c)
+      if (hadControls && port == oldControls[c])
+        return node.controlIn(static_cast<SoundFontNode::Control>(c));
+    return kNoPort;
+  };
   for (const auto& wire : wires) {
     if (wire.dstNode == old && wire.dstPort == oldMidi)
       project.connect(path, wire.srcNode, wire.srcPort, fresh, node.midiIn());
     else if (wire.srcNode == old && wire.srcPort == oldOut)
       project.connect(path, fresh, node.out(), wire.dstNode, wire.dstPort);
+    else if (wire.dstNode == old && freshControl(wire.dstPort) != kNoPort)
+      project.connect(path, wire.srcNode, wire.srcPort, fresh, freshControl(wire.dstPort));
     else
       throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }
@@ -113,6 +129,16 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
     setValueSource(project, stage->path, stage->source, gain);
   else
     addLevelStage(project, track, gain);
+  // An instrument made before control inputs gains them now, at rest, each
+  // carrying its clips' controller, as a new track's do; until now its node
+  // held every controller.
+  if (!hadControls) {
+    JournalEdit inside{project, path};
+    const auto face = addControlFace(inside, fresh);
+    JournalEdit beside{project, {track}};
+    addRestingSources(beside, path.back(), face);
+    wireDefaultControllers(project, track);
+  }
 }
 
 void moveClip(Workspace& project, NodeId track, NodeId clip, double start) {

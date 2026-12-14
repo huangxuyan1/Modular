@@ -48,8 +48,8 @@ void runTo(Engine& engine, std::uint32_t block, std::uint64_t end) {
 }
 
 MidiMsg change(int channel, int number, int value) {
-  return {static_cast<std::uint8_t>(0xb0 | (channel - 1)), static_cast<std::uint8_t>(number),
-          static_cast<std::uint8_t>(value)};
+  return {static_cast<std::uint8_t>(0xb0 | (channel - 1)),
+          static_cast<std::uint8_t>(number), static_cast<std::uint8_t>(value)};
 }
 // A pitch bend from -8192 to 8191, its centre 0.
 MidiMsg bend(int channel, int value) {
@@ -58,8 +58,8 @@ MidiMsg bend(int channel, int value) {
           static_cast<std::uint8_t>(raw & 0x7f), static_cast<std::uint8_t>(raw >> 7)};
 }
 MidiMsg pressure(int channel, int value) {
-  return {static_cast<std::uint8_t>(0xd0 | (channel - 1)), static_cast<std::uint8_t>(value),
-          0};
+  return {static_cast<std::uint8_t>(0xd0 | (channel - 1)),
+          static_cast<std::uint8_t>(value), 0};
 }
 MidiMsg noteOn(int key) { return {0x90, static_cast<std::uint8_t>(key), 100}; }
 
@@ -171,7 +171,8 @@ struct Expect {
   std::uint64_t frame;
   float value;
 };
-std::vector<float> held(std::size_t frames, std::vector<Expect> steps, float from = 0.0f) {
+std::vector<float> held(std::size_t frames, std::vector<Expect> steps,
+                        float from = 0.0f) {
   std::vector<float> trace(frames, from);
   for (const auto& step : steps)
     std::fill(trace.begin() + static_cast<std::ptrdiff_t>(step.frame), trace.end(),
@@ -211,7 +212,8 @@ TEST_CASE("each controller's signal is its value less its resting value, as a sh
   REQUIRE(seen.size() == 6);
   sameBits(seen[0], held(frames, {{101, share(64, 0, 127)}, {701, 1.0f}}));
   sameBits(seen[1], held(frames, {{211, share(0, 100, 127)}, {809, 0.0f}}));
-  sameBits(seen[2], held(frames, {{307, share(127, 64, 127)}, {1009, share(0, 64, 127)}}));
+  sameBits(seen[2],
+           held(frames, {{307, share(127, 64, 127)}, {1009, share(0, 64, 127)}}));
   sameBits(seen[3], held(frames, {{401, -1.0f}}));
   sameBits(seen[4], held(frames, {{503, -1.0f}, {907, share(8191, 0, 8192)}}));
   sameBits(seen[5], held(frames, {{601, 1.0f}}));
@@ -232,11 +234,13 @@ TEST_CASE("the sustain pedal is followed as a switch, 0 below 64 and 1 from 64")
            {347, change(1, 64, 127)}, {443, change(1, 64, 1)}});
   const std::size_t frames = 601;
   sameBits(rig.run(64, frames)[0],
-           held(frames, {{53, 0.0f}, {149, 1.0f}, {251, 0.0f}, {347, 1.0f}, {443, 0.0f}}));
+           held(frames,
+                {{53, 0.0f}, {149, 1.0f}, {251, 0.0f}, {347, 1.0f}, {443, 0.0f}}));
   sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, frames); });
 }
 
-TEST_CASE("a controller is followed on every channel alike, and the latest message wins") {
+TEST_CASE("a controller is followed on every channel alike, and the latest message "
+          "wins") {
   Rig rig({1, ControllerNode::kPitchBend},
           {{101, change(1, 1, 100)}, {199, change(5, 1, 20)}, {199, change(16, 1, 30)},
            {307, bend(9, 4096)}, {307, bend(2, -4096)}, {409, noteOn(60)},
@@ -266,7 +270,8 @@ TEST_CASE("at an anchor that starts it, every controller goes back to rest befor
     CAPTURE(block);
     const auto seen = rig.run(block, frames, {{1000, seek}});
     sameBits(seen[0], held(frames, {{0, share(90, 0, 127)}, {1000, 0.0f}}));
-    sameBits(seen[1], held(frames, {{211, share(20, 100, 127)}, {1000, share(50, 100, 127)}}));
+    sameBits(seen[1],
+             held(frames, {{211, share(20, 100, 127)}, {1000, share(50, 100, 127)}}));
     sameBits(seen[2], held(frames, {{0, 1.0f}, {1000, 0.0f}, {1301, 1.0f}}));
   }
 }
@@ -305,7 +310,8 @@ TEST_CASE("controllers are named cc0 to cc127, pitch-bend and pressure, and each
   CHECK(ControllerNode::nameOf(ControllerNode::kPressure) == "pressure");
   for (std::size_t c = 0; c < ControllerNode::kControllers; ++c) {
     const auto controller = static_cast<Controller>(c);
-    CHECK(ControllerNode::controllerNamed(ControllerNode::nameOf(controller)) == controller);
+    CHECK(ControllerNode::controllerNamed(ControllerNode::nameOf(controller)) ==
+          controller);
   }
   for (const auto* name : {"cc", "cc064", "cc128", "cc-1", "CC1", "cc1 ", "pitch", "bend",
                            "cc1000", ""}) {
@@ -437,8 +443,8 @@ TEST_CASE("the controller node saves what it follows, never what its outputs hol
   const auto& node = nodeAt<ControllerNode>(reopened.graph(), authored.node);
   const auto& before = nodeAt<ControllerNode>(authored.workspace.graph(), authored.node);
   CHECK(node.followed() == before.followed());
-  for (const auto& [ports, was] :
-       {std::pair{node.inputs(), before.inputs()}, std::pair{node.outputs(), before.outputs()}}) {
+  for (const auto& [ports, was] : {std::pair{node.inputs(), before.inputs()},
+                                   std::pair{node.outputs(), before.outputs()}}) {
     REQUIRE(ports.size() == was.size());
     for (std::size_t i = 0; i < ports.size(); ++i) {
       CHECK(ports[i].id == was[i].id);
@@ -452,7 +458,8 @@ TEST_CASE("the controller node saves what it follows, never what its outputs hol
   Workspace empty;
   const auto none = empty.graph().addNode<ControllerNode>();
   CHECK(saved(empty).find("NODE " + std::to_string(none) +
-                          " \"modular.controller/1\"\nSETTINGS \"\"\n") != std::string::npos);
+                          " \"modular.controller/1\"\nSETTINGS \"\"\n") !=
+        std::string::npos);
   CHECK(nodeAt<ControllerNode>(reopen(saved(empty)).graph(), none).followed().empty());
 }
 

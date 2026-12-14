@@ -1102,7 +1102,8 @@ std::span<const NodeCodec> controllerCodecs() {
        }
        if (followed.size() != ports.outputs.size()) throw invalid();
        for (std::size_t i = 0; i < followed.size(); ++i)
-         if (ports.outputs[i].name != ControllerNode::nameOf(followed[i])) throw invalid();
+         if (ports.outputs[i].name != ControllerNode::nameOf(followed[i]))
+           throw invalid();
        return g.restoreNode<ControllerNode>(id, ports, followed);
      }},
   };

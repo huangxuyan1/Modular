@@ -99,9 +99,9 @@ std::span<const NodeCodec> lineCodecs();
 
 // The value nodes' codecs (ValueNodes.h): modular.select/1 saves the select's
 // switch, modular.sum/1 its inputs through the saved port list, and
-// modular.decibels-to-gain/1 and modular.product/1 nothing but their ports. They stay out of
-// primitiveCodecs() for the soundfont codec's reason: the Windows editor has no
-// presentation for them.
+// modular.decibels-to-gain/1 and modular.product/1 nothing but their ports.
+// They stay out of primitiveCodecs() for the soundfont codec's reason: the
+// Windows editor has no presentation for them.
 std::span<const NodeCodec> valueCodecs();
 
 // The modulators' codecs (ModulatorNodes.h): modular.lfo/1 saves the LFO's

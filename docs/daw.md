@@ -32,11 +32,12 @@ top level:   transport ─┬─► Bass ─┬─► mix ──► main output
 
 inside the transport: timer ──► loop node ──► transport out
 
-inside Bass: transport in ─┬─► clip ─┬─► merge ──► instrument ──► strip ──► audio out
-                           └─► clip ─┘
+inside Bass: transport in ─┬─► clip ─┬─► merge ─┬─► instrument ──► strip ──► audio out
+                           └─► clip ─┘          │    ▲ sustain ... pressure
+                                                └─► controller node ──► (their chains)
 
 inside the instrument: MIDI in ──► soundfont node ──► level gain ──► audio out
-                                                           ▲
+                sustain ... pressure ──┘                  ▲
                                                      level source
 ```
 
@@ -63,7 +64,9 @@ inside the instrument: MIDI in ──► soundfont node ──► level gain ─
   `makeTrack`: a template that builds it in the track's graph and returns its
   supernode and ports; `makeTrack` declares the role. The skeleton has one,
   `soundFontInstrument`: one soundfont node linked to its file (ADR-0007) at a chosen
-  preset, then its [level stage](#the-instruments-level).
+  preset, then its [level stage](#the-instruments-level), with its seven
+  [controls](#the-instruments-controls) on its face, each fed in the track at rest and
+  carrying its clips' controller.
 - **A clip** is one clip node directly inside its track, wired from the transport
   input to a new input of the merge node, and named by its `daw.name` annotation.
   `importClip` takes a parsed MIDI file and a start in beats; the clip holds the
@@ -138,7 +141,7 @@ and nothing is escaped, so a Windows path reads as typed.
 | `point move <track> <control> <points> <position> [value]` | Moves the points together, the first to the position and value |
 | `point shape <track> <control> <points> straight\|hold\|curve [tension]` | Sets the shape of the segments leaving the points |
 | `point remove <track> <control> <points>` | Removes the points; a lane keeps at least one |
-| `mod add <track> <control> lfo\|follower` | Adds an LFO or an envelope follower to the control, at depth 0 (see [Modulators](#modulators)) |
+| `mod add <track> <control> lfo\|follower\|controller <controller>` | Adds an LFO, an envelope follower or a clip's controller to the control, at depth 0 (see [Modulators](#modulators)) |
 | `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
@@ -229,7 +232,8 @@ go, down to the one input a new project has, and a free input left between wired
 is taken by the next `track add`. `track sound` puts a new soundfont node, with the
 old one's voice limit, on the old one's wires inside the instrument, so it also
 repairs a track whose soundfont file was missing: the new node plays and the warning
-goes. The old node leaves with what it had loaded, so `undo` gives it back without
+goes. The new node has control inputs; an instrument made before them gains its
+[controls](#the-instruments-controls) there, each carrying its clips' controller. The old node leaves with what it had loaded, so `undo` gives it back without
 reading its file. A file that does not parse or lacks the preset fails the command
 after the old node is out, and the rollback puts it back.
 
@@ -349,8 +353,12 @@ cc7: no messages
   controller, a position before the content) changes nothing.
 - The notes view, `notes`, still counts every controller message among the other
   messages, so its layout does not change, and no note command touches one.
-- Every controller is kept and saved with the clip. Today's soundfont node ignores
-  controllers in its MIDI, so no controller command changes a bounce.
+- Every controller is kept and saved with the clip. A soundfont track hears them
+  through its instrument's controls, each carrying its controller
+  ([The instrument's controls](#the-instruments-controls)), so the pedal holds notes
+  and the mod wheel, the volume, the pan, the expression, the pitch bend and the
+  pressure are heard. A soundfont track made before control inputs ignores the
+  controllers in its clips, as before, until `track sound` runs on it.
 
 **The chase.** A clip that starts playing from a beat inside its window, at Play, a
 seek or a loop's wrap, first sends, on that frame and before its notes, the last message
@@ -363,8 +371,9 @@ split`, a copy trimmed at the cut, which inherits a pedal held across the cut (u
 held-pedal question). Such a clip sends those values on reaching its start as well,
 whether the song plays into it or jumps there, so a seek or a loop inside it hears the
 pedal down. A clip whose window has ended sends nothing. A clip with nothing set before
-its window sends nothing more from beat 0, and today's soundfont node ignores
-controllers, so no bounce changes.
+its window sends nothing more from beat 0. The controller node puts every controller
+back to rest at that frame before the chase, so a passage heard after a jump hears what
+its clips set before it, and nothing an earlier play left.
 
 ### Undo and redo
 
@@ -564,7 +573,8 @@ unchanged; level is a gain node's job.
 
 A **control** is a value input the DAW lets a user move by hand, automate with a
 [lane](#lanes) and modulate with [modulators](#modulators): a track's volume, pan and
-mute, and the depths and rates of their modulators, so far. The kernel and the workspace see a
+mute, its soundfont instrument's sustain pedal and six controllers, and the depths and
+rates of their modulators. The kernel and the workspace see a
 value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
 control once: its name in commands, how its input is found (by node types, wires and
 ports, never by an annotation), its units, its range, its resting value, whether it is
@@ -576,6 +586,13 @@ the views work from the table, and nothing else in the DAW knows a control by ki
 | A track's volume | `volume` | decibels, `-inf` to 6 | 0 | the strip's volume gain, `gain` | decibels to gain |
 | A track's pan | `pan` | -1, full left, to 1 | 0 | the strip's pan node, `pan` | none |
 | A track's mute | `mute` | a flag, `off` or `on` | `off` | the strip's mute-solo gate, `mute` | none |
+| The soundfont's sustain pedal | `instrument.sustain` | a flag | `off` | the instrument's `sustain` | none |
+| The soundfont's mod wheel (CC1) | `instrument.mod-wheel` | 0 to 127 | 0 | the instrument's `mod-wheel` | none |
+| The soundfont's volume (CC7) | `instrument.volume` | 0 to 127 | 100 | the instrument's `volume` | none |
+| The soundfont's pan (CC10) | `instrument.pan` | 0 to 127 | 64 | the instrument's `pan` | none |
+| The soundfont's expression (CC11) | `instrument.expression` | 0 to 127 | 127 | the instrument's `expression` | none |
+| The soundfont's pitch bend | `instrument.pitch-bend` | -8192 to 8191 | 0 | the instrument's `pitch-bend` | none |
+| The soundfont's channel pressure | `instrument.pressure` | 0 to 127 | 0 | the instrument's `pressure` | none |
 | A modulator's depth | `<control>.mod<n>.depth` | the modulated control's units, any finite number | 0 | the modulator's `depth` | none |
 | An LFO's rate | `<control>.mod<n>.rate` | cycles per beat (`per beat`), 1/64 to 16 | 1 | the LFO's `rate` | none |
 
@@ -602,7 +619,9 @@ mute: off, lane none, modulators none
   controls, and theirs, depth first. Its lane is `lane none`, `lane on with 2 points`,
   or `lane overridden with 2 points` while a hand overrides it (see [Lanes](#lanes)).
   A track made before strips lists its strip's controls at their resting values, as
-  the mixer view shows them.
+  the mixer view shows them. A track whose instrument has no control inputs, as a
+  soundfont track made before them, lists only its strip's controls and its
+  modulators'.
 - **`set <track> <control> <value>`** moves the control by hand. It takes what the
   control's range allows: decibels up to 6 or `-inf` for a volume, -1 to 1 for a pan,
   `on` or `off` for a flag. It refuses anything else, saying what it takes, and a
@@ -638,8 +657,8 @@ mute: off, lane none, modulators none
   factor that no float number of decibels makes, which only a level that is not a
   float, typed into a DAW before controls, can have, and then only some quieter than
   -8 dB, takes the nearest, a change of at most one float rounding of the factor.
-  `lane add` and `mod add` build a control's chain when it has none; the controller
-  commands will too.
+  `lane add` and `mod add` build a control's chain when it has none, and so does a
+  soundfont track as it is built, for each of its instrument's controls.
 - **Read the same either way.** `controls`, `set`, the mixer commands and the views read
   a control the same with a chain as without one, and moving a chained control sets
   its value source and its select's switch to the hand-set value in one batch, a value
@@ -654,6 +673,66 @@ mute: off, lane none, modulators none
   and change nothing: `error: control: Keys volume is wired in a way the DAW cannot
   read`. The mixer view shows such a control at its resting value. A chain whose sum is fed by anything
   but its base and its modulators is such a shape too.
+
+### The instrument's controls
+
+Status: automation ticket 09 (`.scratch/automation/issues/09-controllers-reach-the-instrument.md`).
+
+A soundfont instrument shows the soundfont node's seven
+[control inputs](node-io.md#control-inputs) on its face, as value inputs named as the
+node names them, `sustain` to `pressure`, each wired inside to the node
+(`apps/daw/InstrumentControls.h`). They are the table's `instrument.` rows. The
+Instrument role checks only the MIDI input and the audio output, so they break no role.
+A control finds its input by the port's name on the face of the instrument the track's
+MIDI merge feeds, by wires alone, so a project with every annotation stripped lists
+them as before.
+
+```
+daw> controls Keys
+volume: 0 dB, lane none, modulators none
+pan: 0, lane none, modulators none
+mute: off, lane none, modulators none
+instrument.sustain: off, lane none, modulators mod1 controller cc64
+instrument.sustain.mod1.depth: 1, lane none, modulators none
+instrument.mod-wheel: 0, lane none, modulators mod1 controller cc1
+instrument.mod-wheel.mod1.depth: 127, lane none, modulators none
+...
+instrument.pitch-bend: 0, lane none, modulators mod1 controller pitch-bend
+instrument.pitch-bend.mod1.depth: 8192, lane none, modulators none
+instrument.pressure: 0, lane none, modulators mod1 controller pressure
+instrument.pressure.mod1.depth: 127, lane none, modulators none
+```
+
+- **Built with its controllers.** `track add` builds a soundfont track whose seven
+  controls each carry a [controller modulation](#modulators) at the depth that passes
+  the clip's controller through exactly: `cc64` onto `instrument.sustain` at depth 1,
+  and `cc1`, `cc7`, `cc10`, `cc11`, `pitch-bend` and `pressure` onto the mod wheel, the
+  volume, the pan, the expression, the pitch bend and the pressure at their span, 127,
+  or 8192 for the pitch bend. A controller's signal is its value less its resting value
+  as a share of its span, so with each control at its resting value the sum gives back
+  the controller's value exactly, and the instrument hears the clip's controllers as
+  MIDI means them: the pedal holds notes, and a bend or a swell moves notes already
+  sounding. With no controller in the clips, each control rests and the instrument
+  renders what a soundfont node without control inputs renders, bit for bit.
+- **One way in.** The soundfont node ignores controllers in its MIDI, so a clip's
+  controller reaches it only through the controller node, the control's sum and its
+  input, the way a lane takes: a controller in a clip and the same values on a lane,
+  its modulation removed, bounce the same bytes.
+- **Moving them.** `set Keys instrument.volume 80` moves one by hand, and the clip's
+  controller then moves it around that value; a lane replaces the hand-set value, as
+  on any control. `mod remove Keys instrument.volume 1` takes its controller off, and
+  the control keeps its hand-set value. Every lane, modulator and `set` command works on
+  them as on a strip's controls.
+- **A follower is refused** on each of them, and on the depths and rates of their
+  modulators, since their wires lead into the instrument it would hear: `error: mod: a
+  follower hears Keys's instrument, which instrument.sustain feeds`.
+- **Older soundfont tracks** keep their soundfont node without control inputs, list
+  none of the seven and ignore the controllers in their clips, so a project saved
+  before this work bounces the bytes it did. `track sound` gives such a track a node
+  with control inputs, the seven inputs on its instrument's face, each fed at rest, and
+  each carrying its controller, in its one step of undo, as the level stage arrived:
+  from then on it hears its clips' pedal and controllers. A track that has its controls
+  keeps them through `track sound`, with whatever was done to them.
 
 ## Lanes
 
@@ -747,12 +826,12 @@ daw> points Keys volume
 
 Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
 
-A **modulator** moves a control by itself: an **LFO**, which follows the beat, or an
-**envelope follower**, which follows the track's own playing. It is a node in the
-control's track whose output feeds one input of the control's sum beside the base, so
-what it writes is added to the hand-set value
-([node-io.md](node-io.md#modulator-nodes), `apps/daw/Modulators.h`). One modulator
-modulates one control.
+A **modulator** moves a control by itself: an **LFO**, which follows the beat, an
+**envelope follower**, which follows the track's own playing, or a **controller** in
+the track's clips (automation ticket 09). It is a node in the control's track whose
+output feeds one input of the control's sum beside the base, so what it writes is added
+to the hand-set value ([node-io.md](node-io.md#modulator-nodes), `apps/daw/Modulators.h`).
+One modulator modulates one control.
 
 ```
 daw> mod add Keys pan lfo
@@ -774,11 +853,13 @@ pan.mod1.rate: 0.25 per beat, lane none, modulators none
 mute: off, lane none, modulators none
 ```
 
-- **`mod add <track> <control> lfo|follower`** adds a modulator to any control the
-  track lists, a modulator's own included. It builds the control's chain in the same
-  step if the control has none. A new modulator's depth is 0, and a new LFO is a sine
-  at 1 cycle a beat, so nothing heard changes. On a track without a strip it gives
-  every track without one a strip, as `set` does.
+- **`mod add <track> <control> lfo|follower|controller <controller>`** adds a
+  modulator to any control the track lists, a modulator's own included: `lfo` and
+  `follower` alone, `controller` with the controller it follows, named as the clip
+  commands name it, `cc0` to `cc127`, `pitch-bend` or `pressure`. It builds the
+  control's chain in the same step if the control has none. A new modulator's depth is
+  0, and a new LFO is a sine at 1 cycle a beat, so nothing heard changes. On a track
+  without a strip it gives every track without one a strip, as `set` does.
 - **Numbers.** A modulator is numbered among its control's modulators from 1, in the
   order the sum's inputs run, which is the order they were added: a new one is last,
   and removing one numbers those after it one lower, as removing a note numbers the
@@ -812,13 +893,38 @@ mute: off, lane none, modulators none
   what was played before. Its attack and release are settings, saved, that no command
   sets yet. It is refused on any control whose wire leads into the instrument it hears,
   saying why: `error: mod: a follower hears Keys's instrument, which instrument.pan
-  feeds`. No control of today's table does; the instrument's controls will.
+  feeds`: the [instrument's controls](#the-instruments-controls) and the depths and
+  rates of their modulators.
+- **A controller modulation** follows one controller in the track's clips, on every
+  channel alike, the latest message winning. Its signal is the controller's value
+  less its resting value as a share of its span, 127, or 8192 for the pitch bend, so it
+  runs within -1 and 1; `cc64`, the sustain pedal, is a switch, 0 below 64 and 1 from 64
+  ([Controller node](node-io.md#controller-node)). Each message is a step on its own
+  frame, and at Play, a seek and a loop's wrap every controller goes back to rest
+  before the clips' chase on that frame sets what came before. `mod add Keys pan
+  controller cc1` and `set Keys pan.mod1.depth 0.5` let the mod wheel move the pan:
+  at the wheel's top the pan sits half right.
+
+  ```
+  clips ──► merge ──► controller node ──cc1──► product ──► pan's sum
+                            ▲                    ▲
+                     transport input       pan.mod1.depth's source
+  ```
+
+  In the graph a track has one **controller node**, fed by its clips' merge, the MIDI
+  the instrument plays, and by its transport input, with one output for each
+  controller its modulations follow. Each modulation is a **product** of that output
+  and its depth, feeding the control's sum: the depth multiplies beside the node, not
+  in it, so two modulations follow one controller at their own depths from one output.
+  The first controller modulation makes the node, a controller no modulation followed
+  adds an output to it, and removing a modulation takes off an output no other
+  follows, and the node with the last. A controller modulation has no rate and no wave.
 - **`mod remove <track> <control> <modulators>`** removes modulators, named by number
   as notes are, `2`, `1,3` or `2-4`, each with its depth and rate and anything on them,
   their own modulators included. The control keeps its chain, which passes the
   hand-set value bit for bit.
 - **`mod wave <track> <control> <modulator> <wave>`** sets an LFO's wave, and is
-  refused for a follower, which has none.
+  refused for a follower or a controller, which have none.
 - Each command is one step of undo, refuses what it cannot do and changes nothing then,
   and is no step of undo when it changes nothing, as a wave the LFO already has. While
   playing, a depth, a rate and a wave are value changes and build no Engine; adding or
@@ -999,8 +1105,9 @@ track with its id, number, name, instrument description, volume, pan, mute and s
 its [controls](#controls), each with its name, units and hand-set value and its
 [lane](#lanes), if any: whether a hand overrides it, its floor and its points, each with
 its number, beat, value, shape and tension; and its [modulators](#modulators), each with
-its number, kind, settings (an LFO's wave, a follower's attack and release) and the names
-of its own controls, which follow it among the track's controls; and
+its number, kind, settings (an LFO's wave, a follower's attack and release, the
+controller a controller modulation follows) and the names of its own controls, which
+follow it among the track's controls; and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats, its notes, each with its number, start in the content's beats, length, key,
 velocity and channel, the count of its other messages, and its controller messages,
@@ -1055,8 +1162,8 @@ lane follows it, indented by four spaces, its state `on` or `overridden` and its
 the value a point at `-inf` counts as inside a ramp; the lane's points follow it, by
 number, each indented by six spaces, a flag's value as `on` or `off`. A control's
 modulators follow its lane, by number, each indented by four spaces: `kind lfo wave
-square` or `kind follower attack 10 release 150` (milliseconds), then `depth` and an
-LFO's `rate`, the names of its own controls. A clip's
+square`, `kind follower attack 10 release 150` (milliseconds) or `kind controller
+controller cc64`, then `depth` and an LFO's `rate`, the names of its own controls. A clip's
 notes follow its line, by number, each indented by four spaces, and then its controller
 messages, in `controllers`' order, as `controller` records:
 `    controller name cc64 number 1 beat 0 value 127 channel 1`. Each record is

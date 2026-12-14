@@ -27,8 +27,9 @@
 //   inside the transport: timer --> loop node --> transport out (Transport.h)
 //   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
 //                                                                  --> audio out
+//                        (and the instrument's controls, InstrumentControls.h)
 //   inside an instrument: MIDI in --> soundfont node --> level gain --> audio out
-//                                                            ^
+//                     sustain ... pressure --^               ^
 //                                                      level source
 //
 // The words "track" and "clip" are spelled in apps/daw and nowhere below it.
@@ -62,6 +63,8 @@ using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 // A soundfont instrument: a supernode around one soundfont node linked to
 // `file` (ADR-0007), playing the preset at `bank` and `program`, and its
 // level stage after it at the preset's gain (soundFontGain, InstrumentLevel.h).
+// The node has control inputs, each shown on the instrument's face and fed in
+// the track by a value source at its resting value (InstrumentControls.h).
 // `bytes` are the file's, and must outlive the template. A file that does not
 // parse or lacks the preset throws.
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
@@ -78,9 +81,10 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundF
 // mixer strip after it (Mixer.h), after every numbered track in the order.
 // Wires the transport into it, it into a free input of the mix node feeding
 // the main output, adding an input when none is free, and its solo flag
-// through the solo node. Throws, changing nothing, without exactly one
-// transport (transportOf), without such a mix node, or when the template
-// throws.
+// through the solo node. An instrument with control inputs has each carry its
+// clips' controller (wireDefaultControllers, InstrumentControls.h). Throws,
+// changing nothing, without exactly one transport (transportOf), without such
+// a mix node, or when the template throws.
 //
 // This and importClip change the project through the workspace's edit calls,
 // so inside a batch each is one step of undo, which gives back the same

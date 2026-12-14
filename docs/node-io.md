@@ -813,9 +813,11 @@ that same commit as well.
 ### Control inputs
 
 A node built with `SoundFontNode::Controls::kInputs` has seven `value<float>` inputs
-after `midi`, and follows them. A node built without them, as `midi_cli`, the web
-render and every project saved before automation build it, has none and plays exactly
-as before: every controller held at its power-on value and the pedal not followed.
+after `midi`, and follows them. The DAW builds every new soundfont instrument so, and
+gives an older one a node with them at `track sound` ([daw.md](daw.md#the-instruments-controls)).
+A node built without them, as `midi_cli`, the graph editor, the web render and every
+project saved before automation build it, has none and plays exactly as before: every
+controller held at its power-on value and the pedal not followed.
 
 | Input | `Control` | Units and range | Rests at |
 | --- | --- | --- | --- |
@@ -970,6 +972,7 @@ them on its own frame and a gain at the chain's end starts its ramp there.
 | `SelectNode(graph, pick)` | `first`, `second` in; `out` | Passes the input its switch picks, byte for byte, with its steps |
 | `SumNode(graph, inputCount)` | `in` ×n in; `out` | The first input, plus each other in input order; steps wherever an input steps |
 | `DecibelsToGainNode(graph)` | `decibels` in; `gain` out | 10^(dB / 20), held at +6 dB; minus infinity and a non-number give 0; turns each step |
+| `ProductNode(graph)` | `in`, `by` in; `out` | `in` times `by`, worked out in double; a zero is +0; steps wherever either steps |
 
 - **The select.** Its switch, `SelectNode::Pick::First` or `Second`, is a setting, set
   between blocks with `setPick` as every edit is, and saved. The input it picks passes
@@ -989,6 +992,12 @@ them on its own frame and a gain at the chain's end starts its ramp there.
   gain itself for a level in decibels calls the same function, so a gain fed straight
   and one fed through the node are heard the same. A step in decibels becomes a step
   of the factor on the same frame.
+- **The product** (automation ticket 09). `ProductNode::productOf(value, by)` is what
+  it writes: the two floats multiplied in double and written as a float, a zero always
+  as +0, so a product with 0 added to a sum passes the sum's other inputs bit for bit.
+  The DAW multiplies a [controller node](#controller-node)'s signal by a modulation's
+  depth with one; a signal of a whole value as a share of its span, 127 or 8192, times
+  that span comes back to the whole value exactly.
 - **Saving.** Their codecs are in `valueCodecs()`, outside `primitiveCodecs()` for the
   soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#value-representation).
@@ -1143,6 +1152,58 @@ value source; the DAW makes them a control's modulators
   the soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
   the envelope and what they write are execution state and never saved.
+
+## Controller node
+
+Status: automation ticket 09 (`.scratch/automation/issues/09-controllers-reach-the-instrument.md`).
+
+`ControllerNode(graph, followed)`, in `modular/nodes/ControllerNode.h`, header-only,
+follows controllers in the MIDI on its `midi` input, each on a value output of its own,
+so that whatever a value wire feeds can move with a clip's pedal, mod wheel or pitch
+bend. The DAW feeds it a track's clips through their merge and makes each output a
+control's modulation through a [product](#value-nodes) with a depth
+([daw.md](daw.md#the-instruments-controls)). It knows no DAW word.
+
+| Ports | Behavior |
+| --- | --- |
+| `transport` event, `midi` event in; one `out` per controller followed, named as it is | Each followed controller's signal, stepping on each message's frame |
+
+- **Controllers.** A control change, `cc0` to `cc127`, the pitch bend, `pitch-bend`,
+  and the channel pressure, `pressure`: places 0 to 127, `kPitchBend` (128) and
+  `kPressure` (129). `ControllerNode::nameOf` and `controllerNamed` spell them, as the
+  DAW's clip commands and the codec do; `cc064` and `cc128` name none.
+- **Signals.** A controller's signal is its value less its resting value, as a share of
+  its span, 127, or 8192 for the pitch bend, worked out in double and written as a
+  float, so it runs within -1 and 1: `signalOf(controller, value)`. A controller rests
+  at General MIDI's power-on value: `cc7` at 100, `cc10` at 64, `cc11` at 127, the
+  pitch bend at its centre and every other at 0, so its signal at rest is 0. `cc64`,
+  the sustain pedal, is followed as a switch, 0 below 64 and 1 from 64, as SoundFont
+  2.04 section 9.2 reads it. A pitch bend's value is its 14 bits less 8192.
+- **Every channel alike.** It follows a controller on every channel alike, as the
+  soundfont node plays every channel alike, and the latest message wins, of several on
+  one frame the last. A message that is no well-formed control change, pitch bend or
+  channel pressure, a note included, moves nothing.
+- **Steps.** Each message of a followed controller is a step on its own frame. Each
+  output holds from a block's first frame what its controller held at the end of the
+  block before, so where it steps never depends on how frames are cut into blocks.
+- **Back to rest at an anchor.** It follows its `transport` input with a
+  [transport follower](#the-transport-follower): at each anchor that starts it following
+  (Play, a seek, a loop's wrap), every controller goes back to rest on that frame
+  before the messages there, so a passage never inherits what an earlier play left, and
+  a clip's chase on that frame sets what came before. As the value wire keeps the last
+  step on a frame, a controller rest and chased again on one frame never steps there.
+  It takes a message whether or not it follows: a stop leaves every controller where it
+  is.
+- **Following.** The controllers it follows are a setting, in its outputs' order.
+  `follow(controller)` adds one, on a new output after the others, edit-only; it refuses
+  a controller that is none or one it follows already. `graph.removePort()` takes one
+  off with its output, unless it is wired, and `reinsertPort()` puts it back where it
+  was. It keeps every controller's value, followed or not, so one it starts following
+  while the song plays starts from where the music has it.
+- **Saving.** Its codec is in `controllerCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#controller-representation). What its
+  controllers hold is execution state and never saved.
 
 ## MainOutputNode
 

@@ -326,15 +326,23 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     CHECK(merge.eventSubtype() == subtype::Midi);
     CHECK(merge.inputCount() == nodesOf<ClipNode>(inner).size());
 
-    // The instrument: a supernode declaring its role, one MIDI input and one
-    // audio output, around one linked soundfont node and its level stage, a
-    // gain node and its value source (test_daw_mixer.cpp).
+    // The instrument: a supernode declaring its role, one MIDI input, its seven
+    // control inputs and one audio output, around one linked soundfont node
+    // with control inputs and its level stage, a gain node and its value source
+    // (test_daw_mixer.cpp), and an input boundary for each control
+    // (test_daw_instrument_controls.cpp).
     const auto instrument = instruments[0];
     CHECK(workspace.annotation({track}, instrument, kNoPort, "daw.role") == "instrument");
     const auto& wrapper = static_cast<const Supernode&>(inner.node(instrument));
-    REQUIRE(wrapper.inputs().size() == 1);
+    REQUIRE(wrapper.inputs().size() == 8);
     REQUIRE(wrapper.outputs().size() == 1);
     CHECK(wrapper.inputs()[0].type == PortType::event(subtype::Midi));
+    const std::vector<std::string> controls{"sustain",    "mod-wheel",  "volume", "pan",
+                                            "expression", "pitch-bend", "pressure"};
+    for (std::size_t c = 0; c < controls.size(); ++c) {
+      CHECK(wrapper.inputs()[c + 1].name == controls[c]);
+      CHECK(wrapper.inputs()[c + 1].type == PortType::value(subtype::Float));
+    }
     CHECK(wrapper.outputs()[0].type == PortType::audio(2));
     CHECK(wired(inner, merges[0], merge.out(), instrument, wrapper.inputs()[0].id));
     // The instrument feeds the strip's volume gain.
@@ -344,8 +352,9 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
                 static_cast<const GainNode&>(inner.node(gains[0])).in()));
     const auto fonts = nodesOf<SoundFontNode>(wrapper.inner());
     REQUIRE(fonts.size() == 1);
-    CHECK(wrapper.inner().nodeCount() == 5);
+    CHECK(wrapper.inner().nodeCount() == 12);
     const auto& font = static_cast<const SoundFontNode&>(wrapper.inner().node(fonts[0]));
+    CHECK(font.hasControlInputs());
     CHECK(font.linked());
     CHECK(font.linkedFile() == song.folder.path / "tone.sf2");
     CHECK(font.program() == (t == 0 ? 33 : 0));
@@ -402,10 +411,10 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #42 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #46 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "   1. #164 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #168 riff: bar 9:1 at 15.000 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   song.run("track add Empty " + song.font);
   CHECK(song.run("arrangement").ends_with("3. #15 Empty: soundfont tone.sf2, preset 0:0\n"
                                           "   no clips\n"));
@@ -416,11 +425,11 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
 TEST_CASE("a clip at bar 9 reads 15 seconds at tempo 128 and 30 at tempo 64, and no clip "
           "data changes") {
   Song song;
-  CHECK(song.run("arrangement").find("   2. #46 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #168 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
         std::string::npos);
   const auto before = fingerprint(song.session);
   CHECK(song.run("tempo 64") == "tempo 64\n");
-  CHECK(song.run("arrangement").find("   2. #46 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #168 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
         std::string::npos);
   CHECK(song.run("tempo 128") == "tempo 128\n");
   CHECK(fingerprint(song.session) == before);
@@ -491,11 +500,11 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
   song.run("clip import Keys " + song.hook + " \"12:4.25\"");
   CHECK(song.run("arrangement").ends_with(
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #46 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
-        "   2. #50 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
-        "   3. #54 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
-        "   4. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
-        "   5. #58 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
+        "   1. #168 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
+        "   2. #172 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
+        "   3. #176 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
+        "   4. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
+        "   5. #180 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
   const auto before = fingerprint(song.session);
   for (const auto* bad :
        {"0", "-1", "2:0", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
@@ -761,7 +770,8 @@ SoundFontNode& fontOf(Session& session, std::size_t track) {
 std::string saved(Song& song) {
   std::vector<NodeCodec> codecs;
   for (const auto list : {primitiveCodecs(), eventMergeCodecs(), timelineCodecs(),
-                          mainOutputCodecs(), mixerCodecs()})
+                          mainOutputCodecs(), mixerCodecs(), valueCodecs(),
+                          modulatorCodecs(), controllerCodecs()})
     codecs.insert(codecs.end(), list.begin(), list.end());
   const auto links = soundFontLinkCodecs(linkedFilesBeside(song.folder.path / "song.mg"));
   codecs.insert(codecs.end(), links.begin(), links.end());
@@ -1028,10 +1038,10 @@ TEST_CASE("clip move changes the clip's start and nothing else") {
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #42 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #46 riff: bar 3:2 at 4.219 s, 4 bars\n"
+        "   1. #164 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #168 riff: bar 3:2 at 4.219 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   CHECK(song.run("clip move Keys chorus 1") == "moved clip chorus on Keys to 1:1\n");
   CHECK(song.run("clip move Keys 1 5:3") == "moved clip chorus on Keys to 5:3\n");
   CHECK(song.run("clip move Bass 2 9") == "moved clip riff on Bass to 9:1\n");
@@ -1058,9 +1068,9 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #46 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "   1. #168 riff: bar 9:1 at 15.000 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
 
   // It sounds as a song that never had the clip.
   Song without;
@@ -3275,10 +3285,10 @@ TEST_CASE("clip split cuts a clip in two that sound as the one, but for a note "
   REQUIRE(bass.clips.size() == 3);
   CHECK(trackLines(song, "1. ") ==
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #42 riff: bar 1:1 at 0.000 s, 2 bars\n"
+        "   1. #164 riff: bar 1:1 at 0.000 s, 2 bars\n"
         "   2. " + daw::idText(bass.clips[1].id) +
             " riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1\n"
-        "   3. #46 riff: bar 9:1 at 15.000 s, 4 bars\n");
+        "   3. #168 riff: bar 9:1 at 15.000 s, 4 bars\n");
   CHECK(bounced(song, "split.wav") == whole);
   CHECK(reopenedView(song) == song.run("view"));
 
