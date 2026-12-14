@@ -170,6 +170,10 @@ void drawRuler(ImDrawList* draw, const ArrangementView& view, const Bars& bars) 
   const Timeline& timeline = view.timeline;
   draw->AddRectFilled(topLeft(frame.ruler), bottomRight(frame.ruler),
                       ImGui::GetColorU32(ImGuiCol_FrameBg));
+  // The signature lane under it, which its bar lines cross (WindowSignatures.cpp
+  // draws its changes).
+  draw->AddRectFilled(topLeft(frame.signatureLane), bottomRight(frame.signatureLane),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg, 0.6f));
   // On the song's bars: a faint line for each bar's own beat once it is
   // kBeatLinePixels wide; a line and a number on every bar, or every second or
   // fourth one of a signature when they would crowd.

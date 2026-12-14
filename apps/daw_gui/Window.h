@@ -113,9 +113,9 @@ private:
   // Clip edits and undo (WindowEdits.cpp).
   bool typing() const;
   // Whether a press on the arrangement has taken a clip, an edge, a header,
-  // the ruler or empty lane space for a box, or one on the piano roll's grid a
-  // note or its end, or its right button the notes it passes, dragged yet or
-  // not.
+  // the ruler, a time signature change or empty lane space for a box, or one on
+  // the piano roll's grid a note or its end, or its right button the notes it
+  // passes, dragged yet or not.
   bool pressed() const;
   void editKeys();
   void drawEditMenu();

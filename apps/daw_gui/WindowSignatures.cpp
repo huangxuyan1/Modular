@@ -66,7 +66,7 @@ void Window::drawSignatureLane(const ViewData& view) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const ArrangementFrame& frame = arrangement_.frame;
   const Area& lane = frame.signatureLane;
-  draw->AddRectFilled(topLeft(frame.signatureName), bottomRight(lane),
+  draw->AddRectFilled(topLeft(frame.signatureName), bottomRight(frame.signatureName),
                       ImGui::GetColorU32(ImGuiCol_FrameBg, 0.6f));
   draw->AddLine({frame.signatureName.x, lane.y + lane.height},
                 {lane.x + lane.width, lane.y + lane.height},

@@ -10,11 +10,13 @@ changes the project only by handing command lines to the session's `run()`, the 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
 the File menu), 10 (the arrangement's gestures at parity with the walking
 skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
-18 (the loop) and 19 (the claim's automated proof). The window opens, plays, seeks,
+18 (the loop) and 19 (the claim's automated proof), and automation ticket 11 (time
+signatures in the window). The window opens, plays, seeks,
 loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
 removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
-by mouse, writes and edits notes in the piano roll, undoes and redoes, and sets each
-track's volume, pan, mute and solo with meters to watch. The spec's claim, that the
+by mouse, writes and edits notes in the piano roll, undoes and redoes, sets each
+track's volume, pan, mute and solo with meters to watch, and sets, moves and removes
+time signatures under the ruler, its bars following them everywhere. The spec's claim, that the
 window drives the DAW system through command text alone and holds nothing the graph
 does not, is [proved by test](#the-claim) but for the user's song written by hand,
 which closes it in the roadmap.
@@ -76,21 +78,26 @@ while a line runs or the project has no single
 transport; a project saved before the transport supernode has no loop yet, shows it
 off, and gains one at that line, as at the prompt. The counter shows
 the bar, beat and sixteenth the playhead is in, each counted from 1 and joined by dots,
-`2.2.4`, as Ableton shows it; its tooltip names the parts. It is read from the view
+`2.2.4`, as Ableton shows it; its tooltip names the parts. Bars follow the
+[time signatures](daw.md#time-signatures), and the beat is the bar's own, the note its
+signature's denominator names, as a position's beat is: a quarter in 4/4 and 3/4, an
+eighth in 6/8 and 7/8, a half in 2/2. The sixteenth is the one inside that beat: an
+eighth holds two, a half eight, and a beat shorter than a sixteenth, in x/32, one, so
+the fourth eighth of a bar of 6/8 reads `13.4.1` and `13.4.2`. It is read from the view
 data, the same way playing or stopped, and while the song plays it changes four times
 a beat. While the playhead is dragged on the ruler, and until its `seek` has run, the
 counter follows the playhead being dragged, as the piano roll's playhead does. A project without a single transport has no position, and the counter reads
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
-thousandth first, as the console writes it, so where the console names `2:1` the
-counter reads `2.1.1`, never `1.4.4`. The window counts four beats to a bar: it does not
-read the [time signatures](daw.md#time-signatures) yet (automation ticket 11), so in a
-project given others from its console, its bars, and the positions its gestures send, are
-not the DAW's.
-The counter sits in a slot as wide as `999.4.4` with every digit the font's widest, so
-the Tempo field beside it stays put, playing or stopped, whatever the digits (past bar
-999 the slot widens). Only the counter reads this way: the console's replies, `status`
-and the lines the window sends keep `bar:beat` to a thousandth. While the loop plays,
+thousandth of the bar's own beat first, as the console writes it, so where the console
+names `2:1` the counter reads `2.1.1`, never `1.4.4`.
+The counter sits in a slot as wide as its longest text up to bar 999 in the song's
+signatures, `999.4.4` in 4/4 and `999.7.4` with a 7/8 among them, with every digit the
+font's widest, so the Tempo field beside it stays put, playing or stopped, whatever the
+digits (past bar 999 the slot widens); a signature with more digits widens it. Only the
+counter reads this way: the console's replies and `status` keep `bar:beat` to a
+thousandth of the bar's own beat, and the lines the window sends name the beat in as
+many digits as it takes to be exact, `2:1.0625` for a 32nd note into a bar of 2/2. While the loop plays,
 it is the beat heard, so at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
 the playhead are the beat the sound device plays now, not the beat made ahead of it.
@@ -124,10 +131,15 @@ The arrangement draws from the view data alone:
   missing, is marked: its name reads `! Bass` and the problem's text, which names the
   missing file, stands in place of the instrument, with `(+N more)` when there are
   others. Along the header's foot are the track's [mixer controls](#the-mixer);
-- the **bar ruler** along the top, a line and a number for each bar, every second or
-  fourth bar when they would crowd, and faint beat lines once a beat is 16 pixels wide.
-  The top two fifths of the ruler are the **loop strip**, where the loop's handles
-  are;
+- the **bar ruler** along the top, its bars through the
+  [time signatures](daw.md#time-signatures): a line and a number for each bar, or for
+  every second or fourth bar of a signature when they would crowd, counted from the
+  signature's first bar, and faint lines on each bar's own beats once such a beat is 16
+  pixels wide, so on eighths in 6/8 only zoomed in twice as far as on quarters. The top
+  two fifths of the ruler are the **loop strip**, where the loop's handles are;
+- the **signature lane** under the ruler, a line of text tall, named **Signature** in
+  the headers' column: each time signature change at its bar line, as its line and
+  `3/4` after it ([The signature lane](#the-signature-lane));
 - each **clip** in its track's row from its start, as long as its length, with its
   name over its notes in miniature: each note its window plays, across the time it
   sounds there, its keys spread over the clip's height from its lowest to its
@@ -140,7 +152,8 @@ The arrangement draws from the view data alone:
   below the loop strip.
 
 A press on the ruler takes the **playhead**: it is drawn at once at the start of the
-beat under the pointer and follows the pointer, beat by beat, while the button is held,
+bar's own beat under the pointer and follows the pointer, beat by beat, while the button
+is held,
 never before bar 1; letting go sends one `seek <bar>:<beat>` there, stopped or
 playing, and **Escape** first sends nothing. So a click anywhere in a beat seeks to its
 start, and the playhead lands on a beat, not between two. The whole ruler is the
@@ -184,8 +197,10 @@ the finished gesture's line reaches the session.
 | Delete or Backspace, the Edit menu's **Delete**, or **Remove** in the right-click menu | `clip remove #<track> #<clip> [#<track> #<clip>]...` or `track remove #<track>` |
 | **Sound...** in a header's right-click menu, then OK | `track sound #<track> "<soundfont>" [preset]` |
 
-- **The grid.** Positions snap to the grid the ruler draws: a beat while beat lines
-  show (16 pixels a beat or more), a bar when zoomed out further. A dropped file
+- **The grid.** Positions snap to the grid the ruler draws, on the song's bars: in a
+  bar whose own beat is 16 pixels wide or more, each of its beats; in the others,
+  zoomed out further, the bar lines alone. A clip dragged into a 6/8 at a zoom where
+  quarters show snaps to its bar lines there, and to quarters in a 4/4 beside it. A dropped file
   lands at the grid cell under the pointer; a dragged clip's start moves by the beats
   the pointer moved and snaps to the nearest grid line, never before bar 1.
 - **Add track** opens the system's soundfont chooser, then a small form: the
@@ -289,6 +304,46 @@ the finished gesture's line reaches the session.
   id, shows its `error:` line in red in the console and in the status line, and the
   window, drawn from the session's view data, shows the project unchanged.
 
+### The signature lane
+
+The lane under the ruler draws the song's time signatures from the view data, each
+change as a line at its bar line and its signature after it, the first at bar 1. Each
+gesture ends in one `signature` line, naming bars as the command reads them
+([daw.md](daw.md#time-signatures)), and nothing on the timeline moves: clips, notes,
+the loop's range and the playhead keep their beats, and only the bars drawn over them
+change.
+
+| Gesture | Line sent |
+| --- | --- |
+| The lane right-clicked, then a signature chosen | `signature <bar> <numerator>/<denominator>` |
+| The lane double-clicked, or **Other...** in its menu, a signature typed and ended | `signature <bar> <numerator>/<denominator>` |
+| A change dragged along the lane and let go | `signature move <bar> <bar>` |
+| **Remove** in a change's menu | `signature remove <bar>` |
+
+- **The bar.** A right-click or a double click names the bar a change starts when it
+  is on that change, from 6 pixels before its line to its signature's text, and
+  otherwise the bar under the pointer.
+- **The menu** names the bar and offers 2/4, 3/4, 4/4, 5/4, 6/8, 7/8, 9/8 and 12/8,
+  each setting the bar's signature, or changing the change there, and **Other...**;
+  the signature a change at that bar already has is ticked and sends nothing. Its
+  **Remove** removes the change at that bar, greyed where none starts and on bar 1,
+  whose change can be changed but not removed.
+- **Typing.** A double click, or **Other...**, opens a field at the bar's line with the
+  signature in force there; it takes digits and a slash. Enter, or a click elsewhere,
+  sends it when it was changed; Escape sends nothing. A signature the session refuses,
+  such as `3/5`, is its error in the console and changes nothing.
+- **Dragging.** A press on a change, any but the first, becomes a drag once the pointer
+  has moved 4 pixels, and the pointer shows a sideways arrow over one. Dragged, it
+  lands on the bar line nearest the pointer of the bars without it, which
+  `signature move` reads, never on one another change starts, nor on bar 1; it may also
+  stay at its own beat. It is drawn as a line where it is and whole, in blue, where it
+  would land. Letting go sends one `signature move`, or nothing where it started;
+  **Escape** cancels it. Let go, it keeps its place while its line runs, as every drag
+  does ([Let go](#the-arrangements-gestures)); Space and Delete do nothing meanwhile.
+- **Undo.** Ctrl+Z, **Undo** or a typed `undo` takes back one gesture at a time.
+- A project without a single transport has no signatures: the lane is empty and its
+  menu does not open.
+
 ### The piano roll
 
 The **Piano roll** tab shows the notes of the clip selected in the arrangement, from
@@ -302,8 +357,9 @@ Below the bar, the keyboard runs down the left side, the highest key at the top 
 each C named (`C4` is key 60, middle C), and the grid of keys and beats lies beside
 it, under a ruler of the song's bars: a note lies at the clip's start, less its
 offset, plus its own start, the same place on the timeline as in the arrangement.
-Black keys' rows are darker; a line marks each bar, a fainter one each beat and each
-step of the snap while they stand 8 pixels apart. Time outside the clip's window is
+Black keys' rows are darker; a line marks each bar, a fainter one each of a bar's own
+beats and each step of the snap while they stand 8 pixels apart; the ruler numbers its
+bars through the time signatures as the arrangement's does. Time outside the clip's window is
 shaded, darker before its content begins, where no note can start; a note the window
 does not play is drawn faint, as `notes` lists it `not heard`. Selected notes are
 orange, and the playhead crosses the grid too, following the ruler's playhead while it
@@ -341,7 +397,9 @@ project.
   take them. The selection keeps each note by its start, key and channel, since
   numbers change with every edit, and follows the notes a move sends.
 - **The snap.** **Off**, **1/32**, **1/16** (to start with), **1/8**, **Beat** and
-  **Bar**, on the song's bars. With it off, a position is the beat under the pointer
+  **Bar**, on the song's bars: a note's length counted from each bar's start, each of
+  a bar's own beats, the eighths in 6/8, or its bar lines, where the last cell of a
+  short bar ends at the change after it. With it off, a position is the beat under the pointer
   to a thousandth, as fine as a position is typed.
 - **Drawing.** A press on empty grid starts a note in the snap's cell under the
   pointer, on that key, one step long (an eighth of a beat with the snap off); a drag
@@ -566,8 +624,9 @@ checked:
   duplicated with Ctrl+D, a volume fader dragged in a header and a pan fader in a
   strip, a mute clicked and taken back by Ctrl+Z, a solo clicked on and off, the
   loop's end and start handles dragged, the loop switched on and off by **Loop**, the
-  switch undone, redone with Ctrl+Y and undone with **Undo**, a seek, Ctrl+S through
-  the chooser and **Bounce...**. The console's
+  switch undone, redone with Ctrl+Y and undone with **Undo**, a 3/4 set at bar 9 from
+  the signature lane's menu and dragged to bar 11, a seek, Ctrl+S through the chooser
+  and **Bounce...**. The console's
   lines, written to a file as they stand, go to the real `daw_cli --script` on a new
   project, which saves and bounces to the same files: both are the window's bytes.
   A second test takes the lines as a person would, from **Copy lines**, after typed
@@ -594,8 +653,8 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
-| The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer` (`modular_daw_gui_core`) | none | every platform |
-| The drawing code and the window's font | `Window`, `WindowEdits`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
+| The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
+| The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -611,10 +670,15 @@ taking the playhead or a handle, and the `seek` and `loop` lines, in `Layout` th
 bottom pane's height, fold and splitter, and in `PianoRoll` keys and beats to pixels
 and back, the zoom buttons, the octaves' names, the snap,
 the selected notes, the note drags with their previews, the right button's drag
-removing notes, every note line and the notes a clip shows in miniature). Positions are written `bar:beat` there by the window's
-own code, at four
-beats to a bar as the DAW counts them, since the build check keeps the DAW's own
-formatting out of reach.
+removing notes, every note line and the notes a clip shows in miniature, in
+`Signatures` the song's bars read from the view data's time signatures, a position's
+`bar:beat`, the counter, the grids gestures snap to and the lines and numbers a ruler
+draws, and in `SignatureLane` the lane's changes under the pointer, the bar its menu
+names, where a dragged change lands and the `signature` lines). Positions are written
+`bar:beat` there by the window's own code, counting bars and each bar's own beat as the
+DAW counts them, since the build check keeps the DAW's own bars and formatting out of
+reach; a test checks that the session reads every position the window writes back as
+its beat.
 
 `Console` runs lines on its worker thread in the program and in the window tests; it
 runs them in the calling thread where there are no threads, as in the web build of
@@ -635,7 +699,7 @@ comments are removed, a source fails on:
   header of `apps/daw/`;
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
-  `OtherView`, `ProblemView`, `TransportView`), `idText` and `kindWord`, and the id type and no-node
+  `OtherView`, `ProblemView`, `TransportView`, `SignatureView`), `idText` and `kindWord`, and the id type and no-node
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable
@@ -719,7 +783,15 @@ in CTest beside the purity check, on every platform.
   other end and at a bar's grid; a handle clicked, dragged back or cancelled
   giving none; and the playhead or a handle let go with its line pending, its preview
   kept and nothing moving, sending or cancelling it until it settles, and a press let
-  go with no line ending at once. The frame (`tests/test_daw_gui_core.cpp`): the bottom pane's splitter
+  go with no line ending at once. The song's bars (`tests/test_daw_gui_signatures.cpp`):
+  bars, positions and the counter through changes to 3/4, 6/8 and 7/8, a short bar
+  before a change, 2/2, 1/1 and 3/32; a ruler click's `seek` to a bar's own beat; that
+  the session reads every position back as its beat and names the bar and beat the
+  counter reads; grids of notes, beats and bars through the changes; a ruler's lines
+  and numbers; and the signature lane: where it lies, its lines and that the session
+  takes them, each a step of undo, a change's marker, the bar a menu names, where a
+  dragged change lands, and a drag giving one `signature move`, pending until it
+  settles, or none. The frame (`tests/test_daw_gui_core.cpp`): the bottom pane's splitter
   dragged up, down and past its limits, its height kept through a resize, folded and
   opened, and small windows. The piano roll
   (`tests/test_daw_gui_piano_roll.cpp`): keys and beats to pixels and back; the
@@ -872,7 +944,16 @@ in CTest beside the purity check, on every platform.
   playing, **Loop** switched on, a tempo and a velocity typed and ended with Enter, a
   note moved with the velocity field reading its velocity, and a clip renamed in place,
   each showing what it sent from the click or the key on, while its line waits and
-  after. It runs in hosted CI.
+  after. The signature lane: a signature set at a bar from its menu, changed on its
+  change, the ticked one sending nothing, removed, typed after a double click with
+  what is no digit or slash left out, Escape and an unchanged field sending nothing
+  and a refused one changing nothing, and a change dragged to a bar line, kept there
+  while its line waits, with Escape, a drag of the first change and a click sending
+  nothing; each checked by the console's lines and the view data's signatures, with
+  every clip, note, the loop's range and the playhead where they were, and taken back
+  one gesture at a time by undo; and after a change to 3/4 and to 6/8, the counter, the
+  bar lines of the arrangement's ruler and of the piano roll's, and a ruler click's
+  `seek` to the bar's own beat. It runs in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII
