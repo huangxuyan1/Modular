@@ -61,11 +61,13 @@ std::string pointShapeLine(const LaneKey& lane, const std::vector<std::size_t>& 
 std::string pointRemoveLine(const LaneKey& lane, const std::vector<std::size_t>& numbers);
 
 // An item of a control's menu: its label, the line it sends, and whether it
-// can be chosen.
+// can be chosen; `menu` names the submenu it sits in, if any, such as the
+// modulators' "Add controller" (ModulatorEdits.h).
 struct ControlItem {
   std::string label;
   std::string line;
   bool enabled = true;
+  std::string menu;
 };
 // The items of the menu of a control of the track, the same wherever it
 // opens: on its fader or button in a track's header or the mixer, or from the
