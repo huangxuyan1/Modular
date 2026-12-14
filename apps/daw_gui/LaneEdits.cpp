@@ -171,7 +171,8 @@ std::vector<ControlItem> controlItems(NodeId track, const ControlView& control) 
                    control.value.has_value());
 }
 
-std::vector<ControlItem> laneItems(const LaneKey& key, const LaneView* lane, bool canAdd) {
+std::vector<ControlItem> laneItems(const LaneKey& key, const LaneView* lane,
+                                   bool canAdd) {
   if (!lane) return {{"Add lane", laneAddLine(key), canAdd}};
   return {{"Re-enable lane", laneEnableLine(key), lane->overridden},
           {"Remove lane", laneRemoveLine(key), true}};
