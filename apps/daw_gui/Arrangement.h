@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include "Layout.h"
 #include "ViewData.h"
@@ -53,11 +54,15 @@ struct ArrangementFrame {
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
-// rows are scrolled down, in pixels.
+// rows are scrolled down, in pixels. `laneRows` are the controls' lanes drawn
+// under each track (LaneEdits.h), in the view data's order of tracks: for each, the
+// indexes into its controls of those whose lanes show, a row each, `rowHeight`
+// tall, under the track's own row. A track past its end shows none.
 struct ArrangementView {
   ArrangementFrame frame;
   Timeline timeline;
   float rowScroll = 0;
+  std::vector<std::vector<std::size_t>> laneRows;
 };
 
 // Lays the arrangement out in `area`, for text lines `line` tall, and puts time's
@@ -65,28 +70,37 @@ struct ArrangementView {
 void place(ArrangementView& view, const Area& area, float line);
 
 // Scrolls the rows by `pixels`, down when positive, within what `rows` rows
-// need beyond the lanes' height.
+// and the lanes' rows under them need beyond the lanes' height.
 void scrollRows(ArrangementView& view, float pixels, std::size_t rows);
 
 // The row under y in the lanes or the headers, which share their rows; below
-// zero above the first row.
+// zero above the first row. A lane's row counts as its track's.
 long long rowAt(const ArrangementView& view, float y);
 
 // The row's strip across the lanes, counting the tracks' rows first, then
-// those of the nodes the DAW does not recognize. It may lie outside the lanes.
+// those of the nodes the DAW does not recognize, each below the lanes' rows
+// above it. It may lie outside the lanes.
 Area rowArea(const ArrangementView& view, std::size_t row);
+// The strip across the lanes of a lane's row: the `lane`th shown under the
+// track in that row (ArrangementView::laneRows). It may lie outside the lanes.
+Area laneRowArea(const ArrangementView& view, std::size_t row, std::size_t lane);
 // A clip of the track in that row: from its start, as long as its length.
 Area clipArea(const ArrangementView& view, std::size_t row,
               const modular::daw::ClipView& clip);
 
 // What lies under a point. `beat` is the time under it on the ruler and in a
 // lane; `track` indexes the view data's tracks and `clip` that track's clips.
+// A control's lane, in a row under its track, is `Automation` beside the
+// headers and `AutomationHeader` in them; `control` indexes the track's
+// controls and `laneRow` the lanes' rows under it.
 struct Hit {
-  enum class Kind { Nothing, Ruler, Header, Lane, Clip };
+  enum class Kind { Nothing, Ruler, Header, Lane, Clip, Automation, AutomationHeader };
   Kind kind = Kind::Nothing;
   double beat = 0;
   std::size_t track = 0;
   std::size_t clip = 0;
+  std::size_t control = 0;
+  std::size_t laneRow = 0;
 };
 
 // Where clips overlap, the one later in the track's list, drawn on top, is hit.

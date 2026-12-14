@@ -1121,8 +1121,8 @@ return one structured reading of the project: the tempo; the transport's status
 (playing or stopped, the playhead in beats, the loop's range and switch and, while
 playing, the meter levels); each
 track with its id, number, name, instrument description, volume, pan, mute and solo,
-its [controls](#controls), each with its name, units and hand-set value and its
-[lane](#lanes), if any: whether a hand overrides it, its floor and its points, each with
+its [controls](#controls), each with its name, units, hand-set value and range (the
+values a hand may set it to) and its [lane](#lanes), if any: whether a hand overrides it, its floor and its points, each with
 its number, beat, value, shape and tension; and its [modulators](#modulators), each with
 its number, kind, settings (an LFO's wave, a follower's attack and release, the
 controller a controller modulation follows) and the names of its own controls, which
@@ -1156,24 +1156,24 @@ tempo-lane state on
   point number 1 beat 0 value 128 shape straight tension 0
   point number 2 beat 32 value 96 shape curve tension -0.5
 track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volume -6 pan 0 mute off solo off
-  control name "volume" units "dB" value -6
+  control name "volume" units "dB" value -6 low -inf high 6
     lane state on floor -96
       point number 1 beat 0 value -6 shape straight tension 0
       point number 2 beat 16 value -inf shape curve tension 0.5
-  control name "pan" units "" value 0
-  control name "mute" units "flag" value off
+  control name "pan" units "" value 0 low -1 high 1
+  control name "mute" units "flag" value off low off high on
   clip #42 number 1 name "riff" start 0 length 16 offset 0 others 0
     note number 1 start 0 length 0.5 key 40 velocity 100 channel 1
     note number 2 start 1 length 0.5 key 40 velocity 100 channel 1
   clip #46 number 2 name "riff" start 32 length 16 offset 0 others 2
     note number 1 start 0 length 1 key 45 velocity 80 channel 1
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
-  control name "volume" units "dB" value 0
-  control name "pan" units "" value 0
+  control name "volume" units "dB" value 0 low -inf high 6
+  control name "pan" units "" value 0 low -1 high 1
     modulator number 1 kind lfo wave square depth "pan.mod1.depth" rate "pan.mod1.rate"
-  control name "pan.mod1.depth" units "" value 0.5
-  control name "pan.mod1.rate" units "per beat" value 0.25
-  control name "mute" units "flag" value off
+  control name "pan.mod1.depth" units "" value 0.5 low -3.4028234663852886e+38 high 3.4028234663852886e+38
+  control name "pan.mod1.rate" units "per beat" value 0.25 low 0.015625 high 16
+  control name "mute" units "flag" value off low off high on
   clip #42 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
@@ -1184,7 +1184,9 @@ the first at bar 1. The tempo lane follows them, its state `on` or `overridden`,
 its points follow it, by number, each indented by two spaces, a value in beats per
 minute. A track's controls follow its line, in the table's order, each
 indented by two spaces and followed by its modulators' controls, depth first;
-a flag's value is `on` or `off`, and a value the DAW cannot read is `none`. A control's
+a flag's value is `on` or `off`, and a value the DAW cannot read is `none`; its `low`
+and `high` are its range, written as its value is: `-inf` where silence starts it, and
+the most a float holds either way for a modulator's depth. A control's
 lane follows it, indented by four spaces, its state `on` or `overridden` and its floor,
 the value a point at `-inf` counts as inside a ramp; the lane's points follow it, by
 number, each indented by six spaces, a flag's value as `on` or `off`. A control's

@@ -4538,3 +4538,509 @@ TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while
   sent("clip rename " + phrase.keys + ' ' + phrase.clipId + " \"verse\"");
   CHECK(console.view().transport.playing == playing);
 }
+
+// --- lanes: a control's lane in a row under its track --------------------------------
+
+namespace {
+
+// The lane in the `lane`th row under the track in `row`, as the window shows it
+// in a frame drawn now, after any line that ran.
+daw_gui::ShownLane laneShown(Toolkit& toolkit, daw_gui::Window& window,
+                             const Console& console, std::size_t row, std::size_t lane) {
+  toolkit.frame(window);
+  const auto& arrangement = window.arrangement();
+  const auto& track = console.view().tracks.at(row);
+  const auto& control = track.controls.at(arrangement.laneRows.at(row).at(lane));
+  REQUIRE(control.lane);
+  daw_gui::ShownLane shown;
+  shown.key = {track.id, control.name};
+  shown.lane = *control.lane;
+  shown.scale = daw_gui::laneScale(control);
+  shown.row = daw_gui::laneRowArea(arrangement, row, lane);
+  shown.timeline = arrangement.timeline;
+  shown.grid = daw_gui::gridOf(arrangement.timeline);
+  return shown;
+}
+
+const modular::daw::ControlView& controlOf(const Console& console, std::size_t row,
+                                           const std::string& name) {
+  for (const auto& control : console.view().tracks.at(row).controls)
+    if (control.name == name) return control;
+  FAIL("no control " << name);
+  static const modular::daw::ControlView none;
+  return none;
+}
+
+// Where a value lies in a lane at a beat.
+ImVec2 inLane(const daw_gui::ShownLane& lane, double beat, double value) {
+  return {lane.timeline.x(beat), daw_gui::valueY(lane.scale, lane.row, value)};
+}
+
+// The value a lane gives where the pointer stands, as a line writes it: the
+// toolkit puts the pointer on a whole pixel.
+std::string wordAt(const daw_gui::ShownLane& lane, float y) {
+  return daw_gui::valueWord(lane.scale,
+                            daw_gui::valueAtY(lane.scale, lane.row, std::floor(y)));
+}
+
+// The value a point takes when dragged from `from` to `to`: it moves as far as
+// the pointer does, from pixel to pixel.
+std::string movedWord(const daw_gui::ShownLane& lane,
+                      const modular::daw::LanePointView& point, float from, float to) {
+  const float y = daw_gui::valueY(lane.scale, lane.row, point.value) +
+                  (std::floor(to) - std::floor(from));
+  return daw_gui::valueWord(lane.scale, daw_gui::valueAtY(lane.scale, lane.row, y));
+}
+
+ImVec2 spotOf(const daw_gui::ShownLane& lane, std::size_t number) {
+  const auto spot = daw_gui::pointSpot(lane, lane.lane.points.at(number - 1));
+  return {spot.x, spot.y};
+}
+
+// A point in a track's header away from its controls: on its name.
+ImVec2 headerName(const daw_gui::Window& window, std::size_t row) {
+  const auto strip = daw_gui::rowArea(window.arrangement(), row);
+  return {window.arrangement().frame.headers.x + 12, strip.y + 8};
+}
+
+// The id of a lane's button in the arrangement: an overridden lane's
+// Re-enable, or with no control a track's fold button.
+ImGuiID laneButton(modular::NodeId track, const std::string& control, const char* label) {
+  ImGuiWindow* arrangement = ImGui::FindWindowByName("##arrangement");
+  REQUIRE(arrangement);
+  ImGuiID id = arrangement->GetID("##lanes");
+  const int number = static_cast<int>(track);
+  id = ImHashData(&number, sizeof number, id);
+  if (!control.empty()) id = ImHashStr(control.c_str(), 0, id);
+  return ImHashStr(label, 0, id);
+}
+
+void clickLaneButton(Toolkit& toolkit, daw_gui::Window& window, modular::NodeId track,
+                     const std::string& control, const char* label) {
+  const ImVec2 at =
+      toolkit.find(window, "##arrangement", laneButton(track, control, label), label);
+  toolkit.click(window, at.x, at.y);
+}
+
+// Clicks the item `item` of the submenu `menu` of the popup `popup` that the
+// toolkit window `area` opened: the submenu is opened by a click on its name.
+void clickSubmenuItem(Toolkit& toolkit, daw_gui::Window& window, const char* area,
+                      const char* popup, const char* menu, const char* item) {
+  ImGuiWindow* owner = ImGui::FindWindowByName(area);
+  REQUIRE_MESSAGE(owner, area);
+  char name[32];
+  ImFormatString(name, sizeof name, "##Popup_%08x", owner->GetID(popup));
+  ImGuiWindow* parent = ImGui::FindWindowByName(name);
+  REQUIRE_MESSAGE(parent, popup);
+  const ImVec2 at = toolkit.find(window, name, parent->GetID(menu), menu);
+  toolkit.click(window, at.x, at.y);
+  // A submenu's window is named after its label, "volume###Menu_00".
+  ImGuiWindow* submenu = nullptr;
+  for (ImGuiWindow* each : GImGui->Windows)
+    if (each->Active && std::string(each->Name).find("##Menu_") != std::string::npos)
+      submenu = each;
+  REQUIRE_MESSAGE(submenu, menu);
+  // Found down the submenu's middle: on its left edge, where it meets the menu
+  // that opened it, the pointer would be over that menu, which closes it.
+  const ImRect rect = submenu->Rect();
+  const ImGuiID id = ImHashStr("", 0, submenu->GetID(item));
+  const float x = (rect.Min.x + rect.Max.x) / 2;
+  std::optional<ImVec2> itemAt;
+  for (float y = rect.Min.y + 2; y < rect.Max.y && !itemAt; y += 3)
+    if (toolkit.hovers(window, id, x, y)) itemAt = ImVec2(x, y);
+  REQUIRE_MESSAGE(itemAt, item);
+  toolkit.click(window, itemAt->x, itemAt->y);
+}
+
+bool samePoints(const modular::daw::LaneView& a, const modular::daw::LaneView& b) {
+  if (a.points.size() != b.points.size()) return false;
+  for (std::size_t i = 0; i < a.points.size(); ++i) {
+    const auto& p = a.points[i];
+    const auto& q = b.points[i];
+    if (p.beat != q.beat || p.value != q.value || p.shape != q.shape ||
+        p.tension != q.tension)
+      return false;
+  }
+  return true;
+}
+
+} // namespace
+
+TEST_CASE("a control's menu, on a fader or a button in a header or a strip, adds a lane "
+          "under its track") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const auto keys = modular::daw::idText(mix.track(1).id);
+  const float rowHeight = window.arrangement().frame.rowHeight;
+  const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
+  CHECK(window.arrangement().laneRows == std::vector<std::vector<std::size_t>>{{}, {}});
+
+  // The header's volume fader, right-clicked: its menu adds a lane.
+  const auto volume = mix.header(0).volume;
+  toolkit.rightClick(window, centre(volume), middle(volume));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent() == Lines{"lane add " + bass + " volume"});
+  const auto& lane = controlOf(mix.console, 0, "volume").lane;
+  REQUIRE(lane);
+  CHECK(lane->points.size() == 1);
+  // It is drawn in a row under Bass, its control named in its header, and
+  // Keys is a row lower.
+  CHECK(contains(toolkit.frame(window), "volume"));
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{0});
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
+        doctest::Approx(keysTop + rowHeight));
+
+  // The mute button's menu, the same.
+  const auto mute = mix.header(0).mute;
+  toolkit.rightClick(window, centre(mute), middle(mute));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane add " + bass + " mute");
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{0, 2});
+
+  // A control with a lane: its menu removes it.
+  toolkit.rightClick(window, centre(volume), middle(volume));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Remove lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane remove " + bass + " volume");
+  CHECK_FALSE(controlOf(mix.console, 0, "volume").lane);
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{2});
+
+  // In the mixer pane: Keys's pan fader.
+  mix.openMixer();
+  const auto pan = mix.strip(1).controls.pan;
+  toolkit.rightClick(window, centre(pan), middle(pan));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane add " + keys + " pan");
+  CHECK(controlOf(mix.console, 1, "pan").lane);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("a header's menu lists every control of its track, each with its control's "
+          "menu, so a control with no widget gets a lane the same way") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("mod add " + bass + " pan lfo");
+  const auto at = headerName(window, 0);
+  toolkit.rightClick(window, at.x, at.y);
+  const std::string drawn = toolkit.frame(window);
+  for (const auto& control : mix.track(0).controls)
+    CHECK_MESSAGE(contains(drawn, control.name), control.name);
+  CHECK(contains(drawn, "pan.mod1.rate"));
+
+  // The LFO's rate has no fader in the window: the header's menu gives it a lane.
+  clickSubmenuItem(toolkit, window, "##arrangement", "##track menu", "pan.mod1.rate",
+                   "Add lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane add " + bass + " pan.mod1.rate");
+  CHECK(controlOf(mix.console, 0, "pan.mod1.rate").lane);
+  CHECK(contains(toolkit.frame(window), "pan.mod1.rate"));
+}
+
+TEST_CASE("points are added, moved, shaped and removed on a lane, each by one line and "
+          "taken back by Ctrl+Z one gesture at a time") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("track volume " + bass + " -6");
+  mix.run("lane add " + bass + " volume");
+  std::vector<modular::daw::LaneView> states{*controlOf(mix.console, 0, "volume").lane};
+  const auto record = [&] {
+    for (const auto& entry : mix.console.entries())
+      REQUIRE_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    states.push_back(*controlOf(mix.console, 0, "volume").lane);
+  };
+
+  // A click on the lane adds a point there: at the nearest beat, at the value
+  // of its height.
+  auto lane = laneShown(toolkit, window, mix.console, 0, 0);
+  auto at = inLane(lane, 8.2, -12);
+  mix.drag({at});
+  CHECK(mix.sent().back() == "point add " + bass + " volume 3:1 " + wordAt(lane, at.y));
+  CHECK(controlOf(mix.console, 0, "volume").lane->points.at(1).value ==
+        doctest::Approx(-12).epsilon(0.1));
+  record();
+
+  // A point dragged: previewed, nothing sent until it is let go.
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  const auto from = spotOf(lane, 2);
+  const auto to = inLane(lane, 12, -3);
+  const std::size_t before = mix.sent().size();
+  toolkit.press(window, from.x, from.y);
+  toolkit.move(window, (from.x + to.x) / 2, from.y);
+  toolkit.move(window, to.x, to.y);
+  CHECK(window.lanes().drag().shows());
+  CHECK(mix.sent().size() == before);
+  CHECK(window.lanes().drag().preview().points.at(1).beat == 12);
+  toolkit.release(window);
+  mix.finish();
+  CHECK(mix.sent().back() == "point move " + bass + " volume 2 4:1 " +
+                                 movedWord(lane, lane.lane.points.at(1), from.y, to.y));
+  CHECK(controlOf(mix.console, 0, "volume").lane->points.at(1).value ==
+        doctest::Approx(-3).epsilon(0.5));
+  record();
+
+  // The segment leaving point 1 made a curve from its point's menu.
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  at = inLane(lane, 4, -6);
+  toolkit.rightClick(window, at.x, at.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  mix.finish();
+  CHECK(mix.sent().back() == "point shape " + bass + " volume 1 curve");
+  record();
+
+  // Its tension dragged: a rising curve's handle dragged up rises faster.
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  const auto handle = daw_gui::curveHandle(lane, 0);
+  REQUIRE(handle);
+  mix.drag({{handle->x, handle->y}, {handle->x, handle->y - 6},
+            {handle->x, handle->y - 9}});
+  const std::string bent = mix.sent().back();
+  CHECK(startsWith(bent, "point shape " + bass + " volume 1 curve "));
+  CHECK(controlOf(mix.console, 0, "volume").lane->points.at(0).tension > 0.5);
+  record();
+
+  // A point clicked, then Delete.
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  at = spotOf(lane, 2);
+  mix.drag({at});
+  CHECK(mix.sent().back() == bent);
+  CHECK_FALSE(window.lanes().selection().empty());
+  toolkit.key(window, ImGuiKey_Delete);
+  mix.finish();
+  CHECK(mix.sent().back() == "point remove " + bass + " volume 2");
+  CHECK(window.lanes().selection().empty());
+  record();
+
+  // A point added, then right-clicked: removed.
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  at = inLane(lane, 16, -20);
+  mix.drag({at});
+  CHECK(mix.sent().back() == "point add " + bass + " volume 5:1 " + wordAt(lane, at.y));
+  record();
+  lane = laneShown(toolkit, window, mix.console, 0, 0);
+  at = spotOf(lane, 2);
+  toolkit.rightClick(window, at.x, at.y);
+  mix.finish();
+  CHECK(mix.sent().back() == "point remove " + bass + " volume 2");
+  record();
+
+  // Ctrl+Z takes each gesture back in turn.
+  for (std::size_t step = states.size() - 1; step > 0; --step) {
+    toolkit.key(window, ImGuiKey_Z, true);
+    mix.finish();
+    CHECK(mix.sent().back() == "undo");
+    CHECK_MESSAGE(samePoints(*controlOf(mix.console, 0, "volume").lane, states[step - 1]),
+                  "undoing step " << step);
+  }
+}
+
+TEST_CASE("a lane overridden by its fader is dimmed with Re-enable, and Re-enable all "
+          "enables every lane") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bassId = mix.track(0).id;
+  const auto bass = modular::daw::idText(bassId);
+  const auto keys = modular::daw::idText(mix.track(1).id);
+  mix.run("lane add " + bass + " volume");
+  mix.run("lane add " + keys + " pan");
+  CHECK_FALSE(contains(toolkit.frame(window), "overridden"));
+
+  // Re-enable all is greyed with no lane overridden: a click sends nothing.
+  std::size_t before = mix.sent().size();
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  mix.finish();
+  CHECK(mix.sent().size() == before);
+
+  // Bass's volume fader dragged: the hand overrides its lane, which is drawn
+  // dimmed and marked, with its Re-enable.
+  auto volume = mix.header(0).volume;
+  mix.drag({across(volume, 0.5f), across(volume, 0.7f)});
+  CHECK(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK(contains(toolkit.frame(window), "overridden"));
+  clickLaneButton(toolkit, window, bassId, "volume", "Re-enable");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane enable " + bass + " volume");
+  CHECK_FALSE(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK_FALSE(contains(toolkit.frame(window), "overridden"));
+
+  // Both lanes overridden, by Bass's volume and Keys's pan: Re-enable all.
+  volume = mix.header(0).volume;
+  mix.drag({across(volume, 0.5f), across(volume, 0.3f)});
+  const auto pan = mix.header(1).pan;
+  mix.drag({across(pan, 0.5f), across(pan, 0.8f)});
+  CHECK(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK(controlOf(mix.console, 1, "pan").lane->overridden);
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane enable all");
+  CHECK_FALSE(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK_FALSE(controlOf(mix.console, 1, "pan").lane->overridden);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  // One undo takes Re-enable all back: both overridden again.
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  CHECK(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK(controlOf(mix.console, 1, "pan").lane->overridden);
+}
+
+TEST_CASE("a track's lanes fold away and come back, sending nothing") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bassId = mix.track(0).id;
+  const auto bass = modular::daw::idText(bassId);
+  mix.run("lane add " + bass + " volume");
+  mix.run("lane add " + bass + " mute");
+  toolkit.frame(window);
+  const float rowHeight = window.arrangement().frame.rowHeight;
+  const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
+  CHECK(window.arrangement().laneRows.at(0).size() == 2);
+  const std::size_t before = mix.sent().size();
+  const bool unsaved = mix.console.unsaved();
+
+  clickLaneButton(toolkit, window, bassId, "", "##fold");
+  mix.finish();
+  toolkit.frame(window);
+  CHECK(window.lanes().folded().contains(bassId));
+  CHECK(window.arrangement().laneRows.at(0).empty());
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
+        doctest::Approx(keysTop - 2 * rowHeight));
+  CHECK(controlOf(mix.console, 0, "volume").lane);
+
+  clickLaneButton(toolkit, window, bassId, "", "##fold");
+  mix.finish();
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0).size() == 2);
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop));
+  CHECK(mix.sent().size() == before);
+  CHECK(mix.console.unsaved() == unsaved);
+}
+
+TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --script, give "
+          "the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  REQUIRE(studio.console.view().tracks.size() == 1);
+  const auto toneId = studio.track(0).id;
+  const auto tone = studio.trackId(0);
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + tone + ' ' + quoted(studio.riff) + " 1:1");
+
+  // A volume lane from its fader's menu, a fade drawn and bent on it.
+  const auto volume = studio.header(0).volume;
+  toolkit.rightClick(window, centre(volume), middle(volume));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add " + tone + " volume");
+  auto lane = laneShown(toolkit, window, studio.console, 0, 0);
+  auto at = inLane(lane, 4, -12);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add " + tone + " volume 2:1 " + wordAt(lane, at.y));
+  lane = laneShown(toolkit, window, studio.console, 0, 0);
+  const auto from = spotOf(lane, 2);
+  const auto to = inLane(lane, 6, -20);
+  studio.drag({from, inLane(lane, 5, -16), to});
+  CHECK(studio.last() == "point move " + tone + " volume 2 2:3 " +
+                             movedWord(lane, lane.lane.points.at(1), from.y, to.y));
+  lane = laneShown(toolkit, window, studio.console, 0, 0);
+  toolkit.rightClick(window, inLane(lane, 2, -10).x, inLane(lane, 2, -10).y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  studio.finish();
+  CHECK(studio.last() == "point shape " + tone + " volume 1 curve");
+  lane = laneShown(toolkit, window, studio.console, 0, 0);
+  const auto handle = daw_gui::curveHandle(lane, 0);
+  REQUIRE(handle);
+  studio.drag({{handle->x, handle->y}, {handle->x, handle->y + 8}});
+  CHECK(startsWith(studio.last(), "point shape " + tone + " volume 1 curve "));
+  lane = laneShown(toolkit, window, studio.console, 0, 0);
+  at = inLane(lane, 7, 0);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add " + tone + " volume 2:4 " + wordAt(lane, at.y));
+  lane = laneShown(toolkit, window, studio.console, 0, 0);
+  at = spotOf(lane, 3);
+  studio.click(at.x, at.y);
+  toolkit.key(window, ImGuiKey_Delete);
+  studio.finish();
+  CHECK(studio.last() == "point remove " + tone + " volume 3");
+
+  // A mute lane from the header's menu, on for a beat from beat 2.
+  const auto name = headerName(window, 0);
+  toolkit.rightClick(window, name.x, name.y);
+  clickSubmenuItem(toolkit, window, "##arrangement", "##track menu", "mute", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add " + tone + " mute");
+  lane = laneShown(toolkit, window, studio.console, 0, 1);
+  studio.click(inLane(lane, 2, 1).x, inLane(lane, 2, 1).y);
+  CHECK(studio.last() == "point add " + tone + " mute 1:3 on");
+  studio.click(inLane(lane, 3, 0).x, inLane(lane, 3, 0).y);
+  CHECK(studio.last() == "point add " + tone + " mute 1:4 off");
+
+  // The volume overridden by its fader, re-enabled; overridden, then all
+  // re-enabled.
+  studio.drag({across(volume, 0.5f), across(volume, 0.6f)});
+  CHECK(controlOf(studio.console, 0, "volume").lane->overridden);
+  clickLaneButton(toolkit, window, toneId, "volume", "Re-enable");
+  studio.finish();
+  CHECK(studio.last() == "lane enable " + tone + " volume");
+  studio.drag({across(volume, 0.5f), across(volume, 0.4f)});
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  studio.finish();
+  CHECK(studio.last() == "lane enable all");
+
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  const Lines lines = linesOf(studio.console);
+  for (const auto& entry : studio.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  const std::string view = studio.session.run("view");
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  std::string script;
+  for (const std::string& line : lines) script += line + '\n';
+  const auto scriptFile = studio.folder.write("lanes.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  const std::string replayed = textOf(out);
+  CAPTURE(replayed);
+  CHECK(replayed.find("error:") == std::string::npos);
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
+
+  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
+  CHECK(withoutPlayhead(textOf(out), "0") ==
+        "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
+}

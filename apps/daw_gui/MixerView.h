@@ -1,8 +1,12 @@
 #pragma once
 
+#include <optional>
+#include <utility>
+
 #include "Arrangement.h"
 #include "Console.h"
 #include "Faders.h"
+#include "LaneEdits.h"
 #include "Layout.h"
 #include "ViewData.h"
 
@@ -33,6 +37,10 @@ public:
   const FaderDrag& drag() const { return drag_; }
   // Where the pane's strips started, and how tall they were, as last drawn.
   const Area& pane() const { return pane_; }
+  // A control's menu asked for by the right button on a fader or the mute
+  // button, in a header or a strip: the control, until the window takes it
+  // and opens the menu (LanesView). Solo is no control and has none.
+  std::optional<LaneKey> takeMenu() { return std::exchange(menu_, std::nullopt); }
 
 private:
   void controls(const modular::daw::ViewData& view,
@@ -44,10 +52,13 @@ private:
               const std::string& line);
   // Sends the drag's next line when the console can take one.
   void pump();
+  // The right button on the item just drawn asks for the control's menu.
+  void askMenu(modular::NodeId track, const char* control);
 
   Console& console_;
   FaderDrag drag_;
   Area pane_;
+  std::optional<LaneKey> menu_;
 };
 
 } // namespace daw_gui

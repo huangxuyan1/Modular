@@ -1286,23 +1286,28 @@ TEST_CASE("view prints the view data in one stable form") {
   };
   // A track's controls at their resting values, its instrument's each with
   // the controller it carries.
-  std::string controls = "  control name \"volume\" units \"dB\" value 0\n"
-                         "  control name \"pan\" units \"\" value 0\n"
-                         "  control name \"mute\" units \"flag\" value off\n";
-  for (const auto& [name, units, value, controller, depth] :
-       std::vector<std::array<std::string, 5>>{
-           {"sustain", "flag", "off", "cc64", "1"},
-           {"mod-wheel", "", "0", "cc1", "127"},
-           {"volume", "", "100", "cc7", "127"},
-           {"pan", "", "64", "cc10", "127"},
-           {"expression", "", "127", "cc11", "127"},
-           {"pitch-bend", "", "0", "pitch-bend", "8192"},
-           {"pressure", "", "0", "pressure", "127"}})
+  const std::string depthRange =
+      " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n";
+  std::string controls = "  control name \"volume\" units \"dB\" value 0"
+                         " low -inf high 6\n"
+                         "  control name \"pan\" units \"\" value 0 low -1 high 1\n"
+                         "  control name \"mute\" units \"flag\" value off"
+                         " low off high on\n";
+  for (const auto& [name, units, value, range, controller, depth] :
+       std::vector<std::array<std::string, 6>>{
+           {"sustain", "flag", "off", "low off high on", "cc64", "1"},
+           {"mod-wheel", "", "0", "low 0 high 127", "cc1", "127"},
+           {"volume", "", "100", "low 0 high 127", "cc7", "127"},
+           {"pan", "", "64", "low 0 high 127", "cc10", "127"},
+           {"expression", "", "127", "low 0 high 127", "cc11", "127"},
+           {"pitch-bend", "", "0", "low -8192 high 8191", "pitch-bend", "8192"},
+           {"pressure", "", "0", "low 0 high 127", "pressure", "127"}})
     controls += "  control name \"instrument." + name + "\" units \"" + units +
-                "\" value " + value + "\n    modulator number 1 kind controller "
+                "\" value " + value + " " + range +
+                "\n    modulator number 1 kind controller "
                 "controller " + controller + " depth \"instrument." + name +
                 ".mod1.depth\"\n  control name \"instrument." + name +
-                ".mod1.depth\" units \"\" value " + depth + "\n";
+                ".mod1.depth\" units \"\" value " + depth + depthRange;
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"

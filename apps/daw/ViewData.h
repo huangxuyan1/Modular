@@ -110,7 +110,9 @@ struct ModulatorView {
 // "per beat", or empty; "flag" for a flag), and its hand-set value in those
 // units: 1 or 0 for a flag, minus infinity for silence, none for a control the
 // DAW cannot read. `lane` is its lane, if it has one, and `modulators` are its
-// modulators by number.
+// modulators by number. `low` and `high` are the values a hand may set it to,
+// in its units: `low` is minus infinity where silence is one (volume), a
+// flag's are 0 and 1, and a modulator's depth takes any number a float holds.
 struct ControlView {
   std::string name;
   std::string units;
@@ -118,6 +120,8 @@ struct ControlView {
   std::optional<double> value;
   std::optional<LaneView> lane;
   std::vector<ModulatorView> modulators;
+  double low = 0.0;
+  double high = 0.0;
 };
 
 // The lane's value at a beat, as its line node gives it at that beat
@@ -260,16 +264,18 @@ ViewData readView(const Workspace& project, bool playing,
 //   meter track #4 level 0.25
 //   track #4 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33"
 //     volume -6 pan 0 mute off solo off
-//     control name "volume" units "dB" value -6
-//     control name "pan" units "" value 0
+//     control name "volume" units "dB" value -6 low -inf high 6
+//     control name "pan" units "" value 0 low -1 high 1
 //       modulator number 1 kind lfo wave sine depth "pan.mod1.depth"
 //         rate "pan.mod1.rate"
 //       modulator number 2 kind follower attack 10 release 150
 //         depth "pan.mod2.depth"
 //     control name "pan.mod1.depth" units "" value 0.5
-//     control name "pan.mod1.rate" units "per beat" value 1
+//       low -3.4028234663852886e+38 high 3.4028234663852886e+38
+//     control name "pan.mod1.rate" units "per beat" value 1 low 0.015625 high 16
 //     control name "pan.mod2.depth" units "" value 0
-//     control name "mute" units "flag" value off
+//       low -3.4028234663852886e+38 high 3.4028234663852886e+38
+//     control name "mute" units "flag" value off low off high on
 //     clip #9 number 1 name "riff" start 0 length 16 offset 0 others 1
 //       note number 1 start 0 length 0.5 key 60 velocity 100 channel 1
 //       controller name cc64 number 1 beat 0 value 127 channel 1
@@ -287,12 +293,14 @@ ViewData readView(const Workspace& project, bool playing,
 // form only grows.
 //
 // A track's controls follow its record, each on a line of its own, and a
-// control's value the DAW cannot read is `none`. The time signatures follow
+// control's value the DAW cannot read is `none`. A control's range follows its
+// value, written as its value is; a control record is one line, as a track's
+// is. The time signatures follow
 // the transport's record, one record each, by beat. A control's lane follows
 // it, and the lane's points follow the lane, a point's value as its control's
 // is written:
 //
-//     control name "volume" units "dB" value -6
+//     control name "volume" units "dB" value -6 low -inf high 6
 //       lane state on floor -96
 //         point number 1 beat 0 value -6 shape straight tension 0
 //         point number 2 beat 16 value -inf shape curve tension 0.5
