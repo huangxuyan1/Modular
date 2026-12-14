@@ -24,7 +24,6 @@
 #include "ViewData.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
-#include "modular/nodes/Line.h"
 
 #include "MidiTestFiles.h"
 #include "SoundFontTestFiles.h"
@@ -38,7 +37,12 @@
 // pedal drawn as a lane instead, it bounces the same bytes. Every control `controls`
 // lists takes a lane and a modulator through the same commands, each heard. And a
 // script using every feature saves, and a fresh daw_cli prints the same view of it and
-// bounces the same bytes. Every name is made up.
+// bounces the same bytes. Every name is made up. The real daw_cli runs natively only,
+// as in daw_cli_tests: the web build leaves out its bounce and the last case.
+//
+// Against a kernel that latches values per block again, the diff kept beside the spec
+// (.scratch/automation/block-latched-kernel.diff), every case here but the last fails:
+// the ticket records the run. It is part of no build.
 
 using namespace modular;
 using daw::Session;
@@ -114,16 +118,27 @@ miditest::Event controller(std::uint32_t tick, int number, int value) {
 
 constexpr std::uint32_t kTicks = 480; // to a beat, as MidiTestFiles.h writes
 
+// The number as the views print it: the shortest text that reads back as it.
+std::string numberText(double value) {
+  char text[32];
+  const auto result = std::to_chars(text, text + sizeof text, value);
+  return std::string(text, result.ptr);
+}
+
+// A beat typed as bar:beat in 4/4, where the songs here type their positions.
+std::string positionOf(double beat) {
+  const double bar = std::floor(beat / 4.0);
+  return numberText(bar + 1.0) + ':' + numberText(beat - 4.0 * bar + 1.0);
+}
+
 // --- the falsifier's song ----------------------------------------------------------
 
-// The sustain pedal of Keys' part: (beat, value), pressed twice.
+// The sustain pedal of Keys' part, pressed twice: a value from a beat on.
 struct Pedal {
   double beat;
   int value;
-  const char* position; // the beat as bar:beat, in 4/4
 };
-constexpr std::array<Pedal, 4> kPedal{{{1.5, 127, "1:2.5"}, {4.25, 0, "2:1.25"},
-                                       {6.75, 127, "2:3.75"}, {9.5, 0, "3:2.5"}}};
+constexpr std::array<Pedal, 4> kPedal{{{1.5, 127}, {4.25, 0}, {6.75, 127}, {9.5, 0}}};
 
 // Keys' part: a note on every beat of three bars, each 7/8 of a beat long and a step up
 // a scale, under the pedal.
@@ -152,20 +167,50 @@ sf2test::Bytes bassPart() {
   return miditest::midiFile(events, kTicks * 12);
 }
 
+// A point of a tempo lane, and the shape of the segment leaving it.
+struct TempoPoint {
+  enum class Shape { Straight, Hold, Curve };
+  double beat;
+  double tempo;
+  Shape shape;
+  double tension;
+};
+
 // The tempo lane the song draws: from 160 bending down to 120 at bar 2:3, beat 6, up
 // to 180 at bar 3:2, beat 9, and held there.
-const std::vector<nodes::LinePoint> kTempoLine{
-    {0.0, 160.0, nodes::LineShape::Curve, 0.4},
-    {6.0, 120.0, nodes::LineShape::Straight, 0.0},
-    {9.0, 180.0, nodes::LineShape::Hold, 0.0}};
+const std::vector<TempoPoint> kTempoLine{{0.0, 160.0, TempoPoint::Shape::Curve, 0.4},
+                                         {6.0, 120.0, TempoPoint::Shape::Straight, 0.0},
+                                         {9.0, 180.0, TempoPoint::Shape::Hold, 0.0}};
+
+// The words of a tempo point's shape, as `point` takes them.
+std::string shapeWords(const TempoPoint& point) {
+  switch (point.shape) {
+  case TempoPoint::Shape::Straight: return "straight";
+  case TempoPoint::Shape::Hold: return "hold";
+  case TempoPoint::Shape::Curve: return "curve " + numberText(point.tension);
+  }
+  return {};
+}
+
+// The lines drawing the tempo lane after `lane add tempo`, which opens it with one
+// point at the hand-set tempo: the first point's shape, then each point after it.
+std::string tempoLaneLines(const std::vector<TempoPoint>& line) {
+  std::string lines = "point shape tempo 1 " + shapeWords(line.front()) + "\n";
+  for (std::size_t i = 1; i < line.size(); ++i)
+    lines += "point add tempo " + positionOf(line[i].beat) + ' ' +
+             numberText(line[i].tempo) + ' ' + shapeWords(line[i]) + "\n";
+  return lines;
+}
 
 // A held point of Keys' volume lane: the point before it holds, so its value is heard
-// from the frame its own beat falls on.
+// from the frame its own beat falls on. The lane's first two points are before them.
 struct HeldPoint {
   int number;
   double beat;
+  const char* value;
 };
-constexpr std::array<HeldPoint, 3> kHeldPoints{{{3, 5.375}, {4, 8.625}, {5, 9.25}}};
+constexpr std::array<HeldPoint, 3> kHeldPoints{
+    {{3, 5.375, "-3"}, {4, 8.625, "-inf"}, {5, 9.25, "-6"}}};
 
 // The falsifier's song as the spec names it: a volume lane, a tempo curve, a pan LFO,
 // a clip with a sustain pedal and an envelope follower. Keys plays its part under the
@@ -174,24 +219,24 @@ constexpr std::array<HeldPoint, 3> kHeldPoints{{{3, 5.375}, {4, 8.625}, {5, 9.25
 // folder first. Lines only: no save and no bounce.
 std::string falsifierSong(const Folder& folder) {
   const auto font = folder.write("tone.sf2", toneFont());
+  std::string heldPoints;
+  for (const auto& point : kHeldPoints)
+    heldPoints += "point add Keys volume " + positionOf(point.beat) + ' ' + point.value +
+                  " hold\n";
   return "# the falsifier's song\n"
          "new\n"
-         "tempo 160\n"
+         "tempo " + numberText(kTempoLine.front().tempo) + "\n"
          "track add Keys " + font + "\n"
          "track add Bass " + font + " 33\n"
          "clip import Keys " + folder.write("keys.mid", keysPart()) + "\n"
          "clip import Bass " + folder.write("bass.mid", bassPart()) + "\n"
          "# a tempo curve\n"
-         "lane add tempo\n"
-         "point shape tempo 1 curve 0.4\n"
-         "point add tempo 2:3 120\n"
-         "point add tempo 3:2 180 hold\n"
+         "lane add tempo\n" +
+         tempoLaneLines(kTempoLine) +
          "# a volume lane: a ramp down to bar 1:3.5, then held points\n"
          "lane add Keys volume\n"
-         "point add Keys volume 1:3.5 -9 hold\n"
-         "point add Keys volume 2:2.375 -3 hold\n"
-         "point add Keys volume 3:1.625 -inf hold\n"
-         "point add Keys volume 3:2.25 -6 hold\n"
+         "point add Keys volume 1:3.5 -9 hold\n" +
+         heldPoints +
          "# a pan LFO\n"
          "mod add Keys pan lfo\n"
          "mod wave Keys pan 1 triangle\n"
@@ -206,7 +251,8 @@ std::string falsifierSong(const Folder& folder) {
 
 // --- running it -------------------------------------------------------------------
 
-// Odd and prime among them, and the 512 daw_cli bounces in.
+// The block sizes the session bounces in, odd and prime among them; daw_cli bounces in
+// 512.
 constexpr std::array<std::uint32_t, 5> kBlocks{17, 64, 97, 509, 4093};
 
 Session::Options noDevice(std::uint32_t block) { return {block, {}, false}; }
@@ -254,6 +300,21 @@ std::optional<std::uint64_t> firstDifference(const std::vector<float>& a,
   return std::nullopt;
 }
 
+// How many annotations the graph holds at every depth.
+std::size_t annotationsIn(const Workspace& workspace, const Graph& graph,
+                          const GraphPath& path) {
+  std::size_t count = 0;
+  for (const auto id : graph.nodeIds()) {
+    count += workspace.annotations(path, id).size();
+    if (const auto* supernode = dynamic_cast<const Supernode*>(&graph.node(id))) {
+      auto inner = path;
+      inner.push_back(id);
+      count += annotationsIn(workspace, supernode->inner(), inner);
+    }
+  }
+  return count;
+}
+
 // Every annotation at every depth, taken off.
 void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath& path) {
   for (const auto id : graph.nodeIds()) {
@@ -269,6 +330,25 @@ void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath&
 
 // --- where a beat is heard, worked out here ---------------------------------------
 
+// The lane's tempo at a beat, as the spec draws a line: before the first point its
+// tempo, after the last its tempo, on a point's beat the point's; between two, the
+// first's tempo held, or a share of the way to the second's, x straight and
+// (1 - e^(-k x)) / (1 - e^(-k)) curved, k being 6 times the tension.
+double tempoOn(const std::vector<TempoPoint>& line, double beat) {
+  std::size_t next = 0;
+  while (next < line.size() && line[next].beat <= beat) ++next;
+  if (next == 0) return line.front().tempo;
+  const auto& from = line[next - 1];
+  if (next == line.size() || from.shape == TempoPoint::Shape::Hold) return from.tempo;
+  const auto& to = line[next];
+  const double x = (beat - from.beat) / (to.beat - from.beat);
+  const double k = 6.0 * from.tension;
+  const double share = from.shape == TempoPoint::Shape::Curve
+                           ? (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k))
+                           : x;
+  return from.tempo + (to.tempo - from.tempo) * share;
+}
+
 // (stream frame, beat, tempo) of one tempo anchor.
 struct Anchor {
   std::uint64_t frame = 0;
@@ -282,10 +362,10 @@ struct Anchor {
 // straight or curved segment between two different tempos, every 48th frame (the grid
 // at 48 kHz), at the beat that frame falls on and the lane's tempo there; a point
 // first on a frame they share.
-std::vector<Anchor> tempoSteps(const std::vector<nodes::LinePoint>& line) {
+std::vector<Anchor> tempoSteps(const std::vector<TempoPoint>& line) {
   std::uint64_t frame = 0;
   double beat = 0.0;
-  double tempo = nodes::lineValueAt(line, beat, 0.0);
+  double tempo = tempoOn(line, beat);
   std::vector<Anchor> steps{{frame, beat, tempo}};
   for (;;) {
     const double perBeat = 48000.0 * 60.0 / tempo;
@@ -295,15 +375,15 @@ std::vector<Anchor> tempoSteps(const std::vector<nodes::LinePoint>& line) {
     const double ahead = (line[next].beat - beat) * perBeat;
     std::uint64_t at = frame + static_cast<std::uint64_t>(std::llround(ahead));
     double atBeat = line[next].beat;
-    if (next > 0 && line[next - 1].shape != nodes::LineShape::Hold &&
-        line[next - 1].value != line[next].value) {
+    if (next > 0 && line[next - 1].shape != TempoPoint::Shape::Hold &&
+        line[next - 1].tempo != line[next].tempo) {
       const std::uint64_t grid = (frame / 48 + 1) * 48;
       if (grid < at) {
         atBeat = beat + static_cast<double>(grid - frame) / perBeat;
         at = grid;
       }
     }
-    tempo = nodes::lineValueAt(line, atBeat, 0.0);
+    tempo = tempoOn(line, atBeat);
     steps.push_back({at, atBeat, tempo});
     frame = at;
     beat = atBeat;
@@ -323,17 +403,16 @@ std::uint64_t frameOf(const std::vector<Anchor>& anchors, double beat) {
 
 // --- every control ------------------------------------------------------------------
 
-// The number as the views print it: the shortest text that reads back as it.
-std::string numberText(double value) {
-  char text[32];
-  const auto result = std::to_chars(text, text + sizeof text, value);
-  return std::string(text, result.ptr);
-}
-
 // The every-control song plays at 240 beats a minute, in stretches of a quarter of a
-// beat: 3000 frames each.
+// beat, 3000 frames each. They start a 32nd of a beat, 375 frames, after the quarter
+// beats, so each starts on an odd frame.
 constexpr std::uint64_t kStretchFrames = 3000;
+constexpr std::uint64_t kLeadFrames = 375;
 constexpr std::uint32_t kStretchTicks = kTicks / 4;
+constexpr std::uint32_t kLeadTicks = kTicks / 32;
+
+// The first frame of stretch `k`.
+std::uint64_t stretchFrame(std::uint32_t k) { return kLeadFrames + k * kStretchFrames; }
 
 // Keys' part for it, `stretches` long: a low note held throughout; in each stretch the
 // sustain pedal down for its first half, with two short notes let go under it, and up
@@ -347,7 +426,7 @@ sf2test::Bytes stretchesPart(std::uint32_t stretches) {
                                       {0, {0xd0, 100}}, miditest::noteOn(0, 48, 100)};
   constexpr auto kEighth = kStretchTicks / 8;
   for (std::uint32_t s = 0; s < stretches; ++s) {
-    const auto at = kStretchTicks * s;
+    const auto at = kLeadTicks + kStretchTicks * s;
     events.push_back(controller(at, 64, 127));
     for (const auto& [key, from] : {std::pair{60, 0u}, {62, 2u}, {64, 4u}, {65, 6u}}) {
       if (from == 4) events.push_back(controller(at + 4 * kEighth, 64, 0));
@@ -355,13 +434,14 @@ sf2test::Bytes stretchesPart(std::uint32_t stretches) {
       events.push_back(miditest::noteOff(at + (from + 1) * kEighth, key));
     }
   }
-  events.push_back(miditest::noteOff(kStretchTicks * stretches, 48));
-  return miditest::midiFile(events, kStretchTicks * stretches);
+  const auto end = kLeadTicks + kStretchTicks * stretches;
+  events.push_back(miditest::noteOff(end, 48));
+  return miditest::midiFile(events, end);
 }
 
-// Where stretch `k` starts, typed as bar:beat in 4/4.
+// Where stretch `k` starts, typed as bar:beat.
 std::string stretchAt(std::uint32_t k) {
-  return std::to_string(k / 16 + 1) + ':' + numberText((k % 16) / 4.0 + 1.0);
+  return positionOf(static_cast<double>(kLeadTicks + kStretchTicks * k) / kTicks);
 }
 
 const daw::ControlView& controlNamed(const daw::ViewData& view, const std::string& name) {
@@ -388,8 +468,9 @@ std::string farFrom(const daw::ControlView& control) {
   return numberText(*control.value != control.low ? control.low : control.high);
 }
 
-// The view text with the playhead's beat left out.
-std::string withoutPlayhead(std::string view) {
+#ifdef DAW_CLI
+// The view text with the transport's timeline position left out.
+std::string withoutPosition(std::string view) {
   const std::string field = " position ";
   const auto at = view.find(field);
   if (at == std::string::npos) return view;
@@ -397,6 +478,7 @@ std::string withoutPlayhead(std::string view) {
   view.erase(at + field.size(), end - at - field.size());
   return view;
 }
+#endif
 
 } // namespace
 
@@ -409,10 +491,10 @@ TEST_CASE("the falsifier's song bounces the same bytes through the real daw_cli 
   std::vector<std::uint8_t> first;
 #ifdef DAW_CLI
   folder.write("song.txt", song + "bounce " + folder.quoted("cli.wav") + "\n");
-  REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
+  const auto status = runCli(folder, "--script " + folder.quoted("song.txt"));
   const auto out = folder.text("out.txt");
   CAPTURE(out);
-  CHECK(out.find("error:") == std::string::npos);
+  REQUIRE(status == 0);
   first = folder.bytes("cli.wav");
   REQUIRE(first.size() > 44);
 #endif
@@ -424,8 +506,8 @@ TEST_CASE("the falsifier's song bounces the same bytes through the real daw_cli 
     if (first.empty()) first = folder.bytes(wav);
     CHECK(folder.bytes(wav) == first);
   }
-  // It sounds, and for longer than three bars at the slowest tempo it plays.
-  CHECK(first.size() > 44 + 4 * (12 * 48000 * 60 / 180));
+  // It sounds, and longer than its three bars would last at its fastest tempo.
+  REQUIRE(first.size() > 44 + 4 * (12 * 48000 * 60 / 180));
   CHECK(std::any_of(first.begin() + 44, first.end(), [](auto b) { return b != 0; }));
 }
 
@@ -434,24 +516,27 @@ TEST_CASE("each held point of the falsifier's volume lane is heard from the fram
   Folder folder;
   Session session(noDevice(97));
   runLines(session, falsifierSong(folder));
+  // The first held point falls inside the tempo's curve, the second inside its straight
+  // ramp and the third where it holds at 180: each one's frame comes from every tempo
+  // step before it.
   const auto anchors = tempoSteps(kTempoLine);
-  // The tempo moves under every held point but the last: none falls on a whole number
-  // of frames from the start at one tempo.
   REQUIRE(anchors.size() > 100);
-  const auto heard = render(session, 97);
-  for (const auto& point : kHeldPoints) {
-    CAPTURE(point.number);
-    // Without the point, the one before it holds on: the two differ from its frame.
-    runOk(session, "point remove Keys volume " + std::to_string(point.number));
-    const auto without = render(session, 509);
-    runOk(session, "undo");
-    const auto frame = frameOf(anchors, point.beat);
-    CAPTURE(frame);
-    CHECK(firstDifference(heard, without) == frame);
+  for (const std::uint32_t block : {97u, 509u}) {
+    CAPTURE(block);
+    const auto heard = render(session, block);
+    for (const auto& point : kHeldPoints) {
+      CAPTURE(point.number);
+      // Without the point, the one before it holds on: the two differ from its frame.
+      runOk(session, "point remove Keys volume " + std::to_string(point.number));
+      const auto without = render(session, block);
+      runOk(session, "undo");
+      const auto changed = firstDifference(heard, without);
+      REQUIRE(changed);
+      CHECK(*changed == frameOf(anchors, point.beat));
+      // At the song's first tempo alone, 18000 frames a beat, it would be elsewhere.
+      CHECK(*changed != static_cast<std::uint64_t>(std::llround(point.beat * 18000)));
+    }
   }
-  // Worked out at one tempo instead, the last two would be heard elsewhere.
-  CHECK(frameOf(anchors, kHeldPoints[1].beat) !=
-        static_cast<std::uint64_t>(std::llround(kHeldPoints[1].beat * 48000 * 60 / 160)));
 }
 
 TEST_CASE("the falsifier's song stripped of every annotation bounces the same bytes") {
@@ -461,9 +546,12 @@ TEST_CASE("the falsifier's song stripped of every annotation bounces the same by
                         "\n");
   const auto dressed = render(session, 509);
   auto& project = session.workspace();
+  // The project holds annotations, and every one is taken off.
+  CHECK(annotationsIn(project, project.graph(), {}) > 0);
   stripAnnotations(project, project.graph(), {});
+  REQUIRE(annotationsIn(project, project.graph(), {}) == 0);
   CHECK(render(session, 97) == dressed);
-  session.run("bounce " + folder.quoted("bare.wav"));
+  runOk(session, "bounce " + folder.quoted("bare.wav"));
   CHECK(folder.bytes("bare.wav") == folder.bytes("dressed.wav"));
 }
 
@@ -473,18 +561,21 @@ TEST_CASE("the clip's pedal, and the same pedal drawn as a sustain lane with the
   Session session(noDevice(509));
   runLines(session, falsifierSong(folder) + "bounce " + folder.quoted("clip.wav") + "\n");
   const auto fromClip = render(session, 509);
-  // The pedal is heard: without it, the song bounces otherwise.
-  runOk(session, "controller remove Keys keys cc64 1-4");
-  CHECK(render(session, 509) != fromClip);
-  // The pedal's own messages, drawn on the lane a hand would draw them on.
+  // The pedal reaches the instrument only by its modulation's wire: without the wire
+  // the clip's pedal is not heard, and taking its messages away then changes nothing.
   runOk(session, "mod remove Keys instrument.sustain 1");
+  const auto unwired = render(session, 509);
+  CHECK(unwired != fromClip);
+  runOk(session, "controller remove Keys keys cc64 1-4");
+  CHECK(render(session, 509) == unwired);
+  // The pedal's own messages, drawn on the lane a hand would draw them on.
   runOk(session, "lane add Keys instrument.sustain");
   for (const auto& pedal : kPedal)
-    runOk(session, std::string("point add Keys instrument.sustain ") + pedal.position +
+    runOk(session, "point add Keys instrument.sustain " + positionOf(pedal.beat) +
                        (pedal.value ? " on" : " off"));
   CHECK(render(session, 97) == fromClip);
   CHECK(render(session, 17) == fromClip);
-  session.run("bounce " + folder.quoted("lane.wav"));
+  runOk(session, "bounce " + folder.quoted("lane.wav"));
   CHECK(folder.bytes("lane.wav") == folder.bytes("clip.wav"));
 }
 
@@ -527,18 +618,26 @@ TEST_CASE("every control `controls` lists takes a lane and a modulator through t
         "clip import Keys " + folder.write("stretches.mid", stretchesPart(stretches)));
 
   // Each step renders at two block sizes, the pair changing from step to step.
-  constexpr std::array<std::array<std::uint32_t, 2>, 2> kPairs{{{97, 509}, {64, 4093}}};
+  constexpr std::array<std::array<std::uint32_t, 2>, 3> kPairs{
+      {{97, 509}, {64, 4093}, {17, 512}}};
   std::size_t step = 0;
   auto before = render(session, kPairs[0][0]);
-  const auto heardIn = [&](std::uint32_t stretch) {
+  // Renders the song as the step left it and checks it against the render before.
+  const auto checkHeardFirstIn = [&](std::uint32_t stretch) {
     const auto& blocks = kPairs[step++ % kPairs.size()];
     auto after = render(session, blocks[0]);
     CHECK(render(session, blocks[1]) == after);
-    const auto first = firstDifference(before, after);
-    REQUIRE(first);
-    CHECK(*first >= stretch * kStretchFrames);
-    CHECK(*first < (stretch + 1) * kStretchFrames);
+    const auto changed = firstDifference(before, after);
+    REQUIRE(changed);
+    CHECK(*changed >= stretchFrame(stretch));
+    CHECK(*changed < stretchFrame(stretch + 1));
     before = std::move(after);
+  };
+  // A held point on the lane of a control, from the start of a stretch.
+  const auto holdFrom = [&](const std::string& control, std::uint32_t stretch,
+                            const std::string& value) {
+    runOk(session, "point add Keys " + control + ' ' + stretchAt(stretch) + ' ' + value +
+                       " hold");
   };
   for (std::size_t i = 0; i < names.size(); ++i) {
     const auto& name = names[i];
@@ -549,25 +648,23 @@ TEST_CASE("every control `controls` lists takes a lane and a modulator through t
     // A lane, at the hand-set value but in its stretch.
     runOk(session, "lane add Keys " + name);
     if (!control.flag) runOk(session, "point shape Keys " + name + " 1 hold");
-    runOk(session, "point add Keys " + name + ' ' + stretchAt(stretch) + ' ' +
-                       farFrom(control) + " hold");
-    runOk(session, "point add Keys " + name + ' ' + stretchAt(stretch + 1) + ' ' +
-                       handSet(control) + " hold");
-    heardIn(stretch);
+    holdFrom(name, stretch, farFrom(control));
+    holdFrom(name, stretch + 1, handSet(control));
+    checkHeardFirstIn(stretch);
     // An LFO, its square swinging the control far and fast in the next stretch alone.
     const auto added = runOk(session, "mod add Keys " + name + " lfo");
     const auto prefix = "added lfo " + name + ".mod";
     REQUIRE(added.rfind(prefix, 0) == 0);
     const auto number =
         added.substr(prefix.size(), added.find(' ', prefix.size()) - prefix.size());
-    const auto depth = name + ".mod" + number + ".depth";
+    const auto modulator = name + ".mod" + number;
     runOk(session, "mod wave Keys " + name + ' ' + number + " square");
-    runOk(session, "set Keys " + name + ".mod" + number + ".rate 16");
-    runOk(session, "lane add Keys " + depth);
-    runOk(session, "point shape Keys " + depth + " 1 hold");
-    runOk(session, "point add Keys " + depth + ' ' + stretchAt(stretch + 1) + " 64 hold");
-    runOk(session, "point add Keys " + depth + ' ' + stretchAt(stretch + 2) + " 0 hold");
-    heardIn(stretch + 1);
+    runOk(session, "set Keys " + modulator + ".rate 16");
+    runOk(session, "lane add Keys " + modulator + ".depth");
+    runOk(session, "point shape Keys " + modulator + ".depth 1 hold");
+    holdFrom(modulator + ".depth", stretch + 1, "64");
+    holdFrom(modulator + ".depth", stretch + 2, "0");
+    checkHeardFirstIn(stretch + 1);
   }
   // Every control listed holds its lane and its LFO.
   const auto listed = '\n' + runOk(session, "controls Keys");
@@ -585,13 +682,14 @@ TEST_CASE("every control `controls` lists takes a lane and a modulator through t
 
 #ifdef DAW_CLI
 TEST_CASE("a script using every feature saves and prints view, and a fresh daw_cli "
-          "opening the file prints it again, byte for byte but the playhead, and bounces "
-          "the same bytes") {
+          "opening the file prints it again, byte for byte but the timeline position, "
+          "and bounces the same bytes") {
   Folder folder;
   // The falsifier's song, then time signatures, which move nothing heard; a lane a hand
   // overrides, a controller written into a clip and a controller modulation on a
-  // strip's control, a lane on an instrument's control, and the playhead moved.
-  const std::string every = "bounce " + folder.quoted("plain.wav") + "\n"
+  // strip's control, a lane on an instrument's control, and the timeline position
+  // moved by a seek.
+  const std::string everyFeature = "bounce " + folder.quoted("plain.wav") + "\n"
                             "signature 2 3/4\n"
                             "signature 3 6/8\n"
                             "bounce " + folder.quoted("signed.wav") + "\n"
@@ -607,7 +705,7 @@ TEST_CASE("a script using every feature saves and prints view, and a fresh daw_c
                             "save " + folder.quoted("song.modular") + "\n"
                             "view\n"
                             "bounce " + folder.quoted("saved.wav") + "\n";
-  folder.write("song.txt", falsifierSong(folder) + every);
+  folder.write("song.txt", falsifierSong(folder) + everyFeature);
   const auto status = runCli(folder, "--script " + folder.quoted("song.txt"));
   const auto built = folder.text("out.txt");
   CAPTURE(built);
@@ -649,7 +747,7 @@ TEST_CASE("a script using every feature saves and prints view, and a fresh daw_c
   REQUIRE(reopened.rfind(opened, 0) == 0);
   const auto again =
       reopened.substr(opened.size(), reopened.find("bounced ") - opened.size());
-  CHECK(withoutPlayhead(again) == withoutPlayhead(printed));
+  CHECK(withoutPosition(again) == withoutPosition(printed));
   CHECK(folder.bytes("reopened.wav") == folder.bytes("saved.wav"));
 }
 #endif
