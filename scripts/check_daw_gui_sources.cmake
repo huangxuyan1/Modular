@@ -21,6 +21,7 @@ set(allowed_headers "Session.h" "ViewData.h")
 set(allowed_names
   modular::daw::Session modular::daw::ViewData modular::daw::TrackView
   modular::daw::ClipView modular::daw::NoteView modular::daw::OtherView
+  modular::daw::ControllerView
   modular::daw::ProblemView modular::daw::ControlView modular::daw::SignatureView
   modular::daw::TransportView modular::daw::idText modular::daw::kindWord
   # A lane's records and its value at a beat, which the window draws it with.

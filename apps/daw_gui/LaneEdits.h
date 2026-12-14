@@ -108,8 +108,8 @@ struct LaneScale {
 LaneScale laneScale(const modular::daw::ControlView& control);
 
 // Where a value lies up the row `row`, and the value at a height, rounded and
-// held as the scale says. Points keep kPointPixels clear of the row's edges.
-inline constexpr float kPointPixels = 4.0f;
+// held as the scale says. Points keep kLaneMarginPixels clear of the row's edges.
+inline constexpr float kLaneMarginPixels = 4.0f;
 float valueY(const LaneScale& scale, const Area& row, double value);
 double valueAtY(const LaneScale& scale, const Area& row, float y);
 // A value as a line writes it: "on" or "off" for a flag, "-inf" for silence,

@@ -415,8 +415,8 @@ TEST_CASE("a track's lanes take rows under it, and the rows after move down") {
 TEST_CASE("a lane's scale: volume in decibels down to silence, a flag off and on, and "
           "any other control across its range") {
   const daw_gui::Area row{100, 50, 400, 68};
-  const float top = row.y + daw_gui::kPointPixels;
-  const float foot = row.y + row.height - daw_gui::kPointPixels;
+  const float top = row.y + daw_gui::kLaneMarginPixels;
+  const float foot = row.y + row.height - daw_gui::kLaneMarginPixels;
 
   const auto loud = daw_gui::laneScale(volume());
   CHECK(loud.silence);
@@ -805,7 +805,7 @@ TEST_CASE("a curve's tension dragged and let go sends one point shape") {
   auto lane = song.shown("volume");
   daw_gui::PointSelection selection;
   daw_gui::PointDrag drag;
-  const float half = (lane.row.height - 2 * daw_gui::kPointPixels) / 2;
+  const float half = (lane.row.height - 2 * daw_gui::kLaneMarginPixels) / 2;
 
   // A falling curve's handle dragged up: it stays higher longer, its tension
   // falling, here from 0.5 by 0.3.

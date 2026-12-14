@@ -62,8 +62,8 @@ double stepOf(double span) {
 }
 
 // The rows' heights a point may lie between.
-float topOf(const Area& row) { return row.y + kPointPixels; }
-float footOf(const Area& row) { return row.y + row.height - kPointPixels; }
+float topOf(const Area& row) { return row.y + kLaneMarginPixels; }
+float footOf(const Area& row) { return row.y + row.height - kLaneMarginPixels; }
 
 // The index of the spot nearest (x, y) within kGrabPixels across and up, the
 // later on a tie, of `count` spots, each given by `spotAt` or absent.
@@ -460,7 +460,7 @@ void PointDrag::update(float x, float y, bool free) {
     const float fromY = valueY(scale, row, from.value);
     const float toY = valueY(scale, row, to.value);
     const double sign = toY < fromY ? 1.0 : toY > fromY ? -1.0 : 0.0;
-    const double half = std::max(1.0f, (row.height - 2 * kPointPixels) / 2);
+    const double half = std::max(1.0f, (row.height - 2 * kLaneMarginPixels) / 2);
     const double bent = from.tension + sign * (pressY_ - y) / half;
     tension_ = std::clamp(std::round(bent * 100.0) / 100.0, -1.0, 1.0);
     preview_ = shown_.lane;
