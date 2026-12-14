@@ -68,14 +68,20 @@ header, where 04 changes the clip and 08 the loop node. The session's dispatch a
 
 ## Decided here (app and node policy)
 
-- **A beat in a bar is the quarter note**, in every signature: the beat that positions,
-  note lengths and the tempo count. A bar holds beats from 1 to below 1 plus its beats:
-  below 4 in 3/4 and 6/8, below 4.5 in 7/8, below 3 in a short bar of 2 beats. So the
-  eighth notes of a 6/8 bar are typed and printed 1, 1.5, ... 3.5. Not chosen: counting
-  in the denominator's notes, `9:4` for the fourth eighth of 6/8, which would give a
-  position's beat a second meaning beside the beat everything else counts. A beat past
-  its bar's end is refused with the bar's beats, `position: bar 10 holds beats from 1
-  to below 4: 10:4`; every other malformed position keeps the old message.
+- **A position's beat is the bar's own** **(user, 6/8 question)**: the beat after the
+  colon counts the note the signature's denominator names, since a quarter note does
+  not fit every signature. A quarter note in 4/4 and 3/4, an eighth in 6/8 and 7/8, a
+  half note in 2/2: `9:4` is the fourth eighth of a bar of 6/8, `9:4.5` halfway through
+  it, and a bar of 6/8 runs from `9:1` to below `9:7`. The timeline's beat stays a
+  quarter note, and so do note lengths and the tempo; nothing saved changes. A short bar
+  counts its own beats too, in the list and in the message for a beat past its bar's
+  end, `position: bar 10 holds beats from 1 to below 7: 10:7` in 6/8; every other
+  malformed position keeps the old message. Positions print to a thousandth of the
+  bar's own beat, or of a beat where the bar's own beat is longer (2/2, x/1), so no
+  position prints coarser than before and every 32nd note prints exactly, `9:1.0625`
+  in 2/2. The first cut
+  counted quarter notes in every bar, `9:2.5` for the fourth eighth of 6/8; the user
+  ruled against it, and a follow-up changed it (see the delivery record).
 - **A length in bars** (`clip new`'s, `arrangement`'s) is counted as the ruler counts
   bars from the clip's start: a bar and the share of it, a short bar counting as one.
   Inside whole bars of one signature it is exactly the beats over the bar's beats, as in
@@ -128,6 +134,26 @@ controllers) merged into the branch: its controller commands and the `controller
 now type and print positions through the bars (`controllersView` takes them), with a
 session test that a signature moves no controller message.
 
+*Follow-up: a position's beat is the bar's own.* On the user's answer to the 6/8
+question, branch `claude/signature-beat-unit`, from `origin/main` at `a52a02f`
+(tickets 01 to 07 merged). `Bars` gains `ownBeat` and `ownLength`; `parsePosition`,
+`formatPosition` and a new `formatOwnBeats` count the beat in the bar through them, so
+every caller (clips, notes, controllers, lanes and points, the loop, `seek`, `status`)
+follows without a change of its own; the signature list counts a short bar in its own
+beats. `daw_signatures_tests` gains 6/8, 7/8 and 2/2 positions and refusals, a round
+trip of every 32nd note, a whole note's 32nd and a short bar of 2/2 printed exactly,
+and changes to 6/8, 2/2 and 7/8 that print `notes`, `points`, `controllers`, `status`,
+`loop` and `arrangement` again while `view` stays the same; its older expectations in
+6/8 and 7/8 count eighths. `docs/daw.md` (Units, Time signatures, verification),
+`docs/daw-gui.md`, ADR-0006's consequence, the spec and `CONTEXT.md` (**Beat**, **Time
+signature**) follow. Checks: `scripts/build_windows.ps1` (Debug, every target), 34 of
+35, all but `graph_editor_app`: that desktop test of the graph editor, which links no
+DAW code and none of whose sources this branch touches, clicks at x = 1150 for a node,
+and on this machine's display of the day, 1470 × 923, the click finds no node, so the
+selection stays on the one before. CI leaves desktop tests out. `check_docs.py`,
+`check_line_length.py`, `check_public_content.py` and `git diff --check` are clean, and
+the doc's `signature` example prints as shown. Not run here: the `web` build.
+
 **Red and green.** The node, codec and session tests were written first and failed to
 compile against the old code; the node and codec tests then went green with the nodes
 layer, and the session tests with the DAW layer. Three session cases went red on the
@@ -165,3 +191,23 @@ check's `SignatureView` (ticket 11's item, harmless early); the new message for 
 its bar's end, in 4/4 too; `kMostBeats` stays a cap on a note's length, 4/4's longest
 clip, not a count of bars. The window still counts 4/4 until ticket 11, as
 `docs/daw-gui.md` says.
+
+**2026-12-13, `/code-review` of the follow-up** over `git diff origin/main...HEAD`,
+Standards and Spec in parallel sub-agents.
+
+*Standards.* No breach. Fixed: positions first printed to a thousandth of the bar's own
+beat, coarser than before in 2/2 and x/1, so a 32nd note in 2/2 no longer read back
+and a beat just before a short bar's end could print a thousandth off; they now print
+to a thousandth of the own beat or of a beat, whichever is finer, and every bar line
+and 32nd note is a whole step. The bar's length in own beats was worked out in three
+places and is `Bars::ownLength`; `beatUnit` is `ownBeat`, after the docs' wording; the
+parser's own-beat number is `inBar`; the round-trip test reads its range from the
+bars; the verification paragraph names the new cases. Kept: `points` added to the docs'
+"Bars everywhere" list, which ticket 06 had left out.
+
+*Spec.* Every caller goes through the two functions and nothing in `apps/daw` does its
+own bar:beat arithmetic. Fixed: the reprint test now covers `controllers`, `points` and
+`status` too, and the delivery record has this follow-up's entry. Kept as asked or
+harmless: the ADR-0006 sentence and the `docs/daw-gui.md` sentence. The places where a
+position counts the bar's own beat beside lengths in quarter notes are open questions
+for the user.

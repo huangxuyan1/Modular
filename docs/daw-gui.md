@@ -96,9 +96,9 @@ The counter sits in a slot as wide as its longest text up to bar 999 in the song
 signatures, `999.4.4` in 4/4 and `999.7.4` with a 7/8 among them, with every digit the
 font's widest, so the Tempo field beside it stays put, playing or stopped, whatever the
 digits (past bar 999 the slot widens); a signature with more digits widens it. Only the
-counter reads this way: the console's replies and `status` write `bar:beat` as a
-position ([daw.md](daw.md#units)), and the lines the window sends name the beat in as
-many digits as it takes to be exact, `2:1.0625` for a 32nd note into a bar of 2/2. While the loop plays,
+counter reads this way: the console's replies, `status` and the lines the window sends
+write `bar:beat` as a position ([daw.md](daw.md#units)), `2:1.0625` for a 32nd note into
+a bar of 2/2. While the loop plays,
 it is the beat heard, so at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
 the playhead are the beat the sound device plays now, not the beat made ahead of it.
