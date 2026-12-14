@@ -513,7 +513,11 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
   the two value ports break no role.
 - **What is typed.** `track volume` takes decibels up to 6, or `-inf` for silence;
   `track pan` a number from -1, full left, to 1, full right, centre 0; `track mute` and
-  `track solo` `on`, the default, or `off`. A volume of 0 dB, a centred pan and the gate
+  `track solo` `on`, the default, or `off`. A volume and a pan are read through their
+  rows of the [control table](#controls), as `set` reads them, so both commands take
+  the same numbers, `-1e1` among them; the mixer's refusal also names what pan's ends
+  mean, `pan: must be from -1, full left, to 1, full right: 2`, where `set` says
+  `pan: must be from -1 to 1: 2`. A volume of 0 dB, a centred pan and the gate
   open pass the sound through bit for bit, so a strip at its defaults changes nothing
   heard. A volume or pan change is smoothed over 5 ms by the gain and pan nodes, and a
   mute is a 5 ms fade; a bounce starts at its values with no ramp.
@@ -587,9 +591,10 @@ mute, its soundfont instrument's sustain pedal and six controllers, and the dept
 rates of their modulators. The kernel and the workspace see a
 value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
 control once: its name in commands, how its input is found (by node types, wires and
-ports, never by an annotation), its units, its range, its resting value, whether it is
-a flag, and the unit node it needs, if any. `controls`, `set`, the mixer commands and
-the views work from the table, and nothing else in the DAW knows a control by kind.
+ports, never by an annotation), its units, its range and, for a track's pan, what its
+ends mean, its resting value, whether it is a flag, and the unit node it needs, if
+any. `controls`, `set`, the mixer commands and the views work from the table, and
+nothing else in the DAW knows a control by kind.
 
 | Control | Name | Units and range | Resting value | Its input | Unit node |
 | --- | --- | --- | --- | --- | --- |

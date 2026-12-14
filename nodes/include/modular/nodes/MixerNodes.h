@@ -4,11 +4,11 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
-#include <vector>
 
 #include "modular/Graph.h"
 #include "modular/Node.h"
 #include "Payloads.h"
+#include "ValueInputSet.h"
 #include "ValueRamp.h"
 #include "ValueRuns.h"
 
@@ -67,54 +67,23 @@ private:
 };
 
 // Says whether any of its value inputs is set: 1 if one is, else 0, so a node
-// with no inputs writes 0. Arity varies as the event merge's does: inputs are a
-// homogeneous set all named `in`, appendInput() adds one after the others, and
-// graph.removePort() removes any one, a middle one included, unless it is wired.
-class AnySetNode : public Node {
+// with no inputs writes 0. Its inputs are a value input set (ValueInputSet.h),
+// as the sum's are: any number, all named `in`, added and removed one by one.
+class AnySetNode : public ValueInputSetNode {
 public:
-  AnySetNode(Graph& graph, std::uint32_t inputCount) : Node(graph) {
-    ins_.reserve(inputCount);
-    for (std::uint32_t i = 0; i < inputCount; ++i)
-      ins_.push_back(addInput(PortType::value(subtype::Float), "in"));
-    out_ = addOutput(PortType::value(subtype::Float), "out");
-  }
-
-  PortId in(std::uint32_t index) const { return ins_[index]; }
-  PortId out() const { return out_; }
-
-  std::uint32_t inputCount() const { return static_cast<std::uint32_t>(ins_.size()); }
-
-  // Edit-only. Adds one input after the others with a newly minted id.
-  PortId appendInput() {
-    // Reserve first, so a port once minted is always recorded here.
-    ins_.reserve(ins_.size() + 1);
-    ins_.push_back(addInput(PortType::value(subtype::Float), "in"));
-    return ins_.back();
-  }
+  AnySetNode(Graph& graph, std::uint32_t inputCount)
+      : ValueInputSetNode(graph, inputCount) {}
 
   void process(ProcessContext& ctx) override {
-    ValueSlot& out = ctx.valueOut(out_);
-    forEachRun(ctx, ins_, [&](std::uint32_t from, std::uint32_t) {
+    ValueSlot& slot = ctx.valueOut(out());
+    const auto ports = ins();
+    forEachRun(ctx, ports, [&](std::uint32_t from, std::uint32_t) {
       bool any = false;
-      for (const PortId port : ins_)
+      for (const PortId port : ports)
         any = any || flagIsSet(ctx.valueIn(port).valueAt<float>(from));
-      out.step(from, any ? 1.0f : 0.0f);
+      slot.step(from, any ? 1.0f : 0.0f);
     });
   }
-
-private:
-  void portRemoved(PortId port) override { std::erase(ins_, port); }
-  // Every input is in ins_ in list order, so the port's place there is its
-  // place in inputs().
-  void portRestored(PortId port) override {
-    const auto ports = inputs();
-    for (std::size_t i = 0; i < ports.size(); ++i)
-      if (ports[i].id == port)
-        ins_.insert(ins_.begin() + static_cast<std::ptrdiff_t>(i), port);
-  }
-
-  std::vector<PortId> ins_;
-  PortId out_ = kNoPort;
 };
 
 // Works out whether a strip sounds from its `mute` and `solo` flags and the

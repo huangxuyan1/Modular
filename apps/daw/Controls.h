@@ -75,6 +75,10 @@ struct ControlKind {
   // strip's controls are listed on a track made before strips, an
   // instrument's only where its instrument has the input.
   bool listedWhenAbsent = true;
+  // What its ends mean, where a refusal names them (RangeWords): "full left"
+  // and "full right" for a track's pan. Null where an end is its number alone.
+  const char* lowEnd = nullptr;
+  const char* highEnd = nullptr;
 };
 
 // Every kind of control a track may have, in the order the views list them: a
@@ -138,13 +142,20 @@ std::vector<Control> controlsOf(const Workspace& project, NodeId track);
 std::optional<Control> controlNamed(const Workspace& project, NodeId track,
                                     std::string_view name);
 
+// How a refusal says a row's range: by its numbers, "from -1 to 1", as `set`
+// and the lane commands say it, or naming what its ends mean where the row
+// does, "from -1, full left, to 1, full right", as the mixer commands say it.
+enum class RangeWords { Numbers, NamedEnds };
+
 // Reads a hand-set value typed for the control: a flag's `on` or `off`, or a
-// number in its range, `-inf` where the range starts there. Throws on
-// anything else, saying what it takes.
+// number in its range (decimalNumber, Project.h), `-inf` where the range
+// starts there. Throws on anything else, saying what it takes.
 double parseControlValue(const ControlKind& kind, const std::string& text);
-// The same for a control named `name` in what it says.
+// The same for a control named `name` in what it says, its range said in
+// `words`.
 double parseControlValue(const ControlKind& kind, const std::string& name,
-                         const std::string& text);
+                         const std::string& text,
+                         RangeWords words = RangeWords::Numbers);
 
 // Moves the control by hand to `value`, in its units and in its range: sets
 // its value source, and for a chained control the select's switch to the

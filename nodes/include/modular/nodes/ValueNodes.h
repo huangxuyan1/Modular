@@ -5,11 +5,11 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
-#include <vector>
 
 #include "modular/Graph.h"
 #include "modular/Node.h"
 #include "Payloads.h"
+#include "ValueInputSet.h"
 #include "ValueRuns.h"
 
 // Small nodes that work on value wires alone: a select, a sum, a node that
@@ -64,57 +64,26 @@ private:
 
 // Adds its value inputs into `out`: the first as it is, then each of the
 // others in input order, so one input passes bit for bit, and a node with no
-// inputs writes 0. It steps wherever an input steps. Arity varies as the
-// any-set node's does: inputs are a homogeneous set all named `in`,
-// appendInput() adds one after the others, and graph.removePort() removes any
-// one, a middle one included, unless it is wired. An unwired input reads zero.
-class SumNode : public Node {
+// inputs writes 0. It steps wherever an input steps. Its inputs are a value
+// input set (ValueInputSet.h), as the any-set node's are: any number, all
+// named `in`, added and removed one by one. An unwired input reads zero.
+class SumNode : public ValueInputSetNode {
 public:
-  SumNode(Graph& graph, std::uint32_t inputCount) : Node(graph) {
-    ins_.reserve(inputCount);
-    for (std::uint32_t i = 0; i < inputCount; ++i)
-      ins_.push_back(addInput(PortType::value(subtype::Float), "in"));
-    out_ = addOutput(PortType::value(subtype::Float), "out");
-  }
-
-  PortId in(std::uint32_t index) const { return ins_[index]; }
-  PortId out() const { return out_; }
-
-  std::uint32_t inputCount() const { return static_cast<std::uint32_t>(ins_.size()); }
-
-  // Edit-only. Adds one input after the others with a newly minted id.
-  PortId appendInput() {
-    // Reserve first, so a port once minted is always recorded here.
-    ins_.reserve(ins_.size() + 1);
-    ins_.push_back(addInput(PortType::value(subtype::Float), "in"));
-    return ins_.back();
-  }
+  SumNode(Graph& graph, std::uint32_t inputCount)
+      : ValueInputSetNode(graph, inputCount) {}
 
   void process(ProcessContext& ctx) override {
-    ValueSlot& out = ctx.valueOut(out_);
-    forEachRun(ctx, ins_, [&](std::uint32_t from, std::uint32_t) {
+    ValueSlot& slot = ctx.valueOut(out());
+    const auto ports = ins();
+    forEachRun(ctx, ports, [&](std::uint32_t from, std::uint32_t) {
       float total = 0.0f;
-      for (std::size_t i = 0; i < ins_.size(); ++i) {
-        const float value = ctx.valueIn(ins_[i]).valueAt<float>(from);
+      for (std::size_t i = 0; i < ports.size(); ++i) {
+        const float value = ctx.valueIn(ports[i]).valueAt<float>(from);
         total = i == 0 ? value : total + value;
       }
-      out.step(from, total);
+      slot.step(from, total);
     });
   }
-
-private:
-  void portRemoved(PortId port) override { std::erase(ins_, port); }
-  // Every input is in ins_ in list order, so the port's place there is its
-  // place in inputs().
-  void portRestored(PortId port) override {
-    const auto ports = inputs();
-    for (std::size_t i = 0; i < ports.size(); ++i)
-      if (ports[i].id == port)
-        ins_.insert(ins_.begin() + static_cast<std::ptrdiff_t>(i), port);
-  }
-
-  std::vector<PortId> ins_;
-  PortId out_ = kNoPort;
 };
 
 // Turns a level in decibels on `decibels` into the factor a gain multiplies by,

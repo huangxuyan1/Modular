@@ -595,6 +595,29 @@ TEST_CASE("the lane and point commands refuse what they cannot do and change not
   CHECK(song.run("undo") == "undid point add Keys pan 2 0.5\n");
 }
 
+TEST_CASE("a curve's tension is taken at either end, in an exponent form and with extra "
+          "digits, and refused with a plus, as -inf or past an end") {
+  Song song;
+  song.run("lane add Keys volume");
+  for (const auto& [tension, said] : std::vector<std::pair<std::string, std::string>>{
+           {"-1", "-1"},
+           {"1", "1"},
+           {"-5e-1", "-0.5"},
+           {"0.25000000000000000001", "0.25"},
+       }) {
+    CAPTURE(tension);
+    CHECK(song.run("point shape Keys volume 1 curve " + tension) ==
+          "set point 1 of Keys volume to curve " + said + '\n');
+  }
+  const auto snapshot = daw::projectSnapshot(song.project());
+  for (const std::string tension : {"+0.5", "-inf", "1.0000001", "-", "0.5x"}) {
+    CAPTURE(tension);
+    CHECK(song.refused("point shape Keys volume 1 curve " + tension) ==
+          "error: tension: must be from -1 to 1: " + tension + '\n');
+    CHECK(daw::projectSnapshot(song.project()) == snapshot);
+  }
+}
+
 TEST_CASE("each lane and point command is one step of undo and redo, and one that "
           "changes nothing is none") {
   Song song;

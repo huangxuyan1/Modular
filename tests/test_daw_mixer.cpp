@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 #include "Bounce.h"
@@ -648,6 +649,48 @@ TEST_CASE("a mixer command refused changes nothing") {
            "track mute Keys maybe", "track solo Keys on off", "mixer all"}) {
     CAPTURE(command);
     CHECK(song.session.run(command).rfind("error: ", 0) == 0);
+    CHECK(shapeOf(song.session) == before);
+    CHECK(song.run("mixer") == mixer);
+  }
+}
+
+TEST_CASE("track volume and track pan take each end of their range, an exponent form "
+          "and extra digits, and refuse the rest in their own words") {
+  Song song;
+  for (const auto& [command, said] : std::vector<std::pair<std::string, std::string>>{
+           {"track volume Keys 6", "Keys volume 6 dB\n"},
+           {"track volume Keys -inf", "Keys volume -inf dB\n"},
+           {"track volume Keys -1e1", "Keys volume -10 dB\n"},
+           {"track volume Keys 6.0000000000000000001", "Keys volume 6 dB\n"},
+           {"track pan Keys -1", "Keys pan -1\n"},
+           {"track pan Keys 1", "Keys pan 1\n"},
+           {"track pan Keys -5e-1", "Keys pan -0.5\n"},
+           {"track pan Keys -1.0000000000000000001", "Keys pan -1\n"},
+       }) {
+    CAPTURE(command);
+    CHECK(song.run(command) == said);
+  }
+
+  const auto before = shapeOf(song.session);
+  const auto mixer = song.run("mixer");
+  const std::string volume = "error: volume: must be decibels up to 6, or -inf: ";
+  const std::string pan = "error: pan: must be from -1, full left, to 1, full right: ";
+  for (const auto& [command, said] : std::vector<std::pair<std::string, std::string>>{
+           {"track volume Keys 6.001", volume + "6.001\n"},
+           {"track volume Keys +1", volume + "+1\n"},
+           {"track volume Keys -INF", volume + "-INF\n"},
+           {"track volume Keys 1e400", volume + "1e400\n"},
+           {"track volume Keys -6dB", volume + "-6dB\n"},
+           {"track volume Keys .5", volume + ".5\n"},
+           {"track volume Keys -", volume + "-\n"},
+           {"track pan Keys 1.001", pan + "1.001\n"},
+           {"track pan Keys -1.001", pan + "-1.001\n"},
+           {"track pan Keys -inf", pan + "-inf\n"},
+           {"track pan Keys 1e400", pan + "1e400\n"},
+           {"track pan Keys 0.5x", pan + "0.5x\n"},
+       }) {
+    CAPTURE(command);
+    CHECK(song.session.run(command) == said);
     CHECK(shapeOf(song.session) == before);
     CHECK(song.run("mixer") == mixer);
   }

@@ -8,7 +8,6 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -18,6 +17,7 @@
 
 #include "ControlCommands.h"
 #include "ControllerCommands.h"
+#include "Controls.h"
 #include "ModulatorCommands.h"
 #include "Edits.h"
 #include "InstrumentLevel.h"
@@ -467,36 +467,6 @@ std::string clipRemove(Workspace& project, const Words& words) {
 
 // --- the mixer (docs/daw.md, "The mixer") ----------------------------------
 
-// A number in the text and nothing else: digits first, or a minus and digits,
-// so no "nan", "inf" or "+1".
-std::optional<double> decimal(const std::string& text) {
-  const auto digits = text.size() > 1 && text[0] == '-' ? 1u : 0u;
-  if (text.size() <= digits || text[digits] < '0' || text[digits] > '9')
-    return std::nullopt;
-  double value = 0;
-  const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
-  return value;
-}
-
-double parseVolume(const std::string& text) {
-  if (text == "-inf") return -std::numeric_limits<double>::infinity();
-  const auto volume = decimal(text);
-  if (!volume || !(*volume <= kLoudestVolume))
-    throw std::invalid_argument("volume: must be decibels up to " +
-                                formatNumber(kLoudestVolume) + ", or -inf: " + text);
-  return *volume;
-}
-
-double parsePan(const std::string& text) {
-  const auto pan = decimal(text);
-  if (!pan || !(*pan >= -1.0 && *pan <= 1.0))
-    throw std::invalid_argument("pan: must be from -1, full left, to 1, full right: " +
-                                text);
-  return *pan;
-}
-
 bool parseOnOff(const Words& words, const char* usage) {
   expect(words, 3, 4, usage);
   if (words.size() == 3 || words[3] == "on") return true;
@@ -518,12 +488,17 @@ std::string trackMixer(Workspace& project, const Words& words) {
   const auto track = findTrack(project, words[2]);
   const auto name = nameOf(project, {}, track);
   std::string reply;
-  // Every value is read before the project changes.
+  // Every value is read before the project changes: a volume or a pan through
+  // its row of the control table, its range said with what its ends mean.
   std::optional<double> number;
   std::optional<bool> set;
-  if (sub == "volume") number = parseVolume(words[3]);
-  else if (sub == "pan") number = parsePan(words[3]);
-  else set = parseOnOff(words, usage);
+  if (sub == "volume" || sub == "pan") {
+    const auto* kind = controlKindNamed(sub);
+    if (!kind) throw std::logic_error("mixer: no control named " + sub);
+    number = parseControlValue(*kind, sub, words[3], RangeWords::NamedEnds);
+  } else {
+    set = parseOnOff(words, usage);
+  }
   ensureStrips(project);
   const auto now = [&] { return stripValuesOf(project, track); };
   if (sub == "volume") {
