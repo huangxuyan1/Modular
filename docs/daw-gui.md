@@ -11,15 +11,17 @@ Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement a
 the File menu), 10 (the arrangement's gestures at parity with the walking
 skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
 18 (the loop) and 19 (the claim's automated proof), and automation tickets 10 (lanes
-under the tracks), 11 (time signatures in the window) and 12 (the controller lane under
-the piano roll). The window opens, plays, seeks, loops, sets the tempo, saves, opens and
-bounces, adds, renames, reorders, resounds and removes tracks, makes, imports, moves,
-trims, splits, copies, renames and removes clips by mouse, writes and edits notes in the
-piano roll and a clip's pedal and other controllers in the lane under it, undoes and
-redoes, sets each track's volume, pan, mute and solo with meters to watch, draws a lane
-for any of a track's controls, and sets, moves and removes time signatures under the
-ruler, its bars following them everywhere. The spec's claim, that the window drives the
-DAW system through command text alone and holds nothing the graph does not, is
+under the tracks), 11 (time signatures in the window), 12 (the controller lane under
+the piano roll) and 14 (modulators in the window). The window opens, plays, seeks,
+loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
+removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
+by mouse, writes and edits notes in the piano roll and a clip's pedal and other
+controllers in the lane under it, undoes and redoes, sets each track's volume, pan,
+mute and solo with meters to watch, draws a lane for any of a track's controls, adds,
+shapes and removes its modulators, its faders moving with their lanes as the song
+plays, and sets, moves and removes time signatures under the ruler, its bars following
+them everywhere. The spec's claim, that the window drives the DAW system through
+command text alone and holds nothing the graph does not, is
 [proved by test](#the-claim) but for the user's song written by hand, which closes it
 in the roadmap.
 
@@ -142,7 +144,8 @@ The arrangement draws from the view data alone:
   missing, is marked: its name reads `! Bass` and the problem's text, which names the
   missing file, stands in place of the instrument, with `(+N more)` when there are
   others. Along the header's foot are the track's [mixer controls](#the-mixer). Under a
-  track's row, a row for each of its [lanes](#lanes);
+  track's row, a row for each of its [lanes](#lanes) and a shorter one for each of its
+  [modulators](#modulators);
 - the **bar ruler** along the top, its bars through the
   [time signatures](daw.md#time-signatures): a line and a number for each bar, or for
   every second or fourth bar of a signature when they would crowd, counted from the
@@ -428,9 +431,10 @@ holds, spans as far either side of 0 as its points and hand-set value reach, at 
 rounded up to 1, 2 or 5 of a power of ten.
 
 A control's menu opens with the right button on its fader or button, the volume and pan
-faders and the **M** in a track's header or in its mixer strip, and on a lane's header;
-it names the control and holds **Add lane**, or, for a control with a lane, **Re-enable
-lane**, greyed while no hand overrides the lane, and **Remove lane**. A track's header
+faders and the **M** in a track's header or in its mixer strip, a modulator's depth or
+rate in its row, and on a lane's header; it names the control and holds **Add lane**,
+or, for a control with a lane, **Re-enable lane**, greyed while no hand overrides the
+lane, and **Remove lane**; then the [modulators](#modulators) it can take. A track's header
 menu lists every control the view data lists for the track, a modulator's depth and
 rate included, each opening the same items, so a control the window draws no widget
 for, such as an LFO's rate, gets a lane the same way, and a control added to the DAW's
@@ -481,8 +485,9 @@ table later needs no window code. Solo is no control and has no menu.
 - **Override.** A control moved by hand, by its fader, its button or `set`, overrides its
   lane ([daw.md](daw.md#override)): the lane is then drawn dimmed, its header says
   `overridden`, and its **Re-enable**, under its name, plays it again. **Re-enable all**
-  enables every overridden lane. A fader shows its control's hand-set value, as the view
-  data has it, not the lane's value at the playhead.
+  enables every overridden lane. A fader shows the lane's value at the playhead while
+  its lane plays, and its hand-set value while a hand overrides it
+  ([Controls that move with their lanes](#controls-that-move-with-their-lanes)).
 - **Let go, refusals and undo.** As the arrangement's other drags, a point drawn, moved
   or bent keeps its preview until the window has read the project after its line, and
   nothing is sent while a line runs. A line the session refuses shows its `error:` and
@@ -493,6 +498,93 @@ table later needs no window code. Solo is no control and has no menu.
 - **Bars.** A point's position is written `bar:beat` in the song's bars, through its
   [time signatures](#the-signature-lane), as the ruler counts them, and a point snaps to
   the arrangement's grid on those bars.
+
+### Modulators
+
+Every modulator a track has is shown under it, a row each, from the view data alone
+([daw.md](daw.md#modulators)): a control's modulators in a row each under its lane, or,
+for a control with no lane, where its lane would be, so the rows under a track follow
+the order of its controls, a control's lane before its modulators. A modulator's row is
+one control tall, shorter than a lane's. Its header names the modulator as commands name
+it, `pan.mod1`, and, fainter, its kind: `LFO`, `follower`, or the controller a
+controller modulation follows, `cc64 sustain`. Along the row, from the left of the
+timeline, are its controls:
+
+- its **depth**, a slider reading `depth 0.5`, in the units of the control it
+  modulates (`depth -6 dB` on a volume), for every kind;
+- an LFO's **rate**, `rate 0.25 per beat`, and its **wave**, a list of **Sine**,
+  **Triangle**, **Square**, **Rising saw** and **Falling saw**;
+- a follower's **attack** and **release**, `attack 10 ms`, `release 150 ms`.
+
+A soundfont track's seven controller modulations, which carry its clips' pedal and
+controllers to its instrument, are modulators like any other, so a new soundfont track
+shows seven rows under it, one for each instrument control. The track's arrow folds its
+modulators' rows away with its lanes, and shows them again.
+
+A control's menu (above) holds, after its lane's items, **Add LFO**, **Add envelope
+follower** and **Add controller**, a submenu of the controllers its clips can send it:
+the seven the soundfont hears, `cc1 mod wheel`, `cc7 volume`, `cc10 pan`,
+`cc11 expression`, `cc64 sustain`, `pitch-bend` and `pressure`, and every other
+controller a clip of the track holds, in the controllers' order. They are greyed for a
+control the DAW cannot read. A modulator's menu, opened with the right button on its
+row's header or on the row away from its depth and rate, names it and holds **Remove**.
+
+| Gesture | Line sent |
+| --- | --- |
+| **Add LFO** or **Add envelope follower** in a control's menu | `mod add #<track> <control> lfo\|follower` |
+| A controller chosen under **Add controller** | `mod add #<track> <control> controller <controller>` |
+| A depth or a rate pressed, dragged and let go | `gesture mod-<track>-<n> set #<track> <control>.mod<m>.depth\|rate <value>`, each time it moves |
+| A wave chosen from an LFO's list | `mod wave #<track> <control> <m> <wave>` |
+| A follower's attack or release pressed, dragged and let go | `gesture mod-<track>-<n> mod attack\|release #<track> <control> <m> <milliseconds>`, each time it moves |
+| **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
+
+- **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
+  the value it shows changes, every line of one drag under one key, `mod-7-3`, the value
+  let go sent last, so one `undo` takes the whole drag back. A press jumps the slider to
+  the pointer; pressed and let go where it stands, it sends nothing. Let go, a slider
+  shows the value let go until the project has been read after its line, and a wave
+  chosen shows that wave meanwhile.
+- **Values.** A depth's slider spans either side of 0 as far as the control it
+  modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
+  volume, `-127` to `127` for an instrument's controller, or further when the depth is
+  typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
+  of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
+  10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
+  no finer than a thousandth; the ends are sent exactly, `0.015625`.
+- **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
+  the right button on either opens its control's menu, so it takes a lane and
+  modulators of its own, as any control does, and its slider shows its lane's value at
+  the playhead while that lane plays. A follower's attack and release are settings, not
+  controls; the right button on them opens the modulator's menu.
+- **Refusals.** A modulator the session refuses, such as a follower on an instrument's
+  control or on the depth of a modulator of one, which would hear what it moves, shows
+  its `error:` in the console and the status line and changes nothing.
+- **Undo.** Each gesture is one line or one drag under one key, so Ctrl+Z, **Undo** or a
+  typed `undo` takes back one gesture at a time: a modulator added, a drag, a wave, a
+  removal, which also brings back the lane of its depth that it took with it.
+
+#### Controls that move with their lanes
+
+A control whose lane plays shows the lane's value at the playhead, worked out from the
+points in the view data by the lane's formula (`laneValueAt()`), never read from the
+running graph: a header's or a strip's volume and pan fader, the **M**, lit while the
+lane is on there, and a modulator's depth and rate. So while the song plays they move
+with their lanes, and stopped they show the lane where the playhead stands. A control
+whose lane a hand overrides shows its hand-set value. The **M** sends the opposite of
+what it shows, so a click on it while its lane holds it on sends `track mute #<track>
+off`, which overrides the lane.
+
+Around a control with modulators, its fader or slider shows the range they move it
+through as a band across its run: from where it shows, each modulator adds its signal
+times its depth, an LFO's signal running from -1 to 1, a follower's from 0 to 1, and a
+controller's as far as its messages take it from where it rests, as the controller node
+follows it ([daw.md](daw.md#modulators)): the pedal, the mod wheel and the pressure
+only up from 0, the expression only down from 127, the volume and the pan either way
+from 100 and 64, the pitch bend either way from its centre. The window keeps its own
+copy of those resting values, General MIDI's. A depth is where it shows itself,
+widened by its own modulators. The band is held to the control's range; a volume at
+silence stays silent. It is the range, not the modulated value at the moment, which
+the window does not read.
 
 ### The piano roll
 
@@ -911,10 +1003,12 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the lanes' rows, scale, points and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `LaneEdits`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
+| The modulators' rows, menus, lines and sliders, where a control shows while its lane plays, and its modulation range | `ModulatorEdits` (`modular_daw_gui_core`) | none | every platform |
 | The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
 | The tempo lane's key, menu, scale and place, and the tempo the Tempo field shows | `TempoEdits` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
+| The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -945,6 +1039,13 @@ Positions are written `bar:beat` there by the window's own code, counting bars a
 each bar's own beat as the DAW counts them, since the build check keeps the DAW's own
 bars and formatting out of reach; a test checks that the session reads every position
 the window writes back as its beat.
+
+`ModulatorEdits` holds the modulators' part: the modulators shown under each track,
+the control menu's modulator items, every modulator line, where a modulator's row holds
+its controls, the sliders' scales and their words, a slider's drag as one gesture,
+where a control shows while its lane plays, and the range its modulators move it
+through, with the band drawn for it across a fader. `Arrangement` lays the modulators'
+rows out under each track, after their control's lane.
 
 `ControllerLane` holds the controller lane's part: the list and the controller a clip
 shows first, where the lane lies under the roll and its fold, values to pixels and
@@ -977,7 +1078,7 @@ comments are removed, a source fails on:
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
   the controller lane adds a clip's controller messages, `ControllerView`, to the
-  records;
+  records, and the modulators a control's modulators, `ModulatorView`;
 - opening or using `namespace modular`, which would make the rest reachable
   unqualified;
 - a name qualified by an alias of `modular` (`namespace m = modular;`);
@@ -1105,6 +1206,23 @@ in CTest beside the purity check, on every platform.
   the range; a flag's points switched; a curve's tension dragged, falling and rising,
   held to 1, and a press or Escape giving none; and the points selected removed in one
   line; each drag's preview the lane the session then holds.
+  The modulators (`tests/test_daw_gui_modulators.cpp`): each modulator line's words,
+  and that the session takes them; a control's menu adding an LFO, a follower or a
+  controller from the list, the controllers a track's clips hold among them, and none
+  for a control the DAW cannot read; every control a track lists taking an LFO and a
+  controller through its menu, and a follower where the session allows one, its
+  refusal changing nothing; the modulators shown under each track and folded; a
+  modulator's row under its control's lane or where its lane would be, the rows after
+  it moved down, what lies under the pointer there and the rows' scroll; where a control
+  shows while its lane plays, on straight, held and curved segments, the curve by its
+  documented formula, in decibels from silence, and overridden; each kind's signal and
+  each controller's from where it rests; the modulation range from LFOs, followers and
+  controllers, negative depths, a depth's lane and a depth's own modulators, held to the
+  range, at silence and for a control the DAW cannot read; the band across a lying and a standing
+  fader; the depth's, rate's and time's scales and words; a slider's drag sending its
+  lines under one key, none for a move that rounds to the value sent, the value let go
+  last, a new key for the next drag and nothing for a press let go where it stood; and a
+  depth's drag in a real session as one step of undo.
   The tempo lane (`tests/test_daw_gui_tempo.cpp`): its lines' words, in 4/4 and in
   6/8's eighths; the tempo's menu with no tempo, with no lane, with a lane playing and
   overridden; where the lane lies under the signature lane only while the song has one,
@@ -1296,6 +1414,22 @@ in CTest beside the purity check, on every platform.
   each back in turn; a lane overridden by a header's fader, drawn `overridden`, enabled
   by its **Re-enable**, then two lanes overridden enabled by **Re-enable all**, greyed
   before, and that undone in one step; a track's lanes folded and shown again, sending
+  nothing; and a session of lane gestures on a new project whose console log, run by
+  the real `daw_cli --script`, saves and bounces the window's bytes and prints its view
+  data again from the saved file. The modulators, each checked by the console's lines
+  and the view data: a soundfont track's seven controller rows; an LFO, a follower and
+  a controller from the list added from the faders' menus, each a row under its track
+  and the next track lower; a follower on the sustain's controller depth, from its
+  slider's menu, refused with its reason in the console and nothing changed; a depth, a
+  rate, an attack and a release dragged, each drag's lines under one key; a wave chosen
+  from its list; a depth's lane added from its slider's menu; a modulator removed from
+  its menu with its depth's lane; and Ctrl+Z taking each back in turn. With a stepped
+  device, a volume fader showing its lane's value at the song's start and past the
+  lane's next point while playing, an LFO's range drawn across it, a hand overriding the
+  lane and the fader then showing its hand-set value, and the **M** of a mute lane
+  holding it on sending `off`. And a session of modulator gestures on a new project
+  whose console log, run by the real `daw_cli --script`, saves and bounces the window's
+  bytes and prints its view data again from the saved file. It runs in hosted CI.
   nothing; and a session of lane gestures on a new project whose console log, run by the
   real `daw_cli --script`, saves and bounces the window's bytes and prints its view data
   again from the saved file. The tempo lane, each checked by the console's lines and the

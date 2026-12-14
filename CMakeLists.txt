@@ -232,6 +232,7 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
   apps/daw_gui/SignatureLane.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ModulatorEdits.cpp)
 # The tempo lane under the signature lane.
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/TempoEdits.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
@@ -247,6 +248,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowSignatures.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ModulatorsView.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui
@@ -535,6 +537,7 @@ target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_clip_edits.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_signatures.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lanes.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_controller_lane.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_modulators.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_tempo.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)

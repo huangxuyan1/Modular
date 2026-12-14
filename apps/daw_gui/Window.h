@@ -13,6 +13,7 @@
 #include "LanesView.h"
 #include "LoopRegion.h"
 #include "MixerView.h"
+#include "ModulatorsView.h"
 #include "PianoRollView.h"
 #include "Selection.h"
 #include "SignatureLane.h"
@@ -76,6 +77,8 @@ public:
   const PianoRollView& pianoRoll() const { return piano_; }
   // The controls' lanes, in rows under their tracks.
   const LanesView& lanes() const { return lanes_; }
+  // The modulators' rows under their tracks.
+  const ModulatorsView& modulators() const { return modulators_; }
   // The frame as last laid out, and the bottom pane's height and fold as the
   // user set them: window layout, never in the project.
   const Layout& layout() const { return layout_; }
@@ -162,6 +165,7 @@ private:
   MixerView mixer_;
   PianoRollView piano_;
   LanesView lanes_;
+  ModulatorsView modulators_;
   // The frame, the bottom pane's size as the user dragged or folded it, and
   // where on the splitter a drag of it took hold.
   Layout layout_;
