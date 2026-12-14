@@ -4477,9 +4477,9 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   toolkit.press(window, from.x, from.y);
   toolkit.move(window, (from.x + to.x) / 2, from.y);
   toolkit.move(window, to.x, to.y);
-  CHECK(window.laneRows().drag().shows());
+  CHECK(window.lanes().drag().shows());
   CHECK(mix.sent().size() == before);
-  CHECK(window.laneRows().drag().preview().points.at(1).beat == 12);
+  CHECK(window.lanes().drag().preview().points.at(1).beat == 12);
   toolkit.release(window);
   mix.finish();
   CHECK(mix.sent().back() == "point move " + bass + " volume 2 4:1 " +
@@ -4513,11 +4513,11 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   at = spotOf(lane, 2);
   mix.drag({at});
   CHECK(mix.sent().back() == bent);
-  CHECK_FALSE(window.laneRows().selection().empty());
+  CHECK_FALSE(window.lanes().selection().empty());
   toolkit.key(window, ImGuiKey_Delete);
   mix.finish();
   CHECK(mix.sent().back() == "point remove " + bass + " volume 2");
-  CHECK(window.laneRows().selection().empty());
+  CHECK(window.lanes().selection().empty());
   record();
 
   // A point added, then right-clicked: removed.
@@ -4612,7 +4612,7 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   clickLaneButton(toolkit, window, bassId, "", "##fold");
   mix.finish();
   toolkit.frame(window);
-  CHECK(window.laneRows().folded().contains(bassId));
+  CHECK(window.lanes().folded().contains(bassId));
   CHECK(window.arrangement().laneRows.at(0).empty());
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
         doctest::Approx(keysTop - 2 * rowHeight));
