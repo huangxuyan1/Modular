@@ -38,7 +38,7 @@ bool inside(const Area& area, float x, float y) {
 
 // A row under a track, top to bottom: one of its lanes, by its index in
 // laneRows, or one of its modulators, by its index in modulatorRows.
-struct Under {
+struct UnderRow {
   std::optional<std::size_t> lane;
   std::optional<std::size_t> modulator;
   float height = 0;
@@ -46,13 +46,13 @@ struct Under {
 
 // The rows under the track in `row`: each control's lane, then its
 // modulators', in the order of the track's controls.
-std::vector<Under> underRows(const ArrangementView& view, std::size_t row) {
+std::vector<UnderRow> underRows(const ArrangementView& view, std::size_t row) {
   static const std::vector<std::size_t> noLanes;
   static const std::vector<ModulatorRow> noModulators;
   const auto& lanes = row < view.laneRows.size() ? view.laneRows[row] : noLanes;
   const auto& modulators =
       row < view.modulatorRows.size() ? view.modulatorRows[row] : noModulators;
-  std::vector<Under> under;
+  std::vector<UnderRow> under;
   std::size_t lane = 0, modulator = 0;
   while (lane < lanes.size() || modulator < modulators.size()) {
     if (lane < lanes.size() &&
@@ -93,7 +93,7 @@ Area stripAt(const ArrangementView& view, float top, float height) {
 template <class Found>
 Area underArea(const ArrangementView& view, std::size_t row, Found found) {
   float top = topOf(view, row) + view.frame.rowHeight;
-  for (const Under& each : underRows(view, row)) {
+  for (const UnderRow& each : underRows(view, row)) {
     if (found(each)) return stripAt(view, top, each.height);
     top += each.height;
   }
@@ -115,7 +115,7 @@ Place placeOf(const ArrangementView& view, float offset) {
   for (; row < withRows; ++row) {
     if (offset < height) return {row};
     offset -= height;
-    for (const Under& each : underRows(view, row)) {
+    for (const UnderRow& each : underRows(view, row)) {
       if (offset < each.height) return {row, each.lane, each.modulator};
       offset -= each.height;
     }
@@ -181,13 +181,14 @@ Area rowArea(const ArrangementView& view, std::size_t row) {
 }
 
 Area laneRowArea(const ArrangementView& view, std::size_t row, std::size_t lane) {
-  return underArea(view, row, [&](const Under& each) { return each.lane == lane; });
+  return underArea(view, row,
+                   [&](const UnderRow& each) { return each.lane == lane; });
 }
 
 Area modulatorRowArea(const ArrangementView& view, std::size_t row,
                       std::size_t modulator) {
   return underArea(view, row,
-                   [&](const Under& each) { return each.modulator == modulator; });
+                   [&](const UnderRow& each) { return each.modulator == modulator; });
 }
 
 Area clipArea(const ArrangementView& view, std::size_t row,

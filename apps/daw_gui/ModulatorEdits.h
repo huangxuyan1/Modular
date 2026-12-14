@@ -24,6 +24,15 @@ namespace daw_gui {
 // "pan.mod1".
 std::string modulatorName(const std::string& control, std::size_t number);
 
+// A modulator by the track whose control it modulates, the control's name in
+// commands and its number among the control's modulators.
+struct ModulatorKey {
+  modular::NodeId track = modular::kNoNode;
+  std::string control;
+  std::size_t number = 0;
+  bool operator==(const ModulatorKey&) const = default;
+};
+
 // The lines. A control is named as commands name it ("pan",
 // "pan.mod1.depth"), its track by id, and a modulator by its number among
 // the control's modulators.
@@ -34,18 +43,15 @@ std::string modAddLine(modular::NodeId track, const std::string& control,
 std::string modControllerLine(modular::NodeId track, const std::string& control,
                               const std::string& controller);
 // "mod remove #4 pan 2".
-std::string modRemoveLine(modular::NodeId track, const std::string& control,
-                          std::size_t number);
+std::string modRemoveLine(const ModulatorKey& modulator);
 // "mod wave #4 pan 1 square".
-std::string modWaveLine(modular::NodeId track, const std::string& control,
-                        std::size_t number, const std::string& wave);
+std::string modWaveLine(const ModulatorKey& modulator, const std::string& wave);
 // "set #4 pan.mod1.depth 0.5": a control set by hand, as any control is.
 std::string setLine(modular::NodeId track, const std::string& control,
                     const std::string& value);
 // A follower's attack or release, in milliseconds: "mod attack #4 volume 2 20".
 enum class FollowerTime { Attack, Release };
-std::string modTimeLine(modular::NodeId track, const std::string& control,
-                        std::size_t number, FollowerTime time,
+std::string modTimeLine(const ModulatorKey& modulator, FollowerTime time,
                         const std::string& milliseconds);
 
 // An LFO's waves, as `mod wave` names them and its row's list labels them.
@@ -92,15 +98,26 @@ const modular::daw::ControlView* controlNamed(const modular::daw::TrackView& tra
 std::optional<double> shownValue(const modular::daw::ControlView& control,
                                  std::optional<double> playhead);
 
-// The values a control's modulators move it through, around where it shows:
-// each modulator adds its signal times its depth, an LFO's and a controller's
-// signal from -1 to 1 and a follower's from 0 to 1, and a depth is where it
-// shows itself, widened by its own modulators. Held to the control's range.
-// None for a control without modulators, or one the DAW cannot read.
+// A span of values, from `low` to `high`.
 struct ValueRange {
   double low = 0;
   double high = 0;
 };
+
+// The values a modulator's signal runs through, which its depth multiplies:
+// an LFO's from -1 to 1 and a follower's from 0 to 1; a controller's, its
+// value less its resting value as a share of its span, as the controller node
+// follows it: the pedal's 0 or 1, the mod wheel's and the pressure's 0 to 1,
+// the expression's -1 to 0, the volume's from -100/127 to 27/127, the pitch
+// bend's from -1 to 8191/8192, any other control change's 0 to 1. The window
+// keeps its own copy of the resting values, General MIDI's power-on ones.
+ValueRange signalRange(const modular::daw::ModulatorView& modulator);
+
+// The values a control's modulators move it through, around where it shows:
+// each modulator adds its signal (signalRange()) times its depth, a depth
+// being where it shows itself, widened by its own modulators. Held to the
+// control's range. None for a control without modulators, or one the DAW
+// cannot read.
 std::optional<ValueRange> modulationRange(const modular::daw::TrackView& track,
                                           const modular::daw::ControlView& control,
                                           std::optional<double> playhead);
@@ -187,10 +204,13 @@ public:
   // Every line taken has run and the project has been read after it.
   void settle();
 
+  // Whether a drag is in progress, or let go and not yet ended.
   bool busy() const { return busy_; }
+  // Whether it has a value it has not sent yet.
   bool waiting() const { return busy_ && value_ != sent_; }
   // Whether this slider is being dragged: it then shows value().
   bool holds(const SliderTarget& target) const { return busy_ && target == target_; }
+  // The value it was dragged to, rounded as a line sends it.
   double value() const { return value_; }
   // The scale it was pressed with, kept while it lasts, so the slider keeps
   // its span under the pointer.

@@ -5088,7 +5088,8 @@ std::size_t modulatorRowOf(Toolkit& toolkit, daw_gui::Window& window,
 daw_gui::ModulatorControls modulatorAt(Toolkit& toolkit, daw_gui::Window& window,
                                        const Console& console, std::size_t row,
                                        const std::string& control, std::size_t number) {
-  const std::size_t index = modulatorRowOf(toolkit, window, console, row, control, number);
+  const std::size_t index =
+      modulatorRowOf(toolkit, window, console, row, control, number);
   return daw_gui::modulatorControls(
       daw_gui::modulatorRowArea(window.arrangement(), row, index),
       ImGui::GetFrameHeight());
@@ -5097,7 +5098,8 @@ daw_gui::ModulatorControls modulatorAt(Toolkit& toolkit, daw_gui::Window& window
 // A point on that modulator's row's header, where its menu opens.
 ImVec2 modulatorHeader(Toolkit& toolkit, daw_gui::Window& window, const Console& console,
                        std::size_t row, const std::string& control, std::size_t number) {
-  const std::size_t index = modulatorRowOf(toolkit, window, console, row, control, number);
+  const std::size_t index =
+      modulatorRowOf(toolkit, window, console, row, control, number);
   const auto strip = daw_gui::modulatorRowArea(window.arrangement(), row, index);
   return {window.arrangement().frame.headers.x + 12, middle(strip)};
 }
@@ -5109,8 +5111,8 @@ double lastNumber(const std::string& line) {
 
 } // namespace
 
-TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller chosen from "
-          "a list, each in a row of its own under its track") {
+TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller chosen "
+          "from a list, each in a row of its own under its track") {
   Mix mix;
   auto& toolkit = mix.toolkit;
   auto& window = mix.window;
@@ -5141,7 +5143,8 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   // The volume fader's menu adds an envelope follower.
   const auto volume = mix.header(0).volume;
   toolkit.rightClick(window, centre(volume), middle(volume));
-  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add envelope follower");
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu",
+                        "Add envelope follower");
   mix.finish();
   CHECK(mix.sent().back() == "mod add " + bass + " volume follower");
   drawn = toolkit.frame(window);
@@ -5164,7 +5167,8 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   // A follower on what feeds the instrument would hear itself: the session
   // refuses it, the console shows why, and nothing changes. The sustain's
   // controller depth, a control of its own, opens its menu from its slider.
-  const auto sustain = modulatorAt(toolkit, window, mix.console, 0, "instrument.sustain", 1);
+  const auto sustain =
+      modulatorAt(toolkit, window, mix.console, 0, "instrument.sustain", 1);
   toolkit.rightClick(window, centre(sustain.depth), middle(sustain.depth));
   toolkit.clickMenuItem(window, "##arrangement", "##control menu",
                         "Add envelope follower");
@@ -5225,7 +5229,8 @@ TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its ro
   mix.drag({across(at.depth, 0.55f), across(at.depth, 0.65f), across(at.depth, 0.8f)});
   Lines lines = since(from);
   REQUIRE(lines.size() >= 2);
-  const std::string depthKey = "gesture mod-" + number + "-1 set " + bass + " pan.mod1.depth ";
+  const std::string depthKey =
+      "gesture mod-" + number + "-1 set " + bass + " pan.mod1.depth ";
   for (const auto& line : lines) CHECK_MESSAGE(startsWith(line, depthKey), line);
   // A depth is held as a float.
   CHECK(*controlOf(mix.console, 0, "pan.mod1.depth").value ==
@@ -5253,6 +5258,7 @@ TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its ro
   toolkit.clickItem(window, "##Combo_00", "Square");
   mix.finish();
   CHECK(mix.sent().back() == "mod wave " + bass + " pan 1 square");
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).wave == "square");
   CHECK(contains(toolkit.frame(window), "Square"));
   states.push_back(state());
 
@@ -5278,6 +5284,8 @@ TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its ro
     CHECK_MESSAGE(startsWith(line, "gesture mod-" + number + "-4 mod release " + bass +
                                        " volume 1 "),
                   line);
+  CHECK(controlOf(mix.console, 0, "volume").modulators[0].release ==
+        doctest::Approx(lastNumber(lines.back())));
   states.push_back(state());
 
   // The depth is a control: its slider's menu gives it a lane.

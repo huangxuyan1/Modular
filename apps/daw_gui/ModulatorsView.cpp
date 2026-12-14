@@ -50,11 +50,20 @@ bool within(const Area& box, const Area& area) {
   return box.y >= area.y && box.y + box.height <= area.y + area.height && box.width > 0;
 }
 
-// How far in from its ends a lying slider's run starts: the toolkit's grab
-// padding and half its grab.
+// How far in from its ends a slider's run starts: the toolkit's grab padding
+// and half its grab.
 float sliderInset() { return 2.0f + ImGui::GetStyle().GrabMinSize / 2; }
 
 } // namespace
+
+void drawRangeBand(const ValueRange& range, double low, double high, bool standing) {
+  const ImVec2 min = ImGui::GetItemRectMin();
+  const ImVec2 max = ImGui::GetItemRectMax();
+  const Area box{min.x, min.y, max.x - min.x, max.y - min.y};
+  const Area band = rangeBand(box, sliderInset(), low, high, range, standing);
+  ImGui::GetWindowDrawList()->AddRectFilled(topLeft(band), bottomRight(band),
+                                            kRangeColour);
+}
 
 std::optional<ModulatorsView::Shown> ModulatorsView::shown(
     const ArrangementView& arrangement, std::size_t row, std::size_t modulator) const {
@@ -80,9 +89,9 @@ void ModulatorsView::pump() {
 void ModulatorsView::askMenu(const Shown& row) {
   if (console_.busy()) return;
   const ModulatorView& modulator = *row.modulator;
-  menuModulator_ = {row.track->id, row.control->name, modulator.number,
-                    modulatorName(row.control->name, modulator.number) + ' ' +
-                        modulatorKindLabel(modulator)};
+  menuModulator_ = {row.track->id, row.control->name, modulator.number};
+  menuTitle_ = modulatorName(row.control->name, modulator.number) + ' ' +
+               modulatorKindLabel(modulator);
   openMenu_ = true;
 }
 
@@ -112,22 +121,15 @@ void ModulatorsView::slider(const char* id, const std::string& what,
     // A depth or a rate is a control: its range is drawn around it, and its
     // right button opens its menu.
     const ControlView* control = controlNamed(*row.track, target.control);
-    if (control) {
-      if (const auto range = modulationRange(*row.track, *control, playhead)) {
-        const ImVec2 min = ImGui::GetItemRectMin();
-        const ImVec2 max = ImGui::GetItemRectMax();
-        const Area box{min.x, min.y, max.x - min.x, max.y - min.y};
-        Area band;
-        if (scale.logarithmic) {
-          const auto logOf = [&](double v) { return std::log(std::max(v, scale.low)); };
-          band = rangeBand(box, sliderInset(), logOf(scale.low), logOf(scale.high),
-                           {logOf(range->low), logOf(range->high)}, false);
-        } else {
-          band = rangeBand(box, sliderInset(), scale.low, scale.high, *range, false);
-        }
-        ImGui::GetWindowDrawList()->AddRectFilled(topLeft(band), bottomRight(band),
-                                                  kRangeColour);
-      }
+    const auto range =
+        control ? modulationRange(*row.track, *control, playhead) : std::nullopt;
+    if (range && scale.logarithmic) {
+      // On a logarithmic slider the band lies where the logarithms of its ends do.
+      const auto logOf = [&](double v) { return std::log(std::max(v, scale.low)); };
+      drawRangeBand({logOf(range->low), logOf(range->high)}, logOf(scale.low),
+                    logOf(scale.high), false);
+    } else if (range) {
+      drawRangeBand(*range, scale.low, scale.high, false);
     }
     if (rightClicked && !console_.busy()) menu_ = LaneKey{target.track, target.control};
   }
@@ -135,13 +137,9 @@ void ModulatorsView::slider(const char* id, const std::string& what,
 }
 
 void ModulatorsView::wave(const Area& at, const Shown& row) {
-  const modular::NodeId track = row.track->id;
-  const std::string& control = row.control->name;
-  const std::size_t number = row.modulator->number;
+  const ModulatorKey modulator{row.track->id, row.control->name, row.modulator->number};
   std::string current = row.modulator->wave;
-  if (waveSent_ && waveSent_->track == track && waveSent_->control == control &&
-      waveSent_->number == number)
-    current = waveSent_->wave;
+  if (waveSent_ && waveSent_->modulator == modulator) current = waveSent_->wave;
   ImGui::SetCursorScreenPos(topLeft(at));
   ImGui::SetNextItemWidth(at.width);
   if (ImGui::BeginCombo("##wave", waveLabel(current).c_str())) {
@@ -149,8 +147,8 @@ void ModulatorsView::wave(const Area& at, const Shown& row) {
       const bool chosen = current == choice.name;
       // A choice sends nothing while a line runs, as the window's buttons.
       if (ImGui::Selectable(choice.label, chosen) && !chosen && !console_.busy()) {
-        console_.send(modWaveLine(track, control, number, choice.name));
-        waveSent_ = WaveSent{track, control, number, choice.name};
+        console_.send(modWaveLine(modulator, choice.name));
+        waveSent_ = WaveSent{modulator, choice.name};
       }
     }
     ImGui::EndCombo();
@@ -178,11 +176,12 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
       if (const ControlView* depth = controlNamed(track, modulator.depth)) {
         if (const auto value = shownValue(*depth, playhead)) {
           const SliderTarget target{SliderTarget::Kind::Control, track.id, depth->name};
-          // The span the depth shows on, kept while it is dragged.
-          ControlView seen = *depth;
-          seen.value = *value;
+          // The span the depth shows on, from where it shows, kept while it
+          // is dragged.
+          ControlView depthShown = *depth;
+          depthShown.value = *value;
           const SliderScale scale =
-              drag_.holds(target) ? drag_.scale() : depthScale(control, seen);
+              drag_.holds(target) ? drag_.scale() : depthScale(control, depthShown);
           slider("##depth", "depth", target, scale, *value, depth->units, at.depth,
                  *found, playhead);
         }
@@ -260,11 +259,10 @@ void ModulatorsView::drawMenus() {
         found = menuModulator_.number >= 1 &&
                 menuModulator_.number <= control->modulators.size();
   if (found) {
-    ImGui::TextDisabled("%s", menuModulator_.title.c_str());
+    ImGui::TextDisabled("%s", menuTitle_.c_str());
     ImGui::Separator();
     if (ImGui::MenuItem("Remove", nullptr, false, !console_.busy()))
-      console_.send(modRemoveLine(menuModulator_.track, menuModulator_.control,
-                                  menuModulator_.number));
+      console_.send(modRemoveLine(menuModulator_));
   } else {
     ImGui::CloseCurrentPopup();
   }

@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <system_error>
 
 #include "ControllerLane.h"
 #include "Faders.h"
@@ -66,7 +68,17 @@ std::string exactText(double value) {
   char text[400];
   const auto result =
       std::to_chars(text, text + sizeof text, value + 0.0, std::chars_format::fixed);
+  if (result.ec != std::errc{}) return decimalText(value, 3);
   return std::string(text, result.ptr);
+}
+
+// A control change's resting value, as the controller node rests it: General
+// MIDI's power-on value.
+int restingValue(const std::string& controller) {
+  if (controller == "cc7") return 100;
+  if (controller == "cc10") return 64;
+  if (controller == "cc11") return 127;
+  return 0;
 }
 
 // The decimals a value is written with: on a straight scale its step's, on a
@@ -92,6 +104,14 @@ double shareOf(double value, double low, double high) {
   return std::clamp((value - low) / (high - low), 0.0, 1.0);
 }
 
+// The product of two spans: every value one times every value of the other.
+ValueRange times(const ValueRange& a, const ValueRange& b) {
+  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
+                            a.high * b.high};
+  return {*std::min_element(std::begin(corners), std::end(corners)),
+          *std::max_element(std::begin(corners), std::end(corners))};
+}
+
 std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& control,
                                   std::optional<double> playhead, int depth) {
   const auto value = shownValue(control, playhead);
@@ -109,16 +129,9 @@ std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& con
       if (!at) continue;
       reach = ValueRange{*at, *at};
     }
-    if (modulator.kind == "follower") {
-      // A signal from 0 to 1.
-      range.low += std::min(0.0, reach->low);
-      range.high += std::max(0.0, reach->high);
-    } else {
-      // A signal from -1 to 1.
-      const double most = std::max(std::abs(reach->low), std::abs(reach->high));
-      range.low -= most;
-      range.high += most;
-    }
+    const ValueRange moved = times(*reach, signalRange(modulator));
+    range.low += moved.low;
+    range.high += moved.high;
   }
   range.low = std::clamp(range.low, control.low, control.high);
   range.high = std::clamp(range.high, control.low, control.high);
@@ -131,7 +144,8 @@ std::string modulatorName(const std::string& control, std::size_t number) {
   return control + ".mod" + std::to_string(number);
 }
 
-std::string modAddLine(NodeId track, const std::string& control, const std::string& kind) {
+std::string modAddLine(NodeId track, const std::string& control,
+                       const std::string& kind) {
   return "mod add " + idText(track) + ' ' + control + ' ' + kind;
 }
 
@@ -140,31 +154,46 @@ std::string modControllerLine(NodeId track, const std::string& control,
   return modAddLine(track, control, "controller") + ' ' + controller;
 }
 
-std::string modRemoveLine(NodeId track, const std::string& control, std::size_t number) {
-  return "mod remove " + idText(track) + ' ' + control + ' ' + std::to_string(number);
+// The modulator's words in a line: "#4 pan 2".
+std::string modulatorWords(const ModulatorKey& modulator) {
+  return idText(modulator.track) + ' ' + modulator.control + ' ' +
+         std::to_string(modulator.number);
 }
 
-std::string modWaveLine(NodeId track, const std::string& control, std::size_t number,
-                        const std::string& wave) {
-  return "mod wave " + idText(track) + ' ' + control + ' ' + std::to_string(number) +
-         ' ' + wave;
+std::string modRemoveLine(const ModulatorKey& modulator) {
+  return "mod remove " + modulatorWords(modulator);
+}
+
+std::string modWaveLine(const ModulatorKey& modulator, const std::string& wave) {
+  return "mod wave " + modulatorWords(modulator) + ' ' + wave;
 }
 
 std::string setLine(NodeId track, const std::string& control, const std::string& value) {
   return "set " + idText(track) + ' ' + control + ' ' + value;
 }
 
-std::string modTimeLine(NodeId track, const std::string& control, std::size_t number,
-                        FollowerTime time, const std::string& milliseconds) {
+std::string modTimeLine(const ModulatorKey& modulator, FollowerTime time,
+                        const std::string& milliseconds) {
   return std::string(time == FollowerTime::Attack ? "mod attack " : "mod release ") +
-         idText(track) + ' ' + control + ' ' + std::to_string(number) + ' ' +
-         milliseconds;
+         modulatorWords(modulator) + ' ' + milliseconds;
 }
 
 std::string waveLabel(const std::string& wave) {
   for (const WaveChoice& choice : kWaves)
     if (wave == choice.name) return choice.label;
   return wave;
+}
+
+ValueRange signalRange(const ModulatorView& modulator) {
+  if (modulator.kind == "follower") return {0, 1};
+  if (modulator.kind != "controller") return {-1, 1};
+  if (isPedal(modulator.controller)) return {0, 1};
+  // Its least and most values, less its resting value, as a share of its span.
+  const double rest = restingValue(modulator.controller);
+  const double least = leastControllerValue(modulator.controller);
+  const double most = mostControllerValue(modulator.controller);
+  const double span = least < 0 ? -least : most;
+  return {(least - rest) / span, (most - rest) / span};
 }
 
 std::string modulatorKindLabel(const ModulatorView& modulator) {
@@ -187,10 +216,10 @@ std::vector<ControlItem> modulatorItems(const TrackView& track,
   for (const auto& clip : track.clips)
     all.controllers.insert(all.controllers.end(), clip.controllers.begin(),
                            clip.controllers.end());
-  for (const ControllerChoice& choice : controllerChoices(all))
-    items.push_back({choice.label,
-                     modControllerLine(track.id, control.name, choice.controller),
-                     readable, "Add controller"});
+  for (const ControllerChoice& choice : controllerChoices(all)) {
+    const std::string line = modControllerLine(track.id, control.name, choice.controller);
+    items.push_back({choice.label, line, readable, "Add controller"});
+  }
   return items;
 }
 
@@ -316,10 +345,10 @@ std::string sliderLine(const SliderTarget& target, const std::string& word) {
   switch (target.kind) {
   case SliderTarget::Kind::Control: return setLine(target.track, target.control, word);
   case SliderTarget::Kind::Attack:
-    return modTimeLine(target.track, target.control, target.number, FollowerTime::Attack,
-                       word);
+    return modTimeLine({target.track, target.control, target.number},
+                       FollowerTime::Attack, word);
   case SliderTarget::Kind::Release:
-    return modTimeLine(target.track, target.control, target.number,
+    return modTimeLine({target.track, target.control, target.number},
                        FollowerTime::Release, word);
   }
   return {};

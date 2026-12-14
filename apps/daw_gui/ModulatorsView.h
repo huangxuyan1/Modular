@@ -23,6 +23,12 @@ struct ImDrawList;
 // a click.
 namespace daw_gui {
 
+// Across the item just drawn, a fader or a slider whose values run from `low`
+// to `high`, lying or standing: the band of a control's modulation range
+// (modulationRange()), as the mixer's faders and a modulator's sliders show
+// it.
+void drawRangeBand(const ValueRange& range, double low, double high, bool standing);
+
 class ModulatorsView {
 public:
   explicit ModulatorsView(Console& console) : console_(console) {}
@@ -83,19 +89,12 @@ private:
   SliderDrag drag_;
   std::optional<LaneKey> menu_;
   // The modulator whose menu is open, or asked for, and its title.
-  struct ModulatorMenu {
-    modular::NodeId track = modular::kNoNode;
-    std::string control;
-    std::size_t number = 0;
-    std::string title;
-  };
-  ModulatorMenu menuModulator_;
+  ModulatorKey menuModulator_;
+  std::string menuTitle_;
   bool openMenu_ = false;
   // A wave chosen, shown until the project has been read after its line.
   struct WaveSent {
-    modular::NodeId track = modular::kNoNode;
-    std::string control;
-    std::size_t number = 0;
+    ModulatorKey modulator;
     std::string wave;
   };
   std::optional<WaveSent> waveSent_;

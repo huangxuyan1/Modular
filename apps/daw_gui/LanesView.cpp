@@ -293,8 +293,9 @@ void LanesView::menuItems(const LaneKey& key) {
   const auto items = modulatorItems(*trackOf(console_.view(), key.track), *control);
   for (std::size_t i = 0; i < items.size();) {
     if (items[i].menu.empty()) {
-      if (ImGui::MenuItem(items[i].label.c_str(), nullptr, false, items[i].enabled && idle))
-        send(items[i].line);
+      const ControlItem& item = items[i];
+      if (ImGui::MenuItem(item.label.c_str(), nullptr, false, item.enabled && idle))
+        send(item.line);
       ++i;
       continue;
     }
@@ -304,9 +305,11 @@ void LanesView::menuItems(const LaneKey& key) {
     for (; end < items.size() && items[end].menu == items[i].menu; ++end)
       any = any || items[end].enabled;
     if (ImGui::BeginMenu(items[i].menu.c_str(), any && idle)) {
-      for (std::size_t j = i; j < end; ++j)
-        if (ImGui::MenuItem(items[j].label.c_str(), nullptr, false, items[j].enabled && idle))
-          send(items[j].line);
+      for (std::size_t j = i; j < end; ++j) {
+        const ControlItem& item = items[j];
+        if (ImGui::MenuItem(item.label.c_str(), nullptr, false, item.enabled && idle))
+          send(item.line);
+      }
       ImGui::EndMenu();
     }
     i = end;

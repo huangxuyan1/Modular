@@ -4,6 +4,7 @@
 #include <string>
 
 #include "ModulatorEdits.h"
+#include "ModulatorsView.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -23,8 +24,6 @@ constexpr ImU32 kMeterColour = IM_COL32(80, 190, 105, 255);
 constexpr ImU32 kFullScaleColour = IM_COL32(235, 75, 65, 255);
 // A track that is not heard has its faders drawn this faint.
 constexpr float kSilencedAlpha = 0.45f;
-// A control's modulation range, across its fader, in the lanes' colour.
-constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 
 // A fader takes no typed value and keeps the value it is dragged to as it is,
 // since its text is not a number format.
@@ -121,17 +120,9 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   if (ImGui::IsItemActive() && drag_.holds(track.id, which)) drag_.move(value);
   if (ImGui::IsItemDeactivated() && drag_.holds(track.id, which)) drag_.release();
   // The range its modulators move it through, around where it shows.
-  if (control) {
-    if (const auto range = modulationRange(track, *control, playhead_)) {
-      const ImVec2 min = ImGui::GetItemRectMin();
-      const ImVec2 max = ImGui::GetItemRectMax();
-      const Area box{min.x, min.y, max.x - min.x, max.y - min.y};
-      const Area band = rangeBand(box, 2.0f + ImGui::GetStyle().GrabMinSize / 2, low,
-                                  high, *range, standing);
-      ImGui::GetWindowDrawList()->AddRectFilled(topLeft(band), bottomRight(band),
-                                                kRangeColour);
-    }
-  }
+  if (control)
+    if (const auto range = modulationRange(track, *control, playhead_))
+      drawRangeBand(*range, low, high, standing);
   pump();
 }
 
@@ -156,7 +147,9 @@ void MixerView::controls(const ViewData& view, const TrackView& track,
   ImGui::PopID();
 }
 
-void MixerView::drawHeaders(const ArrangementView& arrangement) {
+void MixerView::drawHeaders(const ArrangementView& arrangement,
+                            std::optional<double> playhead) {
+  playhead_ = playhead;
   pump();
   const ViewData& view = console_.view();
   const float line = ImGui::GetFrameHeight();
@@ -170,7 +163,8 @@ void MixerView::drawHeaders(const ArrangementView& arrangement) {
   ImGui::PopID();
 }
 
-void MixerView::drawPane() {
+void MixerView::drawPane(std::optional<double> playhead) {
+  playhead_ = playhead;
   pump();
   const ViewData& view = console_.view();
   const float line = ImGui::GetFrameHeight();

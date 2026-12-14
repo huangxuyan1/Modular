@@ -468,11 +468,16 @@ what it shows, so a click on it while its lane holds it on sends `track mute #<t
 off`, which overrides the lane.
 
 Around a control with modulators, its fader or slider shows the range they move it
-through as a band across its run: from where it shows, each LFO and controller swings
-it either way by its depth and each follower moves it by its depth one way, a depth
-being where it shows itself, widened by its own modulators. The band is held to the
-control's range; a volume at silence stays silent. It is the range, not the modulated
-value at the moment, which the window does not read.
+through as a band across its run: from where it shows, each modulator adds its signal
+times its depth, an LFO's signal running from -1 to 1, a follower's from 0 to 1, and a
+controller's as far as its messages take it from where it rests, as the controller node
+follows it ([daw.md](daw.md#modulators)): the pedal, the mod wheel and the pressure
+only up from 0, the expression only down from 127, the volume and the pan either way
+from 100 and 64, the pitch bend either way from its centre. The window keeps its own
+copy of those resting values, General MIDI's. A depth is where it shows itself,
+widened by its own modulators. The band is held to the control's range; a volume at
+silence stays silent. It is the range, not the modulated value at the moment, which
+the window does not read.
 
 ### The piano roll
 
@@ -1080,10 +1085,11 @@ in CTest beside the purity check, on every platform.
   refusal changing nothing; the modulators shown under each track and folded; a
   modulator's row under its control's lane or where its lane would be, the rows after
   it moved down, what lies under the pointer there and the rows' scroll; where a control
-  shows while its lane plays, on straight, held and curved segments, in decibels from
-  silence, and overridden; the modulation range from LFOs, followers and controllers,
-  negative depths, a depth's lane and a depth's own modulators, held to the range, at
-  silence and for a control the DAW cannot read; the band across a lying and a standing
+  shows while its lane plays, on straight, held and curved segments, the curve by its
+  documented formula, in decibels from silence, and overridden; each kind's signal and
+  each controller's from where it rests; the modulation range from LFOs, followers and
+  controllers, negative depths, a depth's lane and a depth's own modulators, held to the
+  range, at silence and for a control the DAW cannot read; the band across a lying and a standing
   fader; the depth's, rate's and time's scales and words; a slider's drag sending its
   lines under one key, none for a move that rounds to the value sent, the value let go
   last, a new key for the next drag and nothing for a press let go where it stood; and a

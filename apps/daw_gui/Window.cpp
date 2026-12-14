@@ -364,8 +364,6 @@ void Window::draw() {
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                         ImGui::GetFrameHeight(), pane_);
   keys();
-  // A control whose lane plays shows the lane's value where the playhead shows.
-  mixer_.showAt(playhead());
   area("##transport", layout_.transport, [this] { drawTransport(); });
   area("##arrangement", layout_.middle, [this] { drawArrangement(); },
        ImGuiWindowFlags_NoScrollWithMouse);
@@ -548,7 +546,7 @@ void Window::drawArrangement() {
   draw->ChannelsSplit(2);
   draw->ChannelsSetCurrent(1);
   drawRename(view);
-  mixer_.drawHeaders(arrangement_);
+  mixer_.drawHeaders(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
   modulators_.drawControls(arrangement_, playhead());
   draw->ChannelsSetCurrent(0);
@@ -928,7 +926,7 @@ void Window::drawBottomPane() {
     ImGui::EndTabItem();
   }
   if (tab("Mixer")) {
-    if (open) mixer_.drawPane();
+    if (open) mixer_.drawPane(playhead());
     ImGui::EndTabItem();
   }
   // The console is the pane the window opens on.

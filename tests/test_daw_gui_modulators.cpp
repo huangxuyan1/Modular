@@ -57,7 +57,9 @@ ControlView control(const std::string& name, const char* units, double low, doub
   return view;
 }
 
-ControlView volume(double value = 0) { return control("volume", "dB", kSilence, 6, value); }
+ControlView volume(double value = 0) {
+  return control("volume", "dB", kSilence, 6, value);
+}
 ControlView pan(double value = 0) { return control("pan", "", -1, 1, value); }
 ControlView mute() { return control("mute", "flag", 0, 1, 0, true); }
 // A modulator's depth, which takes any number a float holds.
@@ -160,12 +162,13 @@ TEST_CASE("a modulator's lines name its track by id, its control and its number"
   CHECK(daw_gui::modControllerLine(4, "pan", "cc1") == "mod add #4 pan controller cc1");
   CHECK(daw_gui::modControllerLine(4, "pan.mod1.rate", "pitch-bend") ==
         "mod add #4 pan.mod1.rate controller pitch-bend");
-  CHECK(daw_gui::modRemoveLine(4, "pan", 2) == "mod remove #4 pan 2");
-  CHECK(daw_gui::modWaveLine(4, "pan", 1, "rising-saw") == "mod wave #4 pan 1 rising-saw");
+  CHECK(daw_gui::modRemoveLine({4, "pan", 2}) == "mod remove #4 pan 2");
+  CHECK(daw_gui::modWaveLine({4, "pan", 1}, "rising-saw") ==
+        "mod wave #4 pan 1 rising-saw");
   CHECK(daw_gui::setLine(4, "pan.mod1.depth", "0.5") == "set #4 pan.mod1.depth 0.5");
-  CHECK(daw_gui::modTimeLine(4, "volume", 2, daw_gui::FollowerTime::Attack, "20") ==
+  CHECK(daw_gui::modTimeLine({4, "volume", 2}, daw_gui::FollowerTime::Attack, "20") ==
         "mod attack #4 volume 2 20");
-  CHECK(daw_gui::modTimeLine(4, "volume", 2, daw_gui::FollowerTime::Release, "150") ==
+  CHECK(daw_gui::modTimeLine({4, "volume", 2}, daw_gui::FollowerTime::Release, "150") ==
         "mod release #4 volume 2 150");
   CHECK(daw_gui::sliderLine({Target::Kind::Control, 4, "pan.mod1.rate"}, "0.25") ==
         "set #4 pan.mod1.rate 0.25");
@@ -178,18 +181,18 @@ TEST_CASE("a modulator's lines name its track by id, its control and its number"
 TEST_CASE("a modulator's lines are commands the session takes") {
   Song song;
   const auto track = song.track();
+  const daw_gui::ModulatorKey follower{track, "volume", 1};
   for (const std::string& line :
        Lines{daw_gui::modAddLine(track, "pan", "lfo"),
-             daw_gui::modWaveLine(track, "pan", 1, "rising-saw"),
+             daw_gui::modWaveLine({track, "pan", 1}, "rising-saw"),
              daw_gui::setLine(track, "pan.mod1.depth", "0.5"),
              daw_gui::setLine(track, "pan.mod1.rate", "0.015625"),
              daw_gui::modAddLine(track, "volume", "follower"),
-             daw_gui::modTimeLine(track, "volume", 1, daw_gui::FollowerTime::Attack, "2.5"),
-             daw_gui::modTimeLine(track, "volume", 1, daw_gui::FollowerTime::Release,
-                                  "300"),
+             daw_gui::modTimeLine(follower, daw_gui::FollowerTime::Attack, "2.5"),
+             daw_gui::modTimeLine(follower, daw_gui::FollowerTime::Release, "300"),
              daw_gui::modControllerLine(track, "pan", "cc1"),
              daw_gui::modAddLine(track, "pan", "lfo"),
-             daw_gui::modRemoveLine(track, "pan", 2)})
+             daw_gui::modRemoveLine({track, "pan", 2})})
     song.run(line);
   const ControlView panned = song.controlNamed("pan");
   REQUIRE(panned.modulators.size() == 2);
@@ -383,15 +386,13 @@ TEST_CASE("a control shows its lane's value at the playhead while the lane plays
   fade.lane->points[0].shape = Shape::Hold;
   CHECK(*daw_gui::shownValue(fade, 3.9) == -12);
   CHECK(*daw_gui::shownValue(fade, 4.0) == 0);
-  // A curved one bends away from the straight line, as the lane's node plays
-  // it.
+  // A curved one bends as the lane's node plays it (docs/node-io.md): halfway
+  // along a curve of tension t, the share expm1(-6 t / 2) / expm1(-6 t) of
+  // the way.
   fade.lane->points[0].shape = Shape::Curve;
   fade.lane->points[0].tension = 0.5;
-  const double bent = *daw_gui::shownValue(fade, 2.0);
-  CHECK(bent == doctest::Approx(modular::daw::laneValueAt(*fade.lane, 2.0)));
-  CHECK(bent > -12);
-  CHECK(bent < 0);
-  CHECK(std::abs(bent - -6) > 0.5);
+  CHECK(*daw_gui::shownValue(fade, 2.0) ==
+        doctest::Approx(-12 + 12 * std::expm1(-1.5) / std::expm1(-3.0)));
   // From silence, a ramp counts the lane's floor inside it, and the point
   // itself is silence.
   fade.lane = LaneView{false, -96, {point(1, 0, kSilence), point(2, 4, 0)}};
@@ -426,17 +427,17 @@ TEST_CASE("the modulation range around a control comes from its modulators' dept
   REQUIRE(rangeOf());
   CHECK(rangeOf()->low == doctest::Approx(-0.1));
   CHECK(rangeOf()->high == doctest::Approx(0.5));
-  // A follower adds up to its depth, and a controller swings by its depth
-  // either way, a negative depth as far as a positive one.
+  // A follower adds up to its depth, and the mod wheel, resting at 0, too; a
+  // negative depth takes them the other way.
   track.controls[0].modulators.push_back(modulator(2, "follower", "pan"));
   track.controls[0].modulators.push_back(modulator(3, "controller", "pan", "cc1"));
   track.controls.push_back(depth("pan.mod2.depth", 0.2));
   track.controls.push_back(depth("pan.mod3.depth", -0.1));
   CHECK(rangeOf()->low == doctest::Approx(-0.2));
-  CHECK(rangeOf()->high == doctest::Approx(0.8));
+  CHECK(rangeOf()->high == doctest::Approx(0.7));
   track.controls[3].value = -0.2;
   CHECK(rangeOf()->low == doctest::Approx(-0.4));
-  CHECK(rangeOf()->high == doctest::Approx(0.6));
+  CHECK(rangeOf()->high == doctest::Approx(0.5));
 
   // Held to the control's range.
   track.controls[0].value = 0.9;
@@ -478,6 +479,39 @@ TEST_CASE("the modulation range around a control comes from its modulators' dept
   CHECK(daw_gui::modulationRange(track, loud, std::nullopt)->high == doctest::Approx(-6));
   loud.value.reset();
   CHECK_FALSE(daw_gui::modulationRange(track, loud, std::nullopt));
+}
+
+TEST_CASE("a modulator's signal: an LFO's either way, a follower's one way, and a "
+          "controller's as far as its messages take it from where it rests") {
+  const auto signalOf = [](const char* kind, const char* controller = "") {
+    return daw_gui::signalRange(modulator(1, kind, "pan", controller));
+  };
+  const auto same = [](daw_gui::ValueRange range, double low, double high) {
+    return range.low == doctest::Approx(low) && range.high == doctest::Approx(high);
+  };
+  CHECK(same(signalOf("lfo"), -1, 1));
+  CHECK(same(signalOf("follower"), 0, 1));
+  // The pedal is on or off; the mod wheel and the pressure rest at 0.
+  CHECK(same(signalOf("controller", "cc64"), 0, 1));
+  CHECK(same(signalOf("controller", "cc1"), 0, 1));
+  CHECK(same(signalOf("controller", "pressure"), 0, 1));
+  // The volume rests at 100, the pan at 64 and the expression at 127.
+  CHECK(same(signalOf("controller", "cc7"), -100.0 / 127, 27.0 / 127));
+  CHECK(same(signalOf("controller", "cc10"), -64.0 / 127, 63.0 / 127));
+  CHECK(same(signalOf("controller", "cc11"), -1, 0));
+  // The pitch bend rests at its centre, a share of 8192.
+  CHECK(same(signalOf("controller", "pitch-bend"), -1, 8191.0 / 8192));
+  CHECK(same(signalOf("controller", "cc74"), 0, 1));
+
+  // So the expression at full depth only takes its control down.
+  TrackView track;
+  track.controls = {control("instrument.expression", "", 0, 127, 127),
+                    depth("instrument.expression.mod1.depth", 127)};
+  track.controls[0].modulators = {
+      modulator(1, "controller", "instrument.expression", "cc11")};
+  const auto range = daw_gui::modulationRange(track, track.controls[0], std::nullopt);
+  REQUIRE(range);
+  CHECK(same(*range, 0, 127));
 }
 
 TEST_CASE("a modulation range is drawn on a fader as a band across its run") {

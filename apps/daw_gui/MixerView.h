@@ -12,9 +12,11 @@
 
 // The mixer's drawing code: each track's mute and solo buttons and its volume
 // and pan faders, in its header and as a channel strip in the mixer pane, with
-// the meters. It draws from the console's view data and changes the project
-// only by lines handed to the console: a button's line on its click, a fader's
-// lines while it is dragged, under one merge key for the drag.
+// the meters. A control whose lane plays shows the lane's value at the
+// playhead, and one with modulators the range they move it through. It draws
+// from the console's view data and changes the project only by lines handed
+// to the console: a button's line on its click, a fader's lines while it is
+// dragged, under one merge key for the drag.
 namespace daw_gui {
 
 class MixerView {
@@ -22,15 +24,13 @@ public:
   explicit MixerView(Console& console) : console_(console) {}
 
   // The controls in the headers of the rows in view, in the toolkit window and
-  // at the arrangement the caller draws.
-  void drawHeaders(const ArrangementView& arrangement);
+  // at the arrangement the caller draws. `playhead` is where the playhead
+  // shows: a control whose lane plays shows the lane's value there
+  // (shownValue()).
+  void drawHeaders(const ArrangementView& arrangement, std::optional<double> playhead);
   // The mixer pane, from the toolkit's cursor to the end of the space left: a
   // strip for each track, then the song's meter.
-  void drawPane();
-  // Where the playhead shows, for the frame about to be drawn: a control whose
-  // lane plays shows the lane's value there (shownValue()), with its
-  // modulation range drawn around it.
-  void showAt(std::optional<double> playhead) { playhead_ = playhead; }
+  void drawPane(std::optional<double> playhead);
 
   // Whether a fader's drag has a line it has not sent yet, so the window draws
   // the next frame, which sends it, without waiting for input.
@@ -63,6 +63,7 @@ private:
   FaderDrag drag_;
   Area pane_;
   std::optional<LaneKey> menu_;
+  // Where the playhead shows in the frame being drawn.
   std::optional<double> playhead_;
 };
 
