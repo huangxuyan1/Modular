@@ -109,8 +109,9 @@ void place(ArrangementView& view, const Area& area, float line, bool tempoLane) 
                      ruler * kLoopStripShare};
   frame.signatureLane = {area.x + headers, area.y + ruler, width - headers, signatures};
   frame.signatureName = {area.x, area.y + ruler, headers, signatures};
-  frame.tempoLane = {area.x + headers, area.y + ruler + signatures, width - headers, tempo};
-  frame.tempoName = {area.x, area.y + ruler + signatures, headers, tempo};
+  const float tempoTop = area.y + ruler + signatures;
+  frame.tempoLane = {area.x + headers, tempoTop, width - headers, tempo};
+  frame.tempoName = {area.x, tempoTop, headers, tempo};
   frame.headers = {area.x, area.y + top, headers, height - top};
   frame.lanes = {area.x + headers, area.y + top, width - headers, height - top};
   frame.rowHeight = line * kRowLines;

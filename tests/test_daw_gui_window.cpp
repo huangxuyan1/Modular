@@ -5453,7 +5453,8 @@ TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, 
   auto at = inLane(lane, 28.2, 112);
   mix.drag({at});
   CHECK(mix.sent().back() == "point add tempo 8:1 " + wordAt(lane, at.y));
-  CHECK(tempoLaneOf(mix.console).points.at(1).value == doctest::Approx(112).epsilon(0.02));
+  CHECK(tempoLaneOf(mix.console).points.at(1).value ==
+        doctest::Approx(112).epsilon(0.02));
   CHECK(window.lanes().selection().lane() == daw_gui::tempoLaneKey());
   record();
 
@@ -5598,8 +5599,8 @@ TEST_CASE("a tempo typed while the tempo lane plays overrides it: the lane dims 
   CHECK(*mix.console.view().tempo == 90);
 }
 
-TEST_CASE("a tempo lane drawn by gestures, replayed from the console by daw_cli --script, "
-          "gives the same project file and bounce") {
+TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
+          "daw_cli --script, gives the same project file and bounce") {
   Studio studio;
   auto& toolkit = studio.toolkit;
   auto& window = studio.window;

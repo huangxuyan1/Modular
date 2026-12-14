@@ -73,7 +73,8 @@ void Window::drawTempoLane(const ViewData& view) {
   const bool overridden = shown->lane.overridden;
   draw->AddRectFilled(topLeft(name), bottomRight(name),
                       ImGui::GetColorU32(ImGuiCol_FrameBg, 0.6f));
-  draw->AddLine({name.x, lane.y + lane.height}, {lane.x + lane.width, lane.y + lane.height},
+  const float foot = lane.y + lane.height;
+  draw->AddLine({name.x, foot}, {lane.x + lane.width, foot},
                 ImGui::GetColorU32(ImGuiCol_Separator));
   label(name, "Tempo",
         ImGui::GetColorU32(overridden ? ImGuiCol_TextDisabled : ImGuiCol_Text), 0);
@@ -81,10 +82,10 @@ void Window::drawTempoLane(const ViewData& view) {
     label(name, "overridden", kOverriddenColour, ImGui::GetTextLineHeightWithSpacing());
   // The tempos at its top and at its foot, in beats per minute.
   const ImU32 faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-  const float foot =
+  const float lastLine =
       name.height - ImGui::GetFontSize() - 2 * ImGui::GetStyle().FramePadding.y;
   label(name, numberText(shown->scale.top) + " bpm", faint, 0, true);
-  label(name, numberText(shown->scale.bottom) + " bpm", faint, foot, true);
+  label(name, numberText(shown->scale.bottom) + " bpm", faint, lastLine, true);
   draw->PushClipRect(topLeft(lane), bottomRight(lane), true);
   drawLaneLine(draw, *shown, lanes_.selection(), lanes_.drag(), overridden);
   draw->PopClipRect();
