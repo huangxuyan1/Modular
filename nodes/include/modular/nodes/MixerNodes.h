@@ -75,12 +75,13 @@ public:
       : ValueInputSetNode(graph, inputCount) {}
 
   void process(ProcessContext& ctx) override {
-    ValueSlot& said = ctx.valueOut(out());
-    forEachRun(ctx, ins(), [&](std::uint32_t from, std::uint32_t) {
+    ValueSlot& slot = ctx.valueOut(out());
+    const auto ports = ins();
+    forEachRun(ctx, ports, [&](std::uint32_t from, std::uint32_t) {
       bool any = false;
-      for (const PortId port : ins())
+      for (const PortId port : ports)
         any = any || flagIsSet(ctx.valueIn(port).valueAt<float>(from));
-      said.step(from, any ? 1.0f : 0.0f);
+      slot.step(from, any ? 1.0f : 0.0f);
     });
   }
 };

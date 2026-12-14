@@ -1028,7 +1028,8 @@ them on its own frame and a gain at the chain's end starts its ramp there.
   With no inputs it writes 0, and an unwired input reads zero. Its inputs are a value
   input set, as the [any-set node](#mixer-nodes)'s are: every input is named `in`,
   `appendInput()` adds one after the others and `graph.removePort()` removes any one, a
-  middle one included, unless it is wired.
+  middle one included, unless it is wired; undoing the removal puts it back where it
+  was.
 - **Decibels to gain.** `DecibelsToGainNode::gainOf(decibels)` is what it writes:
   `10^(dB / 20)` worked out in double and written as a float, with a level above +6 dB
   held at +6 dB, and minus infinity, or a non-number, giving 0. An app that writes a

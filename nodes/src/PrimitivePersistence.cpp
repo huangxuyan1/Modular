@@ -163,9 +163,10 @@ void requirePorts(const Node& node, std::span<const PortType> inputs,
   check(node.outputs(), outputs);
 }
 
-// The codec of a value input set (ValueInputSet.h), the any-set node's or the
-// sum's: nothing in SETTINGS or CONTENT, and its saved input list supplies its
-// arity, order, ids and names, as the event merge's does.
+// The codec of a node whose inputs are a value input set (ValueInputSet.h),
+// the any-set node's or the sum's: nothing in SETTINGS or CONTENT, and its
+// saved input list supplies its arity, order, ids and names, as the event
+// merge's does.
 template <class T>
 NodeCodec valueInputSetCodec(std::string kind) {
   return {std::move(kind),
@@ -923,8 +924,8 @@ std::span<const NodeCodec> mainOutputCodecs() {
 
 std::span<const NodeCodec> mixerCodecs() {
   // Only the meter has a setting, its channel count. The pan node and the gate
-  // are their ports; the any-set node is a value input set. Ramps and peaks are
-  // execution state and are not saved.
+  // are their ports; the any-set node's inputs are a value input set. Ramps and
+  // peaks are execution state and are not saved.
   static const NodeCodec codecs[]{
     {"modular.pan/1",
      [](const Node& n) { return typeid(n) == typeid(PanNode); },
@@ -1003,8 +1004,8 @@ std::span<const NodeCodec> lineCodecs() {
 
 std::span<const NodeCodec> valueCodecs() {
   // The select's one setting is its switch, 0 for its first input and 1 for its
-  // second. The sum is a value input set, as the any-set node is. The
-  // decibels-to-gain node is its ports.
+  // second. The sum's inputs are a value input set, as the any-set node's are.
+  // The decibels-to-gain node is its ports.
   static const NodeCodec codecs[]{
     {"modular.select/1",
      [](const Node& n) { return typeid(n) == typeid(SelectNode); },

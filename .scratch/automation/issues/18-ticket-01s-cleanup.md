@@ -71,7 +71,12 @@ cleanup".
   numbers in a controller's range, neither a decimal nor a row's range.
 - `parseTempo`, `parseBars` and `parseBeats` in `Session.cpp` predate ticket 01 and read
   the older form, digits first with no minus. Ticket 08 made `parseTempo` read its
-  range from `tempoKind`, so the tempo's range has one home already.
+  range from `tempoKind`, so the tempo's range has one home already. The beat in a bar
+  that `parsePosition` reads (`Bars.cpp`, moved there by ticket 03) is the same older
+  form.
+- The window's `wordValue` (`apps/daw_gui/LaneEdits.cpp`, ticket 10) reads back, for a
+  preview, a value word the window wrote itself, and refuses nothing. The window's
+  files are outside this ticket, and ticket 11 is open there.
 - The number-list readers (`parseNoteNumbers`, `parsePointNumbers`,
   `parseModulatorNumbers`, the controllers' `parseNumbers`), which tickets 06 and 07
   noted as copies of each other, read lists of whole numbers, not values.

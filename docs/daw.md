@@ -591,9 +591,10 @@ mute, its soundfont instrument's sustain pedal and six controllers, and the dept
 rates of their modulators. The kernel and the workspace see a
 value input; the word is the DAW's. One table in `apps/daw/Controls.h` declares each
 control once: its name in commands, how its input is found (by node types, wires and
-ports, never by an annotation), its units, its range and, for a pan, what its ends
-mean, its resting value, whether it is a flag, and the unit node it needs, if any. `controls`, `set`, the mixer commands and
-the views work from the table, and nothing else in the DAW knows a control by kind.
+ports, never by an annotation), its units, its range and, for a track's pan, what its
+ends mean, its resting value, whether it is a flag, and the unit node it needs, if
+any. `controls`, `set`, the mixer commands and the views work from the table, and
+nothing else in the DAW knows a control by kind.
 
 | Control | Name | Units and range | Resting value | Its input | Unit node |
 | --- | --- | --- | --- | --- | --- |

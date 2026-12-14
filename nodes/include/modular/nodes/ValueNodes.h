@@ -73,7 +73,7 @@ public:
       : ValueInputSetNode(graph, inputCount) {}
 
   void process(ProcessContext& ctx) override {
-    ValueSlot& written = ctx.valueOut(out());
+    ValueSlot& slot = ctx.valueOut(out());
     const auto ports = ins();
     forEachRun(ctx, ports, [&](std::uint32_t from, std::uint32_t) {
       float total = 0.0f;
@@ -81,7 +81,7 @@ public:
         const float value = ctx.valueIn(ports[i]).valueAt<float>(from);
         total = i == 0 ? value : total + value;
       }
-      written.step(from, total);
+      slot.step(from, total);
     });
   }
 };

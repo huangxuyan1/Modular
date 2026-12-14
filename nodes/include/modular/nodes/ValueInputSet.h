@@ -10,12 +10,13 @@
 #include "Payloads.h"
 
 // What a node with any number of value inputs shares, whatever it makes of
-// them: its variable arity (CONTEXT.md). Its inputs are a homogeneous set, all
-// named `in`, in an order the node keeps, and its one output is a value named
-// `out`. appendInput() adds an input after the others, and graph.removePort()
-// removes any one, a middle one included, unless it is wired; a removal undone
-// puts the input back where it was. The any-set node (MixerNodes.h) and the
-// sum (ValueNodes.h) are such nodes, each with its own process().
+// them: its variable arity (CONTEXT.md). Its inputs are a value input set: a
+// homogeneous set, all named `in`, in an order the node keeps. Its one output
+// is a value named `out`. appendInput() adds an input after the others, and
+// graph.removePort() removes any one, a middle one included, unless it is
+// wired; a removal undone puts the input back where it was. The any-set node
+// (MixerNodes.h) and the sum (ValueNodes.h) are such nodes, each with its own
+// process().
 
 namespace modular::nodes {
 

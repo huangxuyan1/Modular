@@ -492,11 +492,13 @@ std::string trackMixer(Workspace& project, const Words& words) {
   // its row of the control table, its range said with what its ends mean.
   std::optional<double> number;
   std::optional<bool> set;
-  if (sub == "volume" || sub == "pan")
-    number = parseControlValue(*controlKindNamed(sub), sub, words[3],
-                               RangeWords::NamedEnds);
-  else
+  if (sub == "volume" || sub == "pan") {
+    const auto* kind = controlKindNamed(sub);
+    if (!kind) throw std::logic_error("mixer: no control named " + sub);
+    number = parseControlValue(*kind, sub, words[3], RangeWords::NamedEnds);
+  } else {
     set = parseOnOff(words, usage);
+  }
   ensureStrips(project);
   const auto now = [&] { return stripValuesOf(project, track); };
   if (sub == "volume") {
