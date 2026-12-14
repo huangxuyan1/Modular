@@ -129,10 +129,10 @@ struct Song {
   // The lane of the control as the window shows it, in its row under the track.
   daw_gui::ShownLane shown(const std::string& name) {
     const ViewData now = data();
-    view.lanes = daw_gui::shownLanes(now, {});
+    view.laneRows = daw_gui::shownLanes(now, {});
     const auto& controls = now.tracks.at(0).controls;
     std::size_t row = 0;
-    for (const std::size_t index : view.lanes.at(0)) {
+    for (const std::size_t index : view.laneRows.at(0)) {
       if (controls[index].name == name) {
         daw_gui::ShownLane lane;
         lane.key = {track(), name};
@@ -200,7 +200,8 @@ TEST_CASE("a lane's lines name it by its track's id and its control, or tempo") 
         "point shape #4 volume 2 curve -1");
   CHECK(daw_gui::pointShapeLine(keys, {1, 2}, Shape::Curve) ==
         "point shape #4 volume 1-2 curve");
-  CHECK(daw_gui::pointShapeLine(keys, {3}, Shape::Hold) == "point shape #4 volume 3 hold");
+  CHECK(daw_gui::pointShapeLine(keys, {3}, Shape::Hold) ==
+        "point shape #4 volume 3 hold");
   CHECK(daw_gui::pointShapeLine(keys, {3}, Shape::Straight) ==
         "point shape #4 volume 3 straight");
   CHECK(daw_gui::pointRemoveLine(keys, {2, 5}) == "point remove #4 volume 2,5");
@@ -208,17 +209,18 @@ TEST_CASE("a lane's lines name it by its track's id and its control, or tempo") 
 
 TEST_CASE("a lane's lines are commands the session takes") {
   Song song;
-  const auto t = song.track();
+  const daw_gui::LaneKey loud{song.track(), "volume"};
+  const daw_gui::LaneKey quiet{song.track(), "mute"};
   for (const std::string& line :
-       Lines{daw_gui::laneAddLine({t, "volume"}), daw_gui::pointAddLine({t, "volume"}, 8, "-12"),
-             daw_gui::pointAddLine({t, "volume"}, 16, "-inf"),
-             daw_gui::pointMoveLine({t, "volume"}, {2}, 9.5, "-10.5"),
-             daw_gui::pointShapeLine({t, "volume"}, {1}, Shape::Curve, -0.25),
-             daw_gui::pointShapeLine({t, "volume"}, {2}, Shape::Hold),
-             daw_gui::pointRemoveLine({t, "volume"}, {3}), "track volume " + song.id() + " -3",
-             daw_gui::laneEnableLine({t, "volume"}), "track volume " + song.id() + " -2",
-             daw_gui::kLaneEnableAllLine, daw_gui::laneAddLine({t, "mute"}),
-             daw_gui::pointAddLine({t, "mute"}, 4, "on"), daw_gui::laneRemoveLine({t, "mute"})})
+       Lines{daw_gui::laneAddLine(loud), daw_gui::pointAddLine(loud, 8, "-12"),
+             daw_gui::pointAddLine(loud, 16, "-inf"),
+             daw_gui::pointMoveLine(loud, {2}, 9.5, "-10.5"),
+             daw_gui::pointShapeLine(loud, {1}, Shape::Curve, -0.25),
+             daw_gui::pointShapeLine(loud, {2}, Shape::Hold),
+             daw_gui::pointRemoveLine(loud, {3}), "track volume " + song.id() + " -3",
+             daw_gui::laneEnableLine(loud), "track volume " + song.id() + " -2",
+             daw_gui::kLaneEnableAllLine, daw_gui::laneAddLine(quiet),
+             daw_gui::pointAddLine(quiet, 4, "on"), daw_gui::laneRemoveLine(quiet)})
     song.run(line);
   const LaneView lane = *song.controlNamed("volume").lane;
   CHECK_FALSE(lane.overridden);
@@ -259,7 +261,8 @@ TEST_CASE("a control's menu adds a lane, or re-enables and removes the one it ha
   CHECK(daw_gui::controlItems(4, laned).at(0).enabled);
 }
 
-TEST_CASE("every control the view data lists has a control menu, a modulator's included") {
+TEST_CASE("every control the view data lists has a control menu, a modulator's "
+          "included") {
   Song song;
   song.run("mod add " + song.id() + " pan lfo");
   const ViewData before = song.data();
@@ -330,7 +333,7 @@ TEST_CASE("a track's lanes take rows under it, and the rows after move down") {
   const float row = view.frame.rowHeight;
   // No lanes: every row as before.
   CHECK(daw_gui::rowArea(view, 1).y == top + row);
-  view.lanes = {{0, 2}, {}};
+  view.laneRows = {{0, 2}, {}};
   CHECK(daw_gui::rowArea(view, 0).y == top);
   CHECK(daw_gui::laneRowArea(view, 0, 0).y == top + row);
   CHECK(daw_gui::laneRowArea(view, 0, 1).y == top + 2 * row);
@@ -347,12 +350,12 @@ TEST_CASE("a track's lanes take rows under it, and the rows after move down") {
   CHECK(hit.kind == daw_gui::Hit::Kind::Automation);
   CHECK(hit.track == 0);
   CHECK(hit.control == 2);
-  CHECK(hit.lane == 1);
+  CHECK(hit.laneRow == 1);
   CHECK(hit.beat == doctest::Approx(6));
   hit = daw_gui::hitTest(view, data, view.frame.headers.x + 5, top + row + 3);
   CHECK(hit.kind == daw_gui::Hit::Kind::AutomationHeader);
   CHECK(hit.control == 0);
-  CHECK(hit.lane == 0);
+  CHECK(hit.laneRow == 0);
   // The track's own row and the next track's are found as before; the clip in
   // a track's row is not found in its lanes' rows.
   CHECK(daw_gui::hitTest(view, data, x, top + row / 2).kind == daw_gui::Hit::Kind::Clip);
@@ -366,15 +369,15 @@ TEST_CASE("a track's lanes take rows under it, and the rows after move down") {
   CHECK(daw_gui::rowAt(view, top + 3 * row + 1) == 1);
   CHECK(daw_gui::rowAt(view, top + 4 * row + 1) == 2);
   // A lane whose control the view no longer has is nothing.
-  view.lanes = {{0, 7}, {}};
+  view.laneRows = {{0, 7}, {}};
   CHECK(daw_gui::hitTest(view, data, x, y).kind == daw_gui::Hit::Kind::Nothing);
 
   // The rows scroll as far as the lanes' rows need too.
-  view.lanes = {{0, 1, 2}, {}};
+  view.laneRows = {{0, 1, 2}, {}};
   const auto rows = data.tracks.size() + data.others.size() + 1;
   daw_gui::scrollRows(view, 10000, rows);
   CHECK(view.rowScroll == doctest::Approx(7 * row - view.frame.lanes.height));
-  view.lanes = {};
+  view.laneRows = {};
   daw_gui::scrollRows(view, 0, rows);
   CHECK(view.rowScroll == 0);
 }
@@ -427,7 +430,8 @@ TEST_CASE("a lane's scale: volume in decibels down to silence, a flag off and on
   // two-hundredth of each.
   CHECK(daw_gui::laneScale(control("instrument.volume", "", 0, 127)).step == 0.1);
   CHECK(daw_gui::laneScale(control("instrument.pitch-bend", "", -8192, 8191)).step == 10);
-  const auto rate = daw_gui::laneScale(control("pan.mod1.rate", "per beat", 0.015625, 16));
+  const auto rate =
+      daw_gui::laneScale(control("pan.mod1.rate", "per beat", 0.015625, 16));
   CHECK(rate.bottom == 0.015625);
   CHECK(rate.top == 16);
   CHECK(rate.step == 0.01);
@@ -494,8 +498,8 @@ TEST_CASE("a lane's points, segments, curves' handles and line, as drawn") {
   const auto handle = daw_gui::curveHandle(lane, 1);
   REQUIRE(handle);
   CHECK(handle->x == doctest::Approx(240 + 12 * 24));
-  CHECK(handle->y == doctest::Approx(
-                         daw_gui::valueY(scale, lane.row, modular::daw::laneValueAt(lane.lane, 12))));
+  const double middle = modular::daw::laneValueAt(lane.lane, 12);
+  CHECK(handle->y == doctest::Approx(daw_gui::valueY(scale, lane.row, middle)));
   // A curve of tension 0.5 falls fast first: its middle is lower than a ramp's.
   CHECK(handle->y > daw_gui::valueY(scale, lane.row, (-12 + -96) / 2.0));
   CHECK(daw_gui::handleAt(lane, handle->x + 3, handle->y + 3) == 1u);
@@ -511,6 +515,18 @@ TEST_CASE("a lane's points, segments, curves' handles and line, as drawn") {
   CHECK(at(0).y == doctest::Approx(daw_gui::valueY(scale, lane.row, -6)));
   CHECK(at(4).y == doctest::Approx(daw_gui::valueY(scale, lane.row, -9)));
   CHECK(at(30).y == doctest::Approx(daw_gui::valueY(scale, lane.row, 0)));
+  // The values it is drawn from: the first point's before it, a ramp, a curve
+  // toward silence counting it as the floor, two points on one beat with the
+  // later holding there, and the last point's after it.
+  using modular::daw::laneValueAt;
+  CHECK(laneValueAt(lane.lane, -1) == -6);
+  CHECK(laneValueAt(lane.lane, 4) == doctest::Approx(-9));
+  CHECK(laneValueAt(lane.lane, 15.999) < -90);
+  CHECK(laneValueAt(lane.lane, 16) == -6);
+  CHECK(laneValueAt(lane.lane, 19.5) == -6);
+  CHECK(laneValueAt(lane.lane, 20) == 0);
+  CHECK(laneValueAt(lane.lane, 25) == 0);
+  CHECK(laneValueAt(LaneView{false, -96, {point(1, 3, kSilence)}}, 1) == kSilence);
 }
 
 TEST_CASE("the points selected are kept by beat and value, one lane at a time") {
@@ -562,7 +578,8 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   drag.press(lane, selection, x, y, false, false);
   CHECK(drag.kind() == Kind::Add);
   CHECK(drag.shows());
-  CHECK(pointsOf(drag.preview()) == std::vector<std::pair<double, double>>{{0, -6}, {8, -12}});
+  CHECK(pointsOf(drag.preview()) ==
+        std::vector<std::pair<double, double>>{{0, -6}, {8, -12}});
   const auto line = drag.release(selection);
   REQUIRE(line);
   CHECK(*line == "point add " + song.id() + " volume 3:1 -12");
@@ -594,8 +611,8 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   drag.press(lane, selection, lane.timeline.x(4), lane.row.y + 10, false, false);
   CHECK(*drag.release(selection) == "point add " + song.id() + " mute 2:1 on");
   drag.settle();
-  drag.press(lane, selection, lane.timeline.x(6), lane.row.y + lane.row.height - 10, false,
-             false);
+  const float low = lane.row.y + lane.row.height - 10;
+  drag.press(lane, selection, lane.timeline.x(6), low, false, false);
   CHECK(*drag.release(selection) == "point add " + song.id() + " mute 2:3 off");
   drag.settle();
 
@@ -610,7 +627,8 @@ TEST_CASE("a point dragged and let go sends one point move, previewed until then
   const auto id = song.id();
   for (const std::string& line :
        Lines{"track volume " + id + " -6", "lane add " + id + " volume",
-             "point add " + id + " volume 3:1 -12", "point add " + id + " volume 5:1 -inf"})
+             "point add " + id + " volume 3:1 -12",
+             "point add " + id + " volume 5:1 -inf"})
     song.run(line);
   auto lane = song.shown("volume");
   daw_gui::PointSelection selection;
@@ -671,7 +689,8 @@ TEST_CASE("several points move together, each keeping its distance, as point mov
   const auto id = song.id();
   for (const std::string& line :
        Lines{"track volume " + id + " -6", "lane add " + id + " volume",
-             "point add " + id + " volume 3:1 -12", "point add " + id + " volume 5:1 -inf",
+             "point add " + id + " volume 3:1 -12",
+             "point add " + id + " volume 5:1 -inf",
              "point add " + id + " volume 6:1 -20"})
     song.run(line);
   auto lane = song.shown("volume");

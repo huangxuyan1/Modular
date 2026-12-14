@@ -736,8 +736,8 @@ comments are removed, a source fails on:
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
   `OtherView`, `ProblemView`, `TransportView`, `ControlView`, `SignatureView`, `LaneView`,
-  `LanePointView`), `idText`, `kindWord`, a lane's value at a beat (`laneValueAt`) and
-  its shapes' words (`shapeWord`), and the id type and no-node
+  `LanePointView`), `idText`, `kindWord` and a lane's value at a beat (`laneValueAt`),
+  and the id type and no-node
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable

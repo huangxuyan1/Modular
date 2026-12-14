@@ -377,7 +377,8 @@ TEST_CASE("a control wired in a way the DAW cannot read is unknown, and set and 
         "volume: unknown\n"
         "pan: 0, lane none, modulators none\n"
         "mute: off, lane none, modulators none\n");
-  CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none low -inf high 6\n") !=
+  CHECK(song.run("view").find("  control name \"volume\" units \"dB\" value none"
+                              " low -inf high 6\n") !=
         std::string::npos);
   // The mixer view, whose layout has no word for it, shows its resting value.
   CHECK(song.run("mixer").find(" Keys: volume 0 dB, pan 0, mute off, solo off\n") !=

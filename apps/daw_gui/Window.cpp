@@ -367,6 +367,9 @@ void Window::draw() {
        ImGuiWindowFlags_NoScrollWithMouse);
   area("##bottom", layout_.bottom, [this] { drawBottomPane(); },
        pane_.folded ? ImGuiWindowFlags_NoScrollbar : 0);
+  // Notes selected in the piano roll leave no lane's point selected, as a press
+  // in the arrangement leaves no note selected, so Delete takes what was chosen.
+  if (pianoOpen_ && !piano_.selection().empty()) lanes_.clearSelection();
   area("##status", layout_.status, [this] { drawStatus(); });
   drawQuestion();
   drawTrackForm();

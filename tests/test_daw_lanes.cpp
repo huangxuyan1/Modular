@@ -772,7 +772,8 @@ TEST_CASE("view prints each lane and its points as new records after its control
                   "  clip ") != std::string::npos);
   // Bass has none.
   CHECK(view.find("  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
-                  "  control name \"pan\" units \"\" value 0 low -1 high 1\n") != std::string::npos);
+                  "  control name \"pan\" units \"\" value 0"
+                  " low -1 high 1\n") != std::string::npos);
 
   const auto data = song.session.view();
   const auto& keys = data.tracks.at(1).controls;

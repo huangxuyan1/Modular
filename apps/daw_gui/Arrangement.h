@@ -54,15 +54,15 @@ struct ArrangementFrame {
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
-// rows are scrolled down, in pixels. `lanes` are the lanes drawn under each
-// track (LaneEdits.h), in the view data's order of tracks: for each, the
+// rows are scrolled down, in pixels. `laneRows` are the controls' lanes drawn
+// under each track (LaneEdits.h), in the view data's order of tracks: for each, the
 // indexes into its controls of those whose lanes show, a row each, `rowHeight`
 // tall, under the track's own row. A track past its end shows none.
 struct ArrangementView {
   ArrangementFrame frame;
   Timeline timeline;
   float rowScroll = 0;
-  std::vector<std::vector<std::size_t>> lanes;
+  std::vector<std::vector<std::size_t>> laneRows;
 };
 
 // Lays the arrangement out in `area`, for text lines `line` tall, and puts time's
@@ -82,7 +82,7 @@ long long rowAt(const ArrangementView& view, float y);
 // above it. It may lie outside the lanes.
 Area rowArea(const ArrangementView& view, std::size_t row);
 // The strip across the lanes of a lane's row: the `lane`th shown under the
-// track in that row (ArrangementView::lanes). It may lie outside the lanes.
+// track in that row (ArrangementView::laneRows). It may lie outside the lanes.
 Area laneRowArea(const ArrangementView& view, std::size_t row, std::size_t lane);
 // A clip of the track in that row: from its start, as long as its length.
 Area clipArea(const ArrangementView& view, std::size_t row,
@@ -92,7 +92,7 @@ Area clipArea(const ArrangementView& view, std::size_t row,
 // lane; `track` indexes the view data's tracks and `clip` that track's clips.
 // A control's lane, in a row under its track, is `Automation` beside the
 // headers and `AutomationHeader` in them; `control` indexes the track's
-// controls and `lane` the lanes shown under it.
+// controls and `laneRow` the lanes' rows under it.
 struct Hit {
   enum class Kind { Nothing, Ruler, Header, Lane, Clip, Automation, AutomationHeader };
   Kind kind = Kind::Nothing;
@@ -100,7 +100,7 @@ struct Hit {
   std::size_t track = 0;
   std::size_t clip = 0;
   std::size_t control = 0;
-  std::size_t lane = 0;
+  std::size_t laneRow = 0;
 };
 
 // Where clips overlap, the one later in the track's list, drawn on top, is hit.

@@ -31,7 +31,9 @@ constexpr double kWidestRange = 1e6;
 bool silent(double value) { return std::isinf(value) && value < 0; }
 
 // A beat to a thousandth, as a position is typed, never before the song's start.
-double thousandth(double beat) { return std::max(0.0, std::round(beat * 1000.0) / 1000.0); }
+double thousandth(double beat) {
+  return std::max(0.0, std::round(beat * 1000.0) / 1000.0);
+}
 
 // The number a word of a line holds, as the session reads it: the value a
 // preview shows is the one the line sets.
@@ -63,6 +65,26 @@ double stepOf(double span) {
 float topOf(const Area& row) { return row.y + kPointPixels; }
 float footOf(const Area& row) { return row.y + row.height - kPointPixels; }
 
+// The index of the spot nearest (x, y) within kGrabPixels across and up, the
+// later on a tie, of `count` spots, each given by `spotAt` or absent.
+template <class SpotAt>
+std::optional<std::size_t> nearest(std::size_t count, SpotAt spotAt, float x, float y) {
+  std::optional<std::size_t> found;
+  float closest = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::optional<Spot> spot = spotAt(i);
+    if (!spot || std::abs(spot->x - x) > kGrabPixels ||
+        std::abs(spot->y - y) > kGrabPixels)
+      continue;
+    const float distance = std::hypot(spot->x - x, spot->y - y);
+    if (!found || distance <= closest) {
+      found = i;
+      closest = distance;
+    }
+  }
+  return found;
+}
+
 // The lane's points in beat order, numbered from 1; points `last` lists go
 // after the others on a beat they share, as `point move` puts them.
 void order(LaneView& lane, const std::vector<bool>& last) {
@@ -87,9 +109,32 @@ std::string laneWords(const LaneKey& lane) {
   return modular::daw::idText(lane.track) + ' ' + lane.control;
 }
 
+const LaneView* laneOf(const ViewData& view, const LaneKey& lane) {
+  for (const TrackView& track : view.tracks) {
+    if (track.id != lane.track) continue;
+    for (const ControlView& control : track.controls)
+      if (control.name == lane.control && control.lane) return &*control.lane;
+  }
+  return nullptr;
+}
+
+const char* shapeName(Shape shape) {
+  switch (shape) {
+  case Shape::Straight: return "straight";
+  case Shape::Hold: return "hold";
+  case Shape::Curve: return "curve";
+  }
+  return "";
+}
+
 std::string laneAddLine(const LaneKey& lane) { return "lane add " + laneWords(lane); }
-std::string laneRemoveLine(const LaneKey& lane) { return "lane remove " + laneWords(lane); }
-std::string laneEnableLine(const LaneKey& lane) { return "lane enable " + laneWords(lane); }
+std::string laneRemoveLine(const LaneKey& lane) {
+  return "lane remove " + laneWords(lane);
+}
+
+std::string laneEnableLine(const LaneKey& lane) {
+  return "lane enable " + laneWords(lane);
+}
 
 std::string pointAddLine(const LaneKey& lane, double beat, const std::string& value) {
   return "point add " + laneWords(lane) + ' ' + positionText(beat) + ' ' + value;
@@ -106,12 +151,13 @@ std::string pointMoveLine(const LaneKey& lane, const std::vector<std::size_t>& n
 std::string pointShapeLine(const LaneKey& lane, const std::vector<std::size_t>& numbers,
                            Shape shape, std::optional<double> tension) {
   std::string line = "point shape " + laneWords(lane) + ' ' + noteNumbersText(numbers) +
-                     ' ' + modular::daw::shapeWord(shape);
+                     ' ' + shapeName(shape);
   if (tension) line += ' ' + numberText(*tension);
   return line;
 }
 
-std::string pointRemoveLine(const LaneKey& lane, const std::vector<std::size_t>& numbers) {
+std::string pointRemoveLine(const LaneKey& lane,
+                            const std::vector<std::size_t>& numbers) {
   return "point remove " + laneWords(lane) + ' ' + noteNumbersText(numbers);
 }
 
@@ -196,14 +242,14 @@ double valueAtY(const LaneScale& scale, const Area& row, float y) {
   const float top = topOf(row);
   const float foot = footOf(row);
   const double share =
-      foot > top ? std::clamp(static_cast<double>((foot - y) / (foot - top)), 0.0, 1.0) : 0;
+      foot > top ? std::clamp(static_cast<double>((foot - y) / (foot - top)), 0.0, 1.0)
+                 : 0.0;
   if (scale.flag) return share >= 0.5 ? 1 : 0;
   // The ends are the scale's own, so a lane reaches them however they round.
-  double value = share >= 1 ? scale.top
+  const double between = scale.bottom + share * (scale.top - scale.bottom);
+  double value = share >= 1   ? scale.top
                  : share <= 0 ? scale.bottom
-                              : std::round((scale.bottom + share * (scale.top - scale.bottom)) /
-                                           scale.step) *
-                                    scale.step;
+                              : std::round(between / scale.step) * scale.step;
   if (scale.silence && value <= scale.bottom) return kSilence;
   return std::clamp(value, scale.low, scale.high);
 }
@@ -219,18 +265,10 @@ Spot pointSpot(const ShownLane& lane, const LanePointView& point) {
 }
 
 std::optional<std::size_t> pointAt(const ShownLane& lane, float x, float y) {
-  std::optional<std::size_t> found;
-  float nearest = 0;
-  for (std::size_t i = 0; i < lane.lane.points.size(); ++i) {
-    const Spot spot = pointSpot(lane, lane.lane.points[i]);
-    if (std::abs(spot.x - x) > kGrabPixels || std::abs(spot.y - y) > kGrabPixels) continue;
-    const float distance = std::hypot(spot.x - x, spot.y - y);
-    if (!found || distance <= nearest) {
-      found = i;
-      nearest = distance;
-    }
-  }
-  return found;
+  const auto spotAt = [&](std::size_t i) -> std::optional<Spot> {
+    return pointSpot(lane, lane.lane.points[i]);
+  };
+  return nearest(lane.lane.points.size(), spotAt, x, y);
 }
 
 std::optional<std::size_t> segmentAt(const LaneView& lane, double beat) {
@@ -255,19 +293,8 @@ std::optional<Spot> curveHandle(const ShownLane& lane, std::size_t point) {
 }
 
 std::optional<std::size_t> handleAt(const ShownLane& lane, float x, float y) {
-  std::optional<std::size_t> found;
-  float nearest = 0;
-  for (std::size_t i = 0; i < lane.lane.points.size(); ++i) {
-    const auto spot = curveHandle(lane, i);
-    if (!spot || std::abs(spot->x - x) > kGrabPixels || std::abs(spot->y - y) > kGrabPixels)
-      continue;
-    const float distance = std::hypot(spot->x - x, spot->y - y);
-    if (!found || distance <= nearest) {
-      found = i;
-      nearest = distance;
-    }
-  }
-  return found;
+  const auto spotAt = [&](std::size_t i) { return curveHandle(lane, i); };
+  return nearest(lane.lane.points.size(), spotAt, x, y);
 }
 
 std::vector<Spot> lanePath(const ShownLane& lane) {
@@ -296,9 +323,13 @@ void PointSelection::clear() {
   marks_.clear();
 }
 
+bool PointSelection::marked(const LanePointView& point) const {
+  return std::any_of(marks_.begin(), marks_.end(),
+                     [&](const Mark& mark) { return same(mark, point); });
+}
+
 bool PointSelection::holds(const LaneKey& lane, const LanePointView& point) const {
-  return lane == lane_ && std::any_of(marks_.begin(), marks_.end(),
-                                      [&](const Mark& mark) { return same(mark, point); });
+  return lane == lane_ && marked(point);
 }
 
 void PointSelection::only(const LaneKey& lane, const LanePointView& point) {
@@ -321,7 +352,8 @@ void PointSelection::toggle(const LaneKey& lane, const LanePointView& point) {
   marks_.push_back({point.beat, point.value});
 }
 
-void PointSelection::onlyNew(const LaneKey& lane, const std::vector<LanePointView>& points) {
+void PointSelection::onlyNew(const LaneKey& lane,
+                             const std::vector<LanePointView>& points) {
   lane_ = lane;
   marks_.clear();
   for (const LanePointView& point : points) marks_.push_back({point.beat, point.value});
@@ -330,9 +362,7 @@ void PointSelection::onlyNew(const LaneKey& lane, const std::vector<LanePointVie
 std::vector<std::size_t> PointSelection::numbers(const LaneView& lane) const {
   std::vector<std::size_t> numbers;
   for (const LanePointView& point : lane.points)
-    if (std::any_of(marks_.begin(), marks_.end(),
-                    [&](const Mark& mark) { return same(mark, point); }))
-      numbers.push_back(point.number);
+    if (marked(point)) numbers.push_back(point.number);
   return numbers;
 }
 
@@ -437,7 +467,8 @@ void PointDrag::update(float x, float y, bool free) {
   // others keep their distance; none goes before the song's start.
   const LanePointView& grabbed = points[grabbed_];
   const double target = grabbed.beat + (timeline.beat(x) - timeline.beat(pressX_));
-  double shift = (free ? thousandth(target) : snapNearest(target, shown_.grid)) - grabbed.beat;
+  const double placed = free ? thousandth(target) : snapNearest(target, shown_.grid);
+  double shift = placed - grabbed.beat;
   double earliest = grabbed.beat;
   for (const std::size_t i : moved_) earliest = std::min(earliest, points[i].beat);
   shift = std::max(shift, -earliest);
@@ -468,7 +499,9 @@ void PointDrag::update(float x, float y, bool free) {
   } else if (!silent(points[lead].value)) {
     // By the same distance, which keeps every value in the control's range; a
     // point at silence stays there.
-    const auto finite = [&](double value) { return silent(value) ? scale.bottom : value; };
+    const auto finite = [&](double value) {
+      return silent(value) ? scale.bottom : value;
+    };
     double low = -std::numeric_limits<double>::infinity();
     double high = std::numeric_limits<double>::infinity();
     for (const std::size_t i : moved_) {
@@ -476,7 +509,8 @@ void PointDrag::update(float x, float y, bool free) {
       low = std::max(low, scale.low - points[i].value);
       high = std::min(high, scale.high - points[i].value);
     }
-    const double distance = std::clamp(finite(pointed) - finite(grabbed.value), low, high);
+    const double distance =
+        std::clamp(finite(pointed) - finite(grabbed.value), low, high);
     const double from = points[lead].value;
     double to = std::round((from + distance) / scale.step) * scale.step;
     if (to - from > high) to -= scale.step;
@@ -523,7 +557,8 @@ std::optional<std::string> PointDrag::release(PointSelection& selection) {
     for (const std::size_t i : moved_) numbers.push_back(points[i].number);
     line = pointMoveLine(shown_.key, numbers, beat_, valueWord_);
     selection.onlyNew(shown_.key, marks_);
-  } else if (kind_ == Kind::Tension && dragging_ && tension_ != points[grabbed_].tension) {
+  } else if (kind_ == Kind::Tension && dragging_ &&
+             tension_ != points[grabbed_].tension) {
     line = pointShapeLine(shown_.key, {points[grabbed_].number}, Shape::Curve, tension_);
   }
   if (!line) {

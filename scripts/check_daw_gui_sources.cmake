@@ -23,9 +23,8 @@ set(allowed_names
   modular::daw::ClipView modular::daw::NoteView modular::daw::OtherView
   modular::daw::ProblemView modular::daw::ControlView modular::daw::SignatureView
   modular::daw::TransportView modular::daw::idText modular::daw::kindWord
-  # A lane's records, its value at a beat and its shapes' words.
+  # A lane's records and its value at a beat, which the window draws it with.
   modular::daw::LaneView modular::daw::LanePointView modular::daw::laneValueAt
-  modular::daw::shapeWord
   modular::NodeId modular::kNoNode)
 
 file(GLOB_RECURSE sources "${GUI_ROOT}/apps/daw_gui/*.h" "${GUI_ROOT}/apps/daw_gui/*.cpp")

@@ -1271,9 +1271,11 @@ TEST_CASE("view prints the view data in one stable form") {
     return lines;
   };
   // A track's controls at their resting values.
-  const std::string controls = "  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
+  const std::string controls = "  control name \"volume\" units \"dB\" value 0"
+                               " low -inf high 6\n"
                                "  control name \"pan\" units \"\" value 0 low -1 high 1\n"
-                               "  control name \"mute\" units \"flag\" value off low off high on\n";
+                               "  control name \"mute\" units \"flag\" value off"
+                               " low off high on\n";
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"

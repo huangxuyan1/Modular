@@ -25,8 +25,9 @@ namespace daw_gui {
 // holds them, or as the drag previews them while it changes this lane; the
 // points selected, or moved or added by the drag, marked; all of it dimmed
 // while `overridden`. The tempo lane is drawn the same way.
-void drawLaneLine(ImDrawList* draw, const ShownLane& lane, const PointSelection& selection,
-                  const PointDrag& drag, bool overridden);
+void drawLaneLine(ImDrawList* draw, const ShownLane& lane,
+                  const PointSelection& selection, const PointDrag& drag,
+                  bool overridden);
 
 class LanesView {
 public:
@@ -61,8 +62,8 @@ public:
   // segment it opens the point's menu; anywhere else, and on the lane's
   // header, it opens its control's menu.
   void rightClick(const ArrangementView& arrangement, const Hit& hit, float x, float y);
-  // The same on a lane the caller shows, the pointer at `beat`.
-  void rightClick(const ShownLane& lane, float x, float y, double beat);
+  // The same on a lane the caller shows.
+  void rightClick(const ShownLane& lane, float x, float y);
 
   // Opens the control's menu, as its fader, its button or its lane's header do.
   void openControlMenu(const LaneKey& control);
@@ -101,13 +102,17 @@ private:
   PointDrag drag_;
   PointSelection selection_;
   std::set<modular::NodeId> folded_;
-  // The control whose menu is open, and the point whose menu is open with the
-  // points it shapes.
+  // The control whose menu is open.
   LaneKey menuControl_;
-  LaneKey menuLane_;
-  modular::daw::LanePointView menuPoint_;
-  std::vector<std::size_t> menuPoints_;
-  bool menuFlag_ = false;
+  // The point whose menu is open: its lane, the point, the points the menu
+  // shapes, and whether the lane is a flag's, which holds every segment.
+  struct PointMenu {
+    LaneKey lane;
+    modular::daw::LanePointView point;
+    std::vector<std::size_t> numbers;
+    bool flag = false;
+  };
+  PointMenu pointMenu_;
 };
 
 } // namespace daw_gui

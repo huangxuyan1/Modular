@@ -36,15 +36,15 @@ bool inside(const Area& area, float x, float y) {
 
 // The lanes' rows shown under the track in `row`.
 std::size_t lanesUnder(const ArrangementView& view, std::size_t row) {
-  return row < view.lanes.size() ? view.lanes[row].size() : 0;
+  return row < view.laneRows.size() ? view.laneRows[row].size() : 0;
 }
 
 // How many rows lie above the row's own: the rows before it and the lanes'
 // rows under them.
 std::size_t rowsAbove(const ArrangementView& view, std::size_t row) {
   std::size_t above = row;
-  for (std::size_t before = 0; before < row && before < view.lanes.size(); ++before)
-    above += view.lanes[before].size();
+  for (std::size_t before = 0; before < row && before < view.laneRows.size(); ++before)
+    above += view.laneRows[before].size();
   return above;
 }
 
@@ -159,11 +159,11 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
   hit.track = row;
   if (place.lane) {
     // A control's lane: the index of its control, if the view still has it.
-    const std::size_t control = view.lanes[row][*place.lane];
+    const std::size_t control = view.laneRows[row][*place.lane];
     if (control >= data.tracks[row].controls.size()) return Hit{};
     hit.kind = lane ? Hit::Kind::Automation : Hit::Kind::AutomationHeader;
     hit.control = control;
-    hit.lane = *place.lane;
+    hit.laneRow = *place.lane;
     hit.beat = view.timeline.beat(x);
     return hit;
   }

@@ -15,6 +15,7 @@ namespace {
 using modular::NodeId;
 using modular::daw::ControlView;
 using modular::daw::LanePointView;
+using modular::daw::LaneView;
 using modular::daw::TrackView;
 using modular::daw::ViewData;
 using Shape = LanePointView::Shape;
@@ -75,19 +76,18 @@ bool hasLanes(const TrackView& track) {
                      [](const ControlView& control) { return control.lane.has_value(); });
 }
 
-const char* shapeLabel(Shape shape) {
-  switch (shape) {
-  case Shape::Straight: return "Straight";
-  case Shape::Hold: return "Hold";
-  case Shape::Curve: return "Curve";
-  }
-  return "";
+// A shape as its menu item names it: "Straight", "Hold", "Curve".
+std::string shapeLabel(Shape shape) {
+  std::string label = shapeName(shape);
+  if (!label.empty()) label[0] = static_cast<char>(label[0] - 'a' + 'A');
+  return label;
 }
 
 } // namespace
 
-void drawLaneLine(ImDrawList* draw, const ShownLane& lane, const PointSelection& selection,
-                  const PointDrag& drag, bool overridden) {
+void drawLaneLine(ImDrawList* draw, const ShownLane& lane,
+                  const PointSelection& selection, const PointDrag& drag,
+                  bool overridden) {
   ShownLane shown = lane;
   const bool previewed = drag.shows() && drag.lane() == lane.key;
   if (previewed) shown.lane = drag.preview();
@@ -120,21 +120,20 @@ bool LanesView::send(const std::string& line) {
 
 void LanesView::place(ArrangementView& arrangement) {
   const ViewData& view = console_.view();
-  arrangement.lanes = shownLanes(view, folded_);
+  arrangement.laneRows = shownLanes(view, folded_);
   // Points a line still to be read back would move are kept until it is.
   if (console_.busy() || drag_.pending() || selection_.empty()) return;
-  const ControlView* control = controlOf(view, selection_.lane());
-  selection_.keepOnly(control && control->lane ? &*control->lane : nullptr);
+  selection_.keepOnly(laneOf(view, selection_.lane()));
 }
 
 std::optional<ShownLane> LanesView::shownLane(const ArrangementView& arrangement,
                                               std::size_t row, std::size_t lane) const {
   const ViewData& view = console_.view();
-  if (row >= view.tracks.size() || row >= arrangement.lanes.size() ||
-      lane >= arrangement.lanes[row].size())
+  if (row >= view.tracks.size() || row >= arrangement.laneRows.size() ||
+      lane >= arrangement.laneRows[row].size())
     return std::nullopt;
   const TrackView& track = view.tracks[row];
-  const std::size_t index = arrangement.lanes[row][lane];
+  const std::size_t index = arrangement.laneRows[row][lane];
   if (index >= track.controls.size() || !track.controls[index].lane) return std::nullopt;
   const ControlView& control = track.controls[index];
   ShownLane shown;
@@ -173,8 +172,8 @@ void LanesView::drawButtons(const ArrangementView& arrangement) {
     ImGui::PopID();
   }
   // An overridden lane's Re-enable, along the foot of its header.
-  for (std::size_t row = 0; row < arrangement.lanes.size(); ++row) {
-    for (std::size_t lane = 0; lane < arrangement.lanes[row].size(); ++lane) {
+  for (std::size_t row = 0; row < arrangement.laneRows.size(); ++row) {
+    for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
       const auto shown = shownLane(arrangement, row, lane);
       if (!shown || !shown->lane.overridden) continue;
       const Area box{frame.headers.x + padding.x,
@@ -200,8 +199,8 @@ void LanesView::draw(ImDrawList* draw, const ArrangementView& arrangement) {
   const ImU32 separator = ImGui::GetColorU32(ImGuiCol_Separator);
   const ImU32 ground = ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade);
   const float second = ImGui::GetTextLineHeightWithSpacing();
-  for (std::size_t row = 0; row < arrangement.lanes.size(); ++row) {
-    for (std::size_t lane = 0; lane < arrangement.lanes[row].size(); ++lane) {
+  for (std::size_t row = 0; row < arrangement.laneRows.size(); ++row) {
+    for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
       const auto shown = shownLane(arrangement, row, lane);
       if (!shown) continue;
       const Area& strip = shown->row;
@@ -225,7 +224,7 @@ void LanesView::draw(ImDrawList* draw, const ArrangementView& arrangement) {
 
 void LanesView::press(const ArrangementView& arrangement, const Hit& hit, float x,
                       float y, bool modifier, bool free) {
-  if (const auto shown = shownLane(arrangement, hit.track, hit.lane))
+  if (const auto shown = shownLane(arrangement, hit.track, hit.laneRow))
     press(*shown, x, y, modifier, free);
 }
 
@@ -244,27 +243,24 @@ void LanesView::release() {
 
 void LanesView::rightClick(const ArrangementView& arrangement, const Hit& hit, float x,
                            float y) {
-  const auto shown = shownLane(arrangement, hit.track, hit.lane);
+  const auto shown = shownLane(arrangement, hit.track, hit.laneRow);
   if (!shown) return;
   if (hit.kind == Hit::Kind::AutomationHeader) openControlMenu(shown->key);
-  else rightClick(*shown, x, y, hit.beat);
+  else rightClick(*shown, x, y);
 }
 
-void LanesView::rightClick(const ShownLane& lane, float x, float y, double beat) {
+void LanesView::rightClick(const ShownLane& lane, float x, float y) {
   if (console_.busy()) return;
   const auto& points = lane.lane.points;
   if (const auto point = pointAt(lane, x, y)) {
     send(pointRemoveLine(lane.key, {points[*point].number}));
     return;
   }
-  if (const auto segment = segmentAt(lane.lane, beat)) {
+  if (const auto segment = segmentAt(lane.lane, lane.timeline.beat(x))) {
     // The point's menu shapes the selected points when it is one of them.
     const LanePointView& point = points[*segment];
-    menuLane_ = lane.key;
-    menuPoint_ = point;
-    menuFlag_ = lane.scale.flag;
     if (!selection_.holds(lane.key, point)) selection_.only(lane.key, point);
-    menuPoints_ = selection_.numbers(lane.lane);
+    pointMenu_ = {lane.key, point, selection_.numbers(lane.lane), lane.scale.flag};
     ImGui::OpenPopup("##point menu");
     return;
   }
@@ -298,18 +294,19 @@ void LanesView::drawMenus() {
     ImGui::EndPopup();
   }
   if (ImGui::BeginPopup("##point menu")) {
-    if (menuPoints_.size() == 1)
-      ImGui::TextDisabled("Point %zu", menuPoints_.front());
+    const auto& numbers = pointMenu_.numbers;
+    if (numbers.size() == 1)
+      ImGui::TextDisabled("Point %zu", numbers.front());
     else
-      ImGui::TextDisabled("%zu points", menuPoints_.size());
+      ImGui::TextDisabled("%zu points", numbers.size());
     ImGui::Separator();
     for (const Shape shape : {Shape::Straight, Shape::Hold, Shape::Curve}) {
-      const bool current = menuPoint_.shape == shape;
+      const bool current = pointMenu_.point.shape == shape;
       // A flag's lane holds every segment.
-      const bool allowed = !menuFlag_ || shape == Shape::Hold;
-      if (ImGui::MenuItem(shapeLabel(shape), nullptr, current, allowed && idle) &&
-          !(current && menuPoints_.size() == 1))
-        send(pointShapeLine(menuLane_, menuPoints_, shape));
+      const bool allowed = !pointMenu_.flag || shape == Shape::Hold;
+      if (ImGui::MenuItem(shapeLabel(shape).c_str(), nullptr, current, allowed && idle) &&
+          !(current && numbers.size() == 1))
+        send(pointShapeLine(pointMenu_.lane, numbers, shape));
     }
     ImGui::EndPopup();
   }
@@ -327,9 +324,8 @@ void LanesView::drawControlList(NodeId track) {
 
 bool LanesView::removeSelected() {
   if (selection_.empty()) return false;
-  const ControlView* control = controlOf(console_.view(), selection_.lane());
-  const auto numbers =
-      control && control->lane ? selection_.numbers(*control->lane) : std::vector<std::size_t>{};
+  const LaneView* lane = laneOf(console_.view(), selection_.lane());
+  const auto numbers = lane ? selection_.numbers(*lane) : std::vector<std::size_t>{};
   if (numbers.empty()) {
     selection_.clear();
     return false;

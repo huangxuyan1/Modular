@@ -33,6 +33,15 @@ struct LaneKey {
 // The lane's words in a line: "#4 volume", or "tempo".
 std::string laneWords(const LaneKey& lane);
 
+// The lane a key names in the view data, or none: a track's control's. The
+// one place a lane is looked up, so the tempo lane is found here once the view
+// data holds it.
+const modular::daw::LaneView* laneOf(const modular::daw::ViewData& view,
+                                     const LaneKey& lane);
+
+// A segment's shape as a line writes it: "straight", "hold" or "curve".
+const char* shapeName(modular::daw::LanePointView::Shape shape);
+
 // The lines a lane's menu and its gestures send. A position is the timeline's,
 // `bar:beat` to a thousandth; a value is a word valueWord() writes; points are
 // named by their numbers, ascending, with runs as ranges ("1,3-5").
@@ -160,7 +169,8 @@ public:
   // Ctrl with a click: added to the selection of its lane, or taken out.
   void toggle(const LaneKey& lane, const modular::daw::LanePointView& point);
   // Points sent and not read yet, by their beats and values: selected alone.
-  void onlyNew(const LaneKey& lane, const std::vector<modular::daw::LanePointView>& points);
+  void onlyNew(const LaneKey& lane,
+               const std::vector<modular::daw::LanePointView>& points);
   // The numbers of the selected points in the lane, ascending.
   std::vector<std::size_t> numbers(const modular::daw::LaneView& lane) const;
   // Forgets the points the lane no longer holds; all of them when it is gone.
@@ -172,6 +182,7 @@ private:
     double value = 0;
   };
   static bool same(const Mark& mark, const modular::daw::LanePointView& point);
+  bool marked(const modular::daw::LanePointView& point) const;
   LaneKey lane_;
   std::vector<Mark> marks_;
 };

@@ -4247,7 +4247,7 @@ daw_gui::ShownLane laneShown(Toolkit& toolkit, daw_gui::Window& window,
   toolkit.frame(window);
   const auto& arrangement = window.arrangement();
   const auto& track = console.view().tracks.at(row);
-  const auto& control = track.controls.at(arrangement.lanes.at(row).at(lane));
+  const auto& control = track.controls.at(arrangement.laneRows.at(row).at(lane));
   REQUIRE(control.lane);
   daw_gui::ShownLane shown;
   shown.key = {track.id, control.name};
@@ -4372,7 +4372,7 @@ TEST_CASE("a control's menu, on a fader or a button in a header or a strip, adds
   const auto keys = modular::daw::idText(mix.track(1).id);
   const float rowHeight = window.arrangement().frame.rowHeight;
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
-  CHECK(window.arrangement().lanes == std::vector<std::vector<std::size_t>>{{}, {}});
+  CHECK(window.arrangement().laneRows == std::vector<std::vector<std::size_t>>{{}, {}});
 
   // The header's volume fader, right-clicked: its menu adds a lane.
   const auto volume = mix.header(0).volume;
@@ -4387,8 +4387,9 @@ TEST_CASE("a control's menu, on a fader or a button in a header or a strip, adds
   // Keys is a row lower.
   CHECK(contains(toolkit.frame(window), "volume"));
   toolkit.frame(window);
-  CHECK(window.arrangement().lanes.at(0) == std::vector<std::size_t>{0});
-  CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop + rowHeight));
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{0});
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
+        doctest::Approx(keysTop + rowHeight));
 
   // The mute button's menu, the same.
   const auto mute = mix.header(0).mute;
@@ -4397,7 +4398,7 @@ TEST_CASE("a control's menu, on a fader or a button in a header or a strip, adds
   mix.finish();
   CHECK(mix.sent().back() == "lane add " + bass + " mute");
   toolkit.frame(window);
-  CHECK(window.arrangement().lanes.at(0) == std::vector<std::size_t>{0, 2});
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{0, 2});
 
   // A control with a lane: its menu removes it.
   toolkit.rightClick(window, centre(volume), middle(volume));
@@ -4406,7 +4407,7 @@ TEST_CASE("a control's menu, on a fader or a button in a header or a strip, adds
   CHECK(mix.sent().back() == "lane remove " + bass + " volume");
   CHECK_FALSE(controlOf(mix.console, 0, "volume").lane);
   toolkit.frame(window);
-  CHECK(window.arrangement().lanes.at(0) == std::vector<std::size_t>{2});
+  CHECK(window.arrangement().laneRows.at(0) == std::vector<std::size_t>{2});
 
   // In the mixer pane: Keys's pan fader.
   mix.openMixer();
@@ -4476,9 +4477,9 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   toolkit.press(window, from.x, from.y);
   toolkit.move(window, (from.x + to.x) / 2, from.y);
   toolkit.move(window, to.x, to.y);
-  CHECK(window.lanes().drag().shows());
+  CHECK(window.laneRows().drag().shows());
   CHECK(mix.sent().size() == before);
-  CHECK(window.lanes().drag().preview().points.at(1).beat == 12);
+  CHECK(window.laneRows().drag().preview().points.at(1).beat == 12);
   toolkit.release(window);
   mix.finish();
   CHECK(mix.sent().back() == "point move " + bass + " volume 2 4:1 " +
@@ -4500,7 +4501,8 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   lane = laneShown(toolkit, window, mix.console, 0, 0);
   const auto handle = daw_gui::curveHandle(lane, 0);
   REQUIRE(handle);
-  mix.drag({{handle->x, handle->y}, {handle->x, handle->y - 6}, {handle->x, handle->y - 9}});
+  mix.drag({{handle->x, handle->y}, {handle->x, handle->y - 6},
+            {handle->x, handle->y - 9}});
   const std::string bent = mix.sent().back();
   CHECK(startsWith(bent, "point shape " + bass + " volume 1 curve "));
   CHECK(controlOf(mix.console, 0, "volume").lane->points.at(0).tension > 0.5);
@@ -4511,11 +4513,11 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   at = spotOf(lane, 2);
   mix.drag({at});
   CHECK(mix.sent().back() == bent);
-  CHECK_FALSE(window.lanes().selection().empty());
+  CHECK_FALSE(window.laneRows().selection().empty());
   toolkit.key(window, ImGuiKey_Delete);
   mix.finish();
   CHECK(mix.sent().back() == "point remove " + bass + " volume 2");
-  CHECK(window.lanes().selection().empty());
+  CHECK(window.laneRows().selection().empty());
   record();
 
   // A point added, then right-clicked: removed.
@@ -4603,15 +4605,15 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   toolkit.frame(window);
   const float rowHeight = window.arrangement().frame.rowHeight;
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
-  CHECK(window.arrangement().lanes.at(0).size() == 2);
+  CHECK(window.arrangement().laneRows.at(0).size() == 2);
   const std::size_t before = mix.sent().size();
   const bool unsaved = mix.console.unsaved();
 
   clickLaneButton(toolkit, window, bassId, "", "##fold");
   mix.finish();
   toolkit.frame(window);
-  CHECK(window.lanes().folded().contains(bassId));
-  CHECK(window.arrangement().lanes.at(0).empty());
+  CHECK(window.laneRows().folded().contains(bassId));
+  CHECK(window.arrangement().laneRows.at(0).empty());
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
         doctest::Approx(keysTop - 2 * rowHeight));
   CHECK(controlOf(mix.console, 0, "volume").lane);
@@ -4619,7 +4621,7 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   clickLaneButton(toolkit, window, bassId, "", "##fold");
   mix.finish();
   toolkit.frame(window);
-  CHECK(window.arrangement().lanes.at(0).size() == 2);
+  CHECK(window.arrangement().laneRows.at(0).size() == 2);
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop));
   CHECK(mix.sent().size() == before);
   CHECK(mix.console.unsaved() == unsaved);
@@ -4733,7 +4735,9 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   CHECK(bytesOf(studio.wav) == bouncedBytes);
 
   const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
-  REQUIRE(runCli("--script " + quoted(viewFile) + ' ' + quoted(studio.project), out) == 0);
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
   CHECK(withoutPlayhead(textOf(out), "0") ==
         "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
 }
