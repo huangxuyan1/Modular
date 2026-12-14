@@ -758,21 +758,21 @@ TEST_CASE("view prints each lane and its points as new records after its control
   song.run("set Keys mute off");
   song.run("lane add Keys pan");
   const auto view = song.run("view");
-  CHECK(view.find("  control name \"volume\" units \"dB\" value 0\n"
+  CHECK(view.find("  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
                   "    lane state on floor -96\n"
                   "      point number 1 beat 0 value 0 shape curve tension -0.25\n"
                   "      point number 2 beat 4 value -inf shape hold tension 0\n"
-                  "  control name \"pan\" units \"\" value 0\n"
+                  "  control name \"pan\" units \"\" value 0 low -1 high 1\n"
                   "    lane state on floor -1\n"
                   "      point number 1 beat 0 value 0 shape straight tension 0\n"
-                  "  control name \"mute\" units \"flag\" value off\n"
+                  "  control name \"mute\" units \"flag\" value off low off high on\n"
                   "    lane state overridden floor 0\n"
                   "      point number 1 beat 0 value off shape hold tension 0\n"
                   "      point number 2 beat 8 value on shape hold tension 0\n"
                   "  clip ") != std::string::npos);
   // Bass has none.
-  CHECK(view.find("  control name \"volume\" units \"dB\" value 0\n"
-                  "  control name \"pan\" units \"\" value 0\n") != std::string::npos);
+  CHECK(view.find("  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
+                  "  control name \"pan\" units \"\" value 0 low -1 high 1\n") != std::string::npos);
 
   const auto data = song.session.view();
   const auto& keys = data.tracks.at(1).controls;

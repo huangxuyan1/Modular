@@ -235,6 +235,8 @@ ViewData readView(const Workspace& project, bool playing,
                                 control.value});
       shown.controls.back().lane = laneViewOf(project, control);
       shown.controls.back().modulators = modulatorViews(project, control);
+      shown.controls.back().low = control.kind->low;
+      shown.controls.back().high = control.kind->high;
     }
     const auto& inner = static_cast<const Supernode&>(graph.node(track)).inner();
     const auto clips = clipsOf(project, track);
@@ -303,6 +305,11 @@ std::string serializeView(const ViewData& view) {
               quoted(control.units) + " value ";
       if (control.flag && control.value) text += onOff(*control.value >= 0.5);
       else text += number(control.value);
+      if (control.flag)
+        text += std::string(" low ") + onOff(control.low >= 0.5) + " high " +
+                onOff(control.high >= 0.5);
+      else
+        text += " low " + number(control.low) + " high " + number(control.high);
       text += '\n';
       text += laneRecords(control);
       text += modulatorRecords(control);

@@ -347,31 +347,31 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                      "channel 1\n"
                      "    controller name cc64 number 1 beat 0 value 127 channel 1\n") !=
         std::string::npos);
-  CHECK(printed.find("  control name \"volume\" units \"dB\" value 0\n"
+  CHECK(printed.find("  control name \"volume\" units \"dB\" value 0 low -inf high 6\n"
                      "    lane state on floor -96\n"
                      "      point number 1 beat 0 value 0 shape straight tension 0\n"
                      "      point number 2 beat 4 value -12 shape curve tension 0.25\n"
                      "      point number 3 beat 8 value -inf shape hold tension 0\n") !=
         std::string::npos);
-  CHECK(printed.find("  control name \"mute\" units \"flag\" value off\n"
+  CHECK(printed.find("  control name \"mute\" units \"flag\" value off low off high on\n"
                      "    lane state on floor 0\n"
                      "      point number 1 beat 0 value off shape hold tension 0\n"
                      "      point number 2 beat 6 value on shape hold tension 0\n") !=
         std::string::npos);
-  CHECK(printed.find("  control name \"pan\" units \"\" value -0.25\n"
+  CHECK(printed.find("  control name \"pan\" units \"\" value -0.25 low -1 high 1\n"
                      "    lane state overridden floor -1\n") != std::string::npos);
   // Pan's modulator follows its lane, and its own controls follow it.
   CHECK(printed.find("    modulator number 1 kind lfo wave square "
                      "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\"\n"
-                     "  control name \"pan.mod1.depth\" units \"\" value 0.25\n") !=
+                     "  control name \"pan.mod1.depth\" units \"\" value 0.25 low -3.4028234663852886e+38 high 3.4028234663852886e+38\n") !=
         std::string::npos);
-  CHECK(printed.find("  control name \"pan.mod1.rate\" units \"per beat\" value 0.5\n"
+  CHECK(printed.find("  control name \"pan.mod1.rate\" units \"per beat\" value 0.5 low 0.015625 high 16\n"
                      "    modulator number 1 kind lfo wave sine "
                      "depth \"pan.mod1.rate.mod1.depth\" "
                      "rate \"pan.mod1.rate.mod1.rate\"\n") != std::string::npos);
   CHECK(printed.find("    modulator number 1 kind follower attack 10 release 150 "
                      "depth \"volume.mod1.depth\"\n"
-                     "  control name \"volume.mod1.depth\" units \"dB\" value -4.5\n"
+                     "  control name \"volume.mod1.depth\" units \"dB\" value -4.5 low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
                      "    modulator number 1 kind lfo wave falling-saw ") !=
         std::string::npos);
 
