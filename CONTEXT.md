@@ -349,9 +349,26 @@ on a track's own audio, or the controllers in a track's clips.
 _Avoid_: modulation source, mod
 
 **Controller** (DAW):
-A MIDI message, such as the sustain pedal, that the DAW turns into a control's value.
-_Avoid_: CC (one kind of controller message); controller in VST3's sense (a plugin's edit
-controller)
+A value a clip's MIDI sets on each channel and that holds until set again: a control
+change by its number, such as `cc64`, the sustain pedal, or the pitch bend or the channel
+pressure, named `pitch-bend` and `pressure`. The DAW turns a controller into a control's
+value.
+_Avoid_: CC (only the control changes); controller in VST3's sense (a plugin's edit
+controller); controller for one message (a controller message)
+
+**Controller message** (DAW):
+One MIDI message in a clip's content that sets a controller on a channel at a beat: a
+control change, a pitch bend or a channel pressure. Named by its number among its
+controller's messages in the clip, by beat, as a note is among the clip's notes.
+_Avoid_: CC message (for a pitch bend or a pressure); automation point (a lane's)
+
+**Chase**:
+What a clip sends first when it starts playing from a beat, at Play, a seek or a loop's
+wrap, and when it is played into its window's start: the last controller message of each
+controller and channel its content sets before that beat, the part before the window
+included. So the values set before a passage hold in it, and the second half of a split
+keeps a pedal held across the cut. A clip whose window has ended chases nothing.
+_Avoid_: catch-up, resend; chasing notes (a note begun before the beat is not sounded)
 
 **Note**:
 What a DAW user edits in a piano roll: a start and a length in beats, a key, a velocity

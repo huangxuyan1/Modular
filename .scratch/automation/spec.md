@@ -557,12 +557,17 @@ lane ────────────────▲         ▲  ▲
   other message, controllers included, so their layouts do not change. **(spec)**
 - **A clip chases its controllers.** At an anchor that starts it playing from a beat
   (Play, a seek, a loop's wrap), the clip sends, on the anchor's frame and before its
-  notes, the last message of each controller and channel in its window before that beat.
-  Where two clips of a track chase one controller, the merge's input order decides, as
-  for any tie. A bounce from beat 0 sends nothing more than today, and a soundfont node
-  without
-  control inputs ignores controllers in its MIDI, so no project made before this work
-  changes. **(spec)**
+  notes, the last message of each controller and channel its content sets before that
+  beat. Where two clips of a track chase one controller, the merge's input order decides,
+  as for any tie. **(spec)** A controller is a value, so the content before the window
+  counts too, and a clip played into from before its window sends the same chase on
+  reaching the window's start: a clip trimmed at its start, or the second half of a
+  split, keeps the controller values set before its window in force at its start. A
+  window that has ended sends nothing. **(user, held-pedal question)** A bounce from beat
+  0 sends nothing more than today for a clip with nothing set before its window; a split
+  or start-trimmed clip sends, at its window's start, the controller values in force
+  there. A soundfont node without control inputs ignores controllers in its MIDI, so no
+  project made before this work changes. **(spec; user, held-pedal question)**
 
 ### The soundfont's controls
 
@@ -762,7 +767,8 @@ alone (ADR-0009). **(user, Q4, Q16, Q20)**
   and works out controller modulators again on sounding voices. The soundfont spec's
   "evaluated once, at note-on" and "the sustain pedal is not followed" hold for a node
   without them.
-- **A clip chases its controllers** at an anchor that starts it playing from a beat.
+- **A clip chases its controllers** at an anchor that starts it playing from a beat, and
+  on reaching its window's start, from its whole content (user, held-pedal question).
 - **A bar is no longer always four beats.** ADR-0006's one function that assumes four
   beats to a bar reads the time signatures, and so do the window's ruler and counter.
 - **The loop node plays the tempo lane** (user, S1). Its "every anchor passes through
