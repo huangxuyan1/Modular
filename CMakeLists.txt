@@ -3,6 +3,11 @@ cmake_minimum_required(VERSION 3.20)
 # (docs/macos.md). Set before project(), which reads it; other systems ignore it.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS to run on")
 project(Modular CXX)
+# On macOS the window's file choosers are Objective-C++, and GLFW's Cocoa layer is
+# Objective-C. Enabled here, before any subdirectory, so every directory has their rules.
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -270,7 +275,6 @@ elseif(MODULAR_DAW_GUI_GLFW AND NOT EMSCRIPTEN)
   target_link_libraries(daw_gui PRIVATE modular_daw_gui_window
     modular_imgui_glfw_opengl3)
   if(APPLE)
-    enable_language(OBJCXX)
     target_sources(daw_gui PRIVATE apps/daw_gui/SystemChoosersMac.mm)
     target_link_libraries(daw_gui PRIVATE "-framework AppKit"
       "-framework UniformTypeIdentifiers")
