@@ -88,16 +88,19 @@ std::optional<LaneTarget> laneTarget(const ArrangementView& view, const ViewData
 double landing(const Bars& bars, std::size_t index, double beat) {
   const double original = bars.changes()[index].beat;
   const Bars without = bars.without(index);
-  const Grid lines = Grid::bars(without);
+  const Grid lines = Grid::barLines(without);
   const auto free = [&](double line) { return line > 0 && !taken(without, line); };
   // Outward from the pointer, the nearer bar line first, to the first that no
-  // change starts; the change's own beat, where it stays, counts as one.
+  // change starts; the change's own beat, where it stays, counts as one. Only
+  // the changes' lines and beat 0 are taken, so a free line turns up within
+  // twice as many tries as there are changes, and a few more.
   double down = lines.down(beat);
   double up = lines.after(down);
-  bool downLeft = true;
+  bool linesBelow = true;
   double best = original;
-  for (int tries = 0; tries < 1000; ++tries) {
-    const bool takeUp = !downLeft || up - beat <= beat - down;
+  const std::size_t tries = 2 * without.changes().size() + 4;
+  for (std::size_t tried = 0; tried < tries; ++tried) {
+    const bool takeUp = !linesBelow || up - beat <= beat - down;
     const double line = takeUp ? up : down;
     if (free(line)) {
       best = line;
@@ -106,7 +109,7 @@ double landing(const Bars& bars, std::size_t index, double beat) {
     if (takeUp) {
       up = lines.after(up);
     } else if (down <= 0) {
-      downLeft = false;
+      linesBelow = false;
     } else {
       down = lines.before(down);
     }

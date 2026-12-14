@@ -618,7 +618,7 @@ TEST_CASE("the grid is a beat while beat lines are drawn, a bar otherwise") {
   CHECK(daw_gui::gridOf(timeline, bars).step(9.4) == 4);
 
   const auto beats = daw_gui::Grid::beats(bars);
-  const auto barLines = daw_gui::Grid::bars(bars);
+  const auto barLines = daw_gui::Grid::barLines(bars);
   CHECK(beats.nearest(9.4) == 9);
   CHECK(beats.nearest(9.6) == 10);
   CHECK(barLines.nearest(9.6) == 8);

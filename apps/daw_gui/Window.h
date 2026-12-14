@@ -79,7 +79,7 @@ public:
   const BottomPane& bottomPane() const { return pane_; }
   // A time signature change dragged along the lane under the ruler, or let go
   // with its line pending, if any, and its preview.
-  const SignatureDrag& signatureDrag() const { return signatures_; }
+  const SignatureDrag& signatureDrag() const { return signatureDrag_; }
 
 private:
   void keys();
@@ -144,7 +144,7 @@ private:
   Drag drag_;
   ClipEdit edit_;
   RulerPress ruler_;
-  SignatureDrag signatures_;
+  SignatureDrag signatureDrag_;
   // The bar the signature lane's menu was opened at, and a signature being
   // typed at a bar, until Enter or a click elsewhere sends it and Escape drops
   // it.

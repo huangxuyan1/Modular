@@ -189,7 +189,7 @@ Grid snapGrid(const Snap& snap, const Bars& bars) {
   case Grid::Kind::Beats:
     return Grid::beats(bars);
   case Grid::Kind::Bars:
-    return Grid::bars(bars);
+    return Grid::barLines(bars);
   default:
     return Grid::off(bars);
   }
@@ -421,7 +421,7 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
   case Kind::None:
     break;
   case Kind::Draw:
-    line = noteAddLine(track_, clip_.id, start_, length_, key_, grid_.barLines());
+    line = noteAddLine(track_, clip_.id, start_, length_, key_, grid_.bars());
     selection.onlyNew(start_ - origin, key_, 1);
     break;
   case Kind::Move:
@@ -430,7 +430,7 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
     } else if (beats_ != 0 || keys_ != 0) {
       const NoteView& first = clip_.notes[numbers_.front() - 1];
       line = noteMoveLine(track_, clip_.id, numbers_, origin + first.start + beats_,
-                          first.key + keys_, grid_.barLines());
+                          first.key + keys_, grid_.bars());
       selection.shift(beats_, keys_);
     }
     break;

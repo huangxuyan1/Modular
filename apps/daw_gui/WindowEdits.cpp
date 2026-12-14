@@ -35,7 +35,7 @@ bool Window::typing() const {
 
 bool Window::pressed() const {
   return drag_.pressed() || edit_.pressed() || ruler_.pressed() || box_.pressed() ||
-         piano_.dragging() || signatures_.pressed();
+         piano_.dragging() || signatureDrag_.pressed();
 }
 
 void Window::editKeys() {

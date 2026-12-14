@@ -74,8 +74,6 @@ TEST_CASE("bars follow the signatures in the view data, a short bar before a cha
   CHECK(bars.barAt(46.9) == 13);
   CHECK(bars.barAt(53.4) == 15);
   CHECK(bars.barAt(53.5) == 16);
-  CHECK(bars.isBarLine(53.5));
-  CHECK_FALSE(bars.isBarLine(52));
   CHECK(bars.changeOf(8) == 0);
   CHECK(bars.changeOf(9) == 1);
   CHECK(bars.changeOf(20) == 3);
@@ -113,6 +111,13 @@ TEST_CASE("a position counts the bar's own beats, in as many digits as it takes"
   CHECK(daw_gui::positionText(9.5, plain) == "3:2.5");
   CHECK(daw_gui::positionText(3.9999, plain) == "2:1");
   CHECK(daw_gui::positionText(-2, plain) == "1:1");
+  // A thousandth of a beat is written as one, never with a binary fraction's
+  // tail.
+  CHECK(daw_gui::positionText(5.118, plain) == "2:2.118");
+  for (int thousandths = 0; thousandths < 20000; thousandths += 7) {
+    const auto text = daw_gui::positionText(thousandths / 1000.0, plain);
+    CHECK_MESSAGE(text.size() <= std::string("5:4.999").size(), text);
+  }
 
   const Bars bars = waltzToSevens();
   CHECK(daw_gui::positionText(32, bars) == "9:1");
@@ -122,6 +127,11 @@ TEST_CASE("a position counts the bar's own beats, in as many digits as it takes"
   CHECK(daw_gui::positionText(44.5, bars) == "13:2");
   CHECK(daw_gui::positionText(45.25, bars) == "13:3.5");
   CHECK(daw_gui::positionText(46.999, bars) == "13:6.998");
+  // A thousandth of the eighth: 46.9996 is 5999.2 thousandths into the bar, so
+  // 13:6.999 as the console writes it; 46.9998 is nearer the bar's end.
+  CHECK(daw_gui::positionText(46.9996, bars) == "13:6.999");
+  CHECK(daw_gui::counterText(46.9996, bars) == "13.6.2");
+  CHECK(daw_gui::positionText(46.9998, bars) == "14:1");
   // 7/8: the seventh eighth of bar 15, and bar 16's first.
   CHECK(daw_gui::positionText(53, bars) == "15:7");
   CHECK(daw_gui::positionText(53.5, bars) == "16:1");
@@ -240,7 +250,7 @@ TEST_CASE("a grid of beats, bars or notes follows the bars") {
   CHECK(coarse.nearest(45.6) == 47);
   CHECK(coarse.step(45) == 3);
 
-  const Grid barLines = Grid::bars(bars);
+  const Grid barLines = Grid::barLines(bars);
   CHECK(barLines.nearest(30) == 32);
   CHECK(barLines.nearest(33.4) == 32);
   CHECK(barLines.nearest(52) == 53.5);
@@ -347,7 +357,7 @@ TEST_CASE("the signature lane lies under the ruler, above the tracks") {
   CHECK(frame.signatureLane.x == frame.lanes.x);
   CHECK(frame.signatureName.x == frame.headers.x);
   const auto hit = daw_gui::hitTest(view, waltzData(), view.timeline.x(9), laneY(view));
-  CHECK(hit.kind == daw_gui::Hit::Kind::Signatures);
+  CHECK(hit.kind == daw_gui::Hit::Kind::SignatureLane);
   CHECK(hit.beat == 9);
 }
 

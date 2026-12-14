@@ -4348,6 +4348,7 @@ TEST_CASE("Remove in the lane's menu removes a change; the first stays") {
   auto& toolkit = roll.toolkit;
   auto& window = roll.window;
   roll.run("signature 9 3/4");
+  const std::string before = placesOf(roll.console.view());
   const float lane = middle(window.arrangement().frame.signatureLane);
   const auto x = [&](double beat) { return window.arrangement().timeline.x(beat); };
   toolkit.rightClick(window, x(32) + 4, lane);
@@ -4355,6 +4356,7 @@ TEST_CASE("Remove in the lane's menu removes a change; the first stays") {
   roll.finish();
   CHECK(roll.sent().back() == "signature remove 9");
   CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}});
+  CHECK(placesOf(roll.console.view()) == before);
   roll.run("undo");
   CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}});
 }
@@ -4423,6 +4425,16 @@ TEST_CASE("a double click on the lane opens the bar's signature for typing") {
   roll.finish();
   CHECK(roll.sent().back() == "signature 6 7/8");
   CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {20, 7, 8}});
+
+  // Other... in the lane's menu opens the same field, at the bar right-clicked:
+  // bar 9, from beat 30.5 in the 7/8.
+  toolkit.rightClick(window, x(33), lane);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "Other...");
+  toolkit.retype(window, "5/4");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature 9 5/4");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {20, 7, 8}, {30.5, 5, 4}});
+  roll.run("undo");
 
   // Escape, or nothing typed, sends nothing.
   const auto sent = roll.sent().size();

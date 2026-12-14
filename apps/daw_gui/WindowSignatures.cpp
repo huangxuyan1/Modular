@@ -78,10 +78,11 @@ void Window::drawSignatureLane(const ViewData& view) {
   draw->PushClipRect(topLeft(lane), bottomRight(lane), true);
   // A change dragged is drawn as a line where it is and whole where it would
   // land; let go, while its line is pending, whole where it went.
-  const bool moving = signatures_.dragging() && signatures_.change() < changes.size();
+  const bool moving =
+      signatureDrag_.dragging() && signatureDrag_.change() < changes.size();
   for (std::size_t i = 0; i < changes.size(); ++i) {
-    if (moving && i == signatures_.change()) {
-      if (!signatures_.pending())
+    if (moving && i == signatureDrag_.change()) {
+      if (!signatureDrag_.pending())
         drawChange(draw, arrangement_, changes[i].beat, {}, kSignatureColour, false);
       continue;
     }
@@ -89,9 +90,9 @@ void Window::drawSignatureLane(const ViewData& view) {
                kSignatureColour, true);
   }
   if (moving)
-    drawChange(draw, arrangement_, signatures_.to(),
-               signatureText(changes[signatures_.change()]),
-               signatures_.pending() ? kSignatureColour : kSignatureDragColour, true);
+    drawChange(draw, arrangement_, signatureDrag_.to(),
+               signatureText(changes[signatureDrag_.change()]),
+               signatureDrag_.pending() ? kSignatureColour : kSignatureDragColour, true);
   draw->PopClipRect();
 }
 
@@ -101,10 +102,10 @@ void Window::drawSignatureMenu() {
   const LaneTarget target = signatureTarget_;
   ImGui::TextDisabled("Bar %lld", target.bar);
   ImGui::Separator();
-  // Each signature sets the bar's, or changes the one there; the one a change
-  // there already has is ticked and sends nothing.
+  // Each signature sets the bar's, or changes the one there; the one in force
+  // there is ticked and sends nothing, as the field sends nothing unchanged.
   for (const std::string& choice : signatureChoices()) {
-    const bool current = target.change && choice == target.signature;
+    const bool current = choice == target.signature;
     if (ImGui::MenuItem(choice.c_str(), nullptr, current, idle) && !current)
       send(signatureSetLine(target.bar, choice));
   }

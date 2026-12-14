@@ -349,7 +349,7 @@ void Window::draw() {
   // gives way to the view data its line produced.
   if (!console_.busy()) {
     ruler_.settle();
-    signatures_.settle();
+    signatureDrag_.settle();
     drag_.settle();
     edit_.settle();
     mixer_.settle();
@@ -628,9 +628,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (hit.kind == Hit::Kind::Ruler) {
       // The playhead, or a loop handle in the loop strip; its line on release.
       if (!console_.busy()) ruler_.press(arrangement_, view, x, y);
-    } else if (hit.kind == Hit::Kind::Signatures) {
+    } else if (hit.kind == Hit::Kind::SignatureLane) {
       // A time signature change, moved along the lane; its line on release.
-      if (!console_.busy()) signatures_.press(arrangement_, view, x, y);
+      if (!console_.busy()) signatureDrag_.press(arrangement_, view, x, y);
     } else if (hit.kind == Hit::Kind::Clip) {
       // With Ctrl, the clip joins the selection or leaves it on release.
       if (io.KeyCtrl) ctrlClip_ = pressedOn;
@@ -656,8 +656,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
         edit_.cancel();
         ctrlClip_.reset();
         startRename(view, pressedOn);
-      } else if (hit.kind == Hit::Kind::Signatures) {
-        signatures_.cancel();
+      } else if (hit.kind == Hit::Kind::SignatureLane) {
+        signatureDrag_.cancel();
         if (const auto target = laneTarget(arrangement_, view, x, y))
           startSignatureForm(*target);
       } else if (const auto line = newClipLine(arrangement_, view, x, y)) {
@@ -682,9 +682,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ruler_.cancel();
     else ruler_.move(arrangement_, x, y);
   }
-  if (ImGui::IsItemActive() && signatures_.pressed()) {
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) signatures_.cancel();
-    else signatures_.move(arrangement_, x, y);
+  if (ImGui::IsItemActive() && signatureDrag_.pressed()) {
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) signatureDrag_.cancel();
+    else signatureDrag_.move(arrangement_, x, y);
   }
   if (ImGui::IsItemDeactivated()) {
     if (ctrlClip_) {
@@ -698,8 +698,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     if (const auto line = drag_.release(); line && !send(*line)) drag_.settle();
     if (const auto line = edit_.release(); line && !send(*line)) edit_.settle();
     if (const auto line = ruler_.release(); line && !send(*line)) ruler_.settle();
-    if (const auto line = signatures_.release(); line && !send(*line))
-      signatures_.settle();
+    if (const auto line = signatureDrag_.release(); line && !send(*line))
+      signatureDrag_.settle();
     box_.release(selection_);
   }
 
@@ -710,7 +710,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   const bool edge = edgeAt(arrangement_, view, x, y) ||
                     handleAt(arrangement_, view, x, y) || (marker && *marker > 0);
   if ((edit_.pressed() && edit_.kind() == ClipEdit::Kind::Trim) || ruler_.holdsHandle() ||
-      signatures_.pressed() || (!pressed() && edge))
+      signatureDrag_.pressed() || (!pressed() && edge))
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
   // The right button opens a clip's or a track's menu.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console_.busy()) {

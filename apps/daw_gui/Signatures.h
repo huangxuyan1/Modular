@@ -43,10 +43,12 @@ public:
   double length(long long bar) const;
   // The bar the beat falls in.
   long long barAt(double beat) const;
-  // Whether a bar starts at the beat.
-  bool isBarLine(double beat) const { return start(barAt(beat)) == beat; }
-  // The change whose bars hold the bar, by its index in changes().
+  // The change whose bars hold the bar, by its index in changes(), and the
+  // change itself.
   std::size_t changeOf(long long bar) const;
+  const modular::daw::SignatureView& signatureOf(long long bar) const {
+    return changes_[changeOf(bar)];
+  }
   // How many beats one of the bar's own beats takes, the note its signature's
   // denominator names: 4 / the denominator, as the DAW's Bars::ownBeat.
   double ownBeat(long long bar) const;
@@ -60,18 +62,19 @@ private:
 // The bars of the view data's transport, or 4/4 when it holds no signature.
 Bars barsOf(const modular::daw::ViewData& data);
 
-// A position as the DAW's commands take it: "3:2.5", the bar and its own beat,
-// each from 1, for the beat rounded to a thousandth; never before the song's
-// start. The own beat is written in as many digits as it takes to name that
-// beat exactly, as the DAW reads it: a 32nd note into a bar of 2/2 is
-// "x:1.0625".
+// A position as the DAW's commands take it and its views write it: "3:2.5", the
+// bar and its own beat, each from 1; never before the song's start. The place
+// is rounded to a thousandth of the bar's own beat, or of a beat where its own
+// beat is longer, which every bar line, every 32nd note and every thousandth of
+// a beat is a whole number of, and written in the digits that step needs: a
+// 32nd note into a bar of 2/2 is "x:1.0625". Nearer a bar's end than half a
+// step, it is the next bar's first.
 std::string positionText(double beat, const Bars& bars);
 // The transport bar's counter: the bar, its own beat and the sixteenth note in
 // that beat, each counted from 1, "2.2.4", playing or stopped. The place is
-// rounded first as the console writes a position, to a thousandth of the bar's
-// own beat, or of a beat where its own beat is longer, so where the console
-// names 2:1 the counter reads 2.1.1; then the sixteenth is the one it is in,
-// rounded down. An eighth holds two sixteenths, a half note eight; a beat
+// rounded first as positionText() and the console round it, so where the
+// console names 2:1 the counter reads 2.1.1; then the sixteenth is the one it
+// is in, rounded down. An eighth holds two sixteenths, a half note eight; a beat
 // shorter than a sixteenth, in x/32, holds one.
 std::string counterText(double beat, const Bars& bars);
 // The counter's longest text up to bar 999 in these bars: "999.4.4" in 4/4.
@@ -97,10 +100,10 @@ public:
   // least `shortest` beats long; in others the bar lines alone.
   static Grid beats(Bars bars, double shortest = 0);
   // The bar lines alone.
-  static Grid bars(Bars bars);
+  static Grid barLines(Bars bars);
 
-  Kind kind() const { return kind_; }
-  const Bars& barLines() const { return bars_; }
+  // The bars the grid lies on, which write the positions of its lines.
+  const Bars& bars() const { return bars_; }
 
   // The line nearest the beat, the later of two as near; never before the
   // song's start.

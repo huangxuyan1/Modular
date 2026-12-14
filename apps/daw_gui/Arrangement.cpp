@@ -98,7 +98,7 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
     return hit;
   }
   if (inside(frame.signatureLane, x, y)) {
-    hit.kind = Hit::Kind::Signatures;
+    hit.kind = Hit::Kind::SignatureLane;
     hit.beat = view.timeline.beat(x);
     return hit;
   }

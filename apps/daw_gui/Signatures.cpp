@@ -1,7 +1,6 @@
 #include "Signatures.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -26,11 +25,41 @@ double barBeats(const SignatureView& change) {
   return change.numerator * 4.0 / change.denominator;
 }
 
-// A number in its shortest exact form: "1.0625".
-std::string shortest(double value) {
-  char text[32];
-  const auto result = std::to_chars(text, text + sizeof text, value);
-  return std::string(text, result.ptr);
+// A place in the song as the DAW writes a position: its bar, and how far into
+// it in steps of a thousandth of the bar's own beat, or of a beat where its own
+// beat is longer, `per` to an own beat. Every bar line, every 32nd note and
+// every thousandth of a beat is a whole number of steps. Nearer the bar's end
+// than half a step, it is the next bar's first.
+struct Place {
+  long long bar = 1;
+  long long steps = 0;
+  long long per = 1000;
+};
+Place placeOf(double beat, const Bars& bars) {
+  const double at = std::max(beat, 0.0);
+  Place place;
+  place.bar = bars.barAt(at);
+  const double own = bars.ownBeat(place.bar);
+  place.per = std::llround(std::max(own, 1.0) * 1000.0);
+  const double per = static_cast<double>(place.per);
+  const double steps = (at - bars.start(place.bar)) / own * per;
+  if (steps >= bars.length(place.bar) / own * per - 0.5) {
+    ++place.bar;
+    place.per = std::llround(std::max(bars.ownBeat(place.bar), 1.0) * 1000.0);
+    return place;
+  }
+  place.steps = std::llround(steps);
+  return place;
+}
+
+// Steps as a decimal of own beats, with the digits the steps need and none
+// trailing: 2125 steps of 2000 to an own beat are "1.0625".
+std::string ownBeatsText(long long steps, long long per) {
+  long long scale = 1000;
+  while (scale % per != 0) scale *= 10;
+  auto fraction = std::to_string(scale + steps % per * (scale / per)).substr(1);
+  while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+  return std::to_string(steps / per) + (fraction.empty() ? "" : '.' + fraction);
 }
 
 // How many sixteenth notes one of the bar's own beats holds, at least one.
@@ -98,9 +127,7 @@ long long Bars::barAt(double beat) const {
   return static_cast<long long>(change.bar) + into;
 }
 
-double Bars::ownBeat(long long bar) const {
-  return 4.0 / changes_[changeOf(bar)].denominator;
-}
+double Bars::ownBeat(long long bar) const { return 4.0 / signatureOf(bar).denominator; }
 
 double Bars::beatStart(double beat) const {
   const auto bar = barAt(beat);
@@ -114,35 +141,18 @@ Bars barsOf(const modular::daw::ViewData& data) {
 }
 
 std::string positionText(double beat, const Bars& bars) {
-  // In thousandths of a beat, never before the song's start. Every bar line is
-  // a whole number of thousandths, so the bar and the place in it are exact.
-  const long long thousandths = std::llround(std::max(beat, 0.0) * 1000.0);
-  const long long bar = bars.barAt(static_cast<double>(thousandths) / 1000.0);
-  const long long into = thousandths - std::llround(bars.start(bar) * 1000.0);
-  const int denominator = bars.changes()[bars.changeOf(bar)].denominator;
-  // The bar's own beats are 4 / denominator beats each.
-  const double own = static_cast<double>(into * denominator) / 4000.0;
-  return std::to_string(bar) + ':' + shortest(1.0 + own);
+  const Place place = placeOf(beat, bars);
+  return std::to_string(place.bar) + ':' +
+         ownBeatsText(place.steps + place.per, place.per);
 }
 
 std::string counterText(double beat, const Bars& bars) {
-  // How far into its bar, in the steps the console writes a position in: a
-  // thousandth of the bar's own beat, or of a beat where its own beat is longer.
-  // Nearer the bar's end than half a step, it is the next bar's first.
-  const double place = std::max(beat, 0.0);
-  long long bar = bars.barAt(place);
-  const double own = bars.ownBeat(bar);
-  const long long per = std::llround(std::max(own, 1.0) * 1000.0);
-  const double steps = (place - bars.start(bar)) / own * static_cast<double>(per);
-  long long at = std::llround(steps);
-  if (steps >= bars.length(bar) / own * static_cast<double>(per) - 0.5) {
-    ++bar;
-    at = 0;
-  }
-  const int denominator = bars.changes()[bars.changeOf(bar)].denominator;
-  const long long sixteenth = at % per * sixteenthsPerBeat(denominator) / per;
-  return std::to_string(bar) + '.' + std::to_string(at / per + 1) + '.' +
-         std::to_string(sixteenth + 1);
+  const Place place = placeOf(beat, bars);
+  const int denominator = bars.signatureOf(place.bar).denominator;
+  const long long sixteenth =
+      place.steps % place.per * sixteenthsPerBeat(denominator) / place.per;
+  return std::to_string(place.bar) + '.' + std::to_string(place.steps / place.per + 1) +
+         '.' + std::to_string(sixteenth + 1);
 }
 
 std::string longestCounter(const Bars& bars) {
@@ -169,7 +179,7 @@ Grid Grid::notes(Bars bars, double length) {
 Grid Grid::beats(Bars bars, double shortest) {
   return Grid(std::move(bars), Kind::Beats, shortest);
 }
-Grid Grid::bars(Bars bars) { return Grid(std::move(bars), Kind::Bars, 0); }
+Grid Grid::barLines(Bars bars) { return Grid(std::move(bars), Kind::Bars, 0); }
 
 double Grid::spacing(long long bar) const {
   switch (kind_) {
@@ -268,7 +278,7 @@ std::vector<NumberedBar> numberedBars(const Bars& bars, double from, double to,
   };
   std::vector<NumberedBar> numbered;
   const auto numberedAt = [&](long long bar) {
-    const auto& change = bars.changes()[bars.changeOf(bar)];
+    const auto& change = bars.signatureOf(bar);
     return (bar - static_cast<long long>(change.bar)) % every(change) == 0;
   };
   for (long long bar = std::max(1LL, bars.barAt(from));; ++bar) {

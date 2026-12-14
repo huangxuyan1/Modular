@@ -28,7 +28,7 @@ const daw_gui::Bars kFourFour;
 daw_gui::Grid snapOf(double beats) {
   if (beats == 0) return daw_gui::Grid::off(kFourFour);
   if (beats == 1) return daw_gui::Grid::beats(kFourFour);
-  if (beats == 4) return daw_gui::Grid::bars(kFourFour);
+  if (beats == 4) return daw_gui::Grid::barLines(kFourFour);
   return daw_gui::Grid::notes(kFourFour, beats);
 }
 

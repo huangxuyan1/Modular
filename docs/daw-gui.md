@@ -326,7 +326,7 @@ change.
   otherwise the bar under the pointer.
 - **The menu** names the bar and offers 2/4, 3/4, 4/4, 5/4, 6/8, 7/8, 9/8 and 12/8,
   each setting the bar's signature, or changing the change there, and **Other...**;
-  the signature a change at that bar already has is ticked and sends nothing. Its
+  the signature in force at that bar is ticked and sends nothing. Its
   **Remove** removes the change at that bar, greyed where none starts and on bar 1,
   whose change can be changed but not removed.
 - **Typing.** A double click, or **Other...**, opens a field at the bar's line with the
@@ -700,7 +700,8 @@ comments are removed, a source fails on:
   header of `apps/daw/`;
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
-  `OtherView`, `ProblemView`, `TransportView`, `SignatureView`), `idText` and `kindWord`, and the id type and no-node
+  `OtherView`, `ProblemView`, `ControlView`, `TransportView`, `SignatureView`), `idText`
+  and `kindWord`, and the id type and no-node
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable

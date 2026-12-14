@@ -86,7 +86,7 @@ Area clipArea(const ArrangementView& view, std::size_t row,
 // signature lane and in a lane; `track` indexes the view data's tracks and
 // `clip` that track's clips.
 struct Hit {
-  enum class Kind { Nothing, Ruler, Header, Lane, Clip, Signatures };
+  enum class Kind { Nothing, Ruler, Header, Lane, Clip, SignatureLane };
   Kind kind = Kind::Nothing;
   double beat = 0;
   std::size_t track = 0;
