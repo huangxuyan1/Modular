@@ -650,3 +650,128 @@ TEST_CASE("the loop codec saves only an exact loop node with its own ports") {
   CHECK_THROWS_AS(saveGraph(bare, output, primitiveCodecs()), std::invalid_argument);
   CHECK(output.str().empty());
 }
+
+// --- the loop node's tempo line (modular.loop/2) ---------------------------------
+
+namespace {
+
+// A tempo line whose beats and tempos only 17 digits recover, with each shape.
+const std::vector<LinePoint> kTempoLine{{0.0, kTempo, LineShape::Straight, 0.0},
+                                        {kThird, 90.0, LineShape::Curve, -0.25},
+                                        {2.0 + kTenthsSum, 140.0, LineShape::Hold, 0.0}};
+
+} // namespace
+
+TEST_CASE("a loop node with a tempo line saves version 2 holding it and its switch, "
+          "and they reopen exactly; one with neither still saves version 1") {
+  const auto before = saved(LoopGraph{}.workspace);
+  LoopGraph authored;
+  authored.loopNode().setTempoLine(kTempoLine);
+  authored.loopNode().setTempoLineOn(false);
+  const auto text = saved(authored.workspace);
+  CHECK(text.find("NODE " + std::to_string(authored.loop) + " \"modular.loop/2\"\n") !=
+        std::string::npos);
+  CHECK(contentOf(text, authored.loop) ==
+        std::pair<std::string, std::string>{
+            "", "0.33333333333333331 2.3333333333333335 1\n"
+                "0 3\n"
+                "0 33.333333333333336 0 0\n"
+                "0.33333333333333331 90 2 -0.25\n"
+                "2.2999999999999998 140 1 0\n"});
+  auto reopened = reopen(text);
+  const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
+  REQUIRE(typeid(loop) == typeid(LoopNode));
+  CHECK(loop.start() == kThird);
+  CHECK(loop.end() == 2.0 + kThird);
+  CHECK(loop.on());
+  CHECK(loop.tempoLine() == kTempoLine);
+  CHECK_FALSE(loop.tempoLineOn());
+  CHECK(saved(reopened) == text);
+
+  // Switched on, and a switch off with no line, are each saved as they are.
+  authored.loopNode().setTempoLineOn(true);
+  CHECK(contentOf(saved(authored.workspace), authored.loop).second.starts_with(
+      "0.33333333333333331 2.3333333333333335 1\n1 3\n"));
+  authored.loopNode().setTempoLine({});
+  authored.loopNode().setTempoLineOn(false);
+  const auto off = saved(authored.workspace);
+  CHECK(off.find("\"modular.loop/2\"") != std::string::npos);
+  CHECK(contentOf(off, authored.loop).second ==
+        "0.33333333333333331 2.3333333333333335 1\n0 0\n");
+  CHECK_FALSE(static_cast<const LoopNode&>(reopen(off).graph().node(authored.loop))
+                  .tempoLineOn());
+  // With no line and the switch on, the bytes it saved before it had either.
+  authored.loopNode().setTempoLineOn(true);
+  CHECK(saved(authored.workspace) == before);
+}
+
+TEST_CASE("a loop node saved as version 1 opens with no tempo line, switched on") {
+  LoopGraph authored;
+  const auto text = saved(authored.workspace);
+  REQUIRE(text.find("\"modular.loop/1\"") != std::string::npos);
+  const auto reopened = reopen(text);
+  const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
+  CHECK(loop.tempoLine().empty());
+  CHECK(loop.tempoLineOn());
+  CHECK_FALSE(loop.playsTempoLine());
+}
+
+TEST_CASE("a reopened tempo line plays what the original plays, at any block size") {
+  LoopGraph authored;
+  authored.loopNode().setTempoLine(kTempoLine);
+  const auto text = saved(authored.workspace);
+  const auto original = renderLoop(authored.workspace, authored, 331);
+  REQUIRE(original.size() > 6);
+  LoopGraph plain;
+  CHECK(renderLoop(plain.workspace, plain, 331) != original); // the line is heard
+  for (const std::uint32_t block : {1u, 64u, 331u, 4096u}) {
+    CAPTURE(block);
+    auto reopened = reopen(text);
+    CHECK(renderLoop(reopened, authored, block) == original);
+  }
+}
+
+TEST_CASE("malformed saved tempo lines fail open and keep the current graph") {
+  LoopGraph authored;
+  authored.loopNode().setTempoLine(kTempoLine);
+  const auto text = saved(authored.workspace);
+  REQUIRE(text.find("\"modular.loop/2\"") != std::string::npos);
+  {
+    std::istringstream input(
+        withContent(text, authored.loop, "", "2 6 0\n0 1\n4 60 1 0\n"));
+    const auto reopened = openGraph(input, savingCodecs());
+    const auto& loop = static_cast<const LoopNode&>(reopened.graph().node(authored.loop));
+    CHECK(loop.start() == 2.0);
+    CHECK(loop.tempoLine() == std::vector<LinePoint>{{4.0, 60.0, LineShape::Hold, 0.0}});
+    CHECK_FALSE(loop.tempoLineOn());
+  }
+  Workspace current;
+  const auto id = current.graph().addNode<ConstFloatNode>(0.625f);
+  for (const auto& [settings, content] : std::vector<std::pair<std::string, std::string>>{
+       // The range and the loop's switch, as version 1 refuses them.
+       {"x", "0 4 1\n1 1\n0 120 0 0\n"}, {"", "0 4 2\n1 1\n0 120 0 0\n"},
+       {"", "4 2 1\n1 1\n0 120 0 0\n"}, {"", "0 4 1"},
+       // The line's switch and count, and counts the points do not fill.
+       {"", "0 4 1\n2 1\n0 120 0 0\n"}, {"", "0 4 1\nx 1\n0 120 0 0\n"},
+       {"", "0 4 1\n1\n"}, {"", "0 4 1\n1 x\n"}, {"", "0 4 1\n1 -1\n"},
+       {"", "0 4 1\n1 99999999999\n0 120 0 0\n"}, {"", "0 4 1\n1 2\n0 120 0 0\n"},
+       {"", "0 4 1\n1 1\n0 120 0 0\n4 90 0 0\n"}, {"", "0 4 1\n1 1\n0 120 0\n"},
+       // Malformed numbers and shapes.
+       {"", "0 4 1\n1 1\nx 120 0 0\n"}, {"", "0 4 1\n1 1\n0 x 0 0\n"},
+       {"", "0 4 1\n1 1\n0 120 x 0\n"}, {"", "0 4 1\n1 1\n0 120 0 x\n"},
+       {"", "0 4 1\n1 1\n0 120 3 0\n"}, {"", "0 4 1\n1 1\n0 120 -1 0\n"},
+       {"", "0 4 1\n1 1\n0 120 0.5 0\n"},
+       // A line the loop node refuses: no tempo, the order, the beats, a tension.
+       {"", "0 4 1\n1 1\n0 0 0 0\n"}, {"", "0 4 1\n1 1\n0 -120 0 0\n"},
+       {"", "0 4 1\n1 1\n0 inf 0 0\n"}, {"", "0 4 1\n1 1\n0 -inf 0 0\n"},
+       {"", "0 4 1\n1 1\n0 nan 0 0\n"}, {"", "0 4 1\n1 2\n4 120 0 0\n2 90 0 0\n"},
+       {"", "0 4 1\n1 1\n-1 120 0 0\n"}, {"", "0 4 1\n1 1\nnan 120 0 0\n"},
+       {"", "0 4 1\n1 1\n0 120 2 1.5\n"}, {"", "0 4 1\n1 1\n0 120 0 0.5\n"}}) {
+    CAPTURE(settings);
+    CAPTURE(content);
+    std::istringstream input(withContent(text, authored.loop, settings, content));
+    CHECK_THROWS_AS(current = openGraph(input, savingCodecs()), std::invalid_argument);
+    CHECK(current.graph().nodeIds() == std::vector<NodeId>{id});
+    CHECK(static_cast<ConstFloatNode&>(current.graph().node(id)).constant() == 0.625f);
+  }
+}

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Bars.h"
+#include "Bounce.h"
 #include "Controls.h"
 #include "Controllers.h"
 #include "Lanes.h"
@@ -14,6 +15,7 @@
 #include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
+#include "TempoLane.h"
 #include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
@@ -139,6 +141,32 @@ std::string laneRecords(const ControlView& control) {
   return text;
 }
 
+// The tempo lane (TempoLane.h) as the view data shows it, or nothing.
+std::optional<LaneView> tempoLaneView(const Workspace& project) {
+  const auto lane = tempoLaneOf(project);
+  if (!lane) return std::nullopt;
+  LaneView shown{lane->overridden, tempoKind().low, {}};
+  for (std::size_t i = 0; i < lane->points.size(); ++i) {
+    const auto& point = lane->points[i];
+    shown.points.push_back(
+        {i + 1, point.beat, point.value, shapeOf(point.shape), point.tension});
+  }
+  return shown;
+}
+
+// The tempo lane and its points as records, or nothing.
+std::string tempoLaneRecords(const TransportView& transport) {
+  if (!transport.tempoLane) return {};
+  const auto& lane = *transport.tempoLane;
+  std::string text = std::string("tempo-lane state ") +
+                     (lane.overridden ? "overridden" : "on") + '\n';
+  for (const auto& point : lane.points)
+    text += "  point number " + std::to_string(point.number) + " beat " +
+            number(point.beat) + " value " + number(point.value) + " shape " +
+            shapeWord(point.shape) + " tension " + number(point.tension) + '\n';
+  return text;
+}
+
 // --- modulators --------------------------------------------------------------
 
 std::vector<ModulatorView> modulatorViews(const Workspace& project,
@@ -153,6 +181,8 @@ std::vector<ModulatorView> modulatorViews(const Workspace& project,
     if (modulator.kind == ModulatorKind::Lfo) {
       shown.wave = nodes::LfoNode::nameOf(modulator.wave);
       shown.rate = name + ".rate";
+    } else if (modulator.kind == ModulatorKind::Controller) {
+      shown.controller = nodes::ControllerNode::nameOf(modulator.controller);
     } else {
       shown.attack = modulator.attack;
       shown.release = modulator.release;
@@ -170,6 +200,8 @@ std::string modulatorRecords(const ControlView& control) {
     const bool lfo = modulator.kind == "lfo";
     if (lfo)
       text += " wave " + modulator.wave;
+    else if (modulator.kind == "controller")
+      text += " controller " + modulator.controller;
     else
       text += " attack " + number(modulator.attack) + " release " +
               number(modulator.release);
@@ -196,6 +228,35 @@ double laneValueAt(const LaneView& lane, double beat) {
 
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
+double secondsAt(const ViewData& view, double beat) {
+  return secondsAt(view, std::vector<double>{beat}).front();
+}
+
+std::vector<double> secondsAt(const ViewData& view, const std::vector<double>& beats) {
+  const double tempo = view.tempo.value_or(0.0);
+  const auto& lane = view.transport.tempoLane;
+  std::vector<double> seconds(beats.size(), 0.0);
+  if (!lane || lane->overridden) {
+    for (std::size_t i = 0; tempo > 0 && i < beats.size(); ++i)
+      seconds[i] = beats[i] * 60.0 / tempo;
+    return seconds;
+  }
+  std::vector<nodes::LinePoint> points;
+  for (const auto& point : lane->points)
+    points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
+  // Walked once, in beat order.
+  std::vector<std::size_t> order(beats.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::sort(order.begin(), order.end(),
+            [&](std::size_t a, std::size_t b) { return beats[a] < beats[b]; });
+  std::vector<double> sorted;
+  for (const auto i : order) sorted.push_back(beats[i]);
+  const auto frames = nodes::framesToBeats(points, tempo, sorted, kBounceRate);
+  for (std::size_t i = 0; i < order.size(); ++i)
+    seconds[order[i]] = frames[i] / kBounceRate;
+  return seconds;
+}
+
 const char* kindWord(ProblemView::Kind kind) {
   return kind == ProblemView::Kind::Violation ? "violation" : "warning";
 }
@@ -217,6 +278,7 @@ ViewData readView(const Workspace& project, bool playing,
                                            static_cast<int>(signature.numerator),
                                            static_cast<int>(signature.denominator)});
     }
+    view.transport.tempoLane = tempoLaneView(project);
   }
   view.transport.playing = playing;
 
@@ -291,6 +353,7 @@ std::string serializeView(const ViewData& view) {
     text += "signature bar " + std::to_string(signature.bar) + " beat " +
             number(signature.beat) + " numerator " + std::to_string(signature.numerator) +
             " denominator " + std::to_string(signature.denominator) + '\n';
+  text += tempoLaneRecords(view.transport);
   for (const auto& meter : view.transport.levels)
     text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {

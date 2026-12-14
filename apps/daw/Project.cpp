@@ -10,6 +10,7 @@
 #include <typeinfo>
 #include <utility>
 
+#include "InstrumentControls.h"
 #include "InstrumentLevel.h"
 #include "Mixer.h"
 #include "Transport.h"
@@ -150,8 +151,9 @@ PortId portOf(const Graph& graph, NodeId boundary) {
   return static_cast<const BoundaryNode&>(graph.node(boundary)).port();
 }
 
-// The supernode around one soundfont node, which `load` fills, and its level
-// stage at `gain`.
+// The supernode around one soundfont node, which `load` fills, built with
+// control inputs on its face (InstrumentControls.h), and its level stage at
+// `gain`; and in the track a value source at each control's resting value.
 template <class Load>
 InstrumentPorts soundFontWrapper(Graph& track, const Load& load, float gain) {
   // The wrapper's contents are built first, so a file that fails leaves the
@@ -159,7 +161,7 @@ InstrumentPorts soundFontWrapper(Graph& track, const Load& load, float gain) {
   Graph inner;
   const auto midi = inner.addNode<BoundaryNode>(BoundaryDirection::Input,
                                                 PortType::event(subtype::Midi), "midi");
-  const auto font = inner.addNode<SoundFontNode>();
+  const auto font = inner.addNode<SoundFontNode>(SoundFontNode::Controls::kInputs);
   const auto audio = inner.addNode<BoundaryNode>(BoundaryDirection::Output,
                                                  PortType::audio(2), "audio");
   auto& sound = static_cast<SoundFontNode&>(inner.node(font));
@@ -169,9 +171,12 @@ InstrumentPorts soundFontWrapper(Graph& track, const Load& load, float gain) {
   inner.connect(midi, midiPort, font, sound.midiIn());
   PlainEdit edit{inner};
   levelStageWith(edit, font, sound.out(), audio, audioPort, gain);
+  const auto face = addControlFace(edit, font);
 
   const auto wrapper = track.addNode<Supernode>();
   static_cast<Supernode&>(track.node(wrapper)).inner() = std::move(inner);
+  PlainEdit outside{track};
+  addRestingSources(outside, wrapper, face);
   return InstrumentPorts{wrapper, midiPort, audioPort};
 }
 
@@ -271,6 +276,8 @@ NodeId insertTrack(Workspace& project, BuiltTrack built) {
   project.setAnnotation(track, kNameKey, built.name);
   project.setAnnotation(track, kOrderKey, std::to_string(built.order));
   project.setAnnotation({track}, built.instrument, kNoPort, kRoleKey, kInstrumentRole);
+  // An instrument's controls carry the clips' controllers from the start.
+  wireDefaultControllers(project, track);
   return track;
 }
 

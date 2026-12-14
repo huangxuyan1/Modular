@@ -43,6 +43,12 @@ std::string arrangementView(const ViewData& view) {
   const double tempo = view.tempo.value_or(0.0);
   std::string text = tempo > 0 ? "tempo " + formatNumber(tempo) + '\n' : "no tempo\n";
   if (view.tracks.empty()) text += "no tracks\n";
+  // Every clip's start in seconds, worked out at once.
+  std::vector<double> starts;
+  for (const auto& track : view.tracks)
+    for (const auto& clip : track.clips) starts.push_back(clip.start);
+  const auto seconds = secondsAt(view, starts);
+  std::size_t next = 0;
   for (const auto& track : view.tracks) {
     text += trackLine(track) + '\n';
     if (track.clips.empty()) text += "   no clips\n";
@@ -50,8 +56,8 @@ std::string arrangementView(const ViewData& view) {
       const auto length = formatNumber(bars.barsIn(clip.start, clip.length));
       text += "   " + std::to_string(clip.number) + ". " + idText(clip.id) + ' ' +
               clip.name + ": bar " + formatPosition(clip.start, bars);
-      if (tempo > 0)
-        text += " at " + formatThousandths(clip.start * 60.0 / tempo) + " s";
+      if (tempo > 0) text += " at " + formatThousandths(seconds[next]) + " s";
+      ++next;
       text += ", " + length + (length == "1" ? " bar" : " bars");
       // Where in its content the window begins, when not at the start.
       if (clip.offset != 0)
@@ -109,7 +115,8 @@ std::string controlValueText(const ControlView& control) {
 namespace {
 
 // "modulators none", or each modulator by number with its kind and settings:
-// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms".
+// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms, mod3
+// controller cc1".
 std::string modulatorsText(const ControlView& control) {
   if (control.modulators.empty()) return "modulators none";
   std::string text = "modulators ";
@@ -119,6 +126,8 @@ std::string modulatorsText(const ControlView& control) {
     if (modulator.kind == "follower")
       text += " attack " + formatNumber(modulator.attack) + " ms release " +
               formatNumber(modulator.release) + " ms";
+    else if (modulator.kind == "controller")
+      text += ' ' + modulator.controller;
     else
       text += ' ' + modulator.wave;
   }

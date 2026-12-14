@@ -317,9 +317,15 @@ the timer, so there is no cycle and the kernel is unchanged.
 | `position()` | The beat heard at the end of the last block, or where the last stop left it, or the beat last set |
 | `setPosition(beat)` | Sets what `position()` reports until a block runs: the app's word for what is heard next, such as the timer's beat before Play or a seek while playing. Sends nothing |
 | `kShortestRange` | 1/16 beat, the shortest range |
+| `tempoLine()` / `setTempoLine(points)` | The tempo line: `LinePoint`s ([the line node](#the-line-node)) whose values are tempos in beats per minute; none when empty |
+| `tempoLineOn()` / `setTempoLineOn(on)` | The line's switch: a line switched off is kept and not played. On by default |
+| `playsTempoLine()` | The line has points and is switched on, so its tempo is heard rather than the timer's |
+| `checkTempoLine(points)` | Static: throws unless the points are none, or a line whose every tempo is finite and positive |
+| `framesToBeat(tempo, beat, sampleRate)` | The frames after a play from beat 0 on frame 0 at which a beat falls, not rounded: through the tempo line's steps while it plays, at `tempo`, the timer's, otherwise |
 
-- **Off.** Every anchor passes through unchanged, so a graph with the loop off renders
-  the same bytes as the same graph without it.
+- **Off.** With no tempo line, or its line switched off, every anchor passes through
+  unchanged, so a graph with the loop off renders the same bytes as the same graph
+  without it.
 - **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
   the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
   frame on which a clip would send a note at the end's beat. Each pass starts from the
@@ -343,15 +349,49 @@ the timer, so there is no cycle and the kernel is unchanged.
   each computed from the last, so the shortest range is about meaning, not exactness. A
   pass is at least one frame whatever the tempo, so the node always moves on; that floor
   matters only where the range is shorter than a frame.
-- **Edits.** The range and the switch are authored and set between blocks, as every edit
-  is; the next block uses them.
+- **The tempo line** (automation ticket 08,
+  `.scratch/automation/issues/08-the-tempo-lane.md`). The timer keeps the tempo set by
+  hand and counts by it; while the line plays, the node sends the line's tempo instead,
+  as tempo steps, each an ordinary `Tempo` anchor
+  ([ADR-0012](adr/0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)),
+  worked out by `TempoSteps` in the same header. An anchor that starts the node, the
+  timer's `PlayFrom`, a `Place` while it follows nothing, or a wrap, goes out at the
+  line's tempo at its beat, and the grid counts from its frame. From the anchor in force
+  (F, B, T), the next step is the first point after B, on its beat's frame
+  `F + round((beat − B) × frames per beat)`, as a tempo anchor at that beat exactly and
+  the line's tempo there; or, sooner, inside a straight or curved segment between two
+  different tempos, the next frame of the grid after F, every millisecond's worth of
+  frames rounded (48 at 48 kHz), at the beat that frame falls on under T and the line's
+  tempo at that beat. A point wins a frame it shares with the grid; a held segment, and
+  one between two equal tempos, steps only on its points. No node that follows the beat
+  changes, nothing depends on how frames are cut into blocks, every pass of a loop over
+  a tempo change steps alike, and a seek lands at the line's tempo. The timer's `Tempo`
+  anchors are not sent while the line plays. Once the node has sent a tempo of its own
+  it sends the timer's `Tempo`, `Stop` and `Place` anchors at the beat heard, at its own
+  tempo for `Stop` and `Place`, as after a wrap. `framesToBeats(line, tempo, beats,
+  sampleRate)` and `framesToBeat` walk the same steps from beat 0 on frame 0, for an
+  app's seconds and a song's length, once for beats in ascending order, no further
+  than 2^30 frames, over six hours at 48 kHz, and not past a step that does not move
+  the beat, so the walk ends whatever tempos a file holds.
+- **Edits.** The range, the switch, the tempo line and its switch are authored and set
+  between blocks, as every edit is; the next block uses them. When the tempo line or its
+  switch changed, a node that runs finds the tempo again on the next block's first
+  frame, after the timer's anchors on that frame: it sends a `Tempo` anchor at the beat
+  heard there, at the line's tempo at that beat, or the timer's while the line does not
+  play, if that tempo differs from the one in force or a step the edit made would fall
+  before that frame. So the line switched off with a change of the timer's tempo sends
+  the timer's anchor alone.
 - **Across Engines.** A new Engine is a new stream, as for the timer: the node follows
   again from the next `PlayFrom`. `position()` outlasts the Engine.
 - **Refusals.** A range that does not start at a finite beat from zero, or whose end is
   not at least 1/16 beat after its start, throws `std::invalid_argument` and changes
-  nothing. `process()` does not throw; an unusable anchor passes through unchanged.
-- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position;
-  see [the timeline representation](graph-persistence.md#timeline-representation).
+  nothing; so does a tempo line `checkLine` refuses, or one with a tempo that is not
+  finite and positive. `process()` does not throw; an unusable anchor passes through
+  unchanged.
+- **Saving.** `modular.loop/1` saves the range and the switch, not the heard position,
+  for a node with no tempo line and its line switched on; `modular.loop/2` adds the
+  tempo line and its switch; see
+  [the timeline representation](graph-persistence.md#timeline-representation).
 
 ## EventMergeNode
 
@@ -813,9 +853,11 @@ that same commit as well.
 ### Control inputs
 
 A node built with `SoundFontNode::Controls::kInputs` has seven `value<float>` inputs
-after `midi`, and follows them. A node built without them, as `midi_cli`, the web
-render and every project saved before automation build it, has none and plays exactly
-as before: every controller held at its power-on value and the pedal not followed.
+after `midi`, and follows them. The DAW builds every new soundfont instrument so, and
+gives an older one a node with them at `track sound` ([daw.md](daw.md#the-instruments-controls)).
+A node built without them, as `midi_cli`, the graph editor, the web render and every
+project saved before automation build it, has none and plays exactly as before: every
+controller held at its power-on value and the pedal not followed.
 
 | Input | `Control` | Units and range | Rests at |
 | --- | --- | --- | --- |
@@ -970,6 +1012,7 @@ them on its own frame and a gain at the chain's end starts its ramp there.
 | `SelectNode(graph, pick)` | `first`, `second` in; `out` | Passes the input its switch picks, byte for byte, with its steps |
 | `SumNode(graph, inputCount)` | `in` ×n in; `out` | The first input, plus each other in input order; steps wherever an input steps |
 | `DecibelsToGainNode(graph)` | `decibels` in; `gain` out | 10^(dB / 20), held at +6 dB; minus infinity and a non-number give 0; turns each step |
+| `ProductNode(graph)` | `in`, `by` in; `out` | `in` times `by`, worked out in double; a zero is +0; steps wherever either steps |
 
 - **The select.** Its switch, `SelectNode::Pick::First` or `Second`, is a setting, set
   between blocks with `setPick` as every edit is, and saved. The input it picks passes
@@ -989,6 +1032,12 @@ them on its own frame and a gain at the chain's end starts its ramp there.
   gain itself for a level in decibels calls the same function, so a gain fed straight
   and one fed through the node are heard the same. A step in decibels becomes a step
   of the factor on the same frame.
+- **The product** (automation ticket 09). `ProductNode::productOf(value, by)` is what
+  it writes: the two floats multiplied in double and written as a float, a zero always
+  as +0, so a product with 0 added to a sum passes the sum's other inputs bit for bit.
+  The DAW multiplies a [controller node](#controller-node)'s signal by a modulation's
+  depth with one; a signal of a whole value as a share of its span, 127 or 8192, times
+  that span comes back to the whole value exactly.
 - **Saving.** Their codecs are in `valueCodecs()`, outside `primitiveCodecs()` for the
   soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#value-representation).
@@ -1135,14 +1184,68 @@ value source; the DAW makes them a control's modulators
   signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
   to that frame's magnitude: the attack's time toward a louder one, the release's toward
   a quieter one, 10 ms and 150 ms by default and from 0 to 10000 ms, a time of 0 taking
-  it at once. They are settings, `setAttack` and `setRelease` between blocks; each
-  refuses a time out of range, changing nothing. At each anchor that starts it the
-  envelope starts at rest, 0, before that frame's sample, so a bounce does not depend
-  on what was played before it. While stopped it neither hears nor moves.
+  it at once. They are settings, `setAttack` and `setRelease` between blocks, which
+  the DAW's `mod attack` and `mod release` call; each refuses a time out of range,
+  changing nothing, and a change is taken from the next block's first frame. At each
+  anchor that starts it the envelope starts at rest, 0, before that frame's sample, so
+  a bounce does not depend on what was played before it. While stopped it neither
+  hears nor moves.
 - **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
   the soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
   the envelope and what they write are execution state and never saved.
+
+## Controller node
+
+Status: automation ticket 09 (`.scratch/automation/issues/09-controllers-reach-the-instrument.md`).
+
+`ControllerNode(graph, followed)`, in `modular/nodes/ControllerNode.h`, header-only,
+follows controllers in the MIDI on its `midi` input, each on a value output of its own,
+so that whatever a value wire feeds can move with a clip's pedal, mod wheel or pitch
+bend. The DAW feeds it a track's clips through their merge and makes each output a
+control's modulation through a [product](#value-nodes) with a depth
+([daw.md](daw.md#the-instruments-controls)). It knows no DAW word.
+
+| Ports | Behavior |
+| --- | --- |
+| `transport` event, `midi` event in; one `out` per controller followed, named as it is | Each followed controller's signal, stepping on each message's frame |
+
+- **Controllers.** A control change, `cc0` to `cc127`, the pitch bend, `pitch-bend`,
+  and the channel pressure, `pressure`: places 0 to 127, `kPitchBend` (128) and
+  `kPressure` (129). `ControllerNode::nameOf` and `controllerNamed` spell them, as the
+  DAW's clip commands and the codec do; `cc064` and `cc128` name none.
+- **Signals.** A controller's signal is its value less its resting value, as a share of
+  its span, 127, or 8192 for the pitch bend, worked out in double and written as a
+  float, so it runs within -1 and 1: `signalOf(controller, value)`. A controller rests
+  at General MIDI's power-on value: `cc7` at 100, `cc10` at 64, `cc11` at 127, the
+  pitch bend at its centre and every other at 0, so its signal at rest is 0. `cc64`,
+  the sustain pedal, is followed as a switch, 0 below 64 and 1 from 64, as SoundFont
+  2.04 section 9.2 reads it. A pitch bend's value is its 14 bits less 8192.
+- **Every channel alike.** It follows a controller on every channel alike, as the
+  soundfont node plays every channel alike, and the latest message wins, of several on
+  one frame the last. A message that is no well-formed control change, pitch bend or
+  channel pressure, a note included, moves nothing.
+- **Steps.** Each message of a followed controller is a step on its own frame. Each
+  output holds from a block's first frame what its controller held at the end of the
+  block before, so where it steps never depends on how frames are cut into blocks.
+- **Back to rest at an anchor.** It follows its `transport` input with a
+  [transport follower](#the-transport-follower): at each anchor that starts it following
+  (Play, a seek, a loop's wrap), every controller goes back to rest on that frame
+  before the messages there, so a passage never inherits what an earlier play left, and
+  a clip's chase on that frame sets what came before. As the value wire keeps the last
+  step on a frame, a controller rest and chased again on one frame never steps there.
+  It takes a message whether or not it follows: a stop leaves every controller where it
+  is.
+- **Following.** The controllers it follows are a setting, in its outputs' order.
+  `follow(controller)` adds one, on a new output after the others, edit-only; it refuses
+  a controller that is none or one it follows already. `graph.removePort()` takes one
+  off with its output, unless it is wired, and `reinsertPort()` puts it back where it
+  was. It keeps every controller's value, followed or not, so one it starts following
+  while the song plays starts from where the music has it.
+- **Saving.** Its codec is in `controllerCodecs()`, outside `primitiveCodecs()` for the
+  soundfont codec's reason; see
+  [graph-persistence.md](graph-persistence.md#controller-representation). What its
+  controllers hold is execution state and never saved.
 
 ## MainOutputNode
 
