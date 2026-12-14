@@ -147,6 +147,19 @@ void removeModulators(Workspace& project, NodeId track, const Control& control,
 bool setWave(Workspace& project, NodeId track, const Control& control,
              std::size_t number, nodes::LfoNode::Wave wave);
 
+// A follower's two times, and their words: "attack", "release".
+enum class FollowerTime { Attack, Release };
+const char* followerTimeName(FollowerTime time);
+
+// Sets the attack or the release of the control's modulator numbered so, a
+// follower, in milliseconds: a value change, a setting of the node, taken from
+// the next block. Returns whether it changed anything. Throws, changing
+// nothing, for a number the control has no modulator for, for an LFO, which
+// has neither, and for a time the follower does not take, from 0 to
+// EnvelopeFollowerNode::kLongest.
+bool setFollowerTime(Workspace& project, NodeId track, const Control& control,
+                     std::size_t number, FollowerTime time, double milliseconds);
+
 // Whether the control's wire leads into the track's instrument: its input is
 // the instrument's or inside it, or its input's node feeds the instrument
 // through the track's wires. A follower hears that instrument, so it may not

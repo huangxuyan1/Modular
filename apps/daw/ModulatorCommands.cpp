@@ -1,8 +1,10 @@
 #include "ModulatorCommands.h"
 
 #include <algorithm>
+#include <charconv>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 
 #include "Controls.h"
 #include "Mixer.h"
@@ -12,6 +14,7 @@
 namespace modular::daw {
 namespace {
 
+using nodes::EnvelopeFollowerNode;
 using nodes::LfoNode;
 
 void expect(const std::vector<std::string>& words, std::size_t count, const char* usage) {
@@ -127,6 +130,35 @@ std::string modWave(Workspace& project, const std::vector<std::string>& words,
          LfoNode::nameOf(*wave) + '\n';
 }
 
+// `mod attack` and `mod release`: a follower's time in milliseconds.
+std::string modTime(Workspace& project, const std::vector<std::string>& words,
+                    const TrackFinder& findTrack, FollowerTime time) {
+  expect(words, 6, time == FollowerTime::Attack ? kModAttackUsage : kModReleaseUsage);
+  const auto track = findTrack(words[2]);
+  const auto control = controlFor(project, track, words[3]);
+  const auto name = nameOf(project, {}, track);
+  const auto number = wholeNumber<std::size_t>(words[4]);
+  if (!number)
+    throw std::invalid_argument("mod: a modulator is a number such as 2: " + words[4]);
+  const std::string what = followerTimeName(time);
+  // A plain decimal and nothing else: digits first and no exponent, so no
+  // "nan", "inf", "+1" or "1e3", and none too large for a double.
+  const auto& text = words[5];
+  double milliseconds = 0;
+  const auto end = text.data() + text.size();
+  const auto read =
+      std::from_chars(text.data(), end, milliseconds, std::chars_format::fixed);
+  const bool isNumber = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
+                        read.ec == std::errc{} && read.ptr == end;
+  if (!isNumber || !EnvelopeFollowerNode::validTime(milliseconds))
+    throw std::invalid_argument("mod: " + what + " is from 0 to " +
+                                formatNumber(EnvelopeFollowerNode::kLongest) +
+                                " ms: " + text);
+  setFollowerTime(project, track, control, *number, time, milliseconds);
+  return name + ' ' + modulatorName(control, *number) + ' ' + what + ' ' +
+         formatNumber(milliseconds) + " ms\n";
+}
+
 } // namespace
 
 std::string modCommand(Workspace& project, const std::vector<std::string>& words,
@@ -135,6 +167,8 @@ std::string modCommand(Workspace& project, const std::vector<std::string>& words
   if (sub == "add") return modAdd(project, words, findTrack);
   if (sub == "remove") return modRemove(project, words, findTrack);
   if (sub == "wave") return modWave(project, words, findTrack);
+  if (sub == "attack") return modTime(project, words, findTrack, FollowerTime::Attack);
+  if (sub == "release") return modTime(project, words, findTrack, FollowerTime::Release);
   throw std::invalid_argument(std::string("usage: ") + kModUsage);
 }
 
