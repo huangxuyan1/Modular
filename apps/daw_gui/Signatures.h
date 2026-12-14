@@ -85,6 +85,8 @@ class Grid {
 public:
   enum class Kind { Off, Notes, Beats, Bars };
 
+  // No grid, in 4/4.
+  Grid() : Grid(Bars(), Kind::Off, 0) {}
   // No grid: a position is the beat to a thousandth, as fine as one is typed.
   static Grid off(Bars bars);
   // A line every `length` beats from each bar's start.

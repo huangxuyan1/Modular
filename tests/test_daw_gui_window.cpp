@@ -425,7 +425,8 @@ float centre(const daw_gui::Area& area) { return area.x + area.width / 2; }
 
 // What the transport bar's counter reads for the playhead's position.
 std::string counterOf(const Console& console) {
-  return daw_gui::counterText(*console.view().transport.position);
+  return daw_gui::counterText(*console.view().transport.position,
+                              daw_gui::barsOf(console.view()));
 }
 
 } // namespace
@@ -2415,7 +2416,7 @@ TEST_CASE("a four-note phrase drawn in an empty clip reads back as the phrase") 
   const std::string shown = roll.toolkit.frame(roll.window);
   CHECK(contains(shown, "phrase on Keys"));
   CHECK(contains(shown, "0 other messages, not editable here"));
-  CHECK(roll.window.pianoRoll().snap() == 0.25);
+  CHECK(roll.window.pianoRoll().snap() == daw_gui::kStartSnap);
 
   // A click draws a grid step; a drag stretches the note along the grid.
   roll.click(roll.x(4.1), roll.y(60));
@@ -2661,19 +2662,19 @@ TEST_CASE("the snap is chosen in the bar; with it off, notes go where the pointe
   const auto field = phrase.window.pianoRoll().snapField();
   phrase.toolkit.click(phrase.window, centre(field), middle(field));
   phrase.toolkit.clickItem(phrase.window, "##Combo_00", "Off");
-  CHECK(phrase.window.pianoRoll().snap() == 0);
+  CHECK(phrase.window.pianoRoll().snap().kind == daw_gui::Grid::Kind::Off);
   // The snap is the window's: nothing was sent to choose it.
   CHECK(phrase.sent().size() == sentBefore);
   // The pointer at a whole pixel near beat 10.37, as the toolkit reads it: the
   // note starts at the beat under it, to a thousandth, off the old grid.
   const float x = std::round(phrase.x(10.37));
   const auto& timeline = phrase.window.pianoRoll().roll().timeline;
-  const double beat = daw_gui::snapTo(timeline.beat(x), 0);
+  const double beat = daw_gui::Grid::off(daw_gui::Bars()).nearest(timeline.beat(x));
   CHECK(std::abs(beat - 10.37) < 0.01);
   CHECK(std::fmod(beat, 0.25) != 0);
   phrase.click(x, phrase.y(60));
   CHECK(phrase.sent().back() ==
-        phrase.line("add", daw_gui::positionText(beat) + " 0.125 60"));
+        phrase.line("add", daw_gui::positionText(beat, daw_gui::Bars()) + " 0.125 60"));
   CHECK_FALSE(phrase.console.entries().back().failed);
 }
 
@@ -3357,6 +3358,18 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   REQUIRE(studio.console.view().transport.loop);
   CHECK(studio.console.view().transport.loop->on);
 
+  // A waltz from bar 9, set from the signature lane's menu, then dragged to
+  // bar 11.
+  const float signatures = middle(window.arrangement().frame.signatureLane);
+  toolkit.rightClick(window, studio.beatX(33.5), signatures);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
+  studio.finish();
+  CHECK(studio.last() == "signature 9 3/4");
+  studio.drag({{studio.beatX(32) + 5, signatures},
+               {studio.beatX(36) + 5, signatures},
+               {studio.beatX(40.2) + 5, signatures}});
+  CHECK(studio.last() == "signature move 9 11");
+
   // A seek; then Ctrl+S saves through the chooser, and the File menu bounces.
   studio.click(studio.beatX(9.5), studio.ruler());
   CHECK(studio.last() == "seek 3:2");
@@ -3770,7 +3783,7 @@ TEST_CASE("the playhead let go on the ruler stays there while its seek runs, and
   // Everywhere the playhead shows: on the arrangement, in the piano roll and
   // on the counter.
   const auto shows = [&](const std::string& drawn, double beat) {
-    CHECK(contains(drawn, daw_gui::counterText(beat)));
+    CHECK(contains(drawn, daw_gui::counterText(beat, daw_gui::Bars())));
     CHECK(playheadAt(drawnBy("##arrangement"), arrangement.timeline.x(beat)));
     CHECK(playheadAt(drawnBy("##bottom/##roll"),
                      window.pianoRoll().roll().timeline.x(beat)));
@@ -3802,7 +3815,7 @@ TEST_CASE("the playhead let go on the ruler while playing stays there, and the "
   const auto& arrangement = window.arrangement();
   const float ruler = middle(arrangement.frame.ruler);
   const auto shows = [&](const std::string& drawn, double beat) {
-    CHECK(contains(drawn, daw_gui::counterText(beat)));
+    CHECK(contains(drawn, daw_gui::counterText(beat, daw_gui::Bars())));
     CHECK(playheadAt(drawnBy("##arrangement"), arrangement.timeline.x(beat)));
     CHECK(playheadAt(drawnBy("##bottom/##roll"),
                      window.pianoRoll().roll().timeline.x(beat)));
@@ -4234,4 +4247,251 @@ TEST_CASE("the Loop box, a tempo, a velocity and a name show what was sent while
   });
   sent("clip rename " + phrase.keys + ' ' + phrase.clipId + " \"verse\"");
   CHECK(console.view().transport.playing == playing);
+}
+
+// --- time signatures in the window --------------------------------------------------
+
+namespace {
+
+// Whether a line was drawn down through x in exactly that colour: its points
+// lie within a pixel and a half of x and reach at least ten pixels down.
+bool lineDownAt(const ImDrawList& drawn, ImU32 colour, float x) {
+  float top = 1e9f, foot = -1e9f;
+  for (const ImDrawVert& point : drawn.VtxBuffer) {
+    if (point.col != colour || std::abs(point.pos.x - x) > 1.5f) continue;
+    top = std::min(top, point.pos.y);
+    foot = std::max(foot, point.pos.y);
+  }
+  return foot - top >= 10;
+}
+
+// Where everything on the timeline lies, in beats: each clip's window and its
+// notes, the loop's range and the playhead.
+std::string placesOf(const modular::daw::ViewData& view) {
+  std::string text;
+  for (const auto& track : view.tracks)
+    for (const auto& clip : track.clips) {
+      text += "clip " + std::to_string(clip.start) + ' ' + std::to_string(clip.length) +
+              ' ' + std::to_string(clip.offset);
+      for (const auto& note : clip.notes) text += ' ' + std::to_string(note.start);
+      text += '\n';
+    }
+  if (view.transport.loop)
+    text += "loop " + std::to_string(view.transport.loop->start) + ' ' +
+            std::to_string(view.transport.loop->end) + '\n';
+  if (view.transport.position)
+    text += "playhead " + std::to_string(*view.transport.position) + '\n';
+  return text;
+}
+
+// The view data's time signatures: beat, numerator and denominator.
+std::vector<std::array<double, 3>> signaturesOf(const Console& console) {
+  std::vector<std::array<double, 3>> list;
+  for (const auto& each : console.view().transport.signatures)
+    list.push_back({each.beat, static_cast<double>(each.numerator),
+                    static_cast<double>(each.denominator)});
+  return list;
+}
+using Signatures = std::vector<std::array<double, 3>>;
+
+} // namespace
+
+TEST_CASE("a signature set from the lane's menu is one line; nothing on the timeline "
+          "moves, and undo takes it back") {
+  Roll roll;
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  roll.run("loop 3 6");
+  roll.run("seek 2:3");
+  const std::string before = placesOf(roll.console.view());
+  const float lane = middle(window.arrangement().frame.signatureLane);
+  const auto x = [&](double beat) { return window.arrangement().timeline.x(beat); };
+  CHECK(contains(toolkit.frame(window), "Signature"));
+
+  // Anywhere in bar 9: its menu sets the bar's signature.
+  toolkit.rightClick(window, x(34.5), lane);
+  CHECK(contains(toolkit.frame(window), "Bar 9"));
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature 9 3/4");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}});
+  CHECK(placesOf(roll.console.view()) == before);
+  CHECK(contains(toolkit.frame(window), "3/4"));
+
+  // On the change, its menu changes it; the ticked signature sends nothing.
+  const auto sent = roll.sent().size();
+  toolkit.rightClick(window, x(32) + 4, lane);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
+  roll.finish();
+  CHECK(roll.sent().size() == sent);
+  toolkit.rightClick(window, x(32) + 4, lane);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "7/8");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature 9 7/8");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 7, 8}});
+
+  // Undo takes back one gesture at a time.
+  toolkit.key(window, ImGuiKey_Z, true);
+  roll.finish();
+  CHECK(roll.sent().back() == "undo");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}});
+  toolkit.key(window, ImGuiKey_Z, true);
+  roll.finish();
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}});
+  CHECK(placesOf(roll.console.view()) == before);
+  for (const auto& entry : roll.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("Remove in the lane's menu removes a change; the first stays") {
+  Roll roll;
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  roll.run("signature 9 3/4");
+  const float lane = middle(window.arrangement().frame.signatureLane);
+  const auto x = [&](double beat) { return window.arrangement().timeline.x(beat); };
+  toolkit.rightClick(window, x(32) + 4, lane);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "Remove");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature remove 9");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}});
+  roll.run("undo");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}});
+}
+
+TEST_CASE("a change dragged along the lane lands on a bar line and sends one move") {
+  Roll roll;
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  roll.run("signature 9 3/4");
+  roll.run("signature 13 6/8");
+  REQUIRE(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}, {44, 6, 8}});
+  const std::string before = placesOf(roll.console.view());
+  const float lane = middle(window.arrangement().frame.signatureLane);
+  const auto x = [&](double beat) { return window.arrangement().timeline.x(beat); };
+
+  // Held, it shows where it would land: the bar line nearest, of the 3/4's.
+  toolkit.press(window, x(44) + 5, lane);
+  toolkit.move(window, x(41) + 5, lane);
+  toolkit.move(window, x(38.4) + 5, lane);
+  CHECK(window.signatureDrag().dragging());
+  CHECK(window.signatureDrag().to() == 38);
+  // Space and Delete do nothing meanwhile.
+  const auto sent = roll.sent().size();
+  toolkit.key(window, ImGuiKey_Space);
+  CHECK(roll.sent().size() == sent);
+  // Let go, it stays where it landed while its line waits.
+  roll.console.hold(true);
+  toolkit.release(window);
+  toolkit.frame(window);
+  CHECK(window.signatureDrag().pending());
+  CHECK(window.signatureDrag().to() == 38);
+  roll.console.hold(false);
+  roll.finish();
+  CHECK(roll.sent().back() == "signature move 13 11");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}, {38, 6, 8}});
+  CHECK(placesOf(roll.console.view()) == before);
+  // Read back, the next frame draws the view data's.
+  toolkit.frame(window);
+  CHECK_FALSE(window.signatureDrag().pending());
+
+  // Escape cancels a drag; the first change does not move; a click is no drag.
+  toolkit.press(window, x(38) + 5, lane);
+  toolkit.move(window, x(47) + 5, lane);
+  toolkit.key(window, ImGuiKey_Escape);
+  toolkit.release(window);
+  roll.drag({{x(0) + 3, lane}, {x(4) + 3, lane}, {x(8) + 3, lane}});
+  roll.click(x(38) + 5, lane);
+  CHECK(roll.sent().back() == "signature move 13 11");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}, {38, 6, 8}});
+
+  toolkit.key(window, ImGuiKey_Z, true);
+  roll.finish();
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {32, 3, 4}, {44, 6, 8}});
+}
+
+TEST_CASE("a double click on the lane opens the bar's signature for typing") {
+  Roll roll;
+  auto& toolkit = roll.toolkit;
+  auto& window = roll.window;
+  const float lane = middle(window.arrangement().frame.signatureLane);
+  const auto x = [&](double beat) { return window.arrangement().timeline.x(beat); };
+
+  // Typed and entered, at bar 6; what is not a digit or a slash is not typed.
+  toolkit.doubleClick(window, x(21), lane);
+  toolkit.retype(window, "7/8 ok");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature 6 7/8");
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {20, 7, 8}});
+
+  // Escape, or nothing typed, sends nothing.
+  const auto sent = roll.sent().size();
+  toolkit.doubleClick(window, x(9), lane);
+  toolkit.characters(window, "5/4");
+  toolkit.key(window, ImGuiKey_Escape);
+  toolkit.doubleClick(window, x(9), lane);
+  toolkit.key(window, ImGuiKey_Enter);
+  roll.finish();
+  CHECK(roll.sent().size() == sent);
+
+  // A signature the session refuses is its error, and changes nothing.
+  toolkit.doubleClick(window, x(20) + 4, lane);
+  toolkit.retype(window, "3/5");
+  roll.finish();
+  CHECK(roll.sent().back() == "signature 6 3/5");
+  CHECK(roll.console.entries().back().failed);
+  CHECK(signaturesOf(roll.console) == Signatures{{0, 4, 4}, {20, 7, 8}});
+}
+
+TEST_CASE("the ruler, the counter and the piano roll's ruler count bars through the "
+          "signatures") {
+  Roll roll;
+  roll.open(0, "riff");
+  roll.run("signature 3 3/4");
+  roll.run("seek 4:2");
+  REQUIRE(*roll.console.view().transport.position == 12);
+  const std::string drawn = roll.toolkit.frame(roll.window);
+  CHECK(contains(drawn, "4.2.1"));
+  const ImU32 barLine = ImGui::GetColorU32(ImGuiCol_Separator);
+  const auto& arrangement = roll.window.arrangement().timeline;
+  const auto& piano = roll.window.pianoRoll().roll().timeline;
+  // Bars 3, 4 and 5 start at beats 8, 11 and 14; beat 12 is no bar line.
+  for (const double beat : {8.0, 11.0, 14.0}) {
+    CHECK_MESSAGE(lineDownAt(drawnBy("##arrangement"), barLine, arrangement.x(beat)),
+                  beat);
+    CHECK_MESSAGE(lineDownAt(drawnBy("##bottom/##roll"), barLine, piano.x(beat)), beat);
+  }
+  CHECK_FALSE(lineDownAt(drawnBy("##arrangement"), barLine, arrangement.x(12)));
+  CHECK_FALSE(lineDownAt(drawnBy("##bottom/##roll"), barLine, piano.x(12)));
+
+  // A click on the ruler seeks to the beat under it, counted in the bar.
+  const auto& view = roll.window.arrangement();
+  roll.click(view.timeline.x(15.6), middle(view.frame.ruler));
+  CHECK(roll.sent().back() == "seek 5:2");
+  CHECK(*roll.console.view().transport.position == 15);
+  CHECK(contains(roll.toolkit.frame(roll.window), "5.2.1"));
+}
+
+TEST_CASE("in 6/8 the counter, the ruler's seek and a note's place count eighths") {
+  Roll roll;
+  roll.open(0, "riff");
+  roll.run("signature 2 6/8");
+  // Bar 2 starts at beat 4 and holds six eighths: its fourth starts at 5.5.
+  roll.run("seek 2:4");
+  REQUIRE(*roll.console.view().transport.position == 5.5);
+  CHECK(contains(roll.toolkit.frame(roll.window), "2.4.1"));
+  const auto& view = roll.window.arrangement();
+  // Bar lines at 4, 7 and 10; 8 is none.
+  const ImU32 barLine = ImGui::GetColorU32(ImGuiCol_Separator);
+  for (const double beat : {4.0, 7.0, 10.0})
+    CHECK_MESSAGE(lineDownAt(drawnBy("##arrangement"), barLine, view.timeline.x(beat)),
+                  beat);
+  CHECK_FALSE(lineDownAt(drawnBy("##arrangement"), barLine, view.timeline.x(8)));
+  // A click a third of the way into the fifth eighth of bar 2 seeks to its start.
+  roll.click(view.timeline.x(6.15), middle(view.frame.ruler));
+  CHECK(roll.sent().back() == "seek 2:5");
+  CHECK(*roll.console.view().transport.position == 6);
+  CHECK(contains(roll.toolkit.frame(roll.window), "2.5.1"));
+  for (const auto& entry : roll.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
 }

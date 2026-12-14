@@ -174,23 +174,26 @@ RollHit hitRoll(const RollView& view, const ClipView& clip, float x, float y) {
 }
 
 const std::vector<SnapChoice>& snapChoices() {
+  using Kind = Grid::Kind;
   static const std::vector<SnapChoice> choices{
-      {"Off", 0.0},   {"1/32", 0.125}, {"1/16", 0.25}, {"1/8", 0.5},
-      {"Beat", 1.0},  {"Bar", 4.0}};
+      {"Off", {Kind::Off, 0}},         {"1/32", {Kind::Notes, 0.125}},
+      {"1/16", {Kind::Notes, 0.25}},   {"1/8", {Kind::Notes, 0.5}},
+      {"Beat", {Kind::Beats, 0}},      {"Bar", {Kind::Bars, 0}}};
   return choices;
 }
 
-double snapTo(double beat, double snap) {
-  if (snap <= 0) return std::max(0.0, thousandth(beat));
-  return std::max(0.0, std::round(beat / snap) * snap);
+Grid snapGrid(const Snap& snap, const Bars& bars) {
+  switch (snap.kind) {
+  case Grid::Kind::Notes:
+    return Grid::notes(bars, snap.length);
+  case Grid::Kind::Beats:
+    return Grid::beats(bars);
+  case Grid::Kind::Bars:
+    return Grid::bars(bars);
+  default:
+    return Grid::off(bars);
+  }
 }
-
-double snapBelow(double beat, double snap) {
-  if (snap <= 0) return std::max(0.0, thousandth(beat));
-  return std::max(0.0, std::floor(beat / snap) * snap);
-}
-
-double shortestNote(double snap) { return snap > 0 ? snap : 0.125; }
 
 std::string keyName(int key) {
   static const char* const names[] = {"C",  "C#", "D",  "D#", "E",  "F",
@@ -233,14 +236,16 @@ std::string noteNumbersText(std::vector<std::size_t> numbers) {
   return text;
 }
 
-std::string noteAddLine(NodeId track, NodeId clip, double beat, double length, int key) {
-  return "note add " + idText(track) + ' ' + idText(clip) + ' ' + positionText(beat) +
-         ' ' + numberText(length) + ' ' + std::to_string(key);
+std::string noteAddLine(NodeId track, NodeId clip, double beat, double length, int key,
+                        const Bars& bars) {
+  return "note add " + idText(track) + ' ' + idText(clip) + ' ' +
+         positionText(beat, bars) + ' ' + numberText(length) + ' ' + std::to_string(key);
 }
 
 std::string noteMoveLine(NodeId track, NodeId clip,
-                         const std::vector<std::size_t>& numbers, double beat, int key) {
-  return noteWords("move", track, clip, numbers) + ' ' + positionText(beat) + ' ' +
+                         const std::vector<std::size_t>& numbers, double beat, int key,
+                         const Bars& bars) {
+  return noteWords("move", track, clip, numbers) + ' ' + positionText(beat, bars) + ' ' +
          std::to_string(key);
 }
 
@@ -326,7 +331,7 @@ void NoteSelection::keepOnly(const ClipView& clip) {
 
 void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
                      NoteSelection& selection, float x, float y, bool modifier,
-                     double snap) {
+                     const Grid& grid) {
   *this = NoteDrag{};
   const RollHit hit = hitRoll(view, clip, x, y);
   const bool onNote =
@@ -338,7 +343,7 @@ void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
   }
   track_ = track;
   clip_ = clip;
-  snap_ = snap;
+  grid_ = grid;
   pressX_ = x;
   pressY_ = y;
   pressBeat_ = beat_ = hit.beat;
@@ -363,8 +368,8 @@ void NoteDrag::press(const RollView& view, NodeId track, const ClipView& clip,
   }
   selection.clear();
   kind_ = Kind::Draw;
-  start_ = std::max(snapBelow(hit.beat, snap), origin);
-  length_ = shortestNote(snap);
+  start_ = std::max(grid.down(hit.beat), origin);
+  length_ = grid.step(start_);
   key_ = hit.key;
 }
 
@@ -375,9 +380,8 @@ void NoteDrag::move(const RollView& view, float x, float y) {
   beat_ = view.timeline.beat(x);
   pointerKey_ = std::clamp(view.keys.key(y), 0, kHighestKey);
   const double origin = contentOrigin(clip_);
-  const double shortest = shortestNote(snap_);
   if (kind_ == Kind::Draw) {
-    length_ = std::max(snapTo(beat_, snap_) - start_, shortest);
+    length_ = std::max(grid_.nearest(beat_) - start_, grid_.step(start_));
     return;
   }
   if (kind_ == Kind::Box) return;
@@ -393,15 +397,16 @@ void NoteDrag::move(const RollView& view, float x, float y) {
     highest = std::max(highest, note.key);
   }
   if (kind_ == Kind::Move) {
-    const double to = snapTo(grabbedStart + beat_ - pressBeat_, snap_);
+    const double to = grid_.nearest(grabbedStart + beat_ - pressBeat_);
     beats_ = thousandth(std::max(to - grabbedStart, -earliest));
     keys_ = std::clamp(pointerKey_ - grabbed.key, -lowest, kHighestKey - highest);
     return;
   }
   // Resize: the pressed note's end to the grid line nearest the pointer, and
-  // the others by the same change, none shorter than a grid step unless it
-  // already was.
-  const double length = std::max(snapTo(beat_, snap_) - grabbedStart, shortest);
+  // the others by the same change, none shorter than a grid step, the step
+  // where the pressed note starts, unless it already was.
+  const double shortest = grid_.step(grabbedStart);
+  const double length = std::max(grid_.nearest(beat_) - grabbedStart, shortest);
   double change = length - grabbed.length;
   if (numbers_.size() > 1)
     change = std::max(change, std::min(0.0, shortest - shortestSelected));
@@ -416,7 +421,7 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
   case Kind::None:
     break;
   case Kind::Draw:
-    line = noteAddLine(track_, clip_.id, start_, length_, key_);
+    line = noteAddLine(track_, clip_.id, start_, length_, key_, grid_.barLines());
     selection.onlyNew(start_ - origin, key_, 1);
     break;
   case Kind::Move:
@@ -425,7 +430,7 @@ std::optional<std::string> NoteDrag::release(NoteSelection& selection) {
     } else if (beats_ != 0 || keys_ != 0) {
       const NoteView& first = clip_.notes[numbers_.front() - 1];
       line = noteMoveLine(track_, clip_.id, numbers_, origin + first.start + beats_,
-                          first.key + keys_);
+                          first.key + keys_, grid_.barLines());
       selection.shift(beats_, keys_);
     }
     break;

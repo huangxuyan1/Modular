@@ -14,6 +14,7 @@
 #include "MixerView.h"
 #include "PianoRollView.h"
 #include "Selection.h"
+#include "SignatureLane.h"
 #include "ViewData.h"
 
 // The window's drawing code: the one place that calls the toolkit. It draws the
@@ -76,6 +77,9 @@ public:
   // user set them: window layout, never in the project.
   const Layout& layout() const { return layout_; }
   const BottomPane& bottomPane() const { return pane_; }
+  // A time signature change dragged along the lane under the ruler, or let go
+  // with its line pending, if any, and its preview.
+  const SignatureDrag& signatureDrag() const { return signatures_; }
 
 private:
   void keys();
@@ -119,6 +123,12 @@ private:
   void drawClipEditItems();
   void splitAtPlayhead(Selection target);
   void duplicate(Selection target);
+  // The signature lane under the ruler (WindowSignatures.cpp): its changes,
+  // a change dragged, its menu and the signature typed at a bar.
+  void drawSignatureLane(const modular::daw::ViewData& view);
+  void drawSignatureMenu();
+  void drawSignatureForm(const modular::daw::ViewData& view);
+  void startSignatureForm(const LaneTarget& target);
 
   Console& console_;
   // The system's soundfont chooser; the File menu has the rest.
@@ -134,6 +144,18 @@ private:
   Drag drag_;
   ClipEdit edit_;
   RulerPress ruler_;
+  SignatureDrag signatures_;
+  // The bar the signature lane's menu was opened at, and a signature being
+  // typed at a bar, until Enter or a click elsewhere sends it and Escape drops
+  // it.
+  LaneTarget signatureTarget_;
+  struct SignatureForm {
+    long long bar = 1;
+    std::string text;
+    std::string was;
+    bool focus = true;
+  };
+  std::optional<SignatureForm> signatureForm_;
   MixerView mixer_;
   PianoRollView piano_;
   // The frame, the bottom pane's size as the user dragged or folded it, and

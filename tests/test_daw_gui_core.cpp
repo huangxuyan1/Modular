@@ -26,6 +26,9 @@
 // the window draws. It builds on every platform.
 namespace {
 
+// The bars of a song in 4/4 alone, as a new project counts them.
+const daw_gui::Bars kFourFour;
+
 modular::daw::Session::Options quietSession() {
   modular::daw::Session::Options options;
   options.device = {};
@@ -410,7 +413,10 @@ TEST_CASE("the arrangement lays out a ruler above the lanes and headers on their
   CHECK(frame.ruler.x == frame.headers.x + frame.headers.width);
   CHECK(frame.lanes.x == frame.ruler.x);
   CHECK(frame.ruler.y == 30);
-  CHECK(frame.lanes.y == frame.ruler.y + frame.ruler.height);
+  // The signature lane, a line of text tall, between the ruler and the lanes.
+  CHECK(frame.signatureLane.y == frame.ruler.y + frame.ruler.height);
+  CHECK(frame.signatureLane.height == 20);
+  CHECK(frame.lanes.y == frame.signatureLane.y + frame.signatureLane.height);
   CHECK(frame.headers.y == frame.lanes.y);
   CHECK(frame.lanes.x + frame.lanes.width == doctest::Approx(810));
   CHECK(frame.lanes.y + frame.lanes.height == doctest::Approx(430));
@@ -504,7 +510,11 @@ TEST_CASE("rows scroll within what the tracks need, and the pointer follows them
 
   // Room for one row and a half: the rows scroll by what does not fit.
   const float rowHeight = view.frame.rowHeight;
-  daw_gui::place(view, {0, 0, 800, view.frame.ruler.height + rowHeight * 1.5f}, 20);
+  daw_gui::place(view,
+                 {0, 0, 800,
+                  view.frame.ruler.height + view.frame.signatureLane.height +
+                      rowHeight * 1.5f},
+                 20);
   daw_gui::scrollRows(view, 1000, data.tracks.size());
   CHECK(view.rowScroll == doctest::Approx(rowHeight / 2));
   CHECK(daw_gui::rowArea(view, 0).y ==
@@ -521,28 +531,29 @@ TEST_CASE("rows scroll within what the tracks need, and the pointer follows them
 }
 
 TEST_CASE("positions are written as bar and beat, and a ruler click seeks to a beat") {
-  CHECK(daw_gui::positionText(0) == "1:1");
-  CHECK(daw_gui::positionText(9.5) == "3:2.5");
-  CHECK(daw_gui::positionText(4) == "2:1");
-  CHECK(daw_gui::positionText(3.9999) == "2:1");
-  CHECK(daw_gui::positionText(10.125) == "3:3.125");
-  CHECK(daw_gui::seekLine(0) == "seek 1:1");
-  CHECK(daw_gui::seekLine(9.7) == "seek 3:2");
-  CHECK(daw_gui::seekLine(4) == "seek 2:1");
-  CHECK(daw_gui::seekLine(3.9999) == "seek 1:4");
-  CHECK(daw_gui::seekLine(-3) == "seek 1:1");
+  CHECK(daw_gui::positionText(0, kFourFour) == "1:1");
+  CHECK(daw_gui::positionText(9.5, kFourFour) == "3:2.5");
+  CHECK(daw_gui::positionText(4, kFourFour) == "2:1");
+  CHECK(daw_gui::positionText(3.9999, kFourFour) == "2:1");
+  CHECK(daw_gui::positionText(10.125, kFourFour) == "3:3.125");
+  CHECK(daw_gui::seekLine(0, kFourFour) == "seek 1:1");
+  CHECK(daw_gui::seekLine(9.7, kFourFour) == "seek 3:2");
+  CHECK(daw_gui::seekLine(4, kFourFour) == "seek 2:1");
+  CHECK(daw_gui::seekLine(3.9999, kFourFour) == "seek 1:4");
+  CHECK(daw_gui::seekLine(-3, kFourFour) == "seek 1:1");
   CHECK(daw_gui::numberText(128) == "128");
   CHECK(daw_gui::numberText(92.5) == "92.5");
 
   // The session reads the seek as the beat the click was on.
   modular::daw::Session session(quietSession());
-  session.run(daw_gui::seekLine(9.7));
+  session.run(daw_gui::seekLine(9.7, kFourFour));
   REQUIRE(session.view().transport.position);
   CHECK(*session.view().transport.position == 9);
 }
 
 TEST_CASE("the counter reads bar.beat.sixteenth, each counted from 1") {
-  using daw_gui::counterText;
+  const daw_gui::Bars bars;
+  const auto counterText = [&](double beat) { return daw_gui::counterText(beat, bars); };
   // The places the ticket names: 2:2.75, 2:2.333 and 1:1.
   CHECK(counterText(5.75) == "2.2.4");
   CHECK(counterText(5.333) == "2.2.2");
@@ -586,8 +597,8 @@ TEST_CASE("the counter reads bar.beat.sixteenth, each counted from 1") {
   CHECK(counterText(3999996.5) == "1000000.1.3");
 
   // The text up to bar 999 is at its longest there, which the window's slot fits.
-  CHECK(counterText(3995.999) == daw_gui::kLongestCounter);
-  const std::string longest = daw_gui::kLongestCounter;
+  CHECK(counterText(3995.999) == daw_gui::longestCounter(bars));
+  const std::string longest = daw_gui::longestCounter(bars);
   for (const double beat : {0.0, 5.75, 39.8, 3995.3})
     CHECK(counterText(beat).size() <= longest.size());
 }
@@ -596,24 +607,27 @@ TEST_CASE("the counter reads bar.beat.sixteenth, each counted from 1") {
 
 TEST_CASE("the grid is a beat while beat lines are drawn, a bar otherwise") {
   daw_gui::Timeline timeline;
+  const daw_gui::Bars bars;
   timeline.pixelsPerBeat = daw_gui::kBeatLinePixels;
-  CHECK(daw_gui::gridOf(timeline) == 1);
+  CHECK(daw_gui::gridOf(timeline, bars).step(9.4) == 1);
   timeline.pixelsPerBeat = 61;
-  CHECK(daw_gui::gridOf(timeline) == 1);
+  CHECK(daw_gui::gridOf(timeline, bars).step(9.4) == 1);
   timeline.pixelsPerBeat = daw_gui::kBeatLinePixels - 1;
-  CHECK(daw_gui::gridOf(timeline) == 4);
+  CHECK(daw_gui::gridOf(timeline, bars).step(9.4) == 4);
   timeline.pixelsPerBeat = daw_gui::kFewestPixelsPerBeat;
-  CHECK(daw_gui::gridOf(timeline) == 4);
+  CHECK(daw_gui::gridOf(timeline, bars).step(9.4) == 4);
 
-  CHECK(daw_gui::snapNearest(9.4, 1) == 9);
-  CHECK(daw_gui::snapNearest(9.6, 1) == 10);
-  CHECK(daw_gui::snapNearest(9.6, 4) == 8);
-  CHECK(daw_gui::snapNearest(10.1, 4) == 12);
-  CHECK(daw_gui::snapNearest(-3, 4) == 0);
-  CHECK(daw_gui::snapDown(9.9, 1) == 9);
-  CHECK(daw_gui::snapDown(15.9, 4) == 12);
-  CHECK(daw_gui::snapDown(16, 4) == 16);
-  CHECK(daw_gui::snapDown(-0.5, 1) == 0);
+  const auto beats = daw_gui::Grid::beats(bars);
+  const auto barLines = daw_gui::Grid::bars(bars);
+  CHECK(beats.nearest(9.4) == 9);
+  CHECK(beats.nearest(9.6) == 10);
+  CHECK(barLines.nearest(9.6) == 8);
+  CHECK(barLines.nearest(10.1) == 12);
+  CHECK(barLines.nearest(-3) == 0);
+  CHECK(beats.down(9.9) == 9);
+  CHECK(barLines.down(15.9) == 12);
+  CHECK(barLines.down(16) == 16);
+  CHECK(beats.down(-0.5) == 0);
 }
 
 TEST_CASE("the gestures' lines name tracks and clips by id and quote their words") {
@@ -629,8 +643,9 @@ TEST_CASE("the gestures' lines name tracks and clips by id and quote their words
   CHECK(daw_gui::trackRenameLine(8, "Low end") == "track rename #8 \"Low end\"");
   CHECK(daw_gui::trackMoveLine(12, 1) == "track move #12 1");
   CHECK(daw_gui::trackRemoveLine(12) == "track remove #12");
-  CHECK(daw_gui::clipImportLine(8, "riff.mid", 9) == "clip import #8 \"riff.mid\" 3:2");
-  CHECK(daw_gui::clipMoveLine(8, 10, 33) == "clip move #8 #10 9:2");
+  CHECK(daw_gui::clipImportLine(8, "riff.mid", 9, kFourFour) ==
+        "clip import #8 \"riff.mid\" 3:2");
+  CHECK(daw_gui::clipMoveLine(8, 10, 33, kFourFour) == "clip move #8 #10 9:2");
   CHECK(daw_gui::clipRenameLine(8, 10, "verse 1") == "clip rename #8 #10 \"verse 1\"");
   CHECK(daw_gui::renameLine(8, modular::kNoNode, "A") == "track rename #8 \"A\"");
   CHECK(daw_gui::renameLine(8, 10, "A") == "clip rename #8 #10 \"A\"");

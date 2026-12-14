@@ -224,7 +224,8 @@ add_library(modular_daw_gui_core apps/daw_gui/Arrangement.cpp apps/daw_gui/Conso
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ClipEdits.cpp
   apps/daw_gui/Selection.cpp)
 # The song's bars through its time signatures, and the signature lane under the ruler.
-target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp)
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
+  apps/daw_gui/SignatureLane.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -234,6 +235,8 @@ if(WIN32 AND NOT EMSCRIPTEN)
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
     apps/daw_gui/PianoRollView.cpp apps/daw_gui/Window.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
+  # The signature lane under the ruler.
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowSignatures.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui

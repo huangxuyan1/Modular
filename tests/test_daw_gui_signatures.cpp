@@ -1,9 +1,14 @@
 #include "doctest.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "Arrangement.h"
+#include "Gestures.h"
 #include "Session.h"
+#include "SignatureLane.h"
 #include "Signatures.h"
 
 // The song's bars in the window, plain C++: the bars the view data's time
@@ -299,4 +304,197 @@ TEST_CASE("a ruler's lines and numbers follow the bars") {
   numbers.clear();
   for (const auto& bar : daw_gui::numberedBars(bars, 32, 45, 2)) numbers.push_back(bar.bar);
   CHECK(numbers == std::vector<long long>{9, 10, 11, 12, 13});
+}
+
+// --- the signature lane under the ruler ---------------------------------------
+
+namespace {
+
+// The arrangement at the start zoom, 24 pixels a beat, its lane a line of 20
+// pixels under a ruler of two.
+daw_gui::ArrangementView wideArrangement() {
+  daw_gui::ArrangementView view;
+  daw_gui::place(view, {0, 0, 4000, 400}, 20);
+  return view;
+}
+
+float laneY(const daw_gui::ArrangementView& view) {
+  return view.frame.signatureLane.y + view.frame.signatureLane.height / 2;
+}
+
+// View data with a transport and the signatures of waltzToSevens().
+modular::daw::ViewData waltzData() {
+  modular::daw::ViewData data;
+  data.transport.position = 0.0;
+  data.transport.signatures = waltzToSevens().changes();
+  return data;
+}
+
+} // namespace
+
+TEST_CASE("the signature lane lies under the ruler, above the tracks") {
+  const auto view = wideArrangement();
+  const auto& frame = view.frame;
+  CHECK(frame.signatureLane.y == frame.ruler.y + frame.ruler.height);
+  CHECK(frame.signatureLane.height == 20);
+  CHECK(frame.lanes.y == frame.signatureLane.y + frame.signatureLane.height);
+  CHECK(frame.headers.y == frame.lanes.y);
+  CHECK(frame.signatureLane.x == frame.lanes.x);
+  CHECK(frame.signatureName.x == frame.headers.x);
+  const auto hit = daw_gui::hitTest(view, waltzData(), view.timeline.x(9), laneY(view));
+  CHECK(hit.kind == daw_gui::Hit::Kind::Signatures);
+  CHECK(hit.beat == 9);
+}
+
+TEST_CASE("the lane's lines set, move and remove a signature in the session") {
+  CHECK(daw_gui::signatureSetLine(9, "3/4") == "signature 9 3/4");
+  CHECK(daw_gui::signatureMoveLine(13, 11) == "signature move 13 11");
+  CHECK(daw_gui::signatureRemoveLine(13) == "signature remove 13");
+  CHECK(daw_gui::signatureText(change(32, 7, 8)) == "7/8");
+  const auto& choices = daw_gui::signatureChoices();
+  CHECK(std::find(choices.begin(), choices.end(), "3/4") != choices.end());
+  CHECK(std::find(choices.begin(), choices.end(), "6/8") != choices.end());
+  CHECK(std::find(choices.begin(), choices.end(), "7/8") != choices.end());
+
+  modular::daw::Session session(quietSession());
+  const auto signatures = [&] {
+    std::vector<std::pair<double, int>> list;
+    for (const auto& each : session.view().transport.signatures)
+      list.push_back({each.beat, each.numerator * 100 + each.denominator});
+    return list;
+  };
+  for (const auto& line :
+       {daw_gui::signatureSetLine(9, "3/4"), daw_gui::signatureSetLine(13, "6/8"),
+        daw_gui::signatureSetLine(15, "7/8")}) {
+    session.run(line);
+    REQUIRE_MESSAGE(!session.failed(), line);
+  }
+  using List = std::vector<std::pair<double, int>>;
+  CHECK(signatures() == List{{0, 404}, {32, 304}, {44, 608}, {50, 708}});
+  session.run(daw_gui::signatureMoveLine(13, 11));
+  REQUIRE_FALSE(session.failed());
+  CHECK(signatures() == List{{0, 404}, {32, 304}, {38, 608}, {50, 708}});
+  session.run(daw_gui::signatureRemoveLine(11));
+  REQUIRE_FALSE(session.failed());
+  CHECK(signatures() == List{{0, 404}, {32, 304}, {50, 708}});
+  // Each is one step of undo.
+  session.run("undo");
+  CHECK(signatures() == List{{0, 404}, {32, 304}, {38, 608}, {50, 708}});
+  session.run("undo");
+  CHECK(signatures() == List{{0, 404}, {32, 304}, {44, 608}, {50, 708}});
+}
+
+TEST_CASE("each change's marker lies at its bar line, up to the next one's") {
+  const auto view = wideArrangement();
+  const Bars bars = waltzToSevens();
+  const auto& timeline = view.timeline;
+  const float y = laneY(view);
+  CHECK(daw_gui::markerAt(view, bars, timeline.x(32) + 3, y) == std::size_t{1});
+  CHECK(daw_gui::markerAt(view, bars, timeline.x(32) - 3, y) == std::size_t{1});
+  CHECK(daw_gui::markerAt(view, bars, timeline.x(32) + 49, y) == std::size_t{1});
+  CHECK_FALSE(daw_gui::markerAt(view, bars, timeline.x(32) + 51, y));
+  CHECK(daw_gui::markerAt(view, bars, timeline.x(0) + 1, y) == std::size_t{0});
+  // Not above or below the lane.
+  CHECK_FALSE(daw_gui::markerAt(view, bars, timeline.x(32) + 3, view.frame.ruler.y + 1));
+  CHECK_FALSE(daw_gui::markerAt(view, bars, timeline.x(32) + 3, view.frame.lanes.y + 1));
+  // Changes a bar apart: a marker stops short of the next one's grip.
+  daw_gui::ArrangementView narrow = view;
+  narrow.timeline.pixelsPerBeat = 8;
+  const auto area = daw_gui::markerArea(narrow, bars, 2);
+  CHECK(area.x + area.width == narrow.timeline.x(50) - daw_gui::kMarkerGrip);
+}
+
+TEST_CASE("a right-click or double click on the lane names a bar and its signature") {
+  const auto view = wideArrangement();
+  const auto data = waltzData();
+  const auto& timeline = view.timeline;
+  const float y = laneY(view);
+  auto target = daw_gui::laneTarget(view, data, timeline.x(32) + 3, y);
+  REQUIRE(target);
+  CHECK(target->bar == 9);
+  CHECK(target->change == std::size_t{1});
+  CHECK(target->signature == "3/4");
+  target = daw_gui::laneTarget(view, data, timeline.x(37), y);
+  REQUIRE(target);
+  CHECK(target->bar == 10);
+  CHECK_FALSE(target->change);
+  CHECK(target->signature == "3/4");
+  target = daw_gui::laneTarget(view, data, timeline.x(20.5), y);
+  REQUIRE(target);
+  CHECK(target->bar == 6);
+  CHECK(target->signature == "4/4");
+  target = daw_gui::laneTarget(view, data, timeline.x(44) + 4, y);
+  REQUIRE(target);
+  CHECK(target->bar == 13);
+  CHECK(target->change == std::size_t{2});
+  CHECK(target->signature == "6/8");
+  // Not off the lane, nor without a transport.
+  CHECK_FALSE(daw_gui::laneTarget(view, data, timeline.x(20), view.frame.lanes.y + 5));
+  CHECK_FALSE(daw_gui::laneTarget(view, modular::daw::ViewData{}, timeline.x(20), y));
+}
+
+TEST_CASE("a change dragged lands on the bar lines `signature move` takes") {
+  const Bars bars = waltzToSevens();
+  // The 6/8 at beat 44, among the 3/4's bar lines without it: 38, 41, 44, 47;
+  // the 7/8 keeps 50.
+  CHECK(daw_gui::landing(bars, 2, 39) == 38);
+  CHECK(daw_gui::landing(bars, 2, 44.4) == 44);
+  CHECK(daw_gui::landing(bars, 2, 49.4) == 47);
+  CHECK(daw_gui::landing(bars, 2, 1) == 4);
+  CHECK(daw_gui::landing(bars, 2, -6) == 4);
+  CHECK(daw_gui::landing(bars, 2, 55) == 53.5);
+  // The 3/4, among the 4/4's bar lines.
+  CHECK(daw_gui::landing(bars, 1, 29.9) == 28);
+  // A change after a short bar keeps its beat, off the bar lines, when the
+  // pointer is nearer it than any.
+  const Bars shortBar({change(0, 4, 4), change(32, 3, 4), change(45, 6, 8)});
+  CHECK(daw_gui::landing(shortBar, 2, 45.3) == 45);
+  CHECK(daw_gui::landing(shortBar, 2, 44.1) == 44);
+}
+
+TEST_CASE("a change dragged and let go sends one signature move") {
+  const auto view = wideArrangement();
+  const auto data = waltzData();
+  const auto& timeline = view.timeline;
+  const float y = laneY(view);
+  daw_gui::SignatureDrag drag;
+  // The first change cannot be moved.
+  CHECK_FALSE(drag.press(view, data, timeline.x(0) + 2, y));
+  CHECK_FALSE(drag.pressed());
+  // Nor is anything taken off a marker.
+  CHECK_FALSE(drag.press(view, data, timeline.x(40), y));
+
+  REQUIRE(drag.press(view, data, timeline.x(44) + 5, y));
+  CHECK(drag.change() == 2);
+  CHECK(drag.from() == 44);
+  drag.move(view, timeline.x(44) + 5 + daw_gui::kDragPixels - 1, y);
+  CHECK_FALSE(drag.dragging());
+  // Dragged six beats back, it lands on bar line 38, bar 11 of the bars
+  // without it.
+  drag.move(view, timeline.x(38) + 5, y + 30);
+  CHECK(drag.dragging());
+  CHECK(drag.to() == 38);
+  CHECK(drag.release() == "signature move 13 11");
+  CHECK(drag.pending());
+  CHECK(drag.to() == 38);
+  drag.move(view, timeline.x(20), y);
+  CHECK(drag.to() == 38);
+  drag.cancel();
+  CHECK(drag.pending());
+  drag.settle();
+  CHECK_FALSE(drag.pending());
+
+  // Back where it started, a click, or Escape: nothing.
+  REQUIRE(drag.press(view, data, timeline.x(44) + 5, y));
+  drag.move(view, timeline.x(47) + 5, y);
+  CHECK(drag.to() == 47);
+  drag.move(view, timeline.x(44) + 6, y);
+  CHECK_FALSE(drag.release());
+  REQUIRE(drag.press(view, data, timeline.x(44) + 5, y));
+  CHECK_FALSE(drag.release());
+  REQUIRE(drag.press(view, data, timeline.x(44) + 5, y));
+  drag.move(view, timeline.x(38) + 5, y);
+  drag.cancel();
+  CHECK_FALSE(drag.pressed());
+  CHECK_FALSE(drag.release());
 }

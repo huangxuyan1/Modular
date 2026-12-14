@@ -5,6 +5,7 @@
 
 #include "Arrangement.h"
 #include "Layout.h"
+#include "Signatures.h"
 #include "ViewData.h"
 
 // The ruler as plain C++, with no toolkit type: a press that moves the playhead,
@@ -15,8 +16,9 @@
 namespace daw_gui {
 
 // "loop 5:1 9:1": sets the range, from `start` up to, not including, `end`, and
-// keeps the loop on or off as it was.
-std::string loopRangeLine(double start, double end);
+// keeps the loop on or off as it was. The positions are written through the
+// song's bars.
+std::string loopRangeLine(double start, double end, const Bars& bars);
 // "loop on" or "loop off": only the loop button sends these.
 std::string loopSwitchLine(bool on);
 
@@ -26,8 +28,8 @@ inline constexpr double kShortestLoop = 1.0 / 16;
 inline constexpr float kHandlePixels = 8.0f;
 
 // The loop the ruler shows: the view data's; for a transport that is a bare
-// timer, the range `loop` gives it, bar 1 to bar 5, off; none without a single
-// transport.
+// timer, the range `loop` gives it, beats 0 to 16 (bar 1 to bar 5 in 4/4),
+// off; none without a single transport.
 struct LoopRange {
   double start = 0;
   double end = 0;
@@ -53,12 +55,13 @@ bool handleAt(const ArrangementView& view, const modular::daw::ViewData& data, f
 //   snaps to (gridOf), never before bar 1 and never closer to the other end
 //   than a grid step or kShortestLoop; let go, it sends one `loop <start>
 //   <end>`, or nothing when it moved nothing or less than kDragPixels;
-// - anywhere else on the ruler, the playhead: it is at the start of the beat
-//   under the pointer at once and follows the pointer beat by beat; let go, it
-//   sends one `seek` there.
+// - anywhere else on the ruler, the playhead: it is at the start of the bar's
+//   own beat under the pointer at once and follows the pointer beat by beat;
+//   let go, it sends one `seek` there.
 // It is given the arrangement as it stands at each event and keeps its own
 // preview until the release, and after it while its line is pending, so what it
-// moved never shows at its old place before the line has run.
+// moved never shows at its old place before the line has run. It counts the
+// bars of the view data read at the press.
 class RulerPress {
 public:
   enum class Kind { None, Playhead, LoopStart, LoopEnd };
@@ -104,6 +107,7 @@ private:
   double playhead_ = 0;
   double fromStart_ = 0, fromEnd_ = 0;
   double start_ = 0, end_ = 0;
+  Bars bars_;
 };
 
 } // namespace daw_gui

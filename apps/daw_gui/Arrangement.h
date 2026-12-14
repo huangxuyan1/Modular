@@ -4,6 +4,7 @@
 #include <string>
 
 #include "Layout.h"
+#include "Signatures.h"
 #include "ViewData.h"
 
 // The arrangement's geometry as plain C++, with no toolkit type: where time and
@@ -12,14 +13,12 @@
 // pixels in the window, like Layout's.
 namespace daw_gui {
 
-// Four beats to a bar, as the DAW's views and commands count them.
-inline constexpr double kBeatsPerBar = 4.0;
-
 // How far the arrangement zooms, in pixels per beat, and where it starts.
 inline constexpr float kFewestPixelsPerBeat = 2.0f;
 inline constexpr float kMostPixelsPerBeat = 400.0f;
 inline constexpr float kStartPixelsPerBeat = 24.0f;
-// From this many pixels per beat the ruler draws a faint line for each beat.
+// From this many pixels per beat of a bar's own the ruler draws a faint line
+// for each.
 inline constexpr float kBeatLinePixels = 16.0f;
 
 // Time across the arrangement: the beat `scroll`, zero or later, lies at x
@@ -43,13 +42,17 @@ void scrollBy(Timeline& timeline, float pixels);
 // the left below it and the lanes, where clips lie, beside them. Each row, a
 // track's or an unknown node's, is `rowHeight` tall. The loop strip is the top
 // of the ruler, where the loop's handles are (LoopRegion.h); the bar numbers
-// and the playhead's head are below it.
+// and the playhead's head are below it. The signature lane lies between the
+// ruler and the lanes, under the ruler, where the time signatures are
+// (SignatureLane.h); `signatureName` is the headers' column beside it.
 struct ArrangementFrame {
   Area ruler;
   Area loopStrip;
   Area headers;
   Area lanes;
   float rowHeight = 0;
+  Area signatureLane;
+  Area signatureName;
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
@@ -79,10 +82,11 @@ Area rowArea(const ArrangementView& view, std::size_t row);
 Area clipArea(const ArrangementView& view, std::size_t row,
               const modular::daw::ClipView& clip);
 
-// What lies under a point. `beat` is the time under it on the ruler and in a
-// lane; `track` indexes the view data's tracks and `clip` that track's clips.
+// What lies under a point. `beat` is the time under it on the ruler, the
+// signature lane and in a lane; `track` indexes the view data's tracks and
+// `clip` that track's clips.
 struct Hit {
-  enum class Kind { Nothing, Ruler, Header, Lane, Clip };
+  enum class Kind { Nothing, Ruler, Header, Lane, Clip, Signatures };
   Kind kind = Kind::Nothing;
   double beat = 0;
   std::size_t track = 0;
@@ -94,20 +98,8 @@ struct Hit {
 Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, float x,
             float y);
 
-// A position as the DAW's commands take it: "3:2.5", bar and beat from 1, the
-// beat to a thousandth.
-std::string positionText(double beat);
-// The transport bar's counter: bar, beat and sixteenth, each counted from 1,
-// "2.2.4", playing or stopped. The sixteenth is the one the place is in,
-// rounded down, once the place is rounded to a thousandth as positionText()
-// rounds it.
-std::string counterText(double beat);
-// The counter's longest text up to bar 999.
-inline constexpr char kLongestCounter[] = "999.4.4";
-// The line a click on the ruler sends: a seek to the start of the beat under
-// it, "seek 3:2"; never before the song's start.
-std::string seekLine(double beat);
-// A number in its shortest form: "128", "92.5".
+// A number in its shortest form, to a thousandth: "128", "92.5". Positions,
+// the counter and the seek a ruler click sends are Signatures.h's.
 std::string numberText(double value);
 
 } // namespace daw_gui

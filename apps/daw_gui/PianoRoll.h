@@ -8,6 +8,7 @@
 
 #include "Arrangement.h"
 #include "Layout.h"
+#include "Signatures.h"
 #include "ViewData.h"
 
 // The piano roll as plain C++, with no toolkit type: keys and beats to pixels and
@@ -97,23 +98,25 @@ struct RollHit {
 RollHit hitRoll(const RollView& view, const modular::daw::ClipView& clip, float x,
                 float y);
 
-// The snap: a grid in beats on the song's bars, or 0 for none. A choice of the
-// pane's own, and never in the project.
+// The snap: none, a note's length, a bar's own beat or the bar, on the song's
+// bars (Grid). A choice of the pane's own, and never in the project.
+struct Snap {
+  Grid::Kind kind = Grid::Kind::Notes;
+  // A note's length in beats, for Notes.
+  double length = 0.25;
+  bool operator==(const Snap&) const = default;
+};
 struct SnapChoice {
   const char* name;
-  double beats;
+  Snap snap;
 };
 const std::vector<SnapChoice>& snapChoices();
-inline constexpr double kStartSnap = 0.25;
-// The grid line nearest `beat`, or, with no snap, the beat to a thousandth,
-// which is as fine as a position is typed.
-double snapTo(double beat, double snap);
-// The grid line at or before `beat`, the cell under the pointer; with no snap,
-// as snapTo.
-double snapBelow(double beat, double snap);
-// The shortest note a gesture makes: a grid step, or an eighth of a beat with
-// no snap.
-double shortestNote(double snap);
+// A sixteenth note.
+inline constexpr Snap kStartSnap{Grid::Kind::Notes, 0.25};
+// The grid the snap gives on the song's bars. With none, a position is the beat
+// to a thousandth, which is as fine as a position is typed, and the shortest
+// note a gesture makes is an eighth of a beat; with one, a grid step.
+Grid snapGrid(const Snap& snap, const Bars& bars);
 
 // "C4", "F#2": a key's name, middle C being C4.
 std::string keyName(int key);
@@ -136,11 +139,13 @@ std::vector<KeyLabel> octaveLabels(const RollView& view, float textHeight);
 std::string noteNumbersText(std::vector<std::size_t> numbers);
 
 // The lines the piano roll sends, naming the track and the clip by id. A
-// position is the timeline's, a length in beats, both to a thousandth.
+// position is the timeline's, written through the song's bars, and a length is
+// in beats, both to a thousandth.
 std::string noteAddLine(modular::NodeId track, modular::NodeId clip, double beat,
-                        double length, int key);
+                        double length, int key, const Bars& bars);
 std::string noteMoveLine(modular::NodeId track, modular::NodeId clip,
-                         const std::vector<std::size_t>& numbers, double beat, int key);
+                         const std::vector<std::size_t>& numbers, double beat, int key,
+                         const Bars& bars);
 // Sets each note's length.
 std::string noteResizeLine(modular::NodeId track, modular::NodeId clip,
                            const std::vector<std::size_t>& numbers, double length);
@@ -198,14 +203,14 @@ private:
 // A press and release closer than kDragPixels on a note selects it alone. The
 // drag is given the piano roll as it stands at each event, and keeps its
 // preview after the release while its line is pending (RulerPress has the same
-// rule).
+// rule). It snaps to the grid it is pressed with, whose bars write its line.
 class NoteDrag {
 public:
   enum class Kind { None, Draw, Move, Resize, Box };
 
   void press(const RollView& view, modular::NodeId track,
              const modular::daw::ClipView& clip, NoteSelection& selection, float x,
-             float y, bool modifier, double snap);
+             float y, bool modifier, const Grid& grid);
   void move(const RollView& view, float x, float y);
   // The button let go: the drag's one line, or nothing when it changed
   // nothing. The selection follows: a drawn note is selected, moved notes stay
@@ -260,7 +265,7 @@ private:
   // The notes the drag acts on, by number, and the one pressed, by index.
   std::vector<std::size_t> numbers_;
   std::size_t grabbed_ = 0;
-  double snap_ = 0;
+  Grid grid_;
   float pressX_ = 0, pressY_ = 0;
   double pressBeat_ = 0, beat_ = 0;
   int pressKey_ = 0, pointerKey_ = 0;
