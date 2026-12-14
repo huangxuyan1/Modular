@@ -88,15 +88,16 @@ data, the same way playing or stopped, and while the song plays it changes four 
 a beat. While the playhead is dragged on the ruler, and until its `seek` has run, the
 counter follows the playhead being dragged, as the piano roll's playhead does. A project without a single transport has no position, and the counter reads
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
-`2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded to a
-thousandth of the bar's own beat first, as the console writes it, so where the console
-names `2:1` the counter reads `2.1.1`, never `1.4.4`.
+`2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded first
+as the console writes it, to a thousandth of the bar's own beat, or of a beat where its
+own beat is longer, so where the console names `2:1` the counter reads `2.1.1`, never
+`1.4.4`.
 The counter sits in a slot as wide as its longest text up to bar 999 in the song's
 signatures, `999.4.4` in 4/4 and `999.7.4` with a 7/8 among them, with every digit the
 font's widest, so the Tempo field beside it stays put, playing or stopped, whatever the
 digits (past bar 999 the slot widens); a signature with more digits widens it. Only the
-counter reads this way: the console's replies and `status` keep `bar:beat` to a
-thousandth of the bar's own beat, and the lines the window sends name the beat in as
+counter reads this way: the console's replies and `status` write `bar:beat` as a
+position ([daw.md](daw.md#units)), and the lines the window sends name the beat in as
 many digits as it takes to be exact, `2:1.0625` for a 32nd note into a bar of 2/2. While the loop plays,
 it is the beat heard, so at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and

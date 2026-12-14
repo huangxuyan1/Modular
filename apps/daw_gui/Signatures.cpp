@@ -96,14 +96,14 @@ long long Bars::barAt(double beat) const {
   return static_cast<long long>(change.bar) + into;
 }
 
-double Bars::beatUnit(long long bar) const {
+double Bars::ownBeat(long long bar) const {
   return 4.0 / changes_[changeOf(bar)].denominator;
 }
 
 double Bars::beatStart(double beat) const {
   const auto bar = barAt(beat);
   const double from = start(bar);
-  const double unit = beatUnit(bar);
+  const double unit = ownBeat(bar);
   return from + std::floor((beat - from) / unit) * unit;
 }
 
@@ -124,20 +124,22 @@ std::string positionText(double beat, const Bars& bars) {
 }
 
 std::string counterText(double beat, const Bars& bars) {
-  // How far into its bar, in thousandths of the bar's own beat, as the console
-  // writes a position. One that rounds to the bar's end is the next bar's first.
+  // How far into its bar, in the steps the console writes a position in: a
+  // thousandth of the bar's own beat, or of a beat where its own beat is longer.
+  // Nearer the bar's end than half a step, it is the next bar's first.
   const double place = std::max(beat, 0.0);
   long long bar = bars.barAt(place);
-  const double unit = bars.beatUnit(bar);
-  long long thousandths = std::llround((place - bars.start(bar)) / unit * 1000.0);
-  if (thousandths >= std::llround(bars.length(bar) / unit * 1000.0)) {
+  const double own = bars.ownBeat(bar);
+  const long long per = std::llround(std::max(own, 1.0) * 1000.0);
+  const double steps = (place - bars.start(bar)) / own * static_cast<double>(per);
+  long long at = std::llround(steps);
+  if (steps >= bars.length(bar) / own * static_cast<double>(per) - 0.5) {
     ++bar;
-    thousandths = 0;
+    at = 0;
   }
   const int denominator = bars.changes()[bars.changeOf(bar)].denominator;
-  const long long within = thousandths % 1000;
-  const long long sixteenth = within * sixteenthsPerBeat(denominator) / 1000;
-  return std::to_string(bar) + '.' + std::to_string(thousandths / 1000 + 1) + '.' +
+  const long long sixteenth = at % per * sixteenthsPerBeat(denominator) / per;
+  return std::to_string(bar) + '.' + std::to_string(at / per + 1) + '.' +
          std::to_string(sixteenth + 1);
 }
 
@@ -172,7 +174,7 @@ double Grid::spacing(long long bar) const {
   case Kind::Notes:
     return value_;
   case Kind::Beats: {
-    const double unit = bars_.beatUnit(bar);
+    const double unit = bars_.ownBeat(bar);
     return unit >= value_ ? unit : 0.0;
   }
   default:
@@ -236,7 +238,7 @@ std::vector<GridLine> gridLines(const Bars& bars, double from, double to,
     const double start = bars.start(bar);
     if (start >= to) break;
     const double end = start + bars.length(bar);
-    const double unit = bars.beatUnit(bar);
+    const double unit = bars.ownBeat(bar);
     const bool beats = unit >= shortestBeat;
     const bool steps = step > 0 && step < unit && step >= shortestBeat;
     const double apart = steps ? step : unit;

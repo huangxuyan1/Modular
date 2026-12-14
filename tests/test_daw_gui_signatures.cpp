@@ -51,7 +51,7 @@ TEST_CASE("bars follow the signatures in the view data, a short bar before a cha
   CHECK(plain.length(9) == 4);
   CHECK(plain.barAt(7.99) == 2);
   CHECK(plain.barAt(8) == 3);
-  CHECK(plain.beatUnit(1) == 1);
+  CHECK(plain.ownBeat(1) == 1);
   CHECK(daw_gui::barsOf(modular::daw::ViewData{}).changes().size() == 1);
 
   const Bars bars = waltzToSevens();
@@ -80,9 +80,9 @@ TEST_CASE("bars follow the signatures in the view data, a short bar before a cha
   CHECK(bars.changeOf(9) == 1);
   CHECK(bars.changeOf(20) == 3);
   // The own beat: a quarter in 3/4, an eighth in 6/8 and 7/8.
-  CHECK(bars.beatUnit(9) == 1);
-  CHECK(bars.beatUnit(13) == 0.5);
-  CHECK(bars.beatUnit(15) == 0.5);
+  CHECK(bars.ownBeat(9) == 1);
+  CHECK(bars.ownBeat(13) == 0.5);
+  CHECK(bars.ownBeat(15) == 0.5);
   CHECK(bars.beatStart(45.9) == 45.5);
   CHECK(bars.beatStart(33.9) == 33);
   // Before bar 1 the first change's bars count back.
@@ -163,6 +163,10 @@ TEST_CASE("the counter reads the bar, its own beat and the sixteenth through cha
   // 2/2 holds eight sixteenths in a beat; 3/32's beats hold one.
   const Bars halves({change(0, 2, 2)});
   CHECK(daw_gui::counterText(3.75, halves) == "1.2.8");
+  // Rounded as the console writes a position in 2/2: to a thousandth of a beat,
+  // so a beat 0.0008 before the bar's end is still in bar 1.
+  CHECK(daw_gui::counterText(3.9992, halves) == "1.2.8");
+  CHECK(daw_gui::counterText(3.9997, halves) == "2.1.1");
   CHECK(daw_gui::longestCounter(halves) == "999.2.8");
   const Bars short32({change(0, 3, 32)});
   CHECK(daw_gui::counterText(0.25, short32) == "1.3.1");

@@ -47,8 +47,9 @@ public:
   bool isBarLine(double beat) const { return start(barAt(beat)) == beat; }
   // The change whose bars hold the bar, by its index in changes().
   std::size_t changeOf(long long bar) const;
-  // How many beats one of the bar's own beats takes: 4 / its denominator.
-  double beatUnit(long long bar) const;
+  // How many beats one of the bar's own beats takes, the note its signature's
+  // denominator names: 4 / the denominator, as the DAW's Bars::ownBeat.
+  double ownBeat(long long bar) const;
   // The start of the bar's own beat the beat falls in.
   double beatStart(double beat) const;
 
@@ -67,10 +68,11 @@ Bars barsOf(const modular::daw::ViewData& data);
 std::string positionText(double beat, const Bars& bars);
 // The transport bar's counter: the bar, its own beat and the sixteenth note in
 // that beat, each counted from 1, "2.2.4", playing or stopped. The place is
-// rounded to a thousandth of the bar's own beat first, as the console writes a
-// position, so where the console names 2:1 the counter reads 2.1.1; then the
-// sixteenth is the one it is in, rounded down. An eighth holds two sixteenths,
-// a half note eight; a beat shorter than a sixteenth, in x/32, holds one.
+// rounded first as the console writes a position, to a thousandth of the bar's
+// own beat, or of a beat where its own beat is longer, so where the console
+// names 2:1 the counter reads 2.1.1; then the sixteenth is the one it is in,
+// rounded down. An eighth holds two sixteenths, a half note eight; a beat
+// shorter than a sixteenth, in x/32, holds one.
 std::string counterText(double beat, const Bars& bars);
 // The counter's longest text up to bar 999 in these bars: "999.4.4" in 4/4.
 std::string longestCounter(const Bars& bars);
