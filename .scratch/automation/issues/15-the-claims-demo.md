@@ -159,7 +159,26 @@ in the suites below.
 
 ## Delivery record
 
-SUITE_RECORD
+**Built.** Branch `claude/auto-15-claims-demo-27e56a`, from `origin/main` at `4565297`
+(tickets 01–10, 12 and 17). Tests and docs only. The demo's cases went green against
+the code as merged; the run against the block-latched kernel (above) turned them red.
+
+**Checks**, on Windows with `scripts/build_windows.ps1`:
+
+- Debug, full suite, on the first commit's tree: 39 of 39 passed, `graph_editor_app`
+  included (it passed on this run).
+- Debug, on the final commit: `kernel_tests`, `daw_automation_demo_tests`,
+  `daw_cli_tests` and `kernel_purity`, the tests this branch touches, passed.
+- Release, full suite, on the final commit: 39 of 39 passed.
+- `daw_automation_demo_tests` takes about 110 s in Debug and 4 s in Release.
+- Also run: `python scripts/check_docs.py`, `git diff --check`, `python
+  scripts/check_line_length.py origin/main HEAD` and `python
+  scripts/check_public_content.py origin/main HEAD`.
+- Not run here: the `web` build (no Emscripten on this machine), which CI's `web` job
+  runs.
+
+**Open.** Nothing in this ticket. `docs/web.md`'s table of what the web build leaves out
+already lacked `daw_cli_tests`, an older gap left alone.
 
 ## Review
 
