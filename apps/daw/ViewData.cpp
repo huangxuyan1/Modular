@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "Bars.h"
+#include "Bounce.h"
 #include "Controls.h"
 #include "Controllers.h"
 #include "Lanes.h"
@@ -14,6 +15,7 @@
 #include "Mixer.h"
 #include "Project.h"
 #include "Rules.h"
+#include "TempoLane.h"
 #include "Transport.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
@@ -139,6 +141,32 @@ std::string laneRecords(const ControlView& control) {
   return text;
 }
 
+// The tempo lane (TempoLane.h) as the view data shows it, or nothing.
+std::optional<LaneView> tempoLaneView(const Workspace& project) {
+  const auto lane = tempoLaneOf(project);
+  if (!lane) return std::nullopt;
+  LaneView shown{lane->overridden, tempoKind().low, {}};
+  for (std::size_t i = 0; i < lane->points.size(); ++i) {
+    const auto& point = lane->points[i];
+    shown.points.push_back(
+        {i + 1, point.beat, point.value, shapeOf(point.shape), point.tension});
+  }
+  return shown;
+}
+
+// The tempo lane and its points as records, or nothing.
+std::string tempoLaneRecords(const TransportView& transport) {
+  if (!transport.tempoLane) return {};
+  const auto& lane = *transport.tempoLane;
+  std::string text = std::string("tempo-lane state ") +
+                     (lane.overridden ? "overridden" : "on") + '\n';
+  for (const auto& point : lane.points)
+    text += "  point number " + std::to_string(point.number) + " beat " +
+            number(point.beat) + " value " + number(point.value) + " shape " +
+            shapeWord(point.shape) + " tension " + number(point.tension) + '\n';
+  return text;
+}
+
 // --- modulators --------------------------------------------------------------
 
 std::vector<ModulatorView> modulatorViews(const Workspace& project,
@@ -196,6 +224,16 @@ double laneValueAt(const LaneView& lane, double beat) {
 
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
+double secondsAt(const ViewData& view, double beat) {
+  const double tempo = view.tempo.value_or(0.0);
+  const auto& lane = view.transport.tempoLane;
+  if (!lane || lane->overridden) return tempo > 0 ? beat * 60.0 / tempo : 0.0;
+  std::vector<nodes::LinePoint> points;
+  for (const auto& point : lane->points)
+    points.push_back({point.beat, point.value, lineShapeOf(point.shape), point.tension});
+  return nodes::framesToBeat(points, tempo, beat, kBounceRate) / kBounceRate;
+}
+
 const char* kindWord(ProblemView::Kind kind) {
   return kind == ProblemView::Kind::Violation ? "violation" : "warning";
 }
@@ -217,6 +255,7 @@ ViewData readView(const Workspace& project, bool playing,
                                            static_cast<int>(signature.numerator),
                                            static_cast<int>(signature.denominator)});
     }
+    view.transport.tempoLane = tempoLaneView(project);
   }
   view.transport.playing = playing;
 
@@ -291,6 +330,7 @@ std::string serializeView(const ViewData& view) {
     text += "signature bar " + std::to_string(signature.bar) + " beat " +
             number(signature.beat) + " numerator " + std::to_string(signature.numerator) +
             " denominator " + std::to_string(signature.denominator) + '\n';
+  text += tempoLaneRecords(view.transport);
   for (const auto& meter : view.transport.levels)
     text += "meter track " + idText(meter.track) + " level " + number(meter.level) + '\n';
   for (const auto& track : view.tracks) {

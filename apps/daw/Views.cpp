@@ -51,7 +51,7 @@ std::string arrangementView(const ViewData& view) {
       text += "   " + std::to_string(clip.number) + ". " + idText(clip.id) + ' ' +
               clip.name + ": bar " + formatPosition(clip.start, bars);
       if (tempo > 0)
-        text += " at " + formatThousandths(clip.start * 60.0 / tempo) + " s";
+        text += " at " + formatThousandths(secondsAt(view, clip.start)) + " s";
       text += ", " + length + (length == "1" ? " bar" : " bars");
       // Where in its content the window begins, when not at the start.
       if (clip.offset != 0)

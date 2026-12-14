@@ -29,6 +29,7 @@
 #include "ProjectFile.h"
 #include "Rules.h"
 #include "SignatureCommand.h"
+#include "TempoLane.h"
 #include "Transport.h"
 #include "Views.h"
 #include "modular/nodes/MidiFile.h"
@@ -41,11 +42,6 @@ namespace {
 
 using Words = std::vector<std::string>;
 using nodes::TimerNode;
-
-// The tempo a user may set. The timer takes any positive tempo; the DAW keeps
-// to what a song can use, so a bounce's length always counts.
-constexpr double kSlowestTempo = 1.0;
-constexpr double kFastestTempo = 1000.0;
 
 // Words separated by spaces and tabs; double quotes keep spaces in a word and
 // are dropped. Nothing is escaped, so a Windows path reads as typed.
@@ -157,6 +153,9 @@ constexpr HelpLine kHelp[] = {
     {kPointMoveUsage, "moves the points together, the first to the position and value"},
     {kPointShapeUsage, "sets the segments leaving the points; a tension is -1 to 1"},
     {kPointRemoveUsage, "removes the points; a lane keeps at least one"},
+    {kTempoLaneUsage, "adds a tempo lane at the tempo, removes it, or plays it again"},
+    {kTempoPointsUsage, "lists the tempo lane's points by number"},
+    {kTempoPointUsage, "edits the tempo lane's points, in beats per minute, as a lane's"},
     {kModAddUsage, "adds an LFO or an envelope follower to the control, at depth 0"},
     {kModRemoveUsage, "removes the control's modulators and what is on their controls"},
     {kModWaveUsage,
@@ -205,15 +204,17 @@ std::pair<std::uint16_t, std::uint16_t> parsePreset(const std::string& text) {
   return {*bank, *program};
 }
 
+// The tempo a user may set (tempoKind). The timer takes any positive tempo; the
+// DAW keeps to what a song can use, so a bounce's length always counts.
 double parseTempo(const std::string& text) {
+  const auto& kind = tempoKind();
   double tempo = 0;
   const auto end = text.data() + text.size();
   const bool number = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
                       std::from_chars(text.data(), end, tempo).ptr == end;
-  if (!number || !(tempo >= kSlowestTempo && tempo <= kFastestTempo))
-    throw std::invalid_argument("tempo: must be from " + formatNumber(kSlowestTempo) +
-                                " to " + formatNumber(kFastestTempo) +
-                                " beats per minute: " + text);
+  if (!number || !(tempo >= kind.low && tempo <= kind.high))
+    throw std::invalid_argument("tempo: must be from " + formatNumber(kind.low) + " to " +
+                                formatNumber(kind.high) + " beats per minute: " + text);
   return tempo;
 }
 
@@ -888,6 +889,8 @@ std::string tempo(Workspace& project, const Words& words) {
     if (tempo != node.tempo())
       project.changeSetting(place.path, place.timer, setTempo(tempo),
                             setTempo(node.tempo()));
+    // A tempo typed by hand overrides the tempo lane, as a hand on a control does.
+    overrideTempoLane(project);
   }
   return "tempo " + formatNumber(node.tempo()) + '\n';
 }
