@@ -32,6 +32,9 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   // The modulators that feed a control's chain (Modulators.h).
   const auto modulators = nodes::modulatorCodecs();
   codecs.insert(codecs.end(), modulators.begin(), modulators.end());
+  // The controller node a controller modulation follows (Modulators.h).
+  const auto controllers = nodes::controllerCodecs();
+  codecs.insert(codecs.end(), controllers.begin(), controllers.end());
   return codecs;
 }
 

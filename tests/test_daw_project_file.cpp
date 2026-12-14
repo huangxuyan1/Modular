@@ -214,8 +214,10 @@ TEST_CASE("the saved file names each soundfont by a relative path and holds no b
   CHECK(saved.rfind("MODULAR_GRAPH 3\n", 0) == 0);
   // Three tracks on one file name it three times.
   CHECK(count(saved, "sounds/tone.sf2") == 3);
-  CHECK(count(saved, "modular.soundfont-link/1") == 3);
-  CHECK(count(saved, "modular.soundfont/1") == 0);
+  // Each node has control inputs: the link codec's second version.
+  CHECK(count(saved, "modular.soundfont-link/2") == 3);
+  CHECK(count(saved, "modular.soundfont-link/1") == 0);
+  CHECK(count(saved, "modular.soundfont/") == 0);
   // No absolute path: neither the folder's own spelling nor its generic one.
   CHECK(saved.find(song.folder.path.string()) == std::string::npos);
   CHECK(saved.find(song.folder.path.generic_string()) == std::string::npos);

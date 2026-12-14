@@ -10,8 +10,11 @@
 // The commands on a control's lane (Lanes.h), kept apart from the session's
 // other commands: `lane` adds, removes and enables lanes, `points` lists a
 // lane's points and `point` edits them. A lane is named by its track and its
-// control, `<track> <control>`, as `set` names a control; its points by their
-// numbers in beat order, as notes are: "3", "1,4", "2-5".
+// control, `<track> <control>`, as `set` names a control, or `tempo` for the
+// tempo lane (TempoLane.h), whose points are tempos in beats per minute; its
+// points by their numbers in beat order, as notes are: "3", "1,4", "2-5". The
+// word `tempo` where a lane is named is always the tempo lane: a track named
+// tempo is named by its number or its id there.
 //
 // Each runs inside the batch the session opened for it, refuses what it cannot
 // do with its reason, changing nothing, and is no step of undo when it changes
@@ -32,6 +35,11 @@ inline constexpr char kPointMoveUsage[] =
 inline constexpr char kPointShapeUsage[] =
     "point shape <track> <control> <points> straight|hold|curve [tension]";
 inline constexpr char kPointRemoveUsage[] = "point remove <track> <control> <points>";
+// The same commands on the tempo lane, as `help` lists them; each one's usage
+// is the control lane's with `tempo` for `<track> <control>`.
+inline constexpr char kTempoLaneUsage[] = "lane add|remove|enable tempo";
+inline constexpr char kTempoPointsUsage[] = "points tempo";
+inline constexpr char kTempoPointUsage[] = "point add|move|shape|remove tempo ...";
 
 // Runs `lane add|remove|enable ...`, its words the first being "lane":
 //
@@ -41,8 +49,10 @@ inline constexpr char kPointRemoveUsage[] = "point remove <track> <control> <poi
 // - `lane remove <track> <control>` removes it; the control keeps its hand-set
 //   value. "removed the lane from Keys volume".
 // - `lane enable <track> <control>` plays an overridden lane again: "Keys
-//   volume lane on". `lane enable all` enables every overridden lane: "enabled
-//   2 lanes", or "no lane is overridden".
+//   volume lane on". `lane enable all` enables every overridden lane, the
+//   tempo lane's included: "enabled 2 lanes", or "no lane is overridden".
+// - `lane add tempo`, `lane remove tempo` and `lane enable tempo` do the same
+//   on the tempo lane: "added a lane to the tempo", "the tempo lane on".
 std::string laneCommand(Workspace& project, const std::vector<std::string>& words,
                         const TrackFinder& findTrack);
 

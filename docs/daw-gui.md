@@ -10,15 +10,16 @@ changes the project only by handing command lines to the session's `run()`, the 
 Status: daw-gui tickets 04 (the shell), 08 (the transport bar, the arrangement and
 the File menu), 10 (the arrangement's gestures at parity with the walking
 skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
-18 (the loop) and 19 (the claim's automated proof), and automation ticket 11 (time
-signatures in the window). The window opens, plays, seeks,
-loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
-removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
-by mouse, writes and edits notes in the piano roll, undoes and redoes, sets each
+18 (the loop) and 19 (the claim's automated proof), and automation tickets 11 (time
+signatures in the window) and 12 (the controller lane under the piano roll). The window
+opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds, renames,
+reorders, resounds and removes tracks, makes, imports, moves, trims, splits, copies,
+renames and removes clips by mouse, writes and edits notes in the piano roll and a
+clip's pedal and other controllers in the lane under it, undoes and redoes, sets each
 track's volume, pan, mute and solo with meters to watch, and sets, moves and removes
-time signatures under the ruler, its bars following them everywhere. The spec's claim, that the
-window drives the DAW system through command text alone and holds nothing the graph
-does not, is [proved by test](#the-claim) but for the user's song written by hand,
+time signatures under the ruler, its bars following them everywhere. The spec's claim,
+that the window drives the DAW system through command text alone and holds nothing the
+graph does not, is [proved by test](#the-claim) but for the user's song written by hand,
 which closes it in the roadmap.
 
 ## Starting it
@@ -351,8 +352,10 @@ The **Piano roll** tab shows the notes of the clip selected in the arrangement, 
 the view data alone; with no clip selected it says to select one. Along its top, a bar
 names the clip and its track (`riff on Bass`) and holds the **Snap**, the selected
 notes' **Velocity** and the count of the clip's other messages, such as a pedal or a
-pitch bend: `2 other messages, not editable here`. Every note command keeps them as
-they are, and the piano roll does not show them otherwise.
+pitch bend: `2 other messages`, and `, 1 not editable here` for those that are no
+controller's. Every note command keeps them as they are; the controllers among them
+are drawn and edited in the [controller lane](#the-controller-lane) under the grid,
+and the others are not shown.
 
 Below the bar, the keyboard runs down the left side, the highest key at the top and
 each C named (`C4` is key 60, middle C), and the grid of keys and beats lies beside
@@ -449,6 +452,111 @@ project.
 - **While playing,** each note line is an edit the session makes between two blocks
   ([editing while playing](daw.md#editing-while-playing)); editing a note of a clip
   that is playing releases the clip's held notes.
+
+### The controller lane
+
+Under the piano roll's grid, the **controller lane** draws one controller of the clip
+shown, from the view data's controller messages (`controllers`, [daw.md](daw.md)), and
+edits them with the controller commands. It is no lane in the DAW's sense
+([CONTEXT.md](../CONTEXT.md)): what it draws are the clip's own messages, and nothing is
+automated. It is how a clip's controllers are shown for now; the user wants other ways
+in the end.
+
+Its bar, a line across the roll's foot, holds an arrow that opens the lane and folds it
+away, the **Controller** list and how many messages of the controller the clip holds.
+The lane starts folded, so the grid keeps its height until the lane is asked for;
+choosing from the list opens it, and so does a clip shown that holds controllers,
+unless the user folded the lane by its arrow, which keeps it folded until they open
+it. The fold and the controller shown are where the user is looking and never reach
+the project; a clip opened anew keeps the controller shown
+when it holds messages of it or holds no controller, and shows the first it holds
+otherwise.
+
+The list offers every controller the clip holds a message of, and the seven the
+soundfont hears, held or not: `cc1 mod wheel`, `cc7 volume`, `cc10 pan`,
+`cc11 expression`, `cc64 sustain`, `pitch-bend` and `pressure`, in the controllers'
+order, each with its count of messages when it has any. Another controller, such as
+`cc91`, is listed only for a clip that holds it, since the soundfont hears no other.
+
+Below the bar the strip lies under the grid, on its time, with its shading outside the
+clip's window, its bar lines and lines on each bar's own beats on the song's bars, as
+the grid has them, and the playhead, beside a scale under the keyboard. Its gestures
+snap to the piano roll's snap on the same bars, and its lines write positions in them,
+the eighths in 6/8:
+
+- **The pedal**, `cc64`, is drawn as on and off blocks: a press, a message of 64 or
+  more, with the messages after it up to its release, the next message below 64 on its
+  channel, is one block, and a press never let go reaches the window's end. A pedal
+  message outside any block is drawn as a point at its value. The scale reads `on` and
+  `off`.
+- **Any other controller** is drawn as values over time: a point at each message's
+  beat and value, the value held to the next message of its channel, as MIDI holds it,
+  and the last held to the strip's end. The pitch bend runs from -8192 at the foot to
+  8191 at the top about a centre line, the others from 0 to 127, as the scale reads.
+- **What the clip sends** is drawn as heard, the rest faint: a message inside its
+  window, its end included, and the last of each channel before the window, which is in
+  force at the clip's start (the chase; `controllers` prints it `heard at the clip's
+  start`). A block is heard when any of its messages but its release is.
+
+| Gesture | Line sent |
+| --- | --- |
+| A drag on empty pedal strip, or a click there | `controller add #<track> #<clip> cc64 <bar>:<beat> 127 <bar>:<beat> 0` |
+| A click on empty strip of any other controller, or a press there dragged and let go | `controller add #<track> #<clip> <controller> <bar>:<beat> <value>` |
+| A block or a value dragged and let go | `controller move #<track> #<clip> <controller> <messages> <bar>:<beat> [<value>]` |
+| A block's start or end dragged and let go | `controller move #<track> #<clip> cc64 <message> <bar>:<beat>` |
+| Delete or Backspace with items selected, a right-click on one, or the right button dragged over several and let go | `controller remove #<track> #<clip> <controller> <messages>` |
+
+- **Messages by number.** A line names messages by their numbers among the
+  controller's messages in the view data read when the gesture began, as the piano
+  roll names notes. The selection keeps each item by its first message's beat and
+  channel, and follows the items a move sends.
+- **Drawing a press.** A press on empty pedal strip starts a block in the snap's cell
+  under the pointer; a drag stretches its release to the grid line nearest the
+  pointer, never shorter than a step, and a click draws one step. It stays clear of the
+  pedal's items either side on channel 1, blocks and lone messages alike: from the end
+  of the one before, and its release up to the one after, a thousandth of a beat short
+  of a block's press, since a message added goes after those on its beat and a
+  release on that press's beat would let it go.
+  Let go, one `controller add` of its press, 127, and its release, 0: one step of undo.
+  New messages are on channel 1. A press before the clip's content begins draws
+  nothing.
+- **Adding a value.** A press on the empty strip of any other controller adds a point
+  at the grid line nearest the pointer and the value under it, and a drag carries it
+  there before it is let go, its value written beside it.
+- **Moving.** A press on an item selects it alone, unless it is selected already, and
+  a drag moves the selected items: the pressed one's beat follows the pointer, snapped,
+  and for values its value moves as far as the pointer does, written beside it; the
+  others keep their distance. A pedal's items move in time alone, and stay between
+  the others of their channel as a block drawn does, so a move never splits or merges
+  a block. Nothing moves before the content's start or past the controller's values. The line names where the first
+  message by number goes, and its value when that changes. A press and release
+  without a drag selects the item alone.
+- **A block's edges.** A press within 6 pixels of a block's start, or of its end where
+  it has a release, on that half of the block, takes that edge: its press or its
+  release moves alone, never nearer its other end than a step unless it already was,
+  and never past the items either side on its channel, kept from them as a block
+  drawn is. A block narrower than 18 pixels offers its end alone, as a note does, and
+  one whose press and release share a beat is drawn 4 pixels wide, so it can be
+  taken.
+- **Selecting.** Ctrl with a click on an item adds it to the selection or takes it
+  out. A press in the lane takes the selection from the notes, and a press on the grid
+  from the lane, so Delete removes what was clicked last. Folding the lane forgets its
+  selection.
+- **Removing.** Delete or Backspace removes the selected items. A right-click on an
+  item removes it; held and dragged, the right button takes every item the pointer
+  passes over on the strip, however fast it moves, outlined in red until the release,
+  which sends one `controller remove` of them all. A block goes whole: its press, its
+  release and every message between.
+- **Dragging.** As in the piano roll: a press becomes a drag once the pointer has moved
+  4 pixels, nothing is sent until the release, Escape cancels, Space and Delete do
+  nothing meanwhile, and a drag does not start while a line runs. Let go, the items
+  are drawn where the line leaves them until it has run.
+- **The wheel** over the strip moves time alone: Shift with the wheel, or a sideways
+  wheel, scrolls it, and Ctrl with the wheel zooms it around the pointer.
+- **Undo.** Each gesture is one line, so Ctrl+Z takes back one gesture at a time.
+- **While playing,** each controller line is an edit the session makes between two
+  blocks; the clip finds its place again and does not chase
+  ([editing while playing](daw.md#editing-while-playing)).
 
 ### The mixer
 
@@ -655,7 +763,9 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | Part | Files | Toolkit | Builds on |
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
+| The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
+| The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -681,6 +791,12 @@ DAW counts them, since the build check keeps the DAW's own bars and formatting o
 reach; a test checks that the session reads every position the window writes back as
 its beat.
 
+`ControllerLane` holds the controller lane's part: the list and the controller a clip
+shows first, where the lane lies under the roll and its fold, values to pixels and
+back, the blocks and points it draws and which are heard, what is under the pointer,
+the selection, the drags and the right button's drag with their previews, and the
+controller lines.
+
 `Console` runs lines on its worker thread in the program and in the window tests; it
 runs them in the calling thread where there are no threads, as in the web build of
 its tests. A window test may hold the worker, so that a line sent waits as it would
@@ -704,6 +820,8 @@ comments are removed, a source fails on:
   and `kindWord`, and the id type and no-node
   value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
   takes the project, and `serializeView()`, the printed form, are refused;
+  the controller lane adds a clip's controller messages, `ControllerView`, to the
+  records;
 - opening or using `namespace modular`, which would make the rest reachable
   unqualified;
 - a name qualified by an alias of `modular` (`namespace m = modular;`);
@@ -813,6 +931,25 @@ in CTest beside the purity check, on every platform.
   only those the grid shows, or none once cancelled; and a note move, a note drawn by
   a click and a right drag let go with their line pending, as the ruler's is, a
   click selecting a note ending at once.
+  The controller lane (`tests/test_daw_gui_controller_lane.cpp`): the list and the
+  controller a clip shows first; the lane at the roll's foot, open and folded, and in
+  small areas; values to pixels and back; the pedal's blocks, a press never let go, a
+  half pedal and messages outside blocks, each channel's blocks, and which items are
+  heard, the value in force at the clip's start included; what is under the pointer;
+  each line's words, in 4/4 and in 6/8's eighths; a block drawn by a drag and by a
+  click, clear of the blocks either side, on the eighths of 6/8, and nothing before the
+  content; a block dragged giving one `controller move` of
+  its messages, alone and with another selected, none before the content's start; a
+  block's start and end dragged, kept clear, and dragged back giving none; a block's
+  edges answering to its own channel, a block moved onto its neighbours stopping at
+  them, a lone release stopping a block drawn, and a block pressed and let go on one
+  beat still taken; a value
+  added by a click and by a drag, moved by one line on release, in time alone, and
+  held within the controller's values; a click selecting an item alone, Escape, and an
+  empty press clearing the selection; a right-click and a right drag removing items in
+  one line, nothing on empty strip or once cancelled; the selection kept through
+  renumbering; and a block and a bend drawn, moved, stretched and removed in a real
+  session by the lines the drags send, the removal undone.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -911,7 +1048,18 @@ in CTest beside the purity check, on every platform.
   zooming both axes; the zoom buttons and **Fit**, and each C shown named at the
   smallest keys, sending nothing; an imported clip's pedal counted as two other
   messages, and its
-  note moved while playing; and the hint with no clip selected. The claim
+  note moved while playing; and the hint with no clip selected. The controller lane:
+  folded at first under a clip with no controllers, showing the pedal's name and count,
+  opened and folded by its arrow, sending nothing; a pedal press drawn with nothing
+  sent until the release, then undone and redone; the block dragged, its end dragged,
+  a drag cancelled by Escape and the block removed by a right-click, each one line,
+  then undone one gesture at a time; a click in the lane taking the selection from the
+  notes and Delete removing the block, and a note clicked after taking it back; pitch
+  bend chosen from the list, which opens the lane and sends nothing, two values added
+  by clicks, one dragged, the other selected and removed by Backspace, each undone,
+  and the list counting a controller's messages; and an imported clip's pedal opening
+  the lane, heard, and removed by a right drag in one line, then the lane folded by
+  its arrow staying folded for that clip shown again until opened. The claim
   ([above](#the-claim)): the session of gestures on a new project whose console log,
   run by the real `daw_cli --script` (the build makes `daw_cli` first and gives the
   test its path), saves and bounces the window's bytes, and whose view data a fresh

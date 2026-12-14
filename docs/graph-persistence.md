@@ -465,7 +465,9 @@ only the node's own ports, as the owned form does.
 **Two versions**, as the owned form has: `modular.soundfont-link/1` is a node without
 control inputs and `modular.soundfont-link/2` one with them, the same settings with
 the seven inputs in the saved port list. `soundFontLinkCodecs(...)` returns both, and
-a node saves as the version it is.
+a node saves as the version it is. The DAW saves a soundfont track made or given a new
+sound since automation ticket 09 as `/2`, and one made before it, which it leaves
+alone until `track sound`, as `/1`.
 
 Not built: collecting linked files into the graph's folder, searching for a file
 that moved, noticing that a file's contents changed, and sharing one loaded
@@ -506,7 +508,8 @@ and tempo is a `double` written with 17 significant digits, so it reopens exactl
 | `modular.timer/1` | The tempo in beats per minute | Empty: in 4/4 |
 | `modular.clip/2` | Empty | `start length offset count`, then `beat status data1 data2` per entry |
 | `modular.clip/1` | Empty | Opened only: `start length count`, then the entries; no offset |
-| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
+| `modular.loop/2` | Empty | Version 1's line, then `on count`, the tempo line's switch, `1` or `0`, and how many points it holds, then `beat tempo shape tension` per point, the shape `0` straight, `1` hold or `2` curve |
+| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off; no tempo line |
 
 A clip's start, length, offset and entry beats are in beats, each entry's beat
 counted from the start of the clip's content, and the window it plays is its start,
@@ -526,14 +529,25 @@ significant digits. A timer in 4/4 alone, from beat 0 with no other change, stil
 4/4 saves the bytes it did; Open reads version 1 as 4/4. The list holds beats, never a
 bar: a bar is worked out from it (see [Time signatures](daw.md#time-signatures)).
 
+A loop node saves its tempo line and the line's switch in `modular.loop/2`, each
+point's beat, tempo and tension with 17 significant digits: the points drawn, never
+the steps it plays. A loop node with no tempo line and its line switched on still
+saves `modular.loop/1`, the bytes it saved before it had one, so a project with no
+tempo lane saves the bytes it did; Open reads version 1 with no tempo line, switched
+on (see [The tempo lane](daw.md#the-tempo-lane)).
+
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length,
 an offset or a beat that is not finite or is below zero; entries out of beat order; a message that
 is not a MIDI channel message; a loop range that does not start at a finite beat
-from zero or is shorter than 1/16 beat; and time signatures that are not a list the
+from zero or is shorter than 1/16 beat; time signatures that are not a list the
 timer takes: the first at beat 0, the beats in order and one change to a beat, each a
 whole number of 32nd notes below 2^50, each numerator from 1 to 64 and each
-denominator 1, 2, 4, 8, 16 or 32. A loop switch other than `0` or `1`, malformed
+denominator 1, 2, 4, 8, 16 or 32; and a tempo line the loop node refuses: points out of
+beat order or at a beat that is not finite or is below zero, a tempo that is not
+finite and positive, or a tension outside -1 to 1 or on a segment that is not a
+curve. A loop switch or a tempo line's switch other than `0` or `1`, a point's shape
+above `2`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
 content on a version 1 timer, a count of changes the content does not fill and
 trailing content also fail. Each is an explicit error, and the
@@ -598,8 +612,9 @@ Windows editor has no presentation for them, so its Open refuses such a graph wi
 | `modular.select/1` | The switch: `0` picks the first input, `1` the second | Empty |
 | `modular.sum/1` | Empty | Empty |
 | `modular.decibels-to-gain/1` | Empty | Empty |
+| `modular.product/1` | Empty | Empty |
 
-The decibels-to-gain node is its ports. The sum's saved input list supplies its arity,
+The decibels-to-gain node and the product (automation ticket 09) are their ports. The sum's saved input list supplies its arity,
 order, ids and names, as the any-set node's does, so a sum whose middle input was
 removed reopens with the same gap in its ids, and zero inputs reopens writing 0. What
 the nodes pass is execution state and is not saved. Open fails, and the caller's
@@ -673,6 +688,32 @@ The codecs are outside `primitiveCodecs()` for the soundfont codec's reason: the
 Windows editor has no presentation for them, so its Open refuses such a graph with
 `open: unsupported node kind`, naming the kind. A client that saves them passes
 `modulatorCodecs()` beside the others, as the DAW does.
+
+### Controller representation
+
+Status: automation ticket 09 (`.scratch/automation/issues/09-controllers-reach-the-instrument.md`).
+
+`controllerCodecs()` holds the codec of the node in `ControllerNode.h` (see
+[Controller node](node-io.md#controller-node)), which a DAW track's controller
+modulations follow.
+
+| Kind | Settings | CONTENT |
+| --- | --- | --- |
+| `modular.controller/1` | The controllers it follows, in its outputs' order, named `cc0` to `cc127`, `pitch-bend` and `pressure`, one space apart; empty for none | Empty |
+
+For example, a new soundfont track's node, which follows the seven its instrument's
+controls carry, saves `cc64 cc1 cc7 cc10 cc11 pitch-bend pressure`. Its outputs are in
+the saved port list, one per controller, each named as its controller. What each
+controller holds is execution state and is never saved. Open fails, and the caller's
+graph stays as it was, on a name that names no controller (`cc128`, `cc01`, `64`), a
+controller named twice, a space too many or too few, outputs other than one per
+controller or not named as their controllers, stored content, and any saved port whose
+type is not the node's: a transport event input, a MIDI event input and float value
+outputs. Save refuses a node whose ports are not its own, and the codec matches the
+exact concrete type.
+
+The codec is outside `primitiveCodecs()` for the soundfont codec's reason; a client that
+saves controller nodes passes `controllerCodecs()` beside the others, as the DAW does.
 
 ## Edit calls and the journal
 

@@ -314,10 +314,14 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                                                  miditest::noteOn(240, 60, 100)},
                                                 960));
   // 6/8 from bar 5, beat 16, in bars of 3 beats; 7/8 set at bar 9, beat 28, and
-  // moved to bar 10, beat 31.
+  // moved to bar 10, beat 31. A tempo lane from the hand-set 132, curved down to
+  // 100 at bar 3 and held at 140 from bar 6, beat 19, overridden by a hand-set
+  // 132.
+  const std::string tempo = "lane add tempo\npoint add tempo 3 100 curve -0.5\n"
+                            "point add tempo 6 140 hold\ntempo 132\n";
   folder.write("song.txt", songScript(folder, notes + modulators) +
                                "loop 2 4:3 on\nsignature 5 6/8\nsignature 9 7/8\n"
-                               "signature move 9 10\nsave\nview\n");
+                               "signature move 9 10\n" + tempo + "save\nview\n");
   REQUIRE(runCli(folder, "--script " + folder.quoted("song.txt")) == 0);
   const auto built = folder.text("out.txt");
   const auto at = built.find("tempo 132\ntransport ");
@@ -336,6 +340,12 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                      "signature bar 5 beat 16 numerator 6 denominator 8\n"
                      "signature bar 10 beat 31 numerator 7 denominator 8\n") !=
         std::string::npos);
+  CHECK(printed.find("denominator 8\n"
+                     "tempo-lane state overridden\n"
+                     "  point number 1 beat 0 value 132 shape straight tension 0\n"
+                     "  point number 2 beat 8 value 100 shape curve tension -0.5\n"
+                     "  point number 3 beat 19 value 140 shape hold tension 0\n"
+                     "track ") != std::string::npos);
   // A clip's controller messages, written and imported.
   CHECK(printed.find(" name \"drawn\" start 32 length 4 offset 0 others 3\n"
                      "    controller name cc64 number 1 beat 0 value 127 channel 1\n"

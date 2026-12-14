@@ -71,10 +71,16 @@ struct ControlKind {
   // for a modulator's control, which is found through its modulator.
   std::optional<ControlInput> (*find)(const Workspace& project, NodeId track,
                                       std::string& absent);
+  // Whether a track with no such input lists it, at its resting value: a
+  // strip's controls are listed on a track made before strips, an
+  // instrument's only where its instrument has the input.
+  bool listedWhenAbsent = true;
 };
 
 // Every kind of control a track may have, in the order the views list them: a
-// track's volume, pan and mute.
+// track's volume, pan and mute, then its soundfont instrument's sustain pedal,
+// mod wheel, volume, pan, expression, pitch bend and pressure
+// (InstrumentControls.h).
 std::span<const ControlKind> controlTable();
 
 // The row named so, or nothing.
@@ -122,8 +128,9 @@ Control controlOf(const Workspace& project, NodeId track, const ControlKind& kin
 Control controlAt(const Workspace& project, NodeId track, const ControlKind& kind,
                   std::string name, const ControlInput& input);
 
-// Every control of the track: each row's in the table's order, each followed
-// by its modulators' controls, and theirs, depth first.
+// Every control of the track: each row's in the table's order, but a row the
+// track has no input for that is not listed when absent, each followed by its
+// modulators' controls, and theirs, depth first.
 std::vector<Control> controlsOf(const Workspace& project, NodeId track);
 
 // The track's control named so in commands, a modulator's included, or

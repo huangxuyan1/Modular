@@ -90,6 +90,24 @@ sf2test::Bytes steadyFont(std::int16_t value = 8000) {
   return sf2test::build(file);
 }
 
+// A looping sine of 480 Hz at its own key under a release of about 10 ms: a
+// change of pitch is heard, as the steady font's is not.
+sf2test::Bytes toneFont() {
+  std::vector<std::int16_t> tone(1000);
+  for (std::size_t i = 0; i < tone.size(); ++i)
+    tone[i] = static_cast<std::int16_t>(
+        std::lround(9000 * std::sin(0.02 * 3.14159265358979 * static_cast<double>(i))));
+  sf2test::File file;
+  sf2test::Sample sample{"tone", tone, 48000, 60};
+  sample.loop = sf2test::Loop{100, 900};
+  file.samples = {sample};
+  file.instruments.push_back(
+      {"tone", {{{set(gen::kReleaseVolEnv, -8000), set(gen::kSampleModes, 1),
+                  set(gen::kSampleId, 0)}}}});
+  file.presets.push_back({"tone", 0, 0, {{{set(gen::kInstrument, 0)}}}});
+  return sf2test::build(file);
+}
+
 // 480 ticks to a beat: one note of `key` held for `beats` beats from beat 0.
 sf2test::Bytes held(int beats, int key = 60) {
   return miditest::midiFile(
@@ -121,13 +139,14 @@ private:
 };
 
 // Keys holds one steady note for `beats` beats, and Bass another, quieter,
-// for as long, at `tempo`. Play is stepped by hand in blocks of `block`.
+// for as long, at `tempo`; Keys' note is the tone's where `pitched`. Play is
+// stepped by hand in blocks of `block`.
 struct Song {
   Folder folder;
   std::shared_ptr<std::vector<float>> heard = std::make_shared<std::vector<float>>();
   Session session;
   explicit Song(const std::string& tempo = "150", int beats = 8,
-                std::uint32_t block = 500)
+                std::uint32_t block = 500, bool pitched = false)
       : session(Session::Options{
             block,
             [heard = heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
@@ -135,7 +154,9 @@ struct Song {
             },
             true}) {
     run("tempo " + tempo);
-    run("track add Keys " + folder.write("steady.sf2", steadyFont()));
+    run("track add Keys " +
+        (pitched ? folder.write("tone.sf2", toneFont())
+                 : folder.write("steady.sf2", steadyFont())));
     run("track add Bass " + folder.write("quiet.sf2", steadyFont(3000)));
     run("clip import Keys " + folder.write("keys.mid", held(beats)));
     run("clip import Bass " + folder.write("bass.mid", held(beats, 40)));
@@ -161,6 +182,24 @@ struct Song {
 };
 
 constexpr std::array<std::uint32_t, 4> kBlocks{17, 64, 97, 512};
+
+// What `controls` lists after a new soundfont track's strip: its instrument's
+// seven controls, each carrying its controller (test_daw_instrument_controls.cpp).
+constexpr char kInstrumentControls[] =
+    "instrument.sustain: off, lane none, modulators mod1 controller cc64\n"
+    "instrument.sustain.mod1.depth: 1, lane none, modulators none\n"
+    "instrument.mod-wheel: 0, lane none, modulators mod1 controller cc1\n"
+    "instrument.mod-wheel.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.volume: 100, lane none, modulators mod1 controller cc7\n"
+    "instrument.volume.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pan: 64, lane none, modulators mod1 controller cc10\n"
+    "instrument.pan.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.expression: 127, lane none, modulators mod1 controller cc11\n"
+    "instrument.expression.mod1.depth: 127, lane none, modulators none\n"
+    "instrument.pitch-bend: 0, lane none, modulators mod1 controller pitch-bend\n"
+    "instrument.pitch-bend.mod1.depth: 8192, lane none, modulators none\n"
+    "instrument.pressure: 0, lane none, modulators mod1 controller pressure\n"
+    "instrument.pressure.mod1.depth: 127, lane none, modulators none\n";
 
 // One channel of an interleaved rendering.
 std::vector<float> channel(const std::vector<float>& interleaved, int which) {
@@ -230,11 +269,13 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
         "pan.mod2.depth: 0, lane none, modulators none\n"
         "mute: off, lane none, modulators mod1 lfo sine\n"
         "mute.mod1.depth: 0, lane none, modulators none\n"
-        "mute.mod1.rate: 1 per beat, lane none, modulators none\n");
+        "mute.mod1.rate: 1 per beat, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(song.run("controls Bass") ==
         "volume: 0 dB, lane none, modulators none\n"
         "pan: 0, lane none, modulators none\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   for (std::size_t i = 0; i < kBlocks.size(); ++i) {
     CAPTURE(kBlocks[i]);
     CHECK(song.render(kBlocks[i]) == before[i]);
@@ -244,7 +285,7 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   // own controls.
   const auto view = song.session.view();
   const auto& controls = view.tracks.at(0).controls;
-  REQUIRE(controls.size() == 9);
+  REQUIRE(controls.size() == 23);
   CHECK(controls[2].name == "pan");
   REQUIRE(controls[2].modulators.size() == 2);
   const auto& lfo = controls[2].modulators[0];
@@ -535,29 +576,53 @@ TEST_CASE("a modulator's depth and rate take lanes through the same commands, a 
 }
 
 TEST_CASE("every control the views list takes a modulator through the same commands") {
-  Song song("150", 2);
-  song.run("mod add Keys volume lfo");
-  song.run("mod add Keys pan follower");
+  // Every control is heard moving here: Keys plays a tone, so a pitch is
+  // heard; its clip sets every controller away from rest and holds a second
+  // note under the pedal, so each controller's depth is heard; and the LFO
+  // and the follower listed have depth, so their own depth and rate are
+  // heard. Each control takes its LFO in a song of its own, so that no
+  // control's square hides another's.
+  const auto song = [] {
+    auto made = std::make_unique<Song>("150", 2, 500, true);
+    for (const auto* command :
+         {"mod add Keys volume lfo", "set Keys volume.mod1.depth 3",
+          "mod add Keys pan follower", "set Keys pan.mod1.depth 0.5",
+          "note add Keys keys 1:1.5 0.25 64",
+          "controller add Keys keys cc64 1:1.25 127 1:2.75 0",
+          "controller add Keys keys cc1 1 100", "controller add Keys keys cc7 1 60",
+          "controller add Keys keys cc10 1 30", "controller add Keys keys cc11 1 90",
+          "controller add Keys keys pitch-bend 1 3000",
+          "controller add Keys keys pressure 1 100"})
+      made->run(command);
+    return made;
+  };
   // Every control listed, the modulators' own included, once over.
   std::vector<std::string> names;
-  const auto view = song.session.view();
-  for (const auto& control : view.tracks.at(0).controls) names.push_back(control.name);
-  CHECK(names.size() == 6);
-  auto previous = song.render(97);
+  {
+    const auto listed = song();
+    const auto view = listed->session.view();
+    for (const auto& control : view.tracks.at(0).controls) names.push_back(control.name);
+  }
+  CHECK(names.size() == 20);
+  CHECK(std::find(names.begin(), names.end(), "volume.mod1.rate") != names.end());
+  CHECK(std::find(names.begin(), names.end(), "instrument.pressure.mod1.depth") !=
+        names.end());
   for (const auto& name : names) {
     CAPTURE(name);
-    const auto reply = song.run("mod add Keys " + name + " lfo");
+    const auto made = song();
+    const auto before = made->render(97);
+    const auto reply = made->run("mod add Keys " + name + " lfo");
     const auto prefix = "added lfo " + name + ".mod";
     REQUIRE(reply.rfind(prefix, 0) == 0);
     const auto number = reply.substr(prefix.size(), reply.find(' ', prefix.size()) -
                                                         prefix.size());
-    song.run("mod wave Keys " + name + " " + number + " square");
-    song.run("set Keys " + name + ".mod" + number + ".depth 0.5");
-    const auto now = song.render(97);
-    CHECK(now != previous);
-    previous = now;
+    made->run("mod wave Keys " + name + " " + number + " square");
+    // Far in every control's units, so the square swings it to its ends.
+    made->run("set Keys " + name + ".mod" + number + ".depth 64");
+    const auto after = made->render(97);
+    CHECK(after != before);
+    CHECK(made->render(17) == after);
   }
-  CHECK(song.render(17) == previous);
 }
 
 // --- loops, Play and editing while playing ----------------------------------------
@@ -679,12 +744,14 @@ TEST_CASE("mod remove takes modulators off, with anything on their own controls,
         "pan.mod1.depth: 0, lane none, modulators none\n"
         "pan.mod2.depth: 0.25, lane none, modulators none\n"
         "pan.mod2.rate: 1 per beat, lane none, modulators none\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(song.run("mod remove Keys pan 1-2") == "removed 2 modulators of pan from Keys\n");
   CHECK(song.run("controls Keys") ==
         "volume: 0 dB, lane none, modulators none\n"
         "pan: 0, lane none, modulators none\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   CHECK(nodesIn(song.session, keys) == chainOnly);
   CHECK(daw::controlNamed(song.project(), keys, "pan")->shape ==
         daw::Control::Shape::Chained);
@@ -700,13 +767,16 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
   song.run("mod add Keys volume follower");
   const auto before = daw::projectSnapshot(song.project());
   const std::vector<std::pair<std::string, std::string>> refused{
-      {"mod", "error: usage: mod add|remove|wave ...\n"},
-      {"mod move Keys pan 1", "error: usage: mod add|remove|wave ...\n"},
-      {"mod add Keys pan", "error: usage: mod add <track> <control> lfo|follower\n"},
+      {"mod", "error: usage: mod add|remove|wave|attack|release ...\n"},
+      {"mod move Keys pan 1",
+       "error: usage: mod add|remove|wave|attack|release ...\n"},
+      {"mod add Keys pan",
+       "error: usage: mod add <track> <control> lfo|follower|controller <controller>\n"},
       {"mod add Keys pan lfo now",
-       "error: usage: mod add <track> <control> lfo|follower\n"},
+       "error: usage: mod add <track> <control> lfo|follower|controller <controller>\n"},
       {"mod add Drums pan lfo", "error: track: no track named Drums\n"},
-      {"mod add Keys pan wobble", "error: mod: a modulator is lfo or follower: wobble\n"},
+      {"mod add Keys pan wobble",
+       "error: mod: a modulator is lfo, follower or controller: wobble\n"},
       {"mod add Keys solo lfo", "error: control: Keys has no control named solo\n"},
       {"mod add Keys pan.mod2.depth lfo",
        "error: control: Keys has no control named pan.mod2.depth\n"},
@@ -777,7 +847,8 @@ TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by so
   CHECK(song.run("controls Keys") ==
         "volume: 0 dB, lane none, modulators none\n"
         "pan: unknown\n"
-        "mute: off, lane none, modulators none\n");
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
   const auto before = daw::projectSnapshot(project);
   const std::string refusal =
       "error: control: Keys pan is wired in a way the DAW cannot read\n";
@@ -875,9 +946,10 @@ TEST_CASE("modulators, their settings and their controls survive save and reopen
 
 TEST_CASE("a follower is refused on a control whose wire leads into the instrument it "
           "hears, saying why and changing nothing") {
-  // No control of this ticket's table leads into the instrument; ticket 09
-  // adds the first. Here the rule is asked of a control as such an input
-  // would read: the instrument's own input, and a strip's control beside it.
+  // Here the rule is asked of a control as an instrument's input would read:
+  // the instrument's own input, and a strip's control beside it. The
+  // instrument's own controls are refused by command in
+  // test_daw_instrument_controls.cpp.
   Song song("150", 2);
   auto& project = song.project();
   const auto keys = song.track(0);
@@ -908,7 +980,8 @@ TEST_CASE("a follower is refused on a control whose wire leads into the instrume
 TEST_CASE("help lists the mod commands") {
   Session session;
   const auto help = session.run("help");
-  CHECK(help.find("\nmod add <track> <control> lfo|follower  ") != std::string::npos);
+  CHECK(help.find("\nmod add <track> <control> lfo|follower|controller <controller>  ") !=
+        std::string::npos);
   CHECK(help.find("\nmod remove <track> <control> <modulators>  ") != std::string::npos);
   CHECK(help.find("\nmod wave <track> <control> <modulator> <wave>  ") !=
         std::string::npos);
@@ -935,4 +1008,167 @@ TEST_CASE("mod add on a track without a strip gives every track one, in its step
     CHECK(daw::stripOf(session.workspace(), track.id));
   CHECK(runOk(session, "undo") == "undid mod add Bass pan lfo\n");
   CHECK(daw::projectSnapshot(session.workspace()) == opened);
+}
+
+// --- a follower's attack and release (ticket 17) -------------------------------------
+
+TEST_CASE("mod attack sets a follower's attack: at 0 it ducks a note at once, where the "
+          "default 10 ms rises, the same at every block size") {
+  Song song("150", 4);
+  const auto plain = song.keys();
+  song.run("mod add Keys volume follower");
+  song.run("set Keys volume.mod1.depth -24");
+  const auto rising = song.keys();
+  CHECK(song.run("mod attack Keys volume 1 0") == "Keys volume.mod1 attack 0 ms\n");
+  const auto atOnce = song.keys();
+  // The note's level, steady from a millisecond in; settled, the volume is that
+  // level times -24 dB.
+  const auto level =
+      std::max(std::abs(plain.at(2 * 4000)), std::abs(plain.at(2 * 4000 + 1)));
+  const auto ducked = DecibelsToGainNode::gainOf(static_cast<float>(-24.0 * level));
+  // 400 frames in: at once, the gain has settled there; at 10 ms, the envelope
+  // has come about half way and the note is ducked less.
+  CHECK(atOnce.at(2 * 400) == doctest::Approx(plain.at(2 * 400) * ducked).epsilon(1e-5));
+  CHECK(std::abs(rising.at(2 * 400)) > std::abs(plain.at(2 * 400) * ducked) * 1.1f);
+  CHECK(song.run("controls Keys").rfind(
+            "volume: 0 dB, lane none, modulators mod1 follower attack 0 ms release "
+            "150 ms\n",
+            0) == 0);
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+}
+
+TEST_CASE("mod release sets a follower's release: a long one keeps it ducked through a "
+          "gap between two notes, where 0 lets the second note start at full level") {
+  // Two notes of one beat, at beats 0 and 2, under a slow 500 ms attack.
+  const auto secondNote = [](const std::string& release) {
+    Song song("150", 4);
+    song.run("note resize Keys keys 1 1");
+    song.run("note add Keys keys 1:3 1 60");
+    const auto plain = song.keys();
+    song.run("mod add Keys volume follower");
+    song.run("set Keys volume.mod1.depth -24");
+    song.run("mod attack Keys volume 1 500");
+    CHECK(song.run("mod release Keys volume 1 " + release) ==
+          "Keys volume.mod1 release " + release + " ms\n");
+    const auto heard = song.keys();
+    sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+    // 300 frames into the second note, beat 2's frame 38400.
+    const std::size_t at = 2 * (38400 + 300);
+    REQUIRE(std::abs(plain.at(at)) > 0.05f);
+    return heard.at(at) / plain.at(at);
+  };
+  const auto held = secondNote("10000");
+  const auto letGo = secondNote("0");
+  CHECK(held < 0.9f);
+  CHECK(letGo > 0.98f);
+}
+
+TEST_CASE("mod attack and mod release refuse what they cannot do, change nothing, "
+          "are one step of undo each, and none when nothing changes") {
+  Song song("150", 2);
+  song.run("mod add Keys pan lfo");
+  song.run("mod add Keys volume follower");
+  const auto before = daw::projectSnapshot(song.project());
+  const auto view = song.run("view");
+  const std::vector<std::pair<std::string, std::string>> refused{
+      {"mod attack Keys volume 1",
+       "error: usage: mod attack <track> <control> <modulator> <milliseconds>\n"},
+      {"mod release Keys volume 1 5 6",
+       "error: usage: mod release <track> <control> <modulator> <milliseconds>\n"},
+      {"mod attack Drums volume 1 5", "error: track: no track named Drums\n"},
+      {"mod attack Keys mute 1 5", "error: mod: Keys mute has no modulator 1\n"},
+      {"mod release Keys volume 2 5", "error: mod: Keys volume has no modulator 2\n"},
+      {"mod attack Keys volume one 5",
+       "error: mod: a modulator is a number such as 2: one\n"},
+      {"mod attack Keys pan 1 5", "error: mod: Keys pan.mod1 is an lfo, which has no "
+                                  "attack\n"},
+      {"mod release Keys pan 1 5", "error: mod: Keys pan.mod1 is an lfo, which has no "
+                                   "release\n"},
+      {"mod attack Keys volume 1 -1", "error: mod: attack is from 0 to 10000 ms: -1\n"},
+      {"mod release Keys volume 1 10000.5",
+       "error: mod: release is from 0 to 10000 ms: 10000.5\n"},
+      {"mod attack Keys volume 1 inf", "error: mod: attack is from 0 to 10000 ms: inf\n"},
+      {"mod attack Keys volume 1 nan", "error: mod: attack is from 0 to 10000 ms: nan\n"},
+      {"mod attack Keys volume 1 5ms", "error: mod: attack is from 0 to 10000 ms: 5ms\n"},
+      {"mod attack Keys volume 1 1e3", "error: mod: attack is from 0 to 10000 ms: 1e3\n"},
+      {"mod release Keys volume 1 1e400",
+       "error: mod: release is from 0 to 10000 ms: 1e400\n"},
+      {"mod release Keys volume 1 99999999999999999999999999999999999999999999",
+       "error: mod: release is from 0 to 10000 ms: "
+       "99999999999999999999999999999999999999999999\n"},
+      {"mod attack Keys solo 1 5", "error: control: Keys has no control named solo\n"},
+      {"mod attack Keys pan.mod1.depth 1 5",
+       "error: mod: Keys pan.mod1.depth has no modulator 1\n"},
+  };
+  for (const auto& [command, reply] : refused) {
+    CAPTURE(command);
+    CHECK(song.refused(command) == reply);
+    CHECK(daw::projectSnapshot(song.project()) == before);
+  }
+  // A time it already holds changes nothing and is no step of undo.
+  CHECK(song.run("mod attack Keys volume 1 10") == "Keys volume.mod1 attack 10 ms\n");
+  CHECK(song.run("mod release Keys volume 1 150") == "Keys volume.mod1 release 150 ms\n");
+  CHECK(daw::projectSnapshot(song.project()) == before);
+
+  CHECK(song.run("mod attack Keys volume 1 2.5") == "Keys volume.mod1 attack 2.5 ms\n");
+  const auto attacked = song.run("view");
+  CHECK(attacked.find("    modulator number 1 kind follower attack 2.5 release 150 "
+                      "depth \"volume.mod1.depth\"\n") != std::string::npos);
+  CHECK(song.run("mod release Keys volume 1 10000") ==
+        "Keys volume.mod1 release 10000 ms\n");
+  const auto released = song.run("view");
+  CHECK(song.run("undo") == "undid mod release Keys volume 1 10000\n");
+  CHECK(song.run("view") == attacked);
+  CHECK(song.run("undo") == "undid mod attack Keys volume 1 2.5\n");
+  CHECK(song.run("view") == view);
+  CHECK(daw::projectSnapshot(song.project()) == before);
+  CHECK(song.run("redo") == "redid mod attack Keys volume 1 2.5\n");
+  CHECK(song.run("redo") == "redid mod release Keys volume 1 10000\n");
+  CHECK(song.run("view") == released);
+
+  // Saved and opened again, the times come back.
+  song.run("save " + song.folder.quoted("times.modular"));
+  Session reopened;
+  runOk(reopened, "open " + song.folder.quoted("times.modular"));
+  CHECK(runOk(reopened, "view") == released);
+  CHECK(daw::renderSong(reopened.workspace(), 97).interleaved == song.render(97));
+
+  const auto help = song.run("help");
+  CHECK(help.find("\nmod attack <track> <control> <modulator> <milliseconds>  ") !=
+        std::string::npos);
+  CHECK(help.find("\nmod release <track> <control> <modulator> <milliseconds>  ") !=
+        std::string::npos);
+}
+
+TEST_CASE("mod attack and mod release while playing are value changes: they build no "
+          "Engine, and are heard from the next block") {
+  // Two notes of one beat, at beats 0 and 2, under a slow attack. A release
+  // made long during the first note keeps the follower ducked into the second.
+  const auto play = [](bool lengthen) {
+    Song song("150", 4);
+    song.run("note resize Keys keys 1 1");
+    song.run("note add Keys keys 1:3 1 60");
+    song.run("mod add Keys volume follower");
+    song.run("set Keys volume.mod1.depth -24");
+    song.run("mod attack Keys volume 1 500");
+    song.run("track mute Bass on");
+    song.run("play");
+    song.steps(20); // 10000 frames, inside the first note
+    const auto built = song.session.enginesBuilt();
+    if (lengthen) {
+      song.run("mod release Keys volume 1 10000");
+      song.run("mod attack Keys volume 1 400");
+    }
+    song.steps(70); // past the second note's start, frame 38400
+    CHECK(song.session.enginesBuilt() == built);
+    song.run("stop");
+    return *song.heard;
+  };
+  const auto changed = play(true);
+  const auto plain = play(false);
+  REQUIRE(changed.size() == plain.size());
+  // The same up to the block the change came before, and not after it.
+  CHECK(std::equal(changed.begin(), changed.begin() + 2 * 10000, plain.begin()));
+  const std::size_t second = 2 * (38400 + 300);
+  CHECK(std::abs(changed.at(second)) < std::abs(plain.at(second)) * 0.9f);
 }

@@ -26,6 +26,7 @@
 #include "Arrangement.h"
 #include "Bounce.h"
 #include "Console.h"
+#include "ControllerLane.h"
 #include "Faders.h"
 #include "FileMenu.h"
 #include "Fonts.h"
@@ -2415,7 +2416,8 @@ TEST_CASE("a four-note phrase drawn in an empty clip reads back as the phrase") 
   const auto clipId = modular::daw::idText(roll.clip(1, "phrase").id);
   const std::string shown = roll.toolkit.frame(roll.window);
   CHECK(contains(shown, "phrase on Keys"));
-  CHECK(contains(shown, "0 other messages, not editable here"));
+  CHECK(contains(shown, "0 other messages"));
+  CHECK_FALSE(contains(shown, "not editable here"));
   CHECK(roll.window.pianoRoll().snap() == daw_gui::kStartSnap);
 
   // A click draws a grid step; a drag stretches the note along the grid.
@@ -2689,7 +2691,10 @@ TEST_CASE("a clip's other messages are counted, and a note is edited while playi
       quoted(roll.folder.write("pedal.mid", miditest::midiFile(events, 1920)));
   roll.run("clip import " + roll.trackId(1) + ' ' + pedal + " 2");
   roll.open(1, "pedal");
-  CHECK(contains(roll.toolkit.frame(roll.window), "2 other messages, not editable here"));
+  // Both are the pedal's, drawn in the controller lane, so none is hidden.
+  const std::string shown = roll.toolkit.frame(roll.window);
+  CHECK(contains(shown, "2 other messages"));
+  CHECK_FALSE(contains(shown, "not editable here"));
 
   roll.run("play");
   REQUIRE(roll.console.view().transport.playing);
@@ -2705,6 +2710,304 @@ TEST_CASE("a clip's other messages are counted, and a note is edited while playi
   CHECK(clip.notes[0].key == 62);
   CHECK(clip.others == 2);
   roll.run("stop");
+}
+
+namespace {
+
+// A clip of two bars from bar 2 on Keys holding one note, and the piano roll
+// open on it: its content begins at beat 4. The controller lane under the grid
+// starts folded to its bar.
+struct Pedal : Roll {
+  std::string keys = trackId(1);
+  std::string clipId;
+
+  Pedal() {
+    run("clip new " + keys + " 2 2 pedal");
+    clipId = modular::daw::idText(clip(1, "pedal").id);
+    run("note add " + keys + ' ' + clipId + " 2:1 1 60");
+    open(1, "pedal");
+  }
+  const daw_gui::ControllerLaneView& lane() const {
+    return window.pianoRoll().controllerLane();
+  }
+  // Opens the lane by its arrow.
+  void unfold() {
+    const auto& fold = lane().fold();
+    toolkit.click(window, centre(fold), middle(fold));
+    finish();
+    REQUIRE_FALSE(lane().state().folded);
+  }
+  // Chooses the controller's entry from the lane's list.
+  void choose(const char* entry) {
+    const auto& chooser = lane().chooser();
+    toolkit.click(window, centre(chooser), middle(chooser));
+    toolkit.clickItem(window, "##Combo_00", entry);
+    finish();
+  }
+  float stripMiddle() const { return middle(lane().state().frame.strip); }
+  // The whole pixel at or above a value on the strip, as the pointer reads it,
+  // and the value the lane reads there.
+  float valueY(double value) const { return std::floor(lane().state().y(value)); }
+  int valueAt(float y) const { return lane().state().value(y); }
+  std::string line(const std::string& command, const std::string& controller,
+                   const std::string& rest) const {
+    return "controller " + command + ' ' + keys + ' ' + clipId + ' ' + controller + ' ' +
+           rest;
+  }
+  // The controller's messages in the clip's view data: content beat and value.
+  std::vector<std::pair<double, int>> messages(const std::string& controller) const {
+    std::vector<std::pair<double, int>> found;
+    for (const auto& each : clip(1, "pedal").controllers)
+      if (each.controller == controller) found.push_back({each.beat, each.value});
+    return found;
+  }
+  // The last line sent, which must have run.
+  std::string last() const {
+    const auto& entry = console.entries().back();
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    return entry.line;
+  }
+  void undo() {
+    toolkit.key(window, ImGuiKey_Z, true);
+    finish();
+    CHECK(console.entries().back().line == "undo");
+  }
+};
+
+using Messages = std::vector<std::pair<double, int>>;
+
+} // namespace
+
+TEST_CASE("the controller lane starts folded under the piano roll and opens by its "
+          "arrow, sending nothing") {
+  Pedal pedal;
+  const auto sent = pedal.sent().size();
+  const float gridFoot = [&] {
+    const auto& grid = pedal.window.pianoRoll().roll().frame.grid;
+    return grid.y + grid.height;
+  }();
+  CHECK(pedal.lane().state().folded);
+  CHECK(pedal.lane().state().controller == "cc64");
+  const std::string shown = pedal.toolkit.frame(pedal.window);
+  CHECK(contains(shown, "Controller"));
+  CHECK(contains(shown, "cc64 sustain"));
+  CHECK(contains(shown, "no messages"));
+
+  // Open, it takes room from the grid.
+  pedal.unfold();
+  const auto& grid = pedal.window.pianoRoll().roll().frame.grid;
+  CHECK(grid.y + grid.height < gridFoot);
+  CHECK(pedal.lane().state().frame.strip.height > 50);
+  // Folded again, the grid has its height back.
+  const auto& fold = pedal.lane().fold();
+  pedal.toolkit.click(pedal.window, centre(fold), middle(fold));
+  pedal.finish();
+  CHECK(pedal.lane().state().folded);
+  CHECK(grid.y + grid.height == gridFoot);
+  CHECK(pedal.sent().size() == sent);
+}
+
+TEST_CASE("a pedal press is drawn, moved, stretched and removed in the lane, each one "
+          "line that Ctrl+Z takes back") {
+  Pedal pedal;
+  pedal.unfold();
+  const float at = pedal.stripMiddle();
+
+  // Drawn from beat 5 to beat 7: nothing is sent until the release, then one
+  // controller add of its press and its release.
+  const auto sent = pedal.sent().size();
+  pedal.toolkit.press(pedal.window, pedal.x(5.1), at);
+  pedal.toolkit.move(pedal.window, pedal.x(6), at);
+  pedal.toolkit.move(pedal.window, pedal.x(6.9), at);
+  CHECK(pedal.sent().size() == sent);
+  CHECK(pedal.lane().drag().kind() == daw_gui::ControllerDrag::Kind::Draw);
+  pedal.toolkit.release(pedal.window);
+  pedal.finish();
+  CHECK(pedal.last() == pedal.line("add", "cc64", "2:2 127 2:4 0"));
+  CHECK(pedal.messages("cc64") == Messages{{1, 127}, {3, 0}});
+  CHECK(contains(pedal.toolkit.frame(pedal.window), "2 messages"));
+  // Taken back and brought back as one step.
+  pedal.undo();
+  CHECK(pedal.messages("cc64").empty());
+  pedal.toolkit.key(pedal.window, ImGuiKey_Y, true);
+  pedal.finish();
+  CHECK(pedal.messages("cc64") == Messages{{1, 127}, {3, 0}});
+
+  // The block dragged a beat later: one controller move of both messages.
+  pedal.drag({{pedal.x(6), at}, {pedal.x(6.5), at}, {pedal.x(7.1), at}});
+  CHECK(pedal.last() == pedal.line("move", "cc64", "1-2 2:3"));
+  CHECK(pedal.messages("cc64") == Messages{{2, 127}, {4, 0}});
+  // Its end dragged to beat 10: the release alone.
+  pedal.drag({{pedal.x(8) - 2, at}, {pedal.x(9), at}, {pedal.x(10.1), at}});
+  CHECK(pedal.last() == pedal.line("move", "cc64", "2 3:3"));
+  CHECK(pedal.messages("cc64") == Messages{{2, 127}, {6, 0}});
+  // Escape cancels a drag: nothing is sent.
+  const auto before = pedal.sent().size();
+  pedal.toolkit.press(pedal.window, pedal.x(7), at);
+  pedal.toolkit.move(pedal.window, pedal.x(8.5), at);
+  pedal.toolkit.key(pedal.window, ImGuiKey_Escape);
+  pedal.toolkit.release(pedal.window);
+  pedal.finish();
+  CHECK(pedal.sent().size() == before);
+  // A right-click removes it: one controller remove.
+  pedal.toolkit.rightClick(pedal.window, pedal.x(7), at);
+  pedal.finish();
+  CHECK(pedal.last() == pedal.line("remove", "cc64", "1-2"));
+  CHECK(pedal.messages("cc64").empty());
+
+  // Each undone in turn, one gesture at a time.
+  pedal.undo();
+  CHECK(pedal.messages("cc64") == Messages{{2, 127}, {6, 0}});
+  pedal.undo();
+  CHECK(pedal.messages("cc64") == Messages{{2, 127}, {4, 0}});
+  pedal.undo();
+  CHECK(pedal.messages("cc64") == Messages{{1, 127}, {3, 0}});
+  for (const auto& entry : pedal.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("a click in the lane takes the selection from the notes, and Delete removes "
+          "what the lane selected") {
+  Pedal pedal;
+  pedal.unfold();
+  const float at = pedal.stripMiddle();
+  pedal.run(pedal.line("add", "cc64", "2:2 127 2:4 0"));
+  const auto& roll = pedal.window.pianoRoll();
+
+  // The note selected, then the block clicked: the block is selected and the
+  // note is not. A click sends nothing.
+  pedal.click(pedal.x(4.5), pedal.y(60));
+  REQUIRE(roll.selection().numbers(pedal.clip(1, "pedal")) ==
+          std::vector<std::size_t>{1});
+  const auto sent = pedal.sent().size();
+  pedal.click(pedal.x(6), at);
+  CHECK(pedal.sent().size() == sent);
+  CHECK(roll.selection().empty());
+  CHECK_FALSE(pedal.lane().selection().empty());
+  // Delete takes the block, not the note; Ctrl+Z gives it back.
+  pedal.toolkit.key(pedal.window, ImGuiKey_Delete);
+  pedal.finish();
+  CHECK(pedal.last() == pedal.line("remove", "cc64", "1-2"));
+  CHECK(pedal.messages("cc64").empty());
+  CHECK(pedal.clip(1, "pedal").notes.size() == 1);
+  pedal.undo();
+  CHECK(pedal.messages("cc64") == Messages{{1, 127}, {3, 0}});
+
+  // The note clicked again: the lane's selection gives way, and Delete takes
+  // the note.
+  pedal.click(pedal.x(6), at);
+  pedal.click(pedal.x(4.5), pedal.y(60));
+  CHECK(pedal.lane().selection().empty());
+  pedal.toolkit.key(pedal.window, ImGuiKey_Delete);
+  pedal.finish();
+  CHECK(pedal.last() == "note remove " + pedal.keys + ' ' + pedal.clipId + " 1");
+  CHECK(pedal.messages("cc64").size() == 2);
+}
+
+TEST_CASE("pitch bend chosen from the list is drawn as values: added by clicks, dragged, "
+          "deleted, each undone") {
+  Pedal pedal;
+  const auto sent = pedal.sent().size();
+  // The list opens the lane on the controller chosen, sending nothing.
+  pedal.choose("pitch-bend");
+  CHECK(pedal.lane().state().controller == "pitch-bend");
+  CHECK_FALSE(pedal.lane().state().folded);
+  CHECK(pedal.sent().size() == sent);
+  CHECK(contains(pedal.toolkit.frame(pedal.window), "8191"));
+
+  // Two values added by clicks, at beats 5 and 7: one controller add each.
+  const float high = pedal.valueY(2000);
+  const float low = pedal.valueY(-3000);
+  pedal.click(pedal.x(5), high);
+  CHECK(pedal.last() == pedal.line("add", "pitch-bend",
+                                   "2:2 " + std::to_string(pedal.valueAt(high))));
+  pedal.click(pedal.x(7), low);
+  CHECK(pedal.last() == pedal.line("add", "pitch-bend",
+                                   "2:4 " + std::to_string(pedal.valueAt(low))));
+  CHECK(pedal.messages("pitch-bend") ==
+        Messages{{1, pedal.valueAt(high)}, {3, pedal.valueAt(low)}});
+  CHECK(std::abs(pedal.valueAt(high) - 2000) < 400);
+
+  // The first dragged to beat 6 and up: one controller move, on the release.
+  const float higher = pedal.valueY(6000);
+  pedal.drag({{pedal.x(5), high}, {pedal.x(5.5), higher}, {pedal.x(6), higher}});
+  CHECK(pedal.last() == pedal.line("move", "pitch-bend",
+                                   "1 2:3 " + std::to_string(pedal.valueAt(higher))));
+  CHECK(pedal.messages("pitch-bend") ==
+        Messages{{2, pedal.valueAt(higher)}, {3, pedal.valueAt(low)}});
+
+  // The second clicked, which selects it and sends nothing, then deleted.
+  const auto before = pedal.sent().size();
+  pedal.click(pedal.x(7), low);
+  CHECK(pedal.sent().size() == before);
+  pedal.toolkit.key(pedal.window, ImGuiKey_Backspace);
+  pedal.finish();
+  CHECK(pedal.last() == pedal.line("remove", "pitch-bend", "2"));
+  CHECK(pedal.messages("pitch-bend") == Messages{{2, pedal.valueAt(higher)}});
+
+  for (int i = 0; i < 4; ++i) pedal.undo();
+  CHECK(pedal.messages("pitch-bend").empty());
+  // The pedal's list shows the bends it held, by count.
+  pedal.run(pedal.line("add", "pitch-bend", "2:2 100 2:3 200"));
+  const auto& chooser = pedal.lane().chooser();
+  pedal.toolkit.click(pedal.window, centre(chooser), middle(chooser));
+  CHECK(contains(pedal.toolkit.frame(pedal.window), "pitch-bend (2)"));
+  pedal.toolkit.key(pedal.window, ImGuiKey_Escape);
+}
+
+TEST_CASE("an imported clip's pedal shows in the lane, and a right drag removes it in "
+          "one line") {
+  Roll roll;
+  // A part with a pedal down and up, and a note between.
+  const std::vector<miditest::Event> events{miditest::noteOn(0, 60, 100),
+                                            {0, {0xb0, 64, 127}},
+                                            miditest::noteOff(480, 60),
+                                            {960, {0xb0, 64, 0}}};
+  const auto file =
+      quoted(roll.folder.write("held.mid", miditest::midiFile(events, 1920)));
+  const auto keys = roll.trackId(1);
+  roll.run("clip import " + keys + ' ' + file + " 2");
+  roll.open(1, "held");
+  const auto clipId = modular::daw::idText(roll.clip(1, "held").id);
+  // A clip that holds controllers opens the lane on them.
+  const auto& lane = roll.window.pianoRoll().controllerLane();
+  CHECK_FALSE(lane.state().folded);
+  CHECK(lane.state().controller == "cc64");
+  CHECK(contains(roll.toolkit.frame(roll.window), "2 messages"));
+
+  // Its block lies from beat 4 to beat 6, heard.
+  const auto items = daw_gui::controllerItems(roll.clip(1, "held"), "cc64");
+  REQUIRE(items.size() == 1);
+  CHECK(items[0].from == 4);
+  CHECK(items[0].to == 6);
+  CHECK(items[0].heard);
+
+  // The right button held from before it to past it: one controller remove.
+  const float at = middle(lane.state().frame.strip);
+  roll.toolkit.press(roll.window, roll.x(6.5), at, ImGuiMouseButton_Right);
+  roll.toolkit.move(roll.window, roll.x(3.9), at);
+  CHECK(lane.erase().active());
+  roll.toolkit.release(roll.window, ImGuiMouseButton_Right);
+  roll.finish();
+  const auto& entry = roll.console.entries().back();
+  CHECK(entry.line == "controller remove " + keys + ' ' + clipId + " cc64 1-2");
+  CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(roll.clip(1, "held").controllers.empty());
+  CHECK(roll.clip(1, "held").notes.size() == 1);
+  roll.run("undo");
+
+  // Folded by its arrow, it stays folded for the next clip that holds
+  // controllers, until the user opens it again.
+  const auto& fold = lane.fold();
+  roll.toolkit.click(roll.window, centre(fold), middle(fold));
+  roll.finish();
+  REQUIRE(lane.state().folded);
+  roll.open(1, "chorus");
+  roll.open(1, "held");
+  CHECK(lane.state().folded);
+  roll.toolkit.click(roll.window, centre(fold), middle(fold));
+  roll.finish();
+  CHECK_FALSE(lane.state().folded);
 }
 
 TEST_CASE("the wheel scrolls and zooms the piano roll on both axes, sending nothing") {
