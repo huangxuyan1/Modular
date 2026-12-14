@@ -48,10 +48,12 @@ std::string laneAddLine(const LaneKey& lane);
 std::string laneRemoveLine(const LaneKey& lane);
 std::string laneEnableLine(const LaneKey& lane);
 inline constexpr char kLaneEnableAllLine[] = "lane enable all";
-std::string pointAddLine(const LaneKey& lane, double beat, const std::string& value);
+std::string pointAddLine(const LaneKey& lane, double beat, const std::string& value,
+                         const Bars& bars);
 // Moves the points, the first by number to `beat` and, when given, `value`.
 std::string pointMoveLine(const LaneKey& lane, const std::vector<std::size_t>& numbers,
-                          double beat, const std::optional<std::string>& value);
+                          double beat, const std::optional<std::string>& value,
+                          const Bars& bars);
 // A curve without a tension takes the session's default one.
 std::string pointShapeLine(const LaneKey& lane, const std::vector<std::size_t>& numbers,
                            modular::daw::LanePointView::Shape shape,
@@ -73,6 +75,11 @@ struct ControlItem {
 // control the DAW cannot read can take no lane.
 std::vector<ControlItem> controlItems(modular::NodeId track,
                                       const modular::daw::ControlView& control);
+// The lane's items of any lane's menu, a control's or the tempo's: "Add lane",
+// which can be chosen when `canAdd`, while there is no `lane`; else "Re-enable
+// lane" and "Remove lane".
+std::vector<ControlItem> laneItems(const LaneKey& key, const modular::daw::LaneView* lane,
+                                   bool canAdd);
 
 // Whether a lane of the project is overridden, the tempo lane's included, so
 // "Re-enable all" has one to enable.
@@ -118,14 +125,15 @@ std::string valueWord(const LaneScale& scale, double value);
 
 // A lane as the window shows it: which lane, its points from the view data
 // (or a preview), its scale, its row across the lanes, the time across it, and
-// the grid a position snaps to.
+// the grid a position snaps to, on the song's bars, which write its lines'
+// positions.
 struct ShownLane {
   LaneKey key;
   modular::daw::LaneView lane;
   LaneScale scale;
   Area row;
   Timeline timeline;
-  double grid = 1;
+  Grid grid;
 };
 
 // A place on screen.

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Gestures.h"
+#include "TempoEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -41,11 +42,15 @@ ImVec2 bottomRight(const Area& area) {
   return {area.x + area.width, area.y + area.height};
 }
 
-// Text inside a box, cut at its edges; it goes to the toolkit's text log.
-void label(const Area& box, const std::string& text, ImU32 colour, float lineOffset = 0) {
+// Text inside a box, from its left or, with `right`, against its right edge,
+// cut at its edges; it goes to the toolkit's text log.
+void label(const Area& box, const std::string& text, ImU32 colour, float lineOffset = 0,
+           bool right = false) {
   const ImVec2 padding = ImGui::GetStyle().FramePadding;
-  const ImVec2 min{box.x + padding.x, box.y + padding.y + lineOffset};
+  ImVec2 min{box.x + padding.x, box.y + padding.y + lineOffset};
   const ImVec2 max = bottomRight(box);
+  if (right)
+    min.x = std::max(min.x, max.x - padding.x - ImGui::CalcTextSize(text.c_str()).x);
   if (max.x <= min.x || max.y <= min.y) return;
   ImGui::PushStyleColor(ImGuiCol_Text, colour);
   ImGui::RenderTextClipped(min, max, text.data(), text.data() + text.size(), nullptr);
@@ -126,6 +131,13 @@ void LanesView::place(ArrangementView& arrangement) {
   selection_.keepOnly(laneOf(view, selection_.lane()));
 }
 
+std::optional<ShownLane> LanesView::shownAt(const ArrangementView& arrangement,
+                                           const Hit& hit) const {
+  if (hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader)
+    return shownTempoLane(arrangement, console_.view());
+  return shownLane(arrangement, hit.track, hit.laneRow);
+}
+
 std::optional<ShownLane> LanesView::shownLane(const ArrangementView& arrangement,
                                               std::size_t row, std::size_t lane) const {
   const ViewData& view = console_.view();
@@ -142,7 +154,7 @@ std::optional<ShownLane> LanesView::shownLane(const ArrangementView& arrangement
   shown.scale = laneScale(control);
   shown.row = laneRowArea(arrangement, row, lane);
   shown.timeline = arrangement.timeline;
-  shown.grid = gridOf(arrangement.timeline);
+  shown.grid = gridOf(arrangement.timeline, barsOf(view));
   return shown;
 }
 
@@ -175,30 +187,34 @@ void LanesView::drawButtons(const ArrangementView& arrangement) {
   for (std::size_t row = 0; row < arrangement.laneRows.size(); ++row) {
     for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
       const auto shown = shownLane(arrangement, row, lane);
-      if (!shown || !shown->lane.overridden) continue;
-      const Area box{frame.headers.x + padding.x,
-                     shown->row.y + shown->row.height - line - padding.y,
-                     ImGui::CalcTextSize("Re-enable").x + 2 * padding.x, line};
-      if (!within(box, frame.headers)) continue;
-      ImGui::PushID(static_cast<int>(shown->key.track));
-      ImGui::PushID(shown->key.control.c_str());
-      ImGui::SetCursorScreenPos(topLeft(box));
-      ImGui::BeginDisabled(console_.busy());
-      if (ImGui::Button("Re-enable")) send(laneEnableLine(shown->key));
-      ImGui::EndDisabled();
-      ImGui::SetItemTooltip("Play the lane again: a hand moved its control");
-      ImGui::PopID();
-      ImGui::PopID();
+      if (shown && shown->lane.overridden) drawReenable(*shown, frame.headers);
     }
   }
+  // The tempo lane's, beside it.
+  const auto tempo = shownTempoLane(arrangement, view);
+  if (tempo && tempo->lane.overridden) drawReenable(*tempo, frame.tempoName);
+  ImGui::PopID();
+}
+
+void LanesView::drawReenable(const ShownLane& shown, const Area& visible) {
+  const float line = ImGui::GetFrameHeight();
+  const ImVec2 padding = ImGui::GetStyle().FramePadding;
+  const Area box{visible.x + padding.x, shown.row.y + shown.row.height - line - padding.y,
+                 ImGui::CalcTextSize("Re-enable").x + 2 * padding.x, line};
+  if (!within(box, visible)) return;
+  ImGui::PushID(static_cast<int>(shown.key.track));
+  ImGui::PushID(shown.key.control.c_str());
+  ImGui::SetCursorScreenPos(topLeft(box));
+  ImGui::BeginDisabled(console_.busy());
+  if (ImGui::Button("Re-enable")) send(laneEnableLine(shown.key));
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Play the lane again: a hand moved its control");
+  ImGui::PopID();
   ImGui::PopID();
 }
 
 void LanesView::draw(ImDrawList* draw, const ArrangementView& arrangement) {
   const ArrangementFrame& frame = arrangement.frame;
-  const ImU32 separator = ImGui::GetColorU32(ImGuiCol_Separator);
-  const ImU32 ground = ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade);
-  const float second = ImGui::GetTextLineHeightWithSpacing();
   for (std::size_t row = 0; row < arrangement.laneRows.size(); ++row) {
     for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
       const auto shown = shownLane(arrangement, row, lane);
@@ -207,25 +223,45 @@ void LanesView::draw(ImDrawList* draw, const ArrangementView& arrangement) {
       if (strip.y + strip.height < frame.lanes.y ||
           strip.y > frame.lanes.y + frame.lanes.height)
         continue;
-      const bool overridden = shown->lane.overridden;
       const Area header{frame.headers.x, strip.y, frame.headers.width, strip.height};
-      draw->AddRectFilled(topLeft(header), bottomRight(header), ground);
-      draw->AddLine({header.x, strip.y + strip.height},
-                    {strip.x + strip.width, strip.y + strip.height}, separator);
-      label(header, shown->key.control,
-            ImGui::GetColorU32(overridden ? ImGuiCol_TextDisabled : ImGuiCol_Text));
-      if (overridden) label(header, "overridden", kOverriddenColour, second);
-      draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
-      drawLaneLine(draw, *shown, selection_, drag_, overridden);
-      draw->PopClipRect();
+      drawLane(draw, *shown, header, frame.lanes);
     }
   }
 }
 
+void LanesView::drawTempo(ImDrawList* draw, const ArrangementView& arrangement) {
+  const auto shown = shownTempoLane(arrangement, console_.view());
+  if (!shown) return;
+  const Area& header = arrangement.frame.tempoName;
+  drawLane(draw, *shown, header, arrangement.frame.tempoLane);
+  // The tempos at its top and at its foot, since its height follows its points.
+  const ImU32 faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  const float lastLine =
+      header.height - ImGui::GetFontSize() - 2 * ImGui::GetStyle().FramePadding.y;
+  label(header, numberText(shown->scale.top) + " bpm", faint, 0, true);
+  label(header, numberText(shown->scale.bottom) + " bpm", faint, lastLine, true);
+}
+
+void LanesView::drawLane(ImDrawList* draw, const ShownLane& shown, const Area& header,
+                         const Area& visible) const {
+  const bool overridden = shown.lane.overridden;
+  const float foot = header.y + header.height;
+  draw->AddRectFilled(topLeft(header), bottomRight(header),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade));
+  draw->AddLine({header.x, foot}, {shown.row.x + shown.row.width, foot},
+                ImGui::GetColorU32(ImGuiCol_Separator));
+  label(header, shown.key.control,
+        ImGui::GetColorU32(overridden ? ImGuiCol_TextDisabled : ImGuiCol_Text));
+  if (overridden)
+    label(header, "overridden", kOverriddenColour, ImGui::GetTextLineHeightWithSpacing());
+  draw->PushClipRect(topLeft(visible), bottomRight(visible), true);
+  drawLaneLine(draw, shown, selection_, drag_, overridden);
+  draw->PopClipRect();
+}
+
 void LanesView::press(const ArrangementView& arrangement, const Hit& hit, float x,
                       float y, bool modifier, bool free) {
-  if (const auto shown = shownLane(arrangement, hit.track, hit.laneRow))
-    press(*shown, x, y, modifier, free);
+  if (const auto shown = shownAt(arrangement, hit)) press(*shown, x, y, modifier, free);
 }
 
 void LanesView::press(const ShownLane& lane, float x, float y, bool modifier, bool free) {
@@ -243,9 +279,11 @@ void LanesView::release() {
 
 void LanesView::rightClick(const ArrangementView& arrangement, const Hit& hit, float x,
                            float y) {
-  const auto shown = shownLane(arrangement, hit.track, hit.laneRow);
+  const auto shown = shownAt(arrangement, hit);
   if (!shown) return;
-  if (hit.kind == Hit::Kind::AutomationHeader) openControlMenu(shown->key);
+  const bool header =
+      hit.kind == Hit::Kind::AutomationHeader || hit.kind == Hit::Kind::TempoHeader;
+  if (header) openControlMenu(shown->key);
   else rightClick(*shown, x, y);
 }
 
@@ -273,6 +311,14 @@ void LanesView::openControlMenu(const LaneKey& control) {
 }
 
 void LanesView::menuItems(const LaneKey& key) {
+  // The tempo's menu: its lane's items alone, since the tempo takes no modulator.
+  if (key == tempoLaneKey()) {
+    for (const ControlItem& item : tempoItems(console_.view()))
+      if (ImGui::MenuItem(item.label.c_str(), nullptr, false,
+                          item.enabled && !console_.busy()))
+        send(item.line);
+    return;
+  }
   const ControlView* control = controlOf(console_.view(), key);
   if (!control) return;
   const bool idle = !console_.busy();
@@ -284,7 +330,7 @@ void LanesView::menuItems(const LaneKey& key) {
 void LanesView::drawMenus() {
   const bool idle = !console_.busy();
   if (ImGui::BeginPopup("##control menu")) {
-    if (controlOf(console_.view(), menuControl_)) {
+    if (controlOf(console_.view(), menuControl_) || menuControl_ == tempoLaneKey()) {
       ImGui::TextDisabled("%s", menuControl_.control.c_str());
       ImGui::Separator();
       menuItems(menuControl_);

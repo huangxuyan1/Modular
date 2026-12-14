@@ -17,17 +17,8 @@ constexpr float kHeaderLines = 12.0f;
 constexpr float kRulerLines = 2.0f;
 constexpr float kLoopStripShare = 0.4f;
 constexpr float kRowLines = 3.4f;
-
-// A sixteenth note is a quarter of a beat.
-constexpr long long kSixteenthsPerBeat = 4;
-constexpr long long kThousandthsPerSixteenth = 1000 / kSixteenthsPerBeat;
-
-// A beat in whole thousandths, never before the song's start. Positions round
-// here before they are split into bar and beat, so 3.9999 reads 2:1, not 1:5,
-// and the counter reads 2.1.1 there, not 1.4.4.
-long long thousandthsOf(double beat) {
-  return std::llround(std::max(beat, 0.0) * 1000.0);
-}
+// The signature lane's height, in lines of text.
+constexpr float kSignatureLines = 1.0f;
 
 bool inside(const Area& area, float x, float y) {
   return x >= area.x && x < area.x + area.width && y >= area.y &&
@@ -102,17 +93,27 @@ void scrollBy(Timeline& timeline, float pixels) {
   timeline.scroll = std::max(0.0, timeline.scroll + pixels / timeline.pixelsPerBeat);
 }
 
-void place(ArrangementView& view, const Area& area, float line) {
+void place(ArrangementView& view, const Area& area, float line, bool tempoLane) {
   const float width = std::max(area.width, 0.0f);
   const float height = std::max(area.height, 0.0f);
   const float headers = std::min(line * kHeaderLines, width / 3);
   const float ruler = std::min(line * kRulerLines, height);
+  const float signatures = std::min(line * kSignatureLines, height - ruler);
+  // The tempo lane, a row's height, when the song has one.
+  const float tempo = tempoLane ? std::min(line * kRowLines, height - ruler - signatures)
+                                : 0.0f;
+  const float top = ruler + signatures + tempo;
   ArrangementFrame& frame = view.frame;
   frame.ruler = {area.x + headers, area.y, width - headers, ruler};
   frame.loopStrip = {frame.ruler.x, frame.ruler.y, frame.ruler.width,
                      ruler * kLoopStripShare};
-  frame.headers = {area.x, area.y + ruler, headers, height - ruler};
-  frame.lanes = {area.x + headers, area.y + ruler, width - headers, height - ruler};
+  frame.signatureLane = {area.x + headers, area.y + ruler, width - headers, signatures};
+  frame.signatureName = {area.x, area.y + ruler, headers, signatures};
+  const float tempoTop = area.y + ruler + signatures;
+  frame.tempoLane = {area.x + headers, tempoTop, width - headers, tempo};
+  frame.tempoName = {area.x, tempoTop, headers, tempo};
+  frame.headers = {area.x, area.y + top, headers, height - top};
+  frame.lanes = {area.x + headers, area.y + top, width - headers, height - top};
   frame.rowHeight = line * kRowLines;
   view.timeline.left = frame.lanes.x;
 }
@@ -147,6 +148,20 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
   if (inside(frame.ruler, x, y)) {
     hit.kind = Hit::Kind::Ruler;
     hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  if (inside(frame.signatureLane, x, y)) {
+    hit.kind = Hit::Kind::SignatureLane;
+    hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  if (inside(frame.tempoLane, x, y)) {
+    hit.kind = Hit::Kind::TempoLane;
+    hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  if (inside(frame.tempoName, x, y)) {
+    hit.kind = Hit::Kind::TempoHeader;
     return hit;
   }
   const bool lane = inside(frame.lanes, x, y);
@@ -190,29 +205,6 @@ std::string numberText(double value) {
   char text[32];
   const auto result = std::to_chars(text, text + sizeof text, rounded);
   return std::string(text, result.ptr);
-}
-
-std::string positionText(double beat) {
-  const long long thousandths = thousandthsOf(beat);
-  const long long perBar = static_cast<long long>(kBeatsPerBar) * 1000;
-  const long long bar = thousandths / perBar + 1;
-  return std::to_string(bar) + ':' +
-         numberText(static_cast<double>(thousandths % perBar + 1000) / 1000.0);
-}
-
-std::string counterText(double beat) {
-  // The place's thousandths, as positionText() rounds them, then down to the
-  // sixteenth.
-  const long long sixteenths = thousandthsOf(beat) / kThousandthsPerSixteenth;
-  const long long perBar = static_cast<long long>(kBeatsPerBar) * kSixteenthsPerBeat;
-  const long long inBar = sixteenths % perBar;
-  return std::to_string(sixteenths / perBar + 1) + '.' +
-         std::to_string(inBar / kSixteenthsPerBeat + 1) + '.' +
-         std::to_string(inBar % kSixteenthsPerBeat + 1);
-}
-
-std::string seekLine(double beat) {
-  return "seek " + positionText(std::floor(std::max(beat, 0.0)));
 }
 
 } // namespace daw_gui

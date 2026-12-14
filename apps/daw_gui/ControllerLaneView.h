@@ -31,12 +31,12 @@ public:
   // controllers opens the lane, unless the user folded it by its arrow.
   void show(const modular::daw::ClipView& clip);
   // Draws the lane for the clip of the track, the playhead at `playhead` if
-  // anywhere, its gestures on the roll's snap. The wheel over the strip moves
-  // the roll's time. Returns whether a press on the strip began, so the notes
-  // selected give way to it.
+  // anywhere, its gestures on the roll's snap grid and its lines on that grid's
+  // bars. The wheel over the strip moves the roll's time. Returns whether a
+  // press on the strip began, so the notes selected give way to it.
   bool draw(RollView& roll, const modular::daw::TrackView& track,
             const modular::daw::ClipView& clip, std::optional<double> playhead,
-            double snap);
+            const Grid& grid);
 
   // Delete or Backspace: sends the removal of the selected items of the clip.
   // False, sending nothing, when none is selected.
@@ -66,9 +66,9 @@ private:
   void choose(const std::string& controller);
   void drawBar(const modular::daw::ClipView& clip);
   bool pointer(RollView& roll, const modular::daw::TrackView& track,
-               const modular::daw::ClipView& clip, double snap);
+               const modular::daw::ClipView& clip, const Grid& grid);
   void drawStrip(const RollView& roll, const modular::daw::ClipView& clip,
-                 std::optional<double> playhead);
+                 std::optional<double> playhead, const Bars& bars);
   void drawScale();
   // Sends the line unless one runs; returns whether it did.
   bool send(const std::string& line);

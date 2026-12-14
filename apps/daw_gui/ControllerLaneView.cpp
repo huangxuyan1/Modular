@@ -101,14 +101,14 @@ bool ControllerLaneView::removeSelected(modular::NodeId track, const ClipView& c
 
 bool ControllerLaneView::draw(RollView& roll, const TrackView& track,
                               const ClipView& clip, std::optional<double> playhead,
-                              double snap) {
+                              const Grid& grid) {
   // Between lines, the selection holds only items the clip has.
   if (!console_.busy())
     selection_.keepOnly(clip, controllerItems(clip, lane_.controller));
   drawBar(clip);
   if (lane_.frame.strip.height <= 0) return false;
-  const bool began = pointer(roll, track, clip, snap);
-  drawStrip(roll, clip, playhead);
+  const bool began = pointer(roll, track, clip, grid);
+  drawStrip(roll, clip, playhead, grid.bars());
   drawScale();
   return began;
 }
@@ -161,7 +161,7 @@ void ControllerLaneView::drawBar(const ClipView& clip) {
 }
 
 bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
-                                 const ClipView& clip, double snap) {
+                                 const ClipView& clip, const Grid& grid) {
   const ImGuiIO& io = ImGui::GetIO();
   const float x = io.MousePos.x;
   const float y = io.MousePos.y;
@@ -179,7 +179,7 @@ bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
     if (GImGui->ActiveIdMouseButton == ImGuiMouseButton_Right)
       erase_.press(roll, lane_, track.id, clip, x, y);
     else
-      drag_.press(roll, lane_, track.id, clip, selection_, x, y, io.KeyCtrl, snap);
+      drag_.press(roll, lane_, track.id, clip, selection_, x, y, io.KeyCtrl, grid);
   }
   if (ImGui::IsItemActive() && dragging()) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -214,7 +214,7 @@ bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
 }
 
 void ControllerLaneView::drawStrip(const RollView& roll, const ClipView& clip,
-                                   std::optional<double> playhead) {
+                                   std::optional<double> playhead, const Bars& bars) {
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const Area& strip = lane_.frame.strip;
   if (strip.width <= 0 || strip.height <= 0) return;
@@ -224,17 +224,15 @@ void ControllerLaneView::drawStrip(const RollView& roll, const ClipView& clip,
   draw->PushClipRect(topLeft(strip), bottomRight(strip), true);
   draw->AddRectFilled(topLeft(strip), bottomRight(strip),
                       ImGui::GetColorU32(ImGuiCol_FrameBg));
-  // A line per bar and a fainter one per beat while they fit, as on the grid.
+  // A line per bar and a fainter one per beat of the bar's own while they fit,
+  // as on the grid, on the song's bars.
   const ImU32 line = ImGui::GetColorU32(ImGuiCol_Separator);
   const ImU32 faint = ImGui::GetColorU32(ImGuiCol_Separator, 0.35f);
-  const bool beats = timeline.pixelsPerBeat >= kStripBeatPixels;
-  for (auto beat = static_cast<long long>(std::floor(timeline.scroll));; ++beat) {
-    const float x = timeline.x(static_cast<double>(beat));
-    if (x >= right) break;
-    if (std::fmod(static_cast<double>(beat), kBeatsPerBar) == 0)
-      draw->AddLine({x, strip.y}, {x, bottom}, line);
-    else if (beats)
-      draw->AddLine({x, strip.y}, {x, bottom}, faint);
+  for (const GridLine& at : gridLines(bars, timeline.scroll, timeline.beat(right),
+                                      kStripBeatPixels / timeline.pixelsPerBeat)) {
+    const float x = timeline.x(at.beat);
+    draw->AddLine({x, strip.y}, {x, bottom},
+                  at.kind == GridLine::Kind::Bar ? line : faint);
   }
   // A value's middle: the pitch bend's centre, or half way.
   if (!isPedal(lane_.controller)) {

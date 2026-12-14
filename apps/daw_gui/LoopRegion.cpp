@@ -9,10 +9,10 @@ namespace daw_gui {
 
 namespace {
 
-// The range `loop` gives a project whose transport is a bare timer: bar 1 to
-// bar 5.
+// The range `loop` gives a project whose transport is a bare timer, in beats:
+// bar 1 to bar 5 in 4/4.
 constexpr double kNewLoopStart = 0;
-constexpr double kNewLoopEnd = 4 * kBeatsPerBar;
+constexpr double kNewLoopEnd = 16;
 
 bool inside(const Area& area, float x, float y) {
   return x >= area.x && x < area.x + area.width && y >= area.y &&
@@ -21,8 +21,8 @@ bool inside(const Area& area, float x, float y) {
 
 } // namespace
 
-std::string loopRangeLine(double start, double end) {
-  return "loop " + positionText(start) + ' ' + positionText(end);
+std::string loopRangeLine(double start, double end, const Bars& bars) {
+  return "loop " + positionText(start, bars) + ' ' + positionText(end, bars);
 }
 
 std::string loopSwitchLine(bool on) { return on ? "loop on" : "loop off"; }
@@ -60,6 +60,7 @@ void RulerPress::press(const ArrangementView& view, const modular::daw::ViewData
   if (hit.kind != Hit::Kind::Ruler) return;
   pressX_ = x;
   pressY_ = y;
+  bars_ = barsOf(data);
   // A handle, the nearer one, when the press is on its grip in the loop strip.
   if (const auto loop = shownLoop(data); loop && inside(view.frame.loopStrip, x, y)) {
     const float fromStart = std::abs(x - view.timeline.x(loop->start));
@@ -75,26 +76,25 @@ void RulerPress::press(const ArrangementView& view, const modular::daw::ViewData
     }
   }
   kind_ = Kind::Playhead;
-  playhead_ = std::floor(std::max(hit.beat, 0.0));
+  playhead_ = bars_.beatStart(std::max(hit.beat, 0.0));
 }
 
 void RulerPress::move(const ArrangementView& view, float x, float y) {
   if (pending_) return;
   if (kind_ == Kind::Playhead) {
-    playhead_ = std::floor(std::max(view.timeline.beat(x), 0.0));
+    playhead_ = bars_.beatStart(std::max(view.timeline.beat(x), 0.0));
     return;
   }
   if (kind_ == Kind::None) return;
   if (!dragging_ && std::hypot(x - pressX_, y - pressY_) < kDragPixels) return;
   dragging_ = true;
-  const double grid = gridOf(view.timeline);
-  const double beat = snapNearest(view.timeline.beat(x) + grab_, grid);
+  const Grid grid = gridOf(view.timeline, bars_);
+  const double beat = grid.nearest(view.timeline.beat(x) + grab_);
   // Each end stays clear of the other, on the grid where it can.
   if (kind_ == Kind::LoopStart) {
-    start_ = std::min(beat, snapDown(fromEnd_ - kShortestLoop, grid));
+    start_ = std::min(beat, grid.down(fromEnd_ - kShortestLoop));
   } else {
-    const double least = std::ceil((fromStart_ + kShortestLoop) / grid) * grid;
-    end_ = std::max(beat, least);
+    end_ = std::max(beat, grid.atOrAfter(fromStart_ + kShortestLoop));
   }
 }
 
@@ -102,9 +102,9 @@ std::optional<std::string> RulerPress::release() {
   if (!pressed()) return std::nullopt;
   std::optional<std::string> line;
   if (kind_ == Kind::Playhead)
-    line = seekLine(playhead_);
+    line = seekLine(playhead_, bars_);
   else if (dragging_ && (start_ != fromStart_ || end_ != fromEnd_))
-    line = loopRangeLine(start_, end_);
+    line = loopRangeLine(start_, end_, bars_);
   if (line) pending_ = true;
   else *this = RulerPress{};
   return line;
