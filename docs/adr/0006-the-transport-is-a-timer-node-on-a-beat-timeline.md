@@ -73,6 +73,12 @@ a transport supernode. Tracks see the same single wire either way.
   a *tempo* anchor at each change. The skeleton already sends that anchor when the tempo
   changes during playback, so no clip changes then. Gradual ramps and a carried sub-frame
   remainder are not designed; the anchor uses well under the event payload's 32 bytes.
+  The automation claim built the tempo list as tempo steps
+  ([ADR-0012](0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)),
+  each an ordinary *tempo* anchor: every point on its own beat's frame, a ramp on a
+  grid of about a millisecond. They are sent by the loop node, not the timer, since the
+  loop node knows the beat heard after a wrap (automation spec, S1); the timer keeps the
+  tempo set by hand. Still no node that follows the beat changes.
 - **Time signatures are not locked out.** A bar exists only in views and in what a user
   types, worked out from beats. One function assumed four beats to a bar until the time
   signatures came (automation ticket 03): it now reads the timer's list of changes

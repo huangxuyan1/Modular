@@ -508,7 +508,8 @@ and tempo is a `double` written with 17 significant digits, so it reopens exactl
 | `modular.timer/1` | The tempo in beats per minute | Empty: in 4/4 |
 | `modular.clip/2` | Empty | `start length offset count`, then `beat status data1 data2` per entry |
 | `modular.clip/1` | Empty | Opened only: `start length count`, then the entries; no offset |
-| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off |
+| `modular.loop/2` | Empty | Version 1's line, then `on count`, the tempo line's switch, `1` or `0`, and how many points it holds, then `beat tempo shape tension` per point, the shape `0` straight, `1` hold or `2` curve |
+| `modular.loop/1` | Empty | `start end on`: the range in beats, then `1` for on or `0` for off; no tempo line |
 
 A clip's start, length, offset and entry beats are in beats, each entry's beat
 counted from the start of the clip's content, and the window it plays is its start,
@@ -528,14 +529,25 @@ significant digits. A timer in 4/4 alone, from beat 0 with no other change, stil
 4/4 saves the bytes it did; Open reads version 1 as 4/4. The list holds beats, never a
 bar: a bar is worked out from it (see [Time signatures](daw.md#time-signatures)).
 
+A loop node saves its tempo line and the line's switch in `modular.loop/2`, each
+point's beat, tempo and tension with 17 significant digits: the points drawn, never
+the steps it plays. A loop node with no tempo line and its line switched on still
+saves `modular.loop/1`, the bytes it saved before it had one, so a project with no
+tempo lane saves the bytes it did; Open reads version 1 with no tempo line, switched
+on (see [The tempo lane](daw.md#the-tempo-lane)).
+
 Open builds each node through its constructor, so it refuses what the constructor
 refuses from any caller: a tempo that is not finite and positive; a start, a length,
 an offset or a beat that is not finite or is below zero; entries out of beat order; a message that
 is not a MIDI channel message; a loop range that does not start at a finite beat
-from zero or is shorter than 1/16 beat; and time signatures that are not a list the
+from zero or is shorter than 1/16 beat; time signatures that are not a list the
 timer takes: the first at beat 0, the beats in order and one change to a beat, each a
 whole number of 32nd notes below 2^50, each numerator from 1 to 64 and each
-denominator 1, 2, 4, 8, 16 or 32. A loop switch other than `0` or `1`, malformed
+denominator 1, 2, 4, 8, 16 or 32; and a tempo line the loop node refuses: points out of
+beat order or at a beat that is not finite or is below zero, a tempo that is not
+finite and positive, or a tension outside -1 to 1 or on a segment that is not a
+curve. A loop switch or a tempo line's switch other than `0` or `1`, a point's shape
+above `2`, malformed
 or missing numbers, a count the content cannot hold, settings on a clip or a loop,
 content on a version 1 timer, a count of changes the content does not fill and
 trailing content also fail. Each is an explicit error, and the

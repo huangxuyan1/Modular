@@ -206,6 +206,8 @@ target_sources(modular_daw PRIVATE apps/daw/Lanes.cpp apps/daw/LaneCommands.cpp)
 target_sources(modular_daw PRIVATE apps/daw/Modulators.cpp apps/daw/ModulatorCommands.cpp)
 # A soundfont instrument's controls, and the clips' controllers they carry.
 target_sources(modular_daw PRIVATE apps/daw/InstrumentControls.cpp)
+# The tempo lane on the transport's loop node.
+target_sources(modular_daw PRIVATE apps/daw/TempoLane.cpp)
 target_include_directories(modular_daw PUBLIC apps/daw)
 target_link_libraries(modular_daw PUBLIC modular_workspace modular_nodes modular_midi
   modular_soundfont modular_primitive_persistence)
@@ -468,6 +470,13 @@ target_link_libraries(daw_instrument_controls_tests PRIVATE modular_daw)
 target_compile_definitions(daw_instrument_controls_tests PRIVATE
   MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_instrument_controls_tests COMMAND daw_instrument_controls_tests)
+# The tempo lane, its commands and `tempo` overriding it, by command text.
+add_executable(daw_tempo_lane_tests tests/test_daw_tempo_lane.cpp)
+target_include_directories(daw_tempo_lane_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_tempo_lane_tests PRIVATE modular_daw)
+target_compile_definitions(daw_tempo_lane_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME daw_tempo_lane_tests COMMAND daw_tempo_lane_tests)
 # The DAW's project file: save, open, linked soundfonts and unsaved changes.
 add_executable(daw_project_tests tests/test_daw_project_file.cpp)
 target_include_directories(daw_project_tests PRIVATE third_party/doctest)
@@ -610,6 +619,8 @@ if(EMSCRIPTEN)
   # So do the instrument controls' tests, which also read the older project.
   target_link_options(daw_instrument_controls_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
                       -sNODERAWFS=1)
+  # So do the tempo lane's tests, which also read the projects saved before it.
+  target_link_options(daw_tempo_lane_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 
 # The layering rule the kernel and the workspace exist to keep: they name no
