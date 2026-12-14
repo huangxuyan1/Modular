@@ -1,12 +1,10 @@
 #include "LaneCommands.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
 #include "Bars.h"
@@ -153,18 +151,12 @@ std::vector<std::size_t> parsePointNumbers(const std::string& text, std::size_t 
   return numbers;
 }
 
-// A curve's tension: a number from -1 to 1, digits first or a minus and
-// digits, so no "nan" or "inf".
+// A curve's tension: a decimal number (Project.h) from -1 to 1.
 double parseTension(const std::string& text) {
-  const auto first = text.size() > 1 && text[0] == '-' ? 1u : 0u;
-  double tension = 0;
-  const auto end = text.data() + text.size();
-  const auto read = std::from_chars(text.data(), end, tension);
-  const bool number = text.size() > first && text[first] >= '0' && text[first] <= '9' &&
-                      read.ec == std::errc{} && read.ptr == end;
-  if (!number || !(tension >= -1.0 && tension <= 1.0))
+  const auto tension = decimalNumber(text);
+  if (!tension || !(*tension >= -1.0 && *tension <= 1.0))
     throw std::invalid_argument("tension: must be from -1 to 1: " + text);
-  return tension;
+  return *tension;
 }
 
 // A segment's shape from words[at], and a curve's tension after it: the

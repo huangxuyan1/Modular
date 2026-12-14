@@ -71,7 +71,8 @@ const ControlKind kTable[] = {
     {"volume", "dB", kMinusInfinity, kLoudestVolume, 0.0, false, UnitNode::DecibelsToGain,
      stripInput<GainNode, &StripPlace::volume, &GainNode::gain>},
     {"pan", "", -1.0, 1.0, 0.0, false, UnitNode::None,
-     stripInput<PanNode, &StripPlace::pan, &PanNode::pan>},
+     stripInput<PanNode, &StripPlace::pan, &PanNode::pan>, true, "full left",
+     "full right"},
     {"mute", "flag", 0.0, 1.0, 0.0, true, UnitNode::None,
      stripInput<MuteSoloGateNode, &StripPlace::gate, &MuteSoloGateNode::mute>},
     {"instrument.sustain", "flag", 0.0, 1.0, 0.0, true, UnitNode::None, instrumentRow<0>,
@@ -168,19 +169,6 @@ bool readChain(const Graph& graph, const ControlInput& input, const ControlKind&
   return true;
 }
 
-// A number in the text and nothing else: digits first, or a minus and digits,
-// so no "nan", "inf" or "+1".
-std::optional<double> decimal(const std::string& text) {
-  const auto first = text.size() > 1 && text[0] == '-' ? 1u : 0u;
-  if (text.size() <= first || text[first] < '0' || text[first] > '9')
-    return std::nullopt;
-  double value = 0;
-  const auto end = text.data() + text.size();
-  const auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
-  return value;
-}
-
 // Whether a row takes any finite number, its range being every float's, as a
 // modulator's depth's is (Modulators.h).
 bool takesAnyFinite(const ControlKind& kind) {
@@ -193,6 +181,17 @@ std::string boundText(double value) {
   char text[32];
   const auto result = std::to_chars(text, text + sizeof text, value);
   return std::string(text, result.ptr);
+}
+
+// The row's range as a refusal says it in `words`: "from -1 to 1", or "from
+// -1, full left, to 1, full right" naming what its ends mean.
+std::string rangeText(const ControlKind& kind, RangeWords words) {
+  const bool named = words == RangeWords::NamedEnds;
+  std::string text = "from " + boundText(kind.low);
+  if (named && kind.lowEnd) text += std::string(", ") + kind.lowEnd + ',';
+  text += " to " + boundText(kind.high);
+  if (named && kind.highEnd) text += std::string(", ") + kind.highEnd;
+  return text;
 }
 
 // The step that sets a select's switch, for the journal.
@@ -280,7 +279,7 @@ double parseControlValue(const ControlKind& kind, const std::string& text) {
 }
 
 double parseControlValue(const ControlKind& kind, const std::string& name,
-                         const std::string& text) {
+                         const std::string& text, RangeWords words) {
   if (kind.flag) {
     if (text == "on") return 1.0;
     if (text == "off") return 0.0;
@@ -288,7 +287,7 @@ double parseControlValue(const ControlKind& kind, const std::string& name,
   }
   const bool silence = std::isinf(kind.low);
   if (silence && text == "-inf") return kMinusInfinity;
-  const auto value = decimal(text);
+  const auto value = decimalNumber(text);
   if (value && *value <= kind.high && (silence || *value >= kind.low)) return *value;
   if (takesAnyFinite(kind))
     throw std::invalid_argument(name + ": must be a number a float holds: " + text);
@@ -297,8 +296,7 @@ double parseControlValue(const ControlKind& kind, const std::string& name,
     throw std::invalid_argument(name + ": must be " + what + "up to " +
                                 formatNumber(kind.high) + ", or -inf: " + text);
   }
-  throw std::invalid_argument(name + ": must be from " + boundText(kind.low) + " to " +
-                              boundText(kind.high) + ": " + text);
+  throw std::invalid_argument(name + ": must be " + rangeText(kind, words) + ": " + text);
 }
 
 void setControl(Workspace& project, NodeId track, const ControlKind& kind, double value) {

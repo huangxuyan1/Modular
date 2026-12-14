@@ -211,4 +211,18 @@ std::optional<T> wholeNumber(const std::string& text) {
   return value;
 }
 
+// A decimal number with nothing else in the text, within a double's range:
+// digits first, or a minus and digits, so no "nan", "inf" or "+1". An exponent
+// is read, "-1e1". A control's value, a pan and a curve's tension are typed so.
+inline std::optional<double> decimalNumber(const std::string& text) {
+  const auto first = text.size() > 1 && text[0] == '-' ? 1u : 0u;
+  if (text.size() <= first || text[first] < '0' || text[first] > '9')
+    return std::nullopt;
+  double value = 0;
+  const auto end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  return value;
+}
+
 } // namespace modular::daw
