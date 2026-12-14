@@ -75,6 +75,11 @@ struct ControlItem {
 // control the DAW cannot read can take no lane.
 std::vector<ControlItem> controlItems(modular::NodeId track,
                                       const modular::daw::ControlView& control);
+// The lane's items of any lane's menu, a control's or the tempo's: "Add lane",
+// which can be chosen when `canAdd`, while there is no `lane`; else "Re-enable
+// lane" and "Remove lane".
+std::vector<ControlItem> laneItems(const LaneKey& key, const modular::daw::LaneView* lane,
+                                   bool canAdd);
 
 // Whether a lane of the project is overridden, the tempo lane's included, so
 // "Re-enable all" has one to enable.

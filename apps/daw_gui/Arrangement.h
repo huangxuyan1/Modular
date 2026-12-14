@@ -54,6 +54,11 @@ struct ArrangementFrame {
   float rowHeight = 0;
   Area signatureLane;
   Area signatureName;
+  // The tempo lane, a row's height under the signature lane while the song has
+  // one (TempoEdits.h), and none, no height, while it has none; `tempoName`
+  // is the headers' column beside it.
+  Area tempoLane;
+  Area tempoName;
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
@@ -69,8 +74,9 @@ struct ArrangementView {
 };
 
 // Lays the arrangement out in `area`, for text lines `line` tall, and puts time's
-// left edge at the lanes'. Scroll and zoom are kept.
-void place(ArrangementView& view, const Area& area, float line);
+// left edge at the lanes'. Scroll and zoom are kept. With `tempoLane`, the song
+// has a tempo lane, laid out under the signature lane above the tracks.
+void place(ArrangementView& view, const Area& area, float line, bool tempoLane = false);
 
 // Scrolls the rows by `pixels`, down when positive, within what `rows` rows
 // and the lanes' rows under them need beyond the lanes' height.
@@ -105,7 +111,10 @@ struct Hit {
     Clip,
     Automation,
     AutomationHeader,
-    SignatureLane
+    SignatureLane,
+    // The tempo lane, at a beat, and its name beside it.
+    TempoLane,
+    TempoHeader
   };
   Kind kind = Kind::Nothing;
   double beat = 0;

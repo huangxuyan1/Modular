@@ -93,19 +93,25 @@ void scrollBy(Timeline& timeline, float pixels) {
   timeline.scroll = std::max(0.0, timeline.scroll + pixels / timeline.pixelsPerBeat);
 }
 
-void place(ArrangementView& view, const Area& area, float line) {
+void place(ArrangementView& view, const Area& area, float line, bool tempoLane) {
   const float width = std::max(area.width, 0.0f);
   const float height = std::max(area.height, 0.0f);
   const float headers = std::min(line * kHeaderLines, width / 3);
   const float ruler = std::min(line * kRulerLines, height);
   const float signatures = std::min(line * kSignatureLines, height - ruler);
-  const float top = ruler + signatures;
+  // The tempo lane, a row's height, when the song has one.
+  const float tempo = tempoLane ? std::min(line * kRowLines, height - ruler - signatures)
+                                : 0.0f;
+  const float top = ruler + signatures + tempo;
   ArrangementFrame& frame = view.frame;
   frame.ruler = {area.x + headers, area.y, width - headers, ruler};
   frame.loopStrip = {frame.ruler.x, frame.ruler.y, frame.ruler.width,
                      ruler * kLoopStripShare};
   frame.signatureLane = {area.x + headers, area.y + ruler, width - headers, signatures};
   frame.signatureName = {area.x, area.y + ruler, headers, signatures};
+  const float tempoTop = area.y + ruler + signatures;
+  frame.tempoLane = {area.x + headers, tempoTop, width - headers, tempo};
+  frame.tempoName = {area.x, tempoTop, headers, tempo};
   frame.headers = {area.x, area.y + top, headers, height - top};
   frame.lanes = {area.x + headers, area.y + top, width - headers, height - top};
   frame.rowHeight = line * kRowLines;
@@ -147,6 +153,15 @@ Hit hitTest(const ArrangementView& view, const modular::daw::ViewData& data, flo
   if (inside(frame.signatureLane, x, y)) {
     hit.kind = Hit::Kind::SignatureLane;
     hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  if (inside(frame.tempoLane, x, y)) {
+    hit.kind = Hit::Kind::TempoLane;
+    hit.beat = view.timeline.beat(x);
+    return hit;
+  }
+  if (inside(frame.tempoName, x, y)) {
+    hit.kind = Hit::Kind::TempoHeader;
     return hit;
   }
   const bool lane = inside(frame.lanes, x, y);

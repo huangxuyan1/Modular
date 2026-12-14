@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Layout.h"
+#include "TempoEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
@@ -492,12 +493,16 @@ void Window::drawTransport() {
   ImGui::SameLine(slotStart + slot, ImGui::GetStyle().ItemSpacing.x);
   ImGui::TextUnformatted("Tempo");
   ImGui::SameLine();
-  if (!typingTempo_) tempo_ = tempoSent_.value_or(view.tempo.value_or(0.0));
+  if (!typingTempo_)
+    tempo_ = tempoSent_.value_or(shownTempo(view, playhead()).value_or(0.0));
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000.000").x +
                           ImGui::GetStyle().FramePadding.x * 2);
   ImGui::BeginDisabled(!idle || !view.tempo);
   ImGui::InputDouble("##tempo", &tempo_, 0.0, 0.0, "%g");
   typingTempo_ = ImGui::IsItemActive();
+  // The right button opens the tempo's menu, which adds and removes its lane.
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) tempoMenuAsked_ = true;
+  if (view.tempo) ImGui::SetItemTooltip("Right-click for the tempo lane");
   // The tempo is sent once typed, when Enter or a click elsewhere ends it.
   if (ImGui::IsItemDeactivatedAfterEdit() && send("tempo " + numberText(tempo_)))
     tempoSent_ = tempo_;
@@ -530,7 +535,8 @@ void Window::drawArrangement() {
   const ViewData& view = console_.view();
   const ImVec2 origin = ImGui::GetCursorScreenPos();
   const ImVec2 size = ImGui::GetContentRegionAvail();
-  place(arrangement_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight());
+  place(arrangement_, {origin.x, origin.y, size.x, size.y}, ImGui::GetFrameHeight(),
+        view.transport.tempoLane.has_value());
   // Every lane a track has, in a row under it, unless its lanes are folded.
   lanes_.place(arrangement_);
   // The tracks' and others' rows, and one for the "Add track" button.
@@ -564,6 +570,8 @@ void Window::drawArrangement() {
   drawRuler(draw, arrangement_, barsOf(view));
   draw->PopClipRect();
   drawSignatureLane(view);
+  // The tempo lane under it, while the song has one.
+  lanes_.drawTempo(draw, arrangement_);
   draw->PushClipRect(topLeft(frame.loopStrip), bottomRight(frame.loopStrip), true);
   if (auto loop = shownLoop(view)) {
     if (loopSent_) loop->on = *loopSent_;
@@ -639,8 +647,10 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     ctrlClip_.reset();
     // A press on a lane's row takes a point there; anywhere else, Delete
     // leaves the lanes' points alone.
+    // The tempo lane is a lane too.
     const bool automation =
-        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader;
+        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader ||
+        hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader;
     if (!automation) lanes_.clearSelection();
     // What was pressed: a clip, a header, or else empty space.
     Pick pressedOn;
@@ -663,7 +673,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       selection_.trackAlone(pressedOn.track);
     } else if (automation) {
       selection_.clear();
-      if (hit.kind == Hit::Kind::Automation)
+      if (hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::TempoLane)
         lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt);
     } else {
       // A press on empty space leaves nothing selected unless Ctrl is held;
@@ -758,7 +768,8 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       selection_.trackAlone(menuTarget_.track);
       ImGui::OpenPopup("##track menu");
     } else if (hit.kind == Hit::Kind::Automation ||
-               hit.kind == Hit::Kind::AutomationHeader) {
+               hit.kind == Hit::Kind::AutomationHeader ||
+               hit.kind == Hit::Kind::TempoLane || hit.kind == Hit::Kind::TempoHeader) {
       lanes_.rightClick(arrangement_, hit, x, y);
     } else if (const auto target = laneTarget(arrangement_, view, x, y)) {
       signatureTarget_ = *target;
@@ -782,6 +793,8 @@ void Window::drawMenus() {
   const ViewData& view = console_.view();
   // A control's menu, asked for on a fader or a button.
   if (const auto control = mixer_.takeMenu()) lanes_.openControlMenu(*control);
+  // The tempo's, asked for on the Tempo field.
+  if (std::exchange(tempoMenuAsked_, false)) lanes_.openControlMenu(tempoLaneKey());
   lanes_.drawMenus();
   if (ImGui::BeginPopup("##clip menu")) {
     if (ImGui::MenuItem("Rename", nullptr, false, idle)) startRename(view, menuTarget_);

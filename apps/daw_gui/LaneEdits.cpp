@@ -167,9 +167,14 @@ std::string pointRemoveLine(const LaneKey& lane,
 }
 
 std::vector<ControlItem> controlItems(NodeId track, const ControlView& control) {
-  const LaneKey key{track, control.name};
-  if (!control.lane) return {{"Add lane", laneAddLine(key), control.value.has_value()}};
-  return {{"Re-enable lane", laneEnableLine(key), control.lane->overridden},
+  return laneItems({track, control.name}, control.lane ? &*control.lane : nullptr,
+                   control.value.has_value());
+}
+
+std::vector<ControlItem> laneItems(const LaneKey& key, const LaneView* lane,
+                                   bool canAdd) {
+  if (!lane) return {{"Add lane", laneAddLine(key), canAdd}};
+  return {{"Re-enable lane", laneEnableLine(key), lane->overridden},
           {"Remove lane", laneRemoveLine(key), true}};
 }
 
