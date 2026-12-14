@@ -233,6 +233,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   add_library(modular_daw_gui_window apps/daw_gui/MixerView.cpp
     apps/daw_gui/PianoRollView.cpp apps/daw_gui/Window.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/WindowEdits.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui

@@ -1,0 +1,113 @@
+#pragma once
+
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "Arrangement.h"
+#include "Console.h"
+#include "LaneEdits.h"
+#include "ViewData.h"
+
+struct ImDrawList;
+
+// The lanes' drawing code: each control's lane in a row under its track, its
+// header with the control's name and, while a hand overrides it, a way to
+// re-enable it; its line and points drawn from the view data, dimmed while
+// overridden; a track's fold button; the gestures on a lane's points; and the
+// menus: a control's, wherever it opens, and a point's, which shapes the
+// segment leaving it. It changes the project only by lines handed to the
+// console, one a gesture.
+namespace daw_gui {
+
+// A lane's ground, line, curves' handles and points in its row, as `lane`
+// holds them, or as the drag previews them while it changes this lane; the
+// points selected, or moved or added by the drag, marked; all of it dimmed
+// while `overridden`. The tempo lane is drawn the same way.
+void drawLaneLine(ImDrawList* draw, const ShownLane& lane, const PointSelection& selection,
+                  const PointDrag& drag, bool overridden);
+
+class LanesView {
+public:
+  explicit LanesView(Console& console) : console_(console) {}
+
+  // Lays out the lanes under the tracks for this frame (ArrangementView::lanes):
+  // every lane a track has, none for a track whose lanes are folded. It also
+  // forgets selected points the view no longer holds.
+  void place(ArrangementView& arrangement);
+  // Each track's fold button, in its header while it has lanes, and each
+  // overridden lane's Re-enable, in its header; in the toolkit window the
+  // arrangement is drawn in, before its own item, so the pointer finds them
+  // first.
+  void drawButtons(const ArrangementView& arrangement);
+  // The lanes' rows: their headers, their lines and their points, a drag's
+  // preview in place of what it changes.
+  void draw(ImDrawList* draw, const ArrangementView& arrangement);
+
+  // The left button pressed on a lane's row (Hit::Kind::Automation): a point,
+  // a curve's handle or a new point, as PointDrag takes it. `modifier` (Ctrl)
+  // selects, `free` (Alt) places off the grid. Nothing while a line runs.
+  void press(const ArrangementView& arrangement, const Hit& hit, float x, float y,
+             bool modifier, bool free);
+  // The same on a lane the caller shows, such as the tempo lane.
+  void press(const ShownLane& lane, float x, float y, bool modifier, bool free);
+  void move(float x, float y, bool free);
+  // Let go: the drag's line, if any, is sent.
+  void release();
+  // Escape during a drag.
+  void cancel() { drag_.cancel(); }
+  // The right button on a lane's row: on a point it removes the point; on a
+  // segment it opens the point's menu; anywhere else, and on the lane's
+  // header, it opens its control's menu.
+  void rightClick(const ArrangementView& arrangement, const Hit& hit, float x, float y);
+  // The same on a lane the caller shows, the pointer at `beat`.
+  void rightClick(const ShownLane& lane, float x, float y, double beat);
+
+  // Opens the control's menu, as its fader, its button or its lane's header do.
+  void openControlMenu(const LaneKey& control);
+  // The menus opened here, in the toolkit window where they were opened.
+  void drawMenus();
+  // Inside a track's header menu: every control the view data lists for it,
+  // each opening the same items as its control's menu.
+  void drawControlList(modular::NodeId track);
+
+  // Whether points are selected, so Delete removes them.
+  bool canDelete() const { return !selection_.empty(); }
+  // Delete: one `point remove` of the points selected; whether it took them.
+  bool removeSelected();
+  // A press elsewhere leaves no point selected.
+  void clearSelection() { selection_.clear(); }
+  // The console has read the project after every line sent: a drag let go
+  // shows the view data again.
+  void settle() { drag_.settle(); }
+
+  // Whether the button holds a drag in a lane.
+  bool pressed() const { return drag_.pressed(); }
+  const PointDrag& drag() const { return drag_; }
+  const PointSelection& selection() const { return selection_; }
+  // The tracks whose lanes are folded: where the user is looking, not saved.
+  const std::set<modular::NodeId>& folded() const { return folded_; }
+
+private:
+  // The lane in the `lane`th row under the track in `row`, as shown now.
+  std::optional<ShownLane> shownLane(const ArrangementView& arrangement, std::size_t row,
+                                     std::size_t lane) const;
+  // The items of the control's menu (controlItems()), each sending its line.
+  void menuItems(const LaneKey& control);
+  bool send(const std::string& line);
+
+  Console& console_;
+  PointDrag drag_;
+  PointSelection selection_;
+  std::set<modular::NodeId> folded_;
+  // The control whose menu is open, and the point whose menu is open with the
+  // points it shapes.
+  LaneKey menuControl_;
+  LaneKey menuLane_;
+  modular::daw::LanePointView menuPoint_;
+  std::vector<std::size_t> menuPoints_;
+  bool menuFlag_ = false;
+};
+
+} // namespace daw_gui

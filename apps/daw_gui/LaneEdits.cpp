@@ -502,6 +502,13 @@ void PointDrag::update(float x, float y, bool free) {
   preview_ = std::move(next);
 }
 
+bool PointDrag::marks(const LanePointView& point) const {
+  if (!shows()) return false;
+  return std::any_of(marks_.begin(), marks_.end(), [&](const LanePointView& mark) {
+    return mark.beat == point.beat && mark.value == point.value;
+  });
+}
+
 std::optional<std::string> PointDrag::release(PointSelection& selection) {
   if (!pressed()) return std::nullopt;
   const auto& points = shown_.lane.points;

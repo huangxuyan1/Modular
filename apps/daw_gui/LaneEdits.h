@@ -227,6 +227,8 @@ public:
   // The preview: the lane's points as the line would leave them, numbered as
   // they would be then.
   const modular::daw::LaneView& preview() const { return preview_; }
+  // Whether the preview's point is one the drag adds or moves.
+  bool marks(const modular::daw::LanePointView& point) const;
 
 private:
   void update(float x, float y, bool free);
