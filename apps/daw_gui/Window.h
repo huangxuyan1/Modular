@@ -215,6 +215,9 @@ private:
   // The tempo as it is being typed, until Enter sends it.
   double tempo_ = 0;
   bool typingTempo_ = false;
+  // The Tempo field right-clicked: the tempo's menu opens in the arrangement,
+  // where the lanes' menus are, in the same frame.
+  bool tempoMenuAsked_ = false;
 };
 
 } // namespace daw_gui

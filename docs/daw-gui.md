@@ -113,6 +113,10 @@ window opens the sound device as it starts and keeps it on, so Play starts at on
 ([daw.md](daw.md#the-sound-device)). The tempo field shows the tempo; a tempo typed
 there is sent as `tempo <bpm>` when Enter or a click elsewhere ends the typing, and an
 out-of-range tempo is the session's error in the console.
+While the song's [tempo lane](#the-tempo-lane) plays, the field shows the lane's tempo
+where the playhead shows, moving with it while the song plays; a tempo typed overrides
+the lane, and the field then shows the tempo typed. The right button on the field opens
+the tempo's menu, which adds the tempo lane.
 
 **Re-enable all** sends `lane enable all`, which plays again every lane a hand
 overrides ([Lanes](#lanes)); it is greyed while no lane is overridden or a line runs.
@@ -354,6 +358,56 @@ change.
 - **Undo.** Ctrl+Z, **Undo** or a typed `undo` takes back one gesture at a time.
 - A project without a single transport has no signatures: the lane is empty and its
   menu does not open.
+
+### The tempo lane
+
+While the song has a tempo lane ([daw.md](daw.md#the-tempo-lane)), it is drawn under
+the signature lane, a lane's row tall, above the tracks, which move down by its height;
+without one there is none, so it is shown exactly when it exists. Beside it, in the
+headers' column, are its name as commands name it, `tempo`, and the tempos at its top
+and foot (`170 bpm`, `80 bpm`). Its line, points and curves' handles are drawn as a
+[lane's](#lanes), from the view data alone, and every gesture on it is a lane's
+gesture, ending in one line on `tempo`.
+
+| Gesture | Line sent |
+| --- | --- |
+| **Add lane** in the tempo's menu | `lane add tempo` |
+| **Remove lane** in the tempo's menu | `lane remove tempo` |
+| A click on the lane, or a press there dragged and let go | `point add tempo <bar>:<beat> <bpm>` |
+| A tempo point dragged and let go | `point move tempo <points> <bar>:<beat> [<bpm>]` |
+| A shape chosen in a point's menu, or a curve's handle dragged and let go | `point shape tempo <points> straight\|hold\|curve [<tension>]` |
+| Delete or Backspace with tempo points selected, or a right-click on one | `point remove tempo <points>` |
+| A tempo typed in the transport bar's Tempo field | `tempo <bpm>` |
+| **Re-enable** beside the overridden lane, or **Re-enable lane** in the tempo's menu | `lane enable tempo` |
+| **Re-enable all** in the transport bar | `lane enable all` |
+
+- **The tempo's menu** opens with the right button on the Tempo field and on the lane's
+  name, and on the lane away from its points and segments. It holds **Add lane** while
+  the song has no tempo lane, and otherwise **Re-enable lane**, greyed unless a typed
+  tempo overrides the lane, and **Remove lane**. The tempo takes no modulator. A project
+  without a single transport has no tempo: its Tempo field is greyed and opens no menu. A new project's transport becomes the
+  transport supernode at `lane add tempo`, as at its first `loop`; the lane starts with
+  one point at the hand-set tempo.
+- **The lane's height** spans its points, from below the slowest to above the fastest by
+  half their distance and at least 40 bpm, out to whole tens, within 1 and 1000 bpm; the
+  hand-set tempo, which the lane does not draw, does not move it. The span follows the
+  points after each line, so a point dragged to the top, let go, leaves room to drag it
+  further. A point takes the whole tempo at its height, and the top and foot their own.
+- **Points** are added, moved, shaped, bent and removed as a lane's: on the grid the
+  arrangement snaps to, on the song's bars through its
+  [time signatures](#the-signature-lane), or with Alt to a thousandth of a beat; Ctrl with
+  a click adds a point to the selection; a press on the tempo lane leaves the lanes'
+  selection to it, and a press elsewhere in the arrangement but a lane leaves no point
+  selected.
+- **Override.** A tempo typed in the Tempo field is `tempo <bpm>`, which overrides the
+  lane until it is re-enabled ([daw.md](daw.md#override)): the lane is then drawn dimmed,
+  its name says `overridden`, and its **Re-enable**, at the foot of its name, plays it
+  again. **Re-enable all** counts it with the other lanes.
+- **Let go, refusals and undo** are a lane's: a point drawn, moved or bent keeps its
+  preview while its line runs, a refused line leaves the lane as it was, and Ctrl+Z,
+  **Undo** or a typed `undo` takes back one gesture at a time, the lane added or removed
+  included. Adding or removing the tempo lane builds no new engine; only a bare timer's
+  upgrade to the transport supernode does.
 
 ### Lanes
 
@@ -951,6 +1005,7 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the lanes' rows, scale, points and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `LaneEdits`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
 | The modulators' rows, menus, lines and sliders, where a control shows while its lane plays, and its modulation range | `ModulatorEdits` (`modular_daw_gui_core`) | none | every platform |
 | The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
+| The tempo lane's key, menu, scale and place, and the tempo the Tempo field shows | `TempoEdits` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
 | The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
@@ -977,8 +1032,10 @@ time signatures, a position's `bar:beat`, the counter, the grids gestures snap t
 the lines and numbers a ruler draws, and in `SignatureLane` the lane's changes under the
 pointer, the bar its menu names, where a dragged change lands and the `signature`
 lines). `LanesView` draws the lanes and holds their gestures and menus; its
-`drawLaneLine()` and the `ShownLane` it draws take any lane, so the tempo lane can use
-them. Positions are written `bar:beat` there by the window's own code, counting bars and
+`drawLaneLine()` and the `ShownLane` it draws take any lane, and the tempo lane uses
+them: `TempoEdits` builds its `ShownLane` under the signature lane, and `LanesView`
+draws it there and takes its presses and menu.
+Positions are written `bar:beat` there by the window's own code, counting bars and
 each bar's own beat as the DAW counts them, since the build check keeps the DAW's own
 bars and formatting out of reach; a test checks that the session reads every position
 the window writes back as its beat.
@@ -1166,6 +1223,15 @@ in CTest beside the purity check, on every platform.
   lines under one key, none for a move that rounds to the value sent, the value let go
   last, a new key for the next drag and nothing for a press let go where it stood; and a
   depth's drag in a real session as one step of undo.
+  The tempo lane (`tests/test_daw_gui_tempo.cpp`): its lines' words, in 4/4 and in
+  6/8's eighths; the tempo's menu with no tempo, with no lane, with a lane playing and
+  overridden; where the lane lies under the signature lane only while the song has one,
+  the tracks below it and what lies under the pointer there; its scale around its
+  points and the hand-set tempo, held to 1 and 1000 bpm, in whole tempos; the lane as
+  shown, on the song's bars; the tempo the Tempo field shows, the lane's at the playhead
+  or the hand-set one; and in a real session a tempo point added by a click, dragged,
+  its curve bent and removed, each one line on `tempo` the session takes, a typed tempo
+  overriding the lane and its re-enable.
   The controller lane (`tests/test_daw_gui_controller_lane.cpp`): the list and the
   controller a clip shows first; the lane at the roll's foot, open and folded, and in
   small areas; values to pixels and back; the pedal's blocks, a press never let go, a
@@ -1364,6 +1430,20 @@ in CTest beside the purity check, on every platform.
   holding it on sending `off`. And a session of modulator gestures on a new project
   whose console log, run by the real `daw_cli --script`, saves and bounces the window's
   bytes and prints its view data again from the saved file. It runs in hosted CI.
+  nothing; and a session of lane gestures on a new project whose console log, run by the
+  real `daw_cli --script`, saves and bounces the window's bytes and prints its view data
+  again from the saved file. The tempo lane, each checked by the console's lines and the
+  view data: **Add lane** from the Tempo field's menu, the lane drawn under the signature
+  lane with its tempos' span and the tracks a row lower, **Remove lane** from its name's
+  menu, and Ctrl+Z taking each back; tempo points added by clicks, one dragged with its
+  preview and nothing sent until the release, a segment made a curve and its handle
+  dragged, a point removed by Delete and another by a right-click, and Ctrl+Z taking
+  each back in turn; the Tempo field showing the lane's tempo at the playhead, a tempo
+  typed overriding the lane, which is drawn dimmed and `overridden`, re-enabled by its
+  **Re-enable**, by **Re-enable all** and by the tempo's menu, and undone; and a session
+  of tempo gestures on a new project whose console log, run by the real
+  `daw_cli --script`, saves and bounces the window's bytes and prints its view data
+  again from the saved file. It runs in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII

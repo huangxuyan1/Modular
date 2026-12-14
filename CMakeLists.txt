@@ -233,6 +233,8 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ModulatorEdits.cpp)
+# The tempo lane under the signature lane.
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/TempoEdits.cpp)
 target_include_directories(modular_daw_gui_core PUBLIC apps/daw_gui)
 target_link_libraries(modular_daw_gui_core PUBLIC modular_daw)
 # The window itself, drawn with Dear ImGui on Win32 and Direct3D 11: Windows only.
@@ -525,6 +527,7 @@ target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_signatures.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lanes.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_controller_lane.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_modulators.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_tempo.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_gui_core_tests PRIVATE modular_daw_gui_core)
 add_test(NAME daw_gui_core_tests COMMAND daw_gui_core_tests)
