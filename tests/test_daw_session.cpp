@@ -2,6 +2,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1062,8 +1063,11 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   const auto& merge = static_cast<const EventMergeNode&>(inner.node(mergeId));
   CHECK(merge.inputCount() == 1);
   // In to the clip, the clip to the merge, the merge to the instrument, and
-  // the strip's twelve from the instrument to the outputs.
-  CHECK(inner.connections().size() == 15);
+  // the strip's twelve from the instrument to the outputs; then the
+  // instrument's seven controls, each its value source to a select to a sum to
+  // the instrument, and a product of its controller and its depth into the
+  // sum, and the controller node's two inputs (test_daw_instrument_controls.cpp).
+  CHECK(inner.connections().size() == 15 + 7 * 6 + 2);
   CHECK(annotationsOf(song.session).size() == 11); // the transport, 5 a track
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
@@ -1280,10 +1284,25 @@ TEST_CASE("view prints the view data in one stable form") {
                " velocity 100 channel 1\n";
     return lines;
   };
-  // A track's controls at their resting values.
-  const std::string controls = "  control name \"volume\" units \"dB\" value 0\n"
-                               "  control name \"pan\" units \"\" value 0\n"
-                               "  control name \"mute\" units \"flag\" value off\n";
+  // A track's controls at their resting values, its instrument's each with
+  // the controller it carries.
+  std::string controls = "  control name \"volume\" units \"dB\" value 0\n"
+                         "  control name \"pan\" units \"\" value 0\n"
+                         "  control name \"mute\" units \"flag\" value off\n";
+  for (const auto& [name, units, value, controller, depth] :
+       std::vector<std::array<std::string, 5>>{
+           {"sustain", "flag", "off", "cc64", "1"},
+           {"mod-wheel", "", "0", "cc1", "127"},
+           {"volume", "", "100", "cc7", "127"},
+           {"pan", "", "64", "cc10", "127"},
+           {"expression", "", "127", "cc11", "127"},
+           {"pitch-bend", "", "0", "pitch-bend", "8192"},
+           {"pressure", "", "0", "pressure", "127"}})
+    controls += "  control name \"instrument." + name + "\" units \"" + units +
+                "\" value " + value + "\n    modulator number 1 kind controller "
+                "controller " + controller + " depth \"instrument." + name +
+                ".mod1.depth\"\n  control name \"instrument." + name +
+                ".mod1.depth\" units \"\" value " + depth + "\n";
   CHECK(song.run("view") ==
         "tempo 128\n"
         "transport stopped position 0 loop off start 0 end 16\n"

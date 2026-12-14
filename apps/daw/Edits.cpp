@@ -109,7 +109,7 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
   const auto& node = static_cast<const SoundFontNode&>(graph.node(fresh));
   const auto freshControl = [&](PortId port) -> PortId {
     for (std::size_t c = 0; c < oldControls.size(); ++c)
-      if (hadControls && port == oldControls[c])
+      if (port != kNoPort && port == oldControls[c])
         return node.controlIn(static_cast<SoundFontNode::Control>(c));
     return kNoPort;
   };
@@ -119,7 +119,8 @@ void setTrackSound(Workspace& project, NodeId track, const std::filesystem::path
     else if (wire.srcNode == old && wire.srcPort == oldOut)
       project.connect(path, fresh, node.out(), wire.dstNode, wire.dstPort);
     else if (wire.dstNode == old && freshControl(wire.dstPort) != kNoPort)
-      project.connect(path, wire.srcNode, wire.srcPort, fresh, freshControl(wire.dstPort));
+      project.connect(path, wire.srcNode, wire.srcPort, fresh,
+                      freshControl(wire.dstPort));
     else
       throw std::logic_error("track: a soundfont node's wire on an unknown port");
   }

@@ -22,7 +22,9 @@
 #include "Project.h"
 #include "ProjectFile.h"
 #include "Session.h"
+#include "modular/Supernode.h"
 #include "modular/Workspace.h"
+#include "modular/nodes/ControllerNode.h"
 
 #include "SoundFontTestFiles.h"
 
@@ -168,6 +170,19 @@ std::vector<float> sameAtEveryBlockSize(Render render) {
   return first;
 }
 
+// Every annotation at every depth, taken off.
+void stripAnnotations(Workspace& workspace, const Graph& graph, const GraphPath& path) {
+  for (const auto id : graph.nodeIds()) {
+    for (const auto& entry : workspace.annotations(path, id))
+      workspace.removeAnnotation(path, id, entry.port, entry.key);
+    if (const auto* supernode = dynamic_cast<const Supernode*>(&graph.node(id))) {
+      auto inner = path;
+      inner.push_back(id);
+      stripAnnotations(workspace, supernode->inner(), inner);
+    }
+  }
+}
+
 bool silent(const std::vector<float>& samples) {
   return std::all_of(samples.begin(), samples.end(), [](float s) { return s == 0.0f; });
 }
@@ -237,6 +252,38 @@ TEST_CASE("a new soundfont track lists its instrument's seven controls, each car
         std::string::npos);
   // The instrument's role checks only MIDI in and audio out.
   CHECK(song.run("problems") == "no problems\n");
+}
+
+TEST_CASE("each instrument control rests where the controller it carries rests, so a "
+          "controller passes through exactly") {
+  using nodes::ControllerNode;
+  const std::pair<const char*, ControllerNode::Controller> carried[]{
+      {"instrument.sustain", ControllerNode::kSustain},
+      {"instrument.mod-wheel", ControllerNode::kModWheel},
+      {"instrument.volume", ControllerNode::kVolume},
+      {"instrument.pan", ControllerNode::kPan},
+      {"instrument.expression", ControllerNode::kExpression},
+      {"instrument.pitch-bend", ControllerNode::kPitchBend},
+      {"instrument.pressure", ControllerNode::kPressure}};
+  for (const auto& [name, controller] : carried) {
+    CAPTURE(name);
+    const auto* kind = daw::controlKindNamed(name);
+    REQUIRE(kind);
+    CHECK(kind->resting == ControllerNode::restingValue(controller));
+    // Every value the controller takes comes back whole from its signal times
+    // its span, added to the control's resting value as the sum adds it.
+    if (controller == ControllerNode::kSustain) continue;
+    const int span = ControllerNode::spanOf(controller);
+    for (int value = static_cast<int>(kind->low); value <= kind->high; ++value) {
+      const float product = static_cast<float>(
+          static_cast<double>(ControllerNode::signalOf(controller, value)) * span);
+      if (static_cast<float>(kind->resting) + product != static_cast<float>(value)) {
+        CAPTURE(value);
+        FAIL_CHECK("not passed through exactly");
+        break;
+      }
+    }
+  }
 }
 
 // --- what is heard -------------------------------------------------------------
@@ -324,7 +371,7 @@ TEST_CASE("a passage reached by a seek hears the pedal and controllers set befor
   // note at beat 2.25 under the pedal, which goes off at beat 3.5; then the
   // volume and the bend are set back. Play starts after all that, at beat
   // 3.75, and is sent back to beat 2.
-  for (const std::uint32_t block : {500u, 97u}) {
+  for (const std::uint32_t block : {500u, 97u, 61u}) {
     CAPTURE(block);
     Song song(block);
     song.run("note add Keys part 1:3.25 0.25 60");
@@ -353,7 +400,7 @@ TEST_CASE("every pass of a loop hears the pedal and controllers set before its s
           "as when played through") {
   // The loop runs from beat 2 to beat 4; the pedal, the volume and the bend
   // are set before it and changed inside it after its note has ended.
-  for (const std::uint32_t block : {500u, 97u}) {
+  for (const std::uint32_t block : {500u, 97u, 61u}) {
     CAPTURE(block);
     Song song(block);
     song.run("note add Keys part 1:3.25 0.5 60");
@@ -416,16 +463,17 @@ TEST_CASE("a controller modulation removed leaves its control at the hand-set va
   song.run("note add Keys part 1 2 60");
   song.run("controller add Keys part cc7 1 20");
   song.run("set Keys instrument.volume 80");
-  const auto heardBoth = song.render();
+  const auto render = [&](std::uint32_t block) { return song.render(block); };
+  const auto heardBoth = sameAtEveryBlockSize(render);
   CHECK(song.run("mod remove Keys instrument.volume 1") ==
         "removed instrument.volume.mod1 from Keys\n");
   CHECK(song.run("controls Keys").find(
             "instrument.volume: 80, lane none, modulators none\n"
             "instrument.pan: 64, ") != std::string::npos);
-  const auto byHand = song.render();
+  const auto byHand = sameAtEveryBlockSize(render);
   CHECK(byHand != heardBoth);
   song.run("controller remove Keys part cc7 1");
-  CHECK(song.render() == byHand);
+  CHECK(sameAtEveryBlockSize(render) == byHand);
   // The controller node no longer follows the volume's controller.
   CHECK(daw::projectSnapshot(song.project()).find(
             "SETTINGS \"cc64 cc1 cc10 cc11 pitch-bend pressure\"") != std::string::npos);
@@ -459,6 +507,24 @@ TEST_CASE("an envelope follower is refused on the instrument's controls and on t
   // An LFO there is no follower.
   CHECK(song.run("mod add Keys instrument.sustain.mod1.depth lfo") ==
         "added lfo instrument.sustain.mod1.depth.mod1 to Keys\n");
+
+  // With every annotation stripped, the instrument is found by its wires, and
+  // the follower is refused alike.
+  auto& bare = song.project();
+  const auto keys = song.keys();
+  stripAnnotations(bare, bare.graph(), {});
+  const auto stripped = daw::projectSnapshot(bare);
+  for (const auto* control : {"instrument.sustain", "instrument.sustain.mod1.depth"}) {
+    CAPTURE(control);
+    const auto found = daw::controlNamed(bare, keys, control);
+    REQUIRE(found);
+    CHECK(daw::leadsIntoInstrument(bare, keys, *found));
+    bare.beginBatch("follower");
+    CHECK_THROWS_AS(daw::addModulator(bare, keys, *found, daw::ModulatorKind::Follower),
+                    std::invalid_argument);
+    bare.rollbackBatch();
+    CHECK(daw::projectSnapshot(bare) == stripped);
+  }
 }
 
 TEST_CASE("the controller commands and set on the instrument's controls refuse what they "

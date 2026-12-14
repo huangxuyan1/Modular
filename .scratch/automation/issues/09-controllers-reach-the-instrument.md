@@ -12,7 +12,7 @@ mod wheel move the pan.
 **Blocked by:** 04 (A clip's controllers by command), 05 (The soundfont node hears its
 controls), 07 (Modulators).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -136,3 +136,57 @@ command (07), the session's `help`, the view data and codec registration.
   and then one on its controller's depth make the same on/off pattern, so the second
   bounce equals the first. A new soundfont track holds 122 more ids, so tests that
   print clip ids inside a track moved by that much.
+
+## Delivery record
+
+**Built.** Branch `claude/auto-09-controllers-reach-instrument-c0a39b`, from `origin/main`
+at `a52a02f` (tickets 01 to 07). Node layer first (`ControllerNode`, `ProductNode`, their
+codecs and tests), then the DAW (`InstrumentControls`, the controller modulator, the
+template, `track sound`, the commands and views), docs and tests.
+
+**Red and green.** The node tests were written beside the node; a mutation that skips the
+reset at an anchor turns the seek and loop cases red. The session tests went red first
+on the code (expected texts of tickets 01, 04, 06 and 07, the clip ids, the soundfont
+link version) and on the tests' own mistakes, and are green.
+
+**Checks.** See the PR for the full run of `scripts/build_windows.ps1` on the final
+commit. `python scripts/check_docs.py`, `git diff --check`, `python
+scripts/check_public_content.py` and `python scripts/check_line_length.py origin/main
+HEAD`. Not run here: the `web` build (no Emscripten on this machine), which CI's `web`
+job runs, and Release. The window draws nothing new, so there is no by-hand check; the
+user may want to hear a piano part's pedal in `daw_gui` or `daw_cli`.
+
+## Review
+
+**2026-12-13, `/code-review`** over `git diff origin/main...HEAD` plus the uncommitted
+work, Standards and Spec in parallel sub-agents.
+
+*Standards.* No breach of a documented standard and no bug: no new `process()` path
+throws, edits go through the workspace, controls are found by wires and port names, the
+kernel and workspace are untouched. Fixed: the controller numbers with a resting value
+are named (`kModWheel`, `kVolume`, `kPan`, `kExpression`); the table lookup for an
+instrument control is one helper; a redundant check in `track sound`'s wire mapping; a
+track's name built only for a refusal. The resting values in the table and in the
+controller node must agree for a controller to pass through exactly: a test now checks
+that, and every value of every controller round trip. Declined: `nodesOf` and the MIDI
+merge scan repeat per file, as `nodeAs` does (Project.cpp's are file-local, and
+widening them touches lines other tickets share); `Controllers.cpp` keeps decoding a
+clip's messages itself, since it lists what a clip holds, malformed or not, while the
+node follows what it can hear; the kind-by-kind branches and the view data's kind
+strings follow 07's shape; the usage spelling `lfo|follower|controller <controller>` is
+the spec's.
+
+*Spec.* Fixed: the follower's refusal found the instrument by its role annotation, so a
+project stripped of annotations would have let a follower onto `instrument.sustain`; it
+now finds the instrument by wires, as the controls do, tested on a stripped project. The
+removal, seek and loop tests now run at more block sizes. The exhaustive round trip the
+decisions above claim is now a test. Recorded: 07's every-control test no longer checks
+"each bounce changes from the one before it" (see above); the closing ticket's Q21 test
+is where that wording belongs, and the hand-over note says how flags mask each other
+there. The audition's private track carries the controller modulations too.
+
+**What stays open.** A pedal held across a loop's wrap: the controller node's reset and
+the clip's chase fall on one frame, and as a value wire keeps the last step on a frame,
+the instrument never sees the pedal lift, so notes the clip ends at the wrap stay held
+into the next pass while the pedal is down (put to the user).
+

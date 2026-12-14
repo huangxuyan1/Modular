@@ -61,7 +61,12 @@ public:
   static constexpr Controller kPitchBend = 128;
   static constexpr Controller kPressure = 129;
   static constexpr std::size_t kControllers = 130;
-  // The sustain pedal, followed as a switch.
+  // The control changes General MIDI gives a resting value other than 0, the
+  // mod wheel's, and the sustain pedal, followed as a switch.
+  static constexpr Controller kModWheel = 1;
+  static constexpr Controller kVolume = 7;
+  static constexpr Controller kPan = 10;
+  static constexpr Controller kExpression = 11;
   static constexpr Controller kSustain = 64;
 
   // Follows `followed`, each on an output of its own, in that order. Throws
@@ -147,9 +152,9 @@ public:
   // bend's centre being 0.
   static int restingValue(Controller controller) {
     switch (controller) {
-    case 7: return 100;
-    case 10: return 64;
-    case 11: return 127;
+    case kVolume: return 100;
+    case kPan: return 64;
+    case kExpression: return 127;
     default: return 0;
     }
   }

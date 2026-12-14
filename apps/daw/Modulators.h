@@ -150,7 +150,8 @@ bool setWave(Workspace& project, NodeId track, const Control& control,
 // Whether the control's wire leads into the track's instrument: its input is
 // the instrument's or inside it, or its input's node feeds the instrument
 // through the track's wires. A follower hears that instrument, so it may not
-// modulate such a control.
+// modulate such a control. The instrument is the one the track's clips play,
+// found by wires (InstrumentControls.h), or else the one declaring the role.
 bool leadsIntoInstrument(const Workspace& project, NodeId track, const Control& control);
 
 } // namespace modular::daw

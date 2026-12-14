@@ -314,8 +314,8 @@ TEST_CASE("every control the table lists takes a lane and its points through the
     CHECK(song.render(97) == before);
     // A value from the table alone: on for a flag, or its far end from its
     // resting value, the high end unless it rests there.
-    const auto far = kind.high != kind.resting ? kind.high : kind.low;
-    const auto value = kind.flag ? std::string("on") : daw::formatNumber(far);
+    const auto farEnd = kind.high != kind.resting ? kind.high : kind.low;
+    const auto value = kind.flag ? std::string("on") : daw::formatNumber(farEnd);
     song.run("point add Keys " + name + " 1:3.5 " + value);
     CHECK(song.run("points Keys " + name).find("2. bar 1:3.5, ") != std::string::npos);
     const auto after = song.render(97);

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "InstrumentControls.h"
 #include "Mixer.h"
 #include "Project.h"
 #include "modular/Supernode.h"
@@ -270,7 +271,10 @@ void appendModulatorControls(const Workspace& project, NodeId track,
 }
 
 bool leadsIntoInstrument(const Workspace& project, NodeId track, const Control& control) {
-  const auto instrument = instrumentOf(project, track);
+  // Found by wires, as its controls are, so a project stripped of its
+  // annotations refuses alike; by the role only where no clips play one.
+  auto instrument = controlledInstrument(project, track);
+  if (!instrument) instrument = instrumentOf(project, track);
   if (!instrument) return false;
   const auto& path = control.input.path;
   if (path.size() > 1 && path[0] == track && path[1] == *instrument) return true;
