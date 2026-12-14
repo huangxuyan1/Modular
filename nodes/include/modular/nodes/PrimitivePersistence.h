@@ -99,7 +99,7 @@ std::span<const NodeCodec> lineCodecs();
 
 // The value nodes' codecs (ValueNodes.h): modular.select/1 saves the select's
 // switch, modular.sum/1 its inputs through the saved port list, and
-// modular.decibels-to-gain/1 nothing but its ports. They stay out of
+// modular.decibels-to-gain/1 and modular.product/1 nothing but their ports. They stay out of
 // primitiveCodecs() for the soundfont codec's reason: the Windows editor has no
 // presentation for them.
 std::span<const NodeCodec> valueCodecs();
@@ -110,5 +110,13 @@ std::span<const NodeCodec> valueCodecs();
 // last value are execution state. They stay out of primitiveCodecs() for the
 // soundfont codec's reason: the Windows editor has no presentation for them.
 std::span<const NodeCodec> modulatorCodecs();
+
+// The controller node's codec (ControllerNode.h), modular.controller/1: the
+// controllers it follows, in its outputs' order, each named as the node names
+// it; never what they hold, which is execution state. It refuses a name that
+// is no controller's, one named twice, and outputs that are not one per
+// controller, named as it is. It stays out of primitiveCodecs() for the
+// soundfont codec's reason: the Windows editor has no presentation for it.
+std::span<const NodeCodec> controllerCodecs();
 
 } // namespace modular::nodes

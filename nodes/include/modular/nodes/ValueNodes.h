@@ -12,11 +12,12 @@
 #include "Payloads.h"
 #include "ValueRuns.h"
 
-// Small nodes that work on value wires alone: a select, a sum, and a node that
-// turns decibels into a gain. An app puts them between a value source and the
-// value input it feeds, so that something else can take the source's place,
-// be added on top, or be written in other units, while the input reads one
-// wire as before. Nothing here knows who feeds them or why.
+// Small nodes that work on value wires alone: a select, a sum, a node that
+// turns decibels into a gain, and a product. An app puts them between a value
+// source and the value input it feeds, so that something else can take the
+// source's place, be added on top, be scaled or be written in other units,
+// while the input reads one wire as before. Nothing here knows who feeds them
+// or why.
 //
 // Each follows the steps on its inputs in runs (ValueRuns.h) and writes its
 // output's steps on the frames they fall on, so a step passes through a chain
@@ -151,6 +152,41 @@ public:
 
 private:
   PortId decibels_ = kNoPort, gain_ = kNoPort;
+};
+
+// Multiplies the value on `in` by the value on `by`, into `out`: worked out in
+// double and written as a float, a zero always as +0, so a product with 0
+// added to a sum passes the sum's other inputs bit for bit. It steps wherever
+// either input steps. An unwired input reads zero.
+class ProductNode : public Node {
+public:
+  explicit ProductNode(Graph& graph) : Node(graph) {
+    in_ = addInput(PortType::value(subtype::Float), "in");
+    by_ = addInput(PortType::value(subtype::Float), "by");
+    out_ = addOutput(PortType::value(subtype::Float), "out");
+  }
+
+  PortId in() const { return in_; }
+  PortId by() const { return by_; }
+  PortId out() const { return out_; }
+
+  // What the node writes for two values.
+  static float productOf(float value, float by) {
+    return static_cast<float>(static_cast<double>(value) * static_cast<double>(by)) +
+           0.0f;
+  }
+
+  void process(ProcessContext& ctx) override {
+    const ValueView in = ctx.valueIn(in_);
+    const ValueView by = ctx.valueIn(by_);
+    ValueSlot& out = ctx.valueOut(out_);
+    forEachRun(ctx, {in_, by_}, [&](std::uint32_t from, std::uint32_t) {
+      out.step(from, productOf(in.valueAt<float>(from), by.valueAt<float>(from)));
+    });
+  }
+
+private:
+  PortId in_ = kNoPort, by_ = kNoPort, out_ = kNoPort;
 };
 
 } // namespace modular::nodes

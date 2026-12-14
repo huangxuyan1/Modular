@@ -940,3 +940,60 @@ TEST_CASE("the follower re-anchors at a tempo anchor without starting, stops at 
   CHECK_FALSE(follower.following());
   CHECK(follower.startFrame() == 0);
 }
+
+// --- the product ---------------------------------------------------------------
+
+TEST_CASE("a product steps wherever either input steps, worked out in double, and a "
+          "zero is +0") {
+  // 0.5, then -0.25 from 101 and 3 from 1009; by 127, then 0 from 211 and
+  // -0.5 from 307. The value a controller node writes for cc1 at 64, by its
+  // span, is 64 exactly.
+  const float share = static_cast<float>(64.0 / 127.0);
+  const auto expected = [&](std::uint64_t frame) {
+    const float in = frame < 101 ? 0.5f : frame < 1009 ? -0.25f : 3.0f;
+    const float by = frame < 211 ? 127.0f : frame < 307 ? 0.0f : -0.5f;
+    if (frame >= 1100) return 64.0f;
+    return static_cast<float>(static_cast<double>(in) * by) + 0.0f;
+  };
+  for (const auto block : kStepBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto product = graph.addNode<ProductNode>();
+    auto& node = nodeAt<ProductNode>(graph, product);
+    stepsInto(graph, product, node.in(), 0.5f, {{101, -0.25f}, {1009, 3.0f}, {1100, share}});
+    stepsInto(graph, product, node.by(), 127.0f, {{211, 0.0f}, {307, -0.5f}, {1100, 127.0f}});
+    const auto trace = traced(graph, product, node.out(), block, 1200);
+    REQUIRE(trace.size() == 1200);
+    checkEveryFrame(trace, expected);
+    // -0.25 by 0 is +0, not -0.
+    CHECK(bits(trace[250]) == bits(0.0f));
+  }
+  CHECK(bits(ProductNode::productOf(-3.0f, 0.0f)) == bits(0.0f));
+  CHECK(ProductNode::productOf(share, 127.0f) == 64.0f);
+}
+
+TEST_CASE("the product saves nothing but its ports, reopens with them and refuses "
+          "malformed content") {
+  Workspace authored;
+  auto& graph = authored.graph();
+  const auto product = graph.addNode<ProductNode>();
+  const auto text = saved(authored);
+  CHECK(text.find("NODE " + std::to_string(product) +
+                  " \"modular.product/1\"\nSETTINGS \"\"\nCONTENT \"\"\n") !=
+        std::string::npos);
+  auto reopened = reopen(text);
+  const auto& node = nodeAt<ProductNode>(reopened.graph(), product);
+  const auto& before = nodeAt<ProductNode>(graph, product);
+  CHECK(node.in() == before.in());
+  CHECK(node.by() == before.by());
+  CHECK(node.out() == before.out());
+  CHECK(saved(reopened) == text);
+  for (const auto& [settings, content] :
+       std::vector<std::pair<std::string, std::string>>{{"1", ""}, {"", "1"}}) {
+    CAPTURE(settings);
+    refusesAndKeeps(withContent(text, product, settings, content), [] {});
+  }
+  refusesAndKeeps(withPortType(text, before.by(), "1 3", "1 4"), [] {});
+  std::ostringstream plain;
+  CHECK_THROWS_AS(saveGraph(authored, plain, primitiveCodecs()), std::invalid_argument);
+}

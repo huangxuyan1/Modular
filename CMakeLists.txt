@@ -350,6 +350,13 @@ target_include_directories(modulator_node_tests PRIVATE third_party/doctest)
 target_link_libraries(modulator_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME modulator_node_tests COMMAND modulator_node_tests)
+# The controller node, which follows a clip's controllers, and its codec, behind
+# controllerCodecs().
+add_executable(controller_node_tests tests/test_controller_node.cpp)
+target_include_directories(controller_node_tests PRIVATE third_party/doctest)
+target_link_libraries(controller_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME controller_node_tests COMMAND controller_node_tests)
 
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
