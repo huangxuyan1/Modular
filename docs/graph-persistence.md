@@ -244,7 +244,9 @@ that Save wrote before them is a valid version 3 file, and a fixture of one was
 committed first.
 A version Open does not know fails with `open: unsupported graph version`, and the
 caller's graph stays as it was. Node kind versions are separate: every codec keeps
-its own `/1` kind and encoding when the container version changes.
+its own kind, version and encoding when the container version changes. A kind whose
+content outgrows its version gets a second one, as the timer's, the clip's, the loop
+node's and the soundfont's have, and the first still opens.
 
 ## Reconstruction and node content
 
@@ -288,7 +290,10 @@ The SoundFontNode codec lives in the same library behind its own accessor,
 So does the EventMergeNode codec, behind `eventMergeCodecs()`; see
 [Owned event-merge representation](#owned-event-merge-representation).
 The mixer nodes' codecs are behind `mixerCodecs()`; see
-[Mixer representation](#mixer-representation).
+[Mixer representation](#mixer-representation). The other nodes' are each behind an
+accessor of their own too, described in its own section below: `timelineCodecs()`,
+`mainOutputCodecs()`, `valueCodecs()`, `lineCodecs()`, `modulatorCodecs()` and
+`controllerCodecs()`.
 
 ### Recorder settings
 
@@ -304,7 +309,7 @@ CONTENT bytes; recorder transience does not change that shared contract.
 
 ### Owned MIDI representation
 
-Each node kind has its own `/1` version, independent of the generic container's
+Each node kind has its own version, independent of the generic container's
 version. All stored MIDI numbers are classic-locale decimal text within
 the opaque CONTENT bytes:
 
@@ -880,3 +885,10 @@ renders the same events in the same order at three block sizes; growth after Ope
 mints above the saved history. It also covers a merge with no inputs, every Open
 failure above, the exact-type and port checks, and the refusal by `primitiveCodecs()`
 alone through `openGraph`.
+
+The timeline, mixer, value, line, modulator and controller codecs are covered beside
+their nodes' tests. Each test file checks that the nodes save their settings and reopen
+with their ports, and that malformed content fails Open and keeps the caller's graph;
+all but the line node's, which compares its points, also check that a reopened node
+plays as the authored one. The timeline's tests check which version a timer and a loop
+node save, and that version 1 of the timer, the clip and the loop node still opens.
