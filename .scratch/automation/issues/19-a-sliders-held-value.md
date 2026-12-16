@@ -107,7 +107,9 @@ user is being asked whether they want the same there.
 ## Checks (2026-12-16)
 
 - Full suite on the last code commit, `scripts/build_windows.ps1` (Debug),
-  `graph_editor_app` and `graph_editor_gesture` included: 39 of 39 pass, from a clean build.
+  `graph_editor_app` and `graph_editor_gesture` included: 39 of 39 pass, from a clean
+  build. With `main` merged in after that (ticket 20, which changes only the window, its
+  tests and its docs), everything was built again and the four `daw_gui` tests pass.
 - The new window tests fail on the code before them: the held value on the old display
   code, the press and the typing on a slider that jumped, the number lost to a fader's
   press on the old drawing order, and the crashes of a typed `%s%s` and of 2e38 as they
