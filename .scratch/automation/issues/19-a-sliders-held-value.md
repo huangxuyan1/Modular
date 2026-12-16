@@ -11,7 +11,7 @@ Enter, and it is whole again.
 
 **Blocked by:** 14 (Modulators in the window).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -82,7 +82,6 @@ user is being asked whether they want the same there.
 - **A slider pressed and not moved** reads the project's value too. Its drag starts from
   the nearest step, 8200, which it has not sent, so showing it would flash a value the
   project does not hold.
-
 - **A press no longer jumps the slider to the pointer.** It did, and sent a line, so the
   first click of a double click would have changed the value. Now the slider waits for
   the pointer to move 6 pixels, and then goes to it as before. The window's other drags
@@ -107,17 +106,16 @@ user is being asked whether they want the same there.
 
 ## Checks (2026-12-16)
 
-- `scripts/build_windows.ps1` (Debug), `graph_editor_app` and `graph_editor_gesture`
-  included: 38 of 39 passed, and `daw_gui_window_tests` failed on one check of the new
-  test, which forgot that the test's song has a second soundfont track still reading
-  8192. The test now counts the sliders that read so, and later took a modulator of its
-  own (above). With only that test file changed, everything was built again and the four
-  `daw_gui` tests pass; the other 35 were not run again here.
-- The new window test as it stands fails seven checks on the old display code.
+- Full suite on the last code commit, `scripts/build_windows.ps1` (Debug),
+  `graph_editor_app` and `graph_editor_gesture` included: 39 of 39 pass, from a clean build.
+- The new window tests fail on the code before them: the held value on the old display
+  code, the press and the typing on a slider that jumped, the number lost to a fader's
+  press on the old drawing order, and the crashes of a typed `%s%s` and of 2e38 as they
+  were found.
 - `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check` pass.
-- Not looked at in the running program by eye: the window test draws the real window's
-  code on the toolkit's null backend and reads the text it drew.
+- Not looked at in the running program by eye: the window tests draw the real window's
+  code on the toolkit's null backend and read the text and shapes it drew.
 
 ## Review (2026-12-16)
 
@@ -130,5 +128,13 @@ user is being asked whether they want the same there.
   window tests, now `runInset()`.
 - **Spec.** Nothing missing or wrong in the code. Fixed: this ticket said a step of 1
   would not bring a drag back to 8192; a drag by the grab does come back.
+- **The typing, reviewed again on both axes.** Spec, fixed: a number typed and ended by a
+  press on a header's fader was lost; the number the slider read, typed again, was not
+  sent; a first click that shook 4 to 6 pixels moved the slider; a depth near a float's
+  largest stopped a Debug build; spaces around a number. Standards, fixed: a comment
+  that left out the line that runs, the docs' list of what shows what it sent, the
+  grab's place worked out twice in the tests and `pause()`'s frame time. Declined: one
+  shared helper for the three fields typed in place, a name's, a signature's and a
+  slider's. It would change the first two, which this ticket does not touch.
 - **Found beside it, left alone:** `docs/daw-gui.md` repeats part of the lanes' sentence
-  after the modulators' tests, which ticket 16's branch already mends.
+  after the modulators' tests, which ticket 16 has mended since.
