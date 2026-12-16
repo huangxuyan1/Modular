@@ -601,7 +601,31 @@ TEST_CASE("the points selected are kept by beat and value, one lane at a time") 
   CHECK(selection.empty());
 }
 
-TEST_CASE("a click on a lane adds a point there, as one point add") {
+TEST_CASE("one click on an empty part of a lane adds nothing and selects nothing") {
+  Song song;
+  song.run("track volume " + song.id() + " -6");
+  song.run("lane add " + song.id() + " volume");
+  const auto lane = song.shown("volume");
+  daw_gui::PointSelection selection;
+  selection.only(lane.key, lane.lane.points[0]);
+  daw_gui::PointDrag drag;
+  const float y = daw_gui::valueY(lane.scale, lane.row, -12);
+
+  // With Ctrl, the points selected stay so.
+  drag.press(lane, selection, lane.timeline.x(8), y, true, false);
+  CHECK_FALSE(drag.release(selection));
+  CHECK_FALSE(selection.empty());
+
+  // Pressed, dragged and let go: no point, no preview and no line.
+  drag.press(lane, selection, lane.timeline.x(8), y, false, false);
+  CHECK(drag.kind() == Kind::None);
+  drag.move(lane.timeline.x(10), y - 5, false);
+  CHECK_FALSE(drag.shows());
+  CHECK_FALSE(drag.release(selection));
+  CHECK(selection.empty());
+}
+
+TEST_CASE("a double click on a lane adds a point there, as one point add") {
   Song song;
   song.run("track volume " + song.id() + " -6");
   song.run("lane add " + song.id() + " volume");
@@ -613,7 +637,7 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   // height's, to a tenth of a decibel.
   const float x = lane.timeline.x(8.3);
   const float y = daw_gui::valueY(lane.scale, lane.row, -12);
-  drag.press(lane, selection, x, y, false, false);
+  drag.press(lane, selection, x, y, false, false, true);
   CHECK(drag.kind() == Kind::Add);
   CHECK(drag.shows());
   CHECK(pointsOf(drag.preview()) ==
@@ -634,7 +658,7 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   // go: at silence at the lane's foot; free of the grid with the modifier for
   // it.
   lane = song.shown("volume");
-  drag.press(lane, selection, lane.timeline.x(1), y, false, false);
+  drag.press(lane, selection, lane.timeline.x(1), y, false, false, true);
   drag.move(lane.timeline.x(2.4567), lane.row.y + lane.row.height, true);
   const auto silent = drag.release(selection);
   REQUIRE(silent);
@@ -646,16 +670,16 @@ TEST_CASE("a click on a lane adds a point there, as one point add") {
   // A flag's lane: on above its middle, off below.
   song.run("lane add " + song.id() + " mute");
   lane = song.shown("mute");
-  drag.press(lane, selection, lane.timeline.x(4), lane.row.y + 10, false, false);
+  drag.press(lane, selection, lane.timeline.x(4), lane.row.y + 10, false, false, true);
   CHECK(*drag.release(selection) == "point add " + song.id() + " mute 2:1 on");
   drag.settle();
   const float low = lane.row.y + lane.row.height - 10;
-  drag.press(lane, selection, lane.timeline.x(6), low, false, false);
+  drag.press(lane, selection, lane.timeline.x(6), low, false, false, true);
   CHECK(*drag.release(selection) == "point add " + song.id() + " mute 2:3 off");
   drag.settle();
 
   // Escape before the release adds nothing.
-  drag.press(lane, selection, lane.timeline.x(9), lane.row.y + 10, false, false);
+  drag.press(lane, selection, lane.timeline.x(9), lane.row.y + 10, false, false, true);
   drag.cancel();
   CHECK_FALSE(drag.release(selection));
 }
@@ -674,7 +698,7 @@ TEST_CASE("a point added in 6/8 snaps to the eighth nearest and is written in th
 
   // Beat 5.3 is nearest the eighth at 5.5, bar 2's fourth.
   const float y = daw_gui::valueY(lane.scale, lane.row, -12);
-  drag.press(lane, selection, lane.timeline.x(5.3), y, false, false);
+  drag.press(lane, selection, lane.timeline.x(5.3), y, false, false, true);
   const auto line = drag.release(selection);
   REQUIRE(line);
   CHECK(*line == "point add " + song.id() + " volume 2:4 -12");

@@ -13,7 +13,8 @@
 
 struct ImDrawList;
 
-// The modulators' drawing code: a row for each modulator under its control's
+// The modulators' drawing code: a row for each modulator shownModulators()
+// gives, all but those an instrument is built with, under its control's
 // lane, or where the lane would be, its header naming the modulator and its
 // kind; along the row, its depth, an LFO's rate and wave, and a follower's
 // attack and release, each showing where it is, a depth or a rate with a lane

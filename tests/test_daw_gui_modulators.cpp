@@ -273,8 +273,8 @@ TEST_CASE("every control a track lists takes an LFO and a controller from its me
   }
 }
 
-TEST_CASE("the modulators shown under each track are every modulator of its controls, "
-          "none when its lanes are folded") {
+TEST_CASE("the modulators shown under each track are those added to its controls, none "
+          "when its lanes are folded") {
   ViewData view;
   TrackView first;
   first.id = 4;
@@ -290,6 +290,40 @@ TEST_CASE("the modulators shown under each track are every modulator of its cont
   CHECK(daw_gui::shownModulators(view, {}) == Rows{{{0, 0}, {1, 0}, {1, 1}}, {}});
   CHECK(daw_gui::shownModulators(view, {4}) == Rows{{}, {}});
   CHECK(daw_gui::shownModulators(ViewData{}, {}).empty());
+}
+
+TEST_CASE("the controller each instrument control is built with has no row; what is "
+          "added to one has") {
+  Song song;
+  // A new soundfont track: seven modulations, one on each instrument control.
+  std::size_t built = 0;
+  for (const ControlView& each : song.keys().controls) built += each.modulators.size();
+  REQUIRE(built == 7);
+  CHECK(daw_gui::shownModulators(song.data(), {}).at(0).empty());
+  CHECK_FALSE(daw_gui::hasModulatorRows(song.keys()));
+
+  // Added by a hand: an LFO on an instrument control, the same controller a
+  // second time, another controller, one on the depth of a built-in one, and
+  // the pedal's controller on the pan.
+  const auto rowsShown = [&] {
+    Lines names;
+    const TrackView keys = song.keys();
+    const auto shown = daw_gui::shownModulators(song.data(), {});
+    for (const auto& row : shown.at(0))
+      names.push_back(daw_gui::modulatorName(keys.controls.at(row.control).name,
+                                             row.modulator + 1));
+    return names;
+  };
+  song.run("mod add " + song.id() + " instrument.volume lfo");
+  CHECK(rowsShown() == Lines{"instrument.volume.mod2"});
+  CHECK(daw_gui::hasModulatorRows(song.keys()));
+  song.run("mod add " + song.id() + " instrument.volume controller cc7");
+  song.run("mod add " + song.id() + " instrument.sustain controller cc1");
+  song.run("mod add " + song.id() + " instrument.pitch-bend.mod1.depth lfo");
+  song.run("mod add " + song.id() + " pan controller cc64");
+  CHECK(rowsShown() == Lines{"pan.mod1", "instrument.sustain.mod2",
+                             "instrument.volume.mod2", "instrument.volume.mod3",
+                             "instrument.pitch-bend.mod1.depth.mod1"});
 }
 
 TEST_CASE("a modulator's row lies under its control's lane, or under the track, and the "

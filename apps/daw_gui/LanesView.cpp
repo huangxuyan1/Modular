@@ -82,11 +82,9 @@ bool hasLanes(const TrackView& track) {
                      [](const ControlView& control) { return control.lane.has_value(); });
 }
 
-// Whether the track has a modulator's row to fold.
-bool hasModulators(const TrackView& track) {
-  return std::any_of(
-      track.controls.begin(), track.controls.end(),
-      [](const ControlView& control) { return !control.modulators.empty(); });
+// Whether the track has a row under it to fold: a lane's or a modulator's.
+bool hasRows(const TrackView& track) {
+  return hasLanes(track) || hasModulatorRows(track);
 }
 
 // A shape as its menu item names it: "Straight", "Hold", "Curve".
@@ -133,6 +131,12 @@ bool LanesView::send(const std::string& line) {
 
 void LanesView::place(ArrangementView& arrangement) {
   const ViewData& view = console_.view();
+  // A fold ends with the last row it hid, since the arrow that would end it goes
+  // too.
+  std::erase_if(folded_, [&](NodeId id) {
+    const TrackView* track = trackOf(view, id);
+    return !track || !hasRows(*track);
+  });
   arrangement.laneRows = shownLanes(view, folded_);
   arrangement.modulatorRows = shownModulators(view, folded_);
   // Points a line still to be read back would move are kept until it is.
@@ -175,7 +179,7 @@ void LanesView::drawButtons(const ArrangementView& arrangement) {
   ImGui::PushID("##lanes");
   for (std::size_t row = 0; row < view.tracks.size(); ++row) {
     const TrackView& track = view.tracks[row];
-    if (!hasLanes(track) && !hasModulators(track)) continue;
+    if (!hasRows(track)) continue;
     // At the end of the track's name, in its header.
     const Area strip = rowArea(arrangement, row);
     const Area box{frame.headers.x + frame.headers.width - line - padding.x,
@@ -269,13 +273,15 @@ void LanesView::drawLane(ImDrawList* draw, const ShownLane& shown, const Area& h
 }
 
 void LanesView::press(const ArrangementView& arrangement, const Hit& hit, float x,
-                      float y, bool modifier, bool free) {
-  if (const auto shown = shownAt(arrangement, hit)) press(*shown, x, y, modifier, free);
+                      float y, bool modifier, bool free, bool twice) {
+  if (const auto shown = shownAt(arrangement, hit))
+    press(*shown, x, y, modifier, free, twice);
 }
 
-void LanesView::press(const ShownLane& lane, float x, float y, bool modifier, bool free) {
+void LanesView::press(const ShownLane& lane, float x, float y, bool modifier, bool free,
+                      bool twice) {
   if (console_.busy()) return;
-  drag_.press(lane, selection_, x, y, modifier, free);
+  drag_.press(lane, selection_, x, y, modifier, free, twice);
 }
 
 void LanesView::move(float x, float y, bool free) { drag_.move(x, y, free); }

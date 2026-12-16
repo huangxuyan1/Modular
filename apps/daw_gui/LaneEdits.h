@@ -208,17 +208,19 @@ private:
 //   and release closer than kDragPixels selects the point alone;
 // - with the modifier on a point, selecting it or taking it out of the
 //   selection, dragging nothing;
-// - anywhere else in the row, a new point at the grid line nearest the
-//   pointer and the value at its height, which follows the pointer while the
-//   button is held; letting go sends `point add` there.
+// - anywhere else in the row, with a double click, a new point at the grid
+//   line nearest the pointer and the value at its height, which follows the
+//   pointer while the second press is held; letting go sends `point add`
+//   there. One click there leaves no point selected and drags nothing.
 // `free` places a beat to a thousandth instead of on the grid. The drag keeps
 // its preview after the release while its line is pending, as the others do.
 class PointDrag {
 public:
   enum class Kind { None, Add, Move, Tension };
 
+  // `twice` is whether the press is a double click's second.
   void press(const ShownLane& lane, PointSelection& selection, float x, float y,
-             bool modifier, bool free);
+             bool modifier, bool free, bool twice = false);
   void move(float x, float y, bool free);
   // The button let go: the drag's one line, or nothing when it changed nothing.
   // The selection follows: a new point is selected, moved points stay

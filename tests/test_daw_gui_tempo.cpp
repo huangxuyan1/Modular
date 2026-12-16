@@ -277,12 +277,12 @@ TEST_CASE("each gesture on the tempo lane sends one line on tempo, which the ses
   daw_gui::PointSelection selection;
   daw_gui::PointDrag drag;
 
-  // A click at beat 28.2 and 96 bpm's height: a point at bar 8, at the tempo
+  // A double click at beat 28.2 and 96 bpm's height: a point at bar 8, at the tempo
   // of its height.
   auto lane = song.shown();
   float x = lane.timeline.x(28.2);
   float y = daw_gui::valueY(lane.scale, lane.row, 96);
-  drag.press(lane, selection, x, y, false, false);
+  drag.press(lane, selection, x, y, false, false, true);
   CHECK(drag.kind() == Kind::Add);
   auto line = drag.release(selection);
   REQUIRE(line);

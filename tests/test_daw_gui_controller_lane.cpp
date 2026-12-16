@@ -581,22 +581,36 @@ TEST_CASE("a block pressed and let go on one beat can still be taken") {
   CHECK(hit(view.x(10) + 3) == ControllerHit::Kind::End);
 }
 
-TEST_CASE("a value is added by a click, carried by a drag, and moved by one controller "
-          "move on release") {
+TEST_CASE("one click on an empty strip of values adds nothing and selects nothing") {
+  Lane view("pitch-bend");
+  const ClipView clip = bent();
+  daw_gui::ControllerSelection selection;
+  selection.only(clip, daw_gui::controllerItems(clip, "pitch-bend")[0]);
+  ControllerDrag drag;
+  drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(14), view.y(0), false,
+             snapOf(0.5));
+  CHECK(drag.kind() == ControllerDrag::Kind::None);
+  drag.move(view.roll, view.lane, view.x(15), view.y(4096));
+  CHECK_FALSE(drag.release(selection));
+  CHECK(selection.empty());
+}
+
+TEST_CASE("a value is added by a double click, carried by a drag, and moved by one "
+          "controller move on release") {
   Lane view("pitch-bend");
   const ClipView clip = bent();
   daw_gui::ControllerSelection selection;
   ControllerDrag drag;
 
-  // A click at beat 9.9 on the value 0: a point on the grid line at 10.
+  // A double click at beat 9.9 on the value 0: a point on the grid line at 10.
   drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(9.9), view.y(0),
-             false, snapOf(0.5));
+             false, snapOf(0.5), true);
   CHECK(drag.kind() == ControllerDrag::Kind::Add);
   CHECK(drag.release(selection) == "controller add #7 #9 pitch-bend 3:3 0");
   drag.settle();
   // Pressed, carried and let go at 14.2, up the strip.
   drag.press(view.roll, view.lane, kTrack, clip, selection, view.x(9.9), view.y(0),
-             false, snapOf(0.5));
+             false, snapOf(0.5), true);
   drag.move(view.roll, view.lane, view.x(14.2), view.y(8191));
   CHECK(drag.release(selection) == "controller add #7 #9 pitch-bend 4:3 8191");
   drag.settle();
@@ -813,7 +827,7 @@ TEST_CASE("the lines the lane's gestures send draw, move and remove a clip's "
   // A bend added at beat 10, then dragged to beat 11 and up.
   Lane bend("pitch-bend");
   drag.press(bend.roll, bend.lane, track, clipOf(), selection, bend.x(10), bend.y(1000),
-             false, snapOf(0.5));
+             false, snapOf(0.5), true);
   run(*drag.release(selection));
   drag.settle();
   CHECK(messagesOf(clipOf(), "pitch-bend") == Messages{{2, 1000}});

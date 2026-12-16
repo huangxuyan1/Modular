@@ -81,11 +81,15 @@ std::string modulatorKindLabel(const modular::daw::ModulatorView& modulator);
 std::vector<ControlItem> modulatorItems(const modular::daw::TrackView& track,
                                         const modular::daw::ControlView& control);
 
-// The modulators shown under each track (ArrangementView::modulatorRows):
-// every modulator of each of its controls, in the order of its controls and
-// then by number; none for a track whose id is in `folded`.
+// The modulators shown under each track (ArrangementView::modulatorRows), in
+// the order of its controls and then by number: every modulator of each of its
+// controls but the ones its instrument is built with, the controller MIDI
+// gives each of a soundfont's seven controls, so a track starts with no row;
+// none for a track whose id is in `folded`.
 std::vector<std::vector<ModulatorRow>> shownModulators(
     const modular::daw::ViewData& view, const std::set<modular::NodeId>& folded);
+// Whether the track has a modulator's row to show or fold.
+bool hasModulatorRows(const modular::daw::TrackView& track);
 
 // The track's control named so, or none.
 const modular::daw::ControlView* controlNamed(const modular::daw::TrackView& track,
