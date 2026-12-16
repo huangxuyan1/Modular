@@ -5600,19 +5600,25 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
   auto& toolkit = mix.toolkit;
   auto& window = mix.window;
   const auto bass = modular::daw::idText(mix.track(0).id);
-  // A slider's own text: the toolkit's log puts it in braces, and the console's
-  // replies name depths too.
-  const auto reads = [&](const std::string& words) {
-    return contains(toolkit.frame(window), "{ " + words + " }");
+  // How many sliders read so: the toolkit's log puts a slider's text in braces,
+  // which tells it from the console's replies, which name depths too.
+  const auto reading = [&](const std::string& words) {
+    const std::string drawn = toolkit.frame(window);
+    const std::string text = "{ " + words + " }";
+    std::size_t count = 0;
+    for (auto at = drawn.find(text); at != std::string::npos;
+         at = drawn.find(text, at + text.size()))
+      ++count;
+    return count;
   };
   const std::string bend = "instrument.pitch-bend";
   const std::string line =
       "gesture mod-" + mix.number(0) + "-2 set " + bass + ' ' + bend + ".mod1.depth ";
   // A soundfont track's pitch bend reaches its instrument whole, at a depth of
-  // 8192, which its slider's steps of 100 pass by.
+  // 8192, which its slider's steps of 100 pass by. The song has two such tracks.
   REQUIRE(*controlOf(mix.console, 0, bend + ".mod1.depth").value == 8192);
-  CHECK(reads("depth 8192"));
-  CHECK_FALSE(reads("depth 8200"));
+  CHECK(reading("depth 8192") == 2);
+  CHECK(reading("depth 8200") == 0);
 
   // Pressed where it stands and let go, it reads 8192 throughout and sends
   // nothing.
@@ -5626,8 +5632,8 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
           static_cast<float>((8192 - scale.low) / (scale.high - scale.low));
   toolkit.press(window, grab, middle(at));
   REQUIRE(window.modulators().drag().busy());
-  CHECK(reads("depth 8192"));
-  CHECK_FALSE(reads("depth 8200"));
+  CHECK(reading("depth 8192") == 2);
+  CHECK(reading("depth 8200") == 0);
   toolkit.release(window);
   mix.finish();
   CHECK(mix.sent().empty());
@@ -5640,22 +5646,22 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
   REQUIRE_MESSAGE(startsWith(mix.sent().back(), line), mix.sent().back());
   const std::string word = mix.sent().back().substr(line.size());
   CHECK(std::fmod(lastNumber(mix.sent().back()), 100) == 0);
-  CHECK(reads("depth " + word));
-  CHECK_FALSE(reads("depth 8192"));
+  CHECK(reading("depth " + word) == 1);
+  CHECK(reading("depth 8192") == 1);
   toolkit.release(window);
   mix.finish();
-  CHECK(reads("depth " + word));
+  CHECK(reading("depth " + word) == 1);
   mix.run("undo");
-  CHECK(reads("depth 8192"));
+  CHECK(reading("depth 8192") == 2);
 
   // A depth typed between two of its slider's tenths, and a depth lane's value
   // at the playhead.
   mix.run("mod add " + bass + " volume lfo");
   mix.run("set " + bass + " volume.mod1.depth -6.04");
-  CHECK(reads("depth -6.04 dB"));
+  CHECK(reading("depth -6.04 dB") == 1);
   mix.run("lane add " + bass + " volume.mod1.depth");
   mix.run("point move " + bass + " volume.mod1.depth 1 1:1 -3.25");
-  CHECK(reads("depth -3.25 dB"));
+  CHECK(reading("depth -3.25 dB") == 1);
   for (const auto& entry : mix.console.entries())
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
 }

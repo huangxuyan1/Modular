@@ -9,7 +9,7 @@ number `controls` prints. A volume's depth I typed as -6.04 reads `depth -6.04 d
 
 **Blocked by:** 14 (Modulators in the window).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -23,23 +23,29 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
 
 **Behaviour**
 
-- [ ] A slider nobody drags reads the value the project holds, its lane's value at the
+- [x] A slider nobody drags reads the value the project holds, its lane's value at the
       playhead while the lane plays, written readably: a new soundfont track's pitch bend
       reads `depth 8192`.
       *`projectWord()` (`apps/daw_gui/ModulatorEdits.h`) writes it.*
-- [ ] While dragged it reads the value it sends, as before.
+- [x] While dragged it reads the value it sends, as before.
       *`SliderDrag::shows()`: while it has sent a value or has one to send.*
-- [ ] The lines a drag sends do not change.
+- [x] The lines a drag sends do not change.
       *`sliderValue()`, `sliderWord()` and the drag's lines are as they were; every test
       of them passes unchanged.*
 
 **Proof**
 
-- [ ] A test of the text in `tests/test_daw_gui_modulators.cpp`, and one in
+- [x] A test of the text in `tests/test_daw_gui_modulators.cpp`, and one in
       `tests/test_daw_gui_window.cpp` that a new soundfont track's pitch bend row reads
       `depth 8192`, each seen failing first.
-- [ ] `docs/daw-gui.md`, "Modulators", "Values", says what is shown.
-- [ ] Test data is made up.
+      *On the old code the window test read `depth 8200`. The text's tests ran first
+      against stand-ins giving the old answers: `8200 == 8192`. Tests: "a slider nobody
+      drags reads the value the project holds, not its own steps", "a pressed slider
+      shows its drag's value only once it moves to one to send"; window: "a modulator's
+      slider reads the value the project holds, and the value it sends while it is
+      dragged".*
+- [x] `docs/daw-gui.md`, "Modulators", "Values", says what is shown.
+- [x] Test data is made up.
 
 **Out of scope:** whether a drag should be able to land on 8192 again. It is looked at
 below and reported, not decided.
@@ -74,3 +80,31 @@ design choice:
   line. It reaches any value at any time; the window turns the toolkit's own off now.
 - **A reset:** a double click puts a depth back to its default, which the view data does
   not give now.
+
+## Checks (2026-12-16)
+
+- `scripts/build_windows.ps1` (Debug), `graph_editor_app` and `graph_editor_gesture`
+  included: 38 of 39 passed, and `daw_gui_window_tests` failed on one check of the new
+  test, which forgot that the test's song has a second soundfont track still reading
+  8192. The test now counts the sliders that read so. With that one test file changed,
+  everything was built again and the four `daw_gui` tests pass; the other 35 were not
+  run again.
+- The new window test as it stands fails eight checks on the old display code.
+- `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
+  `git diff --check` pass.
+- Not looked at in the running program by eye: the window test draws the real window's
+  code on the toolkit's null backend and reads the text it drew.
+
+## Review (2026-12-16)
+
+`/code-review` on the Standards and Spec axes, pinned to `origin/main...HEAD`.
+
+- **Standards.** Fixed: a line of 91 columns; "never sends" of the 8200, untrue once the
+  drag has moved away and back; `shows()`'s comment and the docs' sentence, untrue of a
+  drag moved away and back before anything was sent; the name `heldWord`, where "held"
+  beside it means clamped, now `projectWord`; the sliders' inset written twice in the
+  window tests, now `runInset()`.
+- **Spec.** Nothing missing or wrong in the code. Fixed: this ticket said a step of 1
+  would not bring a drag back to 8192; a drag by the grab does come back.
+- **Found beside it, left alone:** `docs/daw-gui.md` repeats part of the lanes' sentence
+  after the modulators' tests, which ticket 16's branch already mends.
