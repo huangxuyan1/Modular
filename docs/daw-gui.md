@@ -13,17 +13,17 @@ skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the m
 18 (the loop) and 19 (the claim's automated proof), and automation tickets 10 (lanes
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
 the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window) and
-16 (the replay of them all). The window opens, plays, seeks,
-loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
-removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
-by mouse, writes and edits notes in the piano roll and a clip's pedal and other
-controllers in the lane under it, undoes and redoes, sets each track's volume, pan,
-mute and solo with meters to watch, draws a lane for any of a track's controls, adds,
-shapes and removes its modulators, its faders moving with their lanes as the song
-plays, sets, moves and removes time signatures under the ruler, its bars following
-them everywhere, and draws the tempo in a lane below them. The spec's claim, that the
-window drives the DAW system through command text alone and holds nothing the graph does
-not, is [checked by tests](#the-claim) that run on every build, and closed in the
+16 (the replay of them all). The window opens, plays, seeks, loops, sets the tempo,
+saves, opens and bounces, adds, renames, reorders, resounds and removes tracks, makes,
+imports, moves, trims, splits, copies, renames and removes clips by mouse, writes and
+edits notes in the piano roll and a clip's pedal and other controllers in the lane under
+it, undoes and redoes, sets each track's volume, pan, mute and solo with meters to
+watch, draws a lane for any of a track's controls, adds, shapes and removes its
+modulators, its faders moving with their lanes as the song plays, sets, moves and
+removes time signatures under the ruler, its bars following them everywhere, and draws
+the tempo in a lane below them. The spec's claim, that the window drives the DAW system
+through command text alone and holds nothing the graph does not, is
+[checked by tests](#the-claim) that run on every build, and closed in the
 [roadmap](roadmap.md) on the user's tries.
 
 ## Starting it
@@ -422,8 +422,8 @@ controls, so a lane is shown exactly when it exists, from the view data alone
 square at each point and, on a curve, a ring in the middle of its segment, the curve's
 handle. A track with lanes or [modulators](#modulators) has an arrow at the end of its
 name: clicked, it folds their rows away and shows them again. Folding is where the user
-is looking: it sends nothing,
-is not saved, and the lanes, folded or not, play as they are.
+is looking: it sends nothing, is not saved, and the lanes, folded or not, play as they
+are.
 
 The line is the line the lane's node plays, worked out from the points in the view data
 by the line node's formula (`laneValueAt()`), since the window never asks the graph. A lane's
@@ -972,34 +972,35 @@ checked:
   that reaches past the session's calls and the view data.
 - **The log replays.** A window test performs one session of gestures covering every
   feature, by the pointer and the keys, with no line typed at the prompt: two tracks
-  added with
-  **Add track**, a MIDI file dropped on a lane (through `drop()`, as the program
-  passes a drop on), an empty clip made by a double click and three notes
-  drawn in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and
-  duplicated with Ctrl+D, a volume fader dragged in a header and a pan fader in a
-  strip, a mute clicked and taken back by Ctrl+Z, a solo clicked on and off, the
-  loop's end and start handles dragged, the loop switched on and off by **Loop**, the
-  switch undone, redone with Ctrl+Y and undone with **Undo**, a seek, Ctrl+S through the
-  chooser and **Bounce...**. Automation ticket 16 grew it by that work's gestures, so
-  one song holds them all:
+  added with **Add track**, a MIDI file dropped on a lane (through `drop()`, as the
+  program passes a drop on), an empty clip made by a double click and three notes drawn
+  in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and duplicated
+  with Ctrl+D, a volume fader dragged in a header and a pan fader in a strip, a mute
+  clicked and taken back by Ctrl+Z, a solo clicked on and off, the loop's end and start
+  handles dragged, the loop switched on and off by **Loop**, the switch undone, redone
+  with Ctrl+Y and undone with **Undo**, a seek, Ctrl+S through the chooser and
+  **Bounce...**. Automation ticket 16 grew it by that work's gestures, so one song holds
+  them all:
   - in the controller lane, a pedal block drawn, moved and stretched and another
     right-clicked away, and a pitch bend added, dragged and another deleted;
-  - in the signature lane, a 3/4 set at bar 9 and dragged to bar 11, and a 6/8 set and
-    removed;
+  - in the signature lane, a 3/4 set at bar 9 and dragged to bar 11, and a 6/8 typed
+    and removed;
   - a volume lane added from its fader's menu, points added, one of them inside the 3/4,
     dragged and removed by Delete and by a right-click, a curve chosen and bent, the lane
-    overridden by its fader and re-enabled, and a mute lane added and removed;
-  - an LFO on the pan with its depth and rate dragged and its wave chosen, a follower on
-    the volume with its depth, attack and release dragged, and a controller added from
-    the list and removed;
-  - the tempo lane added from the Tempo field's menu, its points added and dragged, a
-    curve chosen and bent, a tempo typed over it and its **Re-enable**, then the tempo
-    and the volume both overridden and **Re-enable all**;
+    overridden by its fader and re-enabled, and a mute lane added from the header's list
+    of controls and removed;
+  - an LFO on the pan with its depth and rate dragged, its wave chosen and a lane on its
+    depth, a follower on the volume with its depth, attack and release dragged, and a
+    controller added from the list and removed;
+  - the tempo lane added from the Tempo field's menu, removed and brought back by
+    Ctrl+Z, its points added and dragged, a curve chosen and bent, a tempo typed over it
+    and its **Re-enable**, then the tempo and the volume both overridden and **Re-enable
+    all**;
   - a pan lane added from a mixer strip and left overridden in the song that is saved.
 
-  The console's
-  lines, written to a file as they stand, go to the real `daw_cli --script` on a new
-  project, which saves and bounces to the same files: both are the window's bytes.
+  The console's lines, written to a file as they stand, go to the real
+  `daw_cli --script` on a new project, which saves and bounces to the same files: both
+  are the window's bytes.
   A second test takes the lines as a person would, from **Copy lines**, after typed
   lines one of which failed, and replays them to the same bytes.
 - **Nothing shown lives outside the project.** The view data the window drew from,
@@ -1452,18 +1453,17 @@ in CTest beside the purity check, on every platform.
   holding it on sending `off`. And a session of modulator gestures on a new project
   whose console log, run by the real `daw_cli --script`, saves and bounces the window's
   bytes and prints its view data again from the saved file. The tempo lane, each checked
-  by the console's lines and the
-  view data: **Add lane** from the Tempo field's menu, the lane drawn under the signature
-  lane with its tempos' span and the tracks a row lower, **Remove lane** from its name's
-  menu, and Ctrl+Z taking each back; tempo points added by clicks, one dragged with its
-  preview and nothing sent until the release, a segment made a curve and its handle
-  dragged, a point removed by Delete and another by a right-click, and Ctrl+Z taking
-  each back in turn; the Tempo field showing the lane's tempo at the playhead, a tempo
-  typed overriding the lane, which is drawn dimmed and `overridden`, re-enabled by its
-  **Re-enable**, by **Re-enable all** and by the tempo's menu, and undone; and a session
-  of tempo gestures on a new project whose console log, run by the real
-  `daw_cli --script`, saves and bounces the window's bytes and prints its view data
-  again from the saved file. It runs in hosted CI.
+  by the console's lines and the view data: **Add lane** from the Tempo field's menu,
+  the lane drawn under the signature lane with its tempos' span and the tracks a row
+  lower, **Remove lane** from its name's menu, and Ctrl+Z taking each back; tempo points
+  added by clicks, one dragged with its preview and nothing sent until the release, a
+  segment made a curve and its handle dragged, a point removed by Delete and another by
+  a right-click, and Ctrl+Z taking each back in turn; the Tempo field showing the lane's
+  tempo at the playhead, a tempo typed overriding the lane, which is drawn dimmed and
+  `overridden`, re-enabled by its **Re-enable**, by **Re-enable all** and by the tempo's
+  menu, and undone; and a session of tempo gestures on a new project whose console log,
+  run by the real `daw_cli --script`, saves and bounces the window's bytes and prints
+  its view data again from the saved file. It runs in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII
@@ -1484,9 +1484,8 @@ when told to close; started with a saved project, its title named the file. How 
 window looks is not checked by a test: the user tried it by hand, in four rounds for
 [the claim](#the-claim), and the automation's lanes, modulators, controllers and tempo
 wait for the same tries (automation ticket 16 holds their script). Nor is a Windows
-input method: the tests type characters into Dear
-ImGui's queue as the Win32 backend would, so where the input method's windows open
-waits for a check by hand.
+input method: the tests type characters into Dear ImGui's queue as the Win32 backend
+would, so where the input method's windows open waits for a check by hand.
 
 The spec asks for Dear ImGui's test engine to perform the input. It is not used here;
 its licence differs from Dear ImGui's, and the user has not approved fetching it. The

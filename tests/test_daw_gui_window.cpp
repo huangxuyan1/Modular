@@ -5983,7 +5983,7 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
         "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
 }
 
-// --- the claim: one session of every gesture -------------------------------------------
+// --- the claim: one session of gestures of every kind -------------------------------
 
 TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
           "the same project file and bounce") {
@@ -6069,7 +6069,8 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.drag({{studio.rollX(5), low},
                {studio.rollX(5.2), high},
                {studio.rollX(5.5), high}});
-  CHECK(studio.last() == "controller move" + phrase + "pitch-bend 1 2:2.5 " + bendAt(high));
+  CHECK(studio.last() ==
+        "controller move" + phrase + "pitch-bend 1 2:2.5 " + bendAt(high));
   studio.click(studio.rollX(9), low);
   CHECK(studio.last() == "controller add" + phrase + "pitch-bend 3:2 " + bendAt(low));
   studio.click(studio.rollX(9), low);
@@ -6155,7 +6156,7 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(studio.console.view().transport.loop->on);
 
   // A waltz from bar 9, set from the signature lane's menu, then dragged to
-  // bar 11; a 6/8 set at bar 5 and removed from its menu.
+  // bar 11; a 6/8 typed at bar 5 after a double click and removed from its menu.
   const float signatures = middle(window.arrangement().frame.signatureLane);
   toolkit.rightClick(window, studio.beatX(33.5), signatures);
   toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
@@ -6165,8 +6166,8 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
                {studio.beatX(36) + 5, signatures},
                {studio.beatX(40.2) + 5, signatures}});
   CHECK(studio.last() == "signature move 9 11");
-  toolkit.rightClick(window, studio.beatX(17), signatures);
-  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "6/8");
+  toolkit.doubleClick(window, studio.beatX(17), signatures);
+  toolkit.retype(window, "6/8");
   studio.finish();
   CHECK(studio.last() == "signature 5 6/8");
   toolkit.rightClick(window, studio.beatX(16) + 4, signatures);
@@ -6231,48 +6232,52 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   }
 
   // The fader overrides the lane, and the lane's Re-enable plays it again. A
-  // mute lane from the M's menu, removed from it.
+  // mute lane from the header's list of controls, removed from the M's menu.
   studio.drag({across(level, 0.5f), across(level, 0.6f)});
   REQUIRE(controlOf(studio.console, 0, "volume").lane->overridden);
   clickLaneButton(toolkit, window, studio.track(0).id, "volume", "Re-enable");
   studio.finish();
   CHECK(studio.last() == "lane enable " + tone + " volume");
-  const auto muteButton = studio.header(0).mute;
-  controlMenu(muteButton, "Add lane");
+  const auto name = headerName(window, 0);
+  toolkit.rightClick(window, name.x, name.y);
+  clickSubmenuItem(toolkit, window, "##arrangement", "##track menu", "mute", "Add lane");
+  studio.finish();
   CHECK(studio.last() == "lane add " + tone + " mute");
-  controlMenu(muteButton, "Remove lane");
+  controlMenu(studio.header(0).mute, "Remove lane");
   CHECK(studio.last() == "lane remove " + tone + " mute");
 
-  // An LFO on tone's pan from its fader's menu, its depth and rate dragged and
-  // its wave chosen; a follower on its volume, its depth, attack and release
-  // dragged; and a controller on the pan, removed again.
-  const auto sway = [&](const char* control) {
+  // An LFO on tone's pan from its fader's menu, its depth and rate dragged, its
+  // wave chosen and its depth given a lane; a follower on its volume, its depth,
+  // attack and release dragged; and a controller on the pan, removed again.
+  const auto modulatorOn = [&](const char* control) {
     return modulatorAt(toolkit, window, studio.console, 0, control, 1);
   };
   const auto balance = studio.header(0).pan;
   controlMenu(balance, "Add LFO");
   CHECK(studio.last() == "mod add " + tone + " pan lfo");
   const std::string set = " set " + tone + ' ';
-  auto slider = sway("pan").depth;
+  auto slider = modulatorOn("pan").depth;
   studio.drag({across(slider, 0.5f), across(slider, 0.7f), across(slider, 0.8f)});
   CHECK(contains(studio.last(), set + "pan.mod1.depth "));
-  slider = sway("pan").rate;
+  slider = modulatorOn("pan").rate;
   studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
   CHECK(contains(studio.last(), set + "pan.mod1.rate "));
-  const auto wave = sway("pan").wave;
+  const auto wave = modulatorOn("pan").wave;
   toolkit.click(window, centre(wave), middle(wave));
   toolkit.clickItem(window, "##Combo_00", "Triangle");
   studio.finish();
   CHECK(studio.last() == "mod wave " + tone + " pan 1 triangle");
+  controlMenu(modulatorOn("pan").depth, "Add lane");
+  CHECK(studio.last() == "lane add " + tone + " pan.mod1.depth");
   controlMenu(level, "Add envelope follower");
   CHECK(studio.last() == "mod add " + tone + " volume follower");
-  slider = sway("volume").depth;
+  slider = modulatorOn("volume").depth;
   studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
   CHECK(contains(studio.last(), set + "volume.mod1.depth "));
-  slider = sway("volume").attack;
+  slider = modulatorOn("volume").attack;
   studio.drag({across(slider, 0.5f), across(slider, 0.3f)});
   CHECK(contains(studio.last(), " mod attack " + tone + " volume 1 "));
-  slider = sway("volume").release;
+  slider = modulatorOn("volume").release;
   studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
   CHECK(contains(studio.last(), " mod release " + tone + " volume 1 "));
   toolkit.rightClick(window, centre(balance), middle(balance));
@@ -6286,13 +6291,23 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.finish();
   CHECK(studio.last() == "mod remove " + tone + " pan 2");
 
-  // The tempo lane from the Tempo field's menu: points clicked in, one dragged,
-  // and the slowing between them made a curve and bent.
+  // The tempo lane from the Tempo field's menu, removed from its name's and
+  // brought back by Ctrl+Z: points clicked in, one dragged, and the slowing
+  // between them made a curve and bent.
   rightClickTempo(toolkit, window);
   toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
   studio.finish();
   CHECK(studio.last() == "lane add tempo");
   const auto tempoLane = [&] { return tempoShown(toolkit, window, studio.console); };
+  lane = tempoLane();
+  const auto tempoName = window.arrangement().frame.tempoName;
+  toolkit.rightClick(window, tempoName.x + 10, tempoName.y + 6);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Remove lane");
+  studio.finish();
+  CHECK(studio.last() == "lane remove tempo");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
   lane = tempoLane();
   at = inLane(lane, 4, 130);
   studio.click(at.x, at.y);
@@ -6373,8 +6388,8 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   for (const char* part :
        {"signature bar 11 beat 40 numerator 3 denominator 4", "tempo-lane state on",
         "lane state on", "lane state overridden", "shape curve tension ",
-        "kind lfo wave triangle", "kind follower attack ", "controller name cc64 number 2",
-        "controller name pitch-bend number 1"})
+        "kind lfo wave triangle", "kind follower attack ",
+        "controller name cc64 number 2", "controller name pitch-bend number 1"})
     CHECK_MESSAGE(contains(view, part), part);
   const auto savedBytes = bytesOf(studio.project);
   const auto bouncedBytes = bytesOf(studio.wav);
@@ -6407,4 +6422,3 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(withoutPlayhead(reopened, "0") ==
         "opened " + studio.project + '\n' + withoutPlayhead(view, "9"));
 }
-

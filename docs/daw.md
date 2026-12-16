@@ -647,8 +647,8 @@ mute: off, lane none, modulators none
 ...
 ```
 
-The `...` here and below stands for the [instrument's controls](#the-instruments-controls),
-which follow on a soundfont track.
+The `...` here and below stands for the
+[instrument's controls](#the-instruments-controls), which follow on a soundfont track.
 
 - **`controls <track>`** lists the track's controls in the table's order, each with its
   hand-set value, its lane and its modulators, and each followed by its modulators'
@@ -1141,10 +1141,10 @@ current tempo, to the millisecond, through the [tempo lane](#the-tempo-lane) whi
 plays; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
 start of its content says where it begins, counted in the content from 1:1:
-`2. #172 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
-by character. Bars are read through the [time signatures](#time-signatures): a length in
-bars as the ruler counts them from the clip's start, and the content's bars as if the
-content began at bar 1.
+`2. #172 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this
+layout character by character. Bars are read through the
+[time signatures](#time-signatures): a length in bars as the ruler counts them from the
+clip's start, and the content's bars as if the content began at bar 1.
 
 ### View data
 
@@ -1241,16 +1241,16 @@ missing loop is `loop none`, with no range; an `other` node of no known kind has
 `kind`, and a problem that concerns no track has no `track`. While
 playing, the transport record ends with the song's `level`, and after the tempo lane a
 `meter` record follows for each track with a strip, `meter track #7 level 0.25`: the
-largest sample magnitude of the last block, the song's read from the main output and a track's from its strip's
-level meter, between blocks on the play loop's thread. Play finds those meters and the
-main output when it starts, and the session finds them again after each command while
-it holds the play loop, since an edit may add or take away a track; the play loop reads
-only those nodes and never looks anything up in the project, because the views read the
-project at the same time and a lookup, such as a track's ports, is not safe beside them.
-Stopped, there are none. A later field is a new pair, so the form only grows. Printed
-by a script, saved, and printed again by a fresh `daw_cli` that opens the file, it is
-the same bytes: nothing the views show lives outside the project file, except the
-playhead, which is where the user is and is not saved.
+largest sample magnitude of the last block, the song's read from the main output and a
+track's from its strip's level meter, between blocks on the play loop's thread. Play
+finds those meters and the main output when it starts, and the session finds them again
+after each command while it holds the play loop, since an edit may add or take away a
+track; the play loop reads only those nodes and never looks anything up in the project,
+because the views read the project at the same time and a lookup, such as a track's
+ports, is not safe beside them. Stopped, there are none. A later field is a new pair, so
+the form only grows. Printed by a script, saved, and printed again by a fresh `daw_cli`
+that opens the file, it is the same bytes: nothing the views show lives outside the
+project file, except the playhead, which is where the user is and is not saved.
 
 ## Bounce
 
@@ -1411,12 +1411,12 @@ undid track add Pad sounds/pad.sf2
   a controller command, a rename, a track's place, its volume, pan, mute and solo, a
   control set by hand, a lane's points and override, a modulator's wave, attack and
   release, the loop's range and switch, the time signatures, the tempo lane added or
-  removed, its points and its override) leaves the
-  shape as it was: the node is set between two blocks and no Engine is built. A
-  **structural edit** (a track or a clip added, copied, split or removed, a lane or a
-  modulator added or removed, `track sound`, the strips given to a project saved before
-  them, the first `loop` or `lane add tempo` on a project with a bare timer, and
-  an `undo` or `redo` of one) changes it: the next Engine is built from the edited graph
+  removed, its points and its override) leaves the shape as it was: the node is set
+  between two blocks and no Engine is built. A **structural edit** (a track or a clip
+  added, copied, split or removed, a lane or a modulator added or removed,
+  `track sound`, the strips given to a project saved before them, the first `loop` or
+  `lane add tempo` on a project with a bare timer, and an `undo` or `redo` of one)
+  changes it: the next Engine is built from the edited graph
   and the running one, so nodes in both keep their state and the stream clock counts
   on. The comparison is the whole test; the session keeps no list of which command is
   which, so a new command needs nothing to be safe while playing.
@@ -1734,16 +1734,17 @@ the other messages; each of add, move and remove, a pedal block as one step of u
 each refusal changing nothing; undo and redo of each giving back the view, the saved
 bytes and the bounce, and a move that changes nothing being no step; each command that
 changes what a controller sets changing the bounce; save and reopen; and, while playing,
-every command, undo and redo building no Engine; and a split's second half listing the pedal held across the cut
-as heard at its start. `node_tests` checks the clip's chase by the MIDI it sends
-(`tests/test_clip_controllers.cpp`), with a clip split across a held pedal: sought into
-the second half, or looped inside it, the pedal is down, and played from beat 0 it goes
-down and up on the same frames as before the split.
+every command, undo and redo building no Engine; and a split's second half listing the
+pedal held across the cut as heard at its start. `node_tests` checks the clip's chase by
+the MIDI it sends (`tests/test_clip_controllers.cpp`), with a clip split across a held
+pedal: sought into the second half, or looped inside it, the pedal is down, and played
+from beat 0 it goes down and up on the same frames as before the split.
 `daw_gui_window_tests` runs the same program on a log the window made: the console's
 lines from a session of gestures on a new project, replayed by `daw_cli --script`, save
 and bounce the bytes the window saved and bounced, and a fresh program that opens the
-file prints the window's view data again but for the playhead. The session holds every
-automation gesture too ([daw-gui.md](daw-gui.md#the-claim)).
+file prints the window's view data again but for the playhead. The session draws lanes,
+modulators, a clip's controllers, the tempo lane and time signatures too
+([daw-gui.md](daw-gui.md#the-claim)).
 `main_output_tests` covers the main output node and its codec.
 `daw_mixer_tests` (`tests/test_daw_mixer.cpp`) covers the mixer: the strip's and the
 solo node's shape, kept in step as tracks come and go; each command's text, the `mixer`

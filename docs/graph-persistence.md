@@ -888,7 +888,7 @@ alone through `openGraph`.
 
 The timeline, mixer, value, line, modulator and controller codecs are covered beside
 their nodes' tests. Each test file checks that the nodes save their settings and reopen
-with their ports, that a reopened node plays as the authored one, and that malformed
-content fails Open and keeps the caller's graph. The timeline's tests also check which
-version a timer and a loop node save, and that version 1 of the timer, the clip and the
-loop node still opens.
+with their ports, and that malformed content fails Open and keeps the caller's graph;
+all but the line node's, which compares its points, also check that a reopened node
+plays as the authored one. The timeline's tests check which version a timer and a loop
+node save, and that version 1 of the timer, the clip and the loop node still opens.

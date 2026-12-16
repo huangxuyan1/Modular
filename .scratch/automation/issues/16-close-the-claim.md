@@ -69,9 +69,9 @@ from bar 1 with a click on the ruler there, and take any gesture back with Ctrl+
    smooth fade-in over two bars, no steps or clicks, the fader moving with it.
    Right-click the line between the points, **Curve**, and drag the ring in its middle
    up, then down: the rise comes early, then late. **Hold**: quiet, then a jump exactly
-   on bar 3. Click a third point in, then right-click it: it goes. While a point is
-   dragged no number stands beside it; its value is in the console's line after it is let
-   go. Do you miss it?
+   on bar 3. Set it back to **Curve**. Click a third point in, then right-click it: it
+   goes. While a point is dragged no number stands beside it; its value is in the
+   console's line after it is let go. Do you miss it?
 4. *Override.* While it plays, drag `Strings`'s volume fader: you hear your hand, the
    lane turns grey and says `overridden`. Stop and play again: still overridden. Click
    **Re-enable** under the lane's name: the lane plays again. Right-click the **M**, **Add
@@ -98,7 +98,10 @@ from bar 1 with a click on the ruler there, and take any gesture back with Ctrl+
    each is one line, and you hear it. Right-click a block: it goes. Choose
    `cc11 expression` from the list and click a few falling values: the part gets softer.
    Choose `pitch-bend` and click above the middle line under a held chord, then on the
-   middle line after it: the pitch jumps up and comes back.
+   middle line after it: the pitch jumps up and comes back. Right-click `Keys`'s pan
+   fader, **Add controller**, `cc1 mod wheel`, and drag the new row's depth to about 1.
+   Choose `cc1 mod wheel` in the lane and click a few rising values: the piano moves to
+   the right with them, and wavers, as a mod wheel makes it.
 8. *The tempo lane.* First look for a way to draw the tempo without reading on. It is
    the right button on the **Tempo** field, then **Add lane**. Was it easy enough to
    find? The lane `tempo` opens under `Signature` and the tracks move down. Click a point
@@ -126,9 +129,11 @@ from bar 1 with a click on the ruler there, and take any gesture back with Ctrl+
     overridden. Ctrl+S, choose a file, close the window, and start
     `build\windows\Release\daw_gui.exe <that file>`: the lanes, the overridden one
     still grey, the modulators, the pedal, the tempo lane and the signatures are as you
-    left them. Only the playhead, the zoom and the folded rows are not kept.
-11. *Bounce.* **File**, **Bounce...**, choose a `.wav` and play it in another program:
-    the fade, the sway, the pedal and the slowing sound as they did in the window.
+    left them. Where you were looking (the zoom, the scroll, the folded rows), the
+    playhead and the steps of undo start afresh.
+11. *Bounce.* **Re-enable all**, so the fade plays again. **File**, **Bounce...**, choose
+    a `.wav` and play it in another program: the fade, the sway, the pedal and the
+    slowing sound as they did in the window.
 
 The questions inside the steps, together: should a new track's seven rows start folded
 (2); is a value missed beside a dragged point (3); how do a modulator's row, sliders and
@@ -160,7 +165,7 @@ this first line and before this close:
 >
 > *Closed `<date>`*, cut as `.scratch/automation/` (spec and eighteen tickets: 17, a
 > follower's attack and release, was asked for by the user; 18 cleaned up after 01).
-> Each falsifier has a check that runs on every build:
+> Each falsifier has a check, and all but the one on `Node` run on every build:
 >
 > - **The demo.** The falsifier's song, with a volume lane, a tempo curve, a pan LFO, a
 >   clip with a sustain pedal and an envelope follower, bounces the same bytes through
@@ -177,7 +182,7 @@ this first line and before this close:
 >   prints the same view data but the timeline position, and bounces the same bytes.
 > - **Signatures and points.** A time-signature change moves no clip, note or point and
 >   leaves the bounce alone, and a point edited while playing builds no Engine.
-> - **The window.** One session of gestures with every gesture of this work replays from
+> - **The window.** One session with a gesture of every kind this work added replays from
 >   its console log through `daw_cli --script` to the same project file and bounce.
 >
 > It does not pass by construction. Against a kernel that makes `valueAt` ignore its
@@ -187,7 +192,8 @@ this first line and before this close:
 > between block sizes. The sixth, the saved project reopened, bounces at one block size
 > only, so a latched kernel passes it.
 >
-> `Node` is unchanged: `git diff` of `Node.h` from the planning commit is empty.
+> `Node` is unchanged: `git diff` of `Node.h` from the planning commit, `662646b`, is
+> empty.
 > `valueAt` keeps its signature, which a `static_assert` in the kernel tests now pins.
 > The purity check passes over the kernel and the workspace, and nothing under
 > `workspace/` changed. The class held at moderate: the kernel's change is the value
