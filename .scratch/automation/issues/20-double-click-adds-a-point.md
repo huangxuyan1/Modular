@@ -65,9 +65,12 @@ branch (PR 118), whose replay test it changes. Window code, tests and docs only.
   nine window tests failed, each adding points by one click or counting the seven rows;
   they now use the new gesture. A fold left behind when its track's last row went was
   found by the review, and has its own test, red first.
-- *Checks*, on Windows with `scripts/build_windows.ps1`: @CHECKS@ Also
-  `check_docs.py`, `check_line_length.py`, `check_public_content.py` and `git diff
-  --check`. Not run here: the `web` build, which CI runs.
+- *Checks*, on Windows with `scripts/build_windows.ps1`: Release, full suite, final
+  code, 39 of 39 passed, `graph_editor_app` included. Debug, `daw_gui_core_tests`,
+  `daw_gui_window_tests`, `kernel_purity`, `purity_check`, `daw_gui_sources` and
+  `daw_gui_check` passed, the targets this change reaches. Also `check_docs.py`,
+  `check_line_length.py`, `check_public_content.py` and `git diff   --check`. Not run
+  here: the `web` build, which CI runs.
 - *By hand.* Nobody has tried it yet; the user asked for both and will.
 
 ## Review
