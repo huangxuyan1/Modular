@@ -83,7 +83,7 @@ private:
               const SliderScale& scale, double value, const std::string& units,
               const Area& at, const Shown& row, std::optional<double> playhead);
   // The field open in a slider's place, at `at`: the number typed goes out in one
-  // line as it was typed, on Enter or a click elsewhere.
+  // line as it was typed, on Enter or a click elsewhere, unless a line runs.
   void typing(const Area& at);
   void wave(const Area& at, const Shown& row);
   // Asks for the modulator's menu, opened where drawMenus() draws it.
@@ -98,8 +98,8 @@ private:
   struct Typing {
     SliderTarget target;
     std::string text;
-    std::string was;
     bool focus = true;
+    bool edited = false;
   };
   std::optional<Typing> typing_;
   bool typingInView_ = false;

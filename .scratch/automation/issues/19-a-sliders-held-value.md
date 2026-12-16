@@ -38,7 +38,7 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
       *`SliderDrag::shows()`: while it has sent a value or has one to send.*
 - [x] The lines a drag sends do not change.
       *`sliderValue()`, `sliderWord()` and `SliderDrag` send what they did; every test of
-      them passes unchanged. With the press below, a move of less than 4 pixels no longer
+      them passes unchanged. With the press below, a move of less than 6 pixels no longer
       sends one.*
 - [x] A double click on a depth, a rate, an attack or a release opens it for typing, and
       the number goes out exactly as typed, in one line the session takes or refuses.
@@ -46,8 +46,8 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
       *`ModulatorsView::typing()`, as a name and a signature are typed in place.*
 - [x] Neither click of a double click changes the value: a press moves a slider only once
       the pointer has been dragged.
-      *The toolkit's read-only flag on the slider until the pointer has gone
-      `kDragPixels`.*
+      *The toolkit's read-only flag on the slider until the pointer has gone as far as a
+      double click's two clicks may lie apart, 6 pixels.*
 
 **Proof**
 
@@ -85,14 +85,22 @@ user is being asked whether they want the same there.
 
 - **A press no longer jumps the slider to the pointer.** It did, and sent a line, so the
   first click of a double click would have changed the value. Now the slider waits for
-  the pointer to move 4 pixels, as a clip's, a note's or a point's drag does, and then
-  goes to it as before. The faders still jump on a press, so the two differ until the user has said
-  whether the faders change too.
+  the pointer to move 6 pixels, and then goes to it as before. The window's other drags
+  wait for 4, but the toolkit takes two clicks up to 6 apart as a double click, so a
+  shaky first click could still have moved it. The faders still jump on a press, so the
+  two differ until the user has said whether the faders change too.
 - **Any character can be typed.** The signature's field leaves out what is no digit or
   slash. Doing that to a number would send another one: `0,5` would become 05. So the
-  whole text goes out and the session refuses it.
+  whole text goes out, and the session refuses it.
 - **A click elsewhere sends what was typed,** as it does for a name and a signature. Only
-  Escape drops it, or the slider leaving the view.
+  Escape drops it, or the slider leaving the view. The number the slider read, typed
+  again, is sent too, since the project may hold one that only reads so.
+- **The sliders are drawn before the headers' faders.** A press on a fader ends the
+  typing and sent the fader's own line first, and the number typed was lost. Now the
+  number goes out and the fader waits for another press, as it does when a press on it
+  ends a rename.
+- **A depth's slider runs no further than half of a float's range,** as far as the
+  toolkit draws one. A depth of 2e38, typed here or at the prompt, stopped a Debug build.
 - **A drag still steps by 100** over a pitch bend's depth. Typing reaches any value, so
   the other ways back to 8192 that this ticket had listed, a finer step, a catch at the
   value pressed and a reset, are dropped.

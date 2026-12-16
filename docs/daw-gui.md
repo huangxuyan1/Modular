@@ -266,7 +266,8 @@ the finished gesture's line reaches the session.
   on, and the sound goes there with it, since the seek drops what the device had
   queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
   the same way, and so do the controls that show the view data: the **Loop** box, a
-  tempo or a velocity typed and ended, and a name renamed in place show what they sent
+  tempo or a velocity typed and ended, a number typed into a
+  [modulator's slider](#modulators) and a name renamed in place show what they sent
   until the project has been read after their line, never their old value for a
   frame. While a note move waits, the velocity field reads the notes moved.
 - **New clips.** Double-clicking empty space in a track's lane makes an empty clip
@@ -548,18 +549,21 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
   the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
   let go sent last, so one `undo` takes the whole drag back. A press alone moves nothing
-  and sends nothing, unlike a fader's: once the pointer has moved 4 pixels with the
-  button held, the slider goes to it, or, pressed by its grab, moves with it. Let go, a
+  and sends nothing, unlike a fader's: once the pointer has moved 6 pixels with the
+  button held, as far as a double click's two clicks may lie apart, the slider goes to
+  it, or, pressed by its grab, moves with it. Let go, a
   slider shows the value let go until the project has been read after its line, and a
   wave chosen shows that wave meanwhile.
 - **A number typed.** A double click on a slider, a depth, a rate, an attack or a
   release, opens it for typing with the number it reads selected, and changes nothing by
-  itself. Enter, or a click elsewhere, sends what was typed as it was typed, in one line,
-  so a pitch bend's depth goes back to exactly `8192`; a number out of range, or what is
-  no number, such as `0,5`, is the session's `error:` and changes nothing. Escape,
-  nothing typed or the number unchanged sends nothing, as does a slider that leaves the
-  view while it is open. Until its line has run the slider reads the number typed. Typed
-  over a lane that plays, it overrides the lane, as any hand does.
+  itself. Enter, or a click elsewhere, sends what was typed as it was typed, without the
+  spaces around it, in one line, so a pitch bend's depth goes back to exactly `8192`; a
+  number out of range, or what is no number, such as `0,5`, is the session's `error:` and
+  changes nothing. Escape, a field left as it opened and an empty one send nothing, as
+  does a slider that leaves the view while it is open. Until its line has run the slider
+  reads the number typed. Typed over a lane that plays, it overrides the lane, as any
+  hand does. A fader pressed to end the typing stays where it is, since its press falls
+  while that line runs ([Slow commands](#slow-commands)).
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
@@ -1472,11 +1476,12 @@ in CTest beside the purity check, on every platform.
   slider's grab moving nothing, its grab drawn where it was and nothing sent, until the
   pointer is dragged. A double click on a depth, a rate, an attack and a release opening
   each for typing and sending nothing itself; the number sent as typed in one line, on
-  Enter and on a click elsewhere, one step of undo, read by the slider while its line
-  waits, and overriding a depth's lane; Escape, nothing typed and the number unchanged
-  sending nothing; what is no number, a `%` in it too, and a rate out of range refused
-  and changing nothing; and a modulator removed while its slider is open taking the
-  field with it. With a stepped
+  Enter, on a click elsewhere and on a press on a header's fader, one step of undo, read
+  by the slider while its line waits, and overriding a depth's lane; the number it read
+  typed again sent too; Escape, an empty field and one left as it opened sending
+  nothing; what is no number, a `%` in it too, and a rate out of range refused and
+  changing nothing; a depth near a float's largest; and a modulator removed while its
+  slider is open taking the field with it. With a stepped
   device, a volume fader showing its lane's value at the song's start and past the
   lane's next point while playing, an LFO's range drawn across it, a hand overriding the
   lane and the fader then showing its hand-set value, and the **M** of a mute lane

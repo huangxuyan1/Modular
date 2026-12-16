@@ -5152,6 +5152,14 @@ constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 // draws it: its grab's padding and half its grab.
 float runInset() { return 2 + ImGui::GetStyle().GrabMinSize / 2; }
 
+// Where a value lies across a slider on a straight scale.
+float grabX(const daw_gui::Area& slider, const daw_gui::SliderScale& scale,
+            double value) {
+  const double share = (value - scale.low) / (scale.high - scale.low);
+  return slider.x + runInset() +
+         (slider.width - 2 * runInset()) * static_cast<float>(share);
+}
+
 // The track's control named so, or none.
 const modular::daw::ControlView* findControl(const Console& console, std::size_t row,
                                              const std::string& name) {
@@ -5215,8 +5223,10 @@ std::size_t inBraces(const std::string& drawn, const std::string& words) {
 
 // Draws frames until a press is no longer a double click with the last.
 void pause(Toolkit& toolkit, daw_gui::Window& window) {
-  const int frames = static_cast<int>(60 * ImGui::GetIO().MouseDoubleClickTime) + 2;
-  for (int i = 0; i < frames; ++i) toolkit.frame(window);
+  const ImGuiIO& io = ImGui::GetIO();
+  for (float waited = 0; waited <= io.MouseDoubleClickTime; waited += io.DeltaTime)
+    toolkit.frame(window);
+  toolkit.frame(window);
 }
 
 } // namespace
@@ -5452,13 +5462,9 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
   // nothing.
   const std::size_t before = mix.sent().size();
   const auto at = modulatorAt(toolkit, window, mix.console, 0, bend, 2).depth;
-  const float inset = runInset();
   const auto scale = daw_gui::depthScale(controlOf(mix.console, 0, bend),
                                          controlOf(mix.console, 0, depth));
-  const float grab =
-      at.x + inset +
-      (at.width - 2 * inset) *
-          static_cast<float>((8190 - scale.low) / (scale.high - scale.low));
+  const float grab = grabX(at, scale, 8190);
   toolkit.press(window, grab, middle(at));
   REQUIRE(window.modulators().drag().busy());
   CHECK(reading("depth 8190") == 1);
@@ -5512,20 +5518,19 @@ TEST_CASE("a press on a modulator's slider moves nothing until the pointer is dr
     REQUIRE(held.size() == 1);
     return (held[0][0] + held[0][2]) / 2;
   };
-  // Where a depth lies across the slider, which runs from -2 to 2.
-  const auto place = [&](double depth) {
-    return at.x + runInset() +
-           (at.width - 2 * runInset()) * static_cast<float>((depth + 2) / 4);
-  };
+  const auto scale = daw_gui::depthScale(controlOf(mix.console, 0, "pan"),
+                                         controlOf(mix.console, 0, "pan.mod1.depth"));
+  const auto place = [&](double depth) { return grabX(at, scale, depth); };
 
-  // Pressed far from its grab, and moved less than a drag: it stays.
+  // Pressed far from its grab, and moved no further than a double click's two
+  // clicks may lie apart: it stays.
   const std::size_t before = mix.sent().size();
   const float away = place(-1);
   toolkit.press(window, away, middle(at));
   mix.finish();
   CHECK(std::abs(grab() - place(0.5)) <= 1.5f);
   CHECK(inBraces(toolkit.frame(window), "depth 0.5") == 1);
-  toolkit.move(window, away + 3, middle(at));
+  toolkit.move(window, away + 5, middle(at));
   mix.finish();
   CHECK(std::abs(grab() - place(0.5)) <= 1.5f);
   toolkit.release(window);
@@ -5602,8 +5607,22 @@ TEST_CASE("a double click on a modulator's slider opens it for typing: the numbe
   for (const auto& entry : mix.console.entries())
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
 
-  // Escape, nothing typed and an unchanged number send nothing, and the slider is
-  // back.
+  // The number it reads, typed again, is exactly that, though the project holds one
+  // that only reads so; blanks around it are left out.
+  mix.run("set " + bass + " pan.mod1.depth 1.2000004");
+  CHECK(inBraces(toolkit.frame(window), "depth 1.2") == 1);
+  open(at("pan", 1).depth);
+  CHECK(type(" 1.2 ") == "set " + bass + " pan.mod1.depth 1.2");
+  CHECK(*controlOf(mix.console, 0, "pan.mod1.depth").value == 1.2f);
+  // The largest numbers a depth takes leave its slider standing.
+  open(at("pan", 1).depth);
+  CHECK(type("2e38") == "set " + bass + " pan.mod1.depth 2e38");
+  CHECK_FALSE(mix.console.entries().back().failed);
+  toolkit.frame(window);
+  mix.run("set " + bass + " pan.mod1.depth 0");
+
+  // Escape, nothing typed and a field entered as it opened send nothing, and the
+  // slider is back.
   const std::size_t before = mix.sent().size();
   open(at("pan", 1).depth);
   toolkit.characters(window, "1.5");
@@ -5626,6 +5645,20 @@ TEST_CASE("a double click on a modulator's slider opens it for typing: the numbe
   mix.finish();
   CHECK(mix.sent().size() == before + 1);
   CHECK(mix.sent().back() == "set " + bass + " pan.mod1.depth 1.5");
+  // So does a press that lands on a fader, which waits for that line as any press
+  // does.
+  open(at("pan", 1).depth);
+  toolkit.characters(window, "1.25");
+  mix.console.hold(true);
+  toolkit.press(window, across(mix.header(0).volume, 0.2f).x,
+                middle(mix.header(0).volume));
+  mix.console.hold(false);
+  mix.finish();
+  toolkit.release(window);
+  mix.finish();
+  CHECK(mix.sent().size() == before + 2);
+  CHECK(mix.sent().back() == "set " + bass + " pan.mod1.depth 1.25");
+  mix.run("undo");
 
   // What is no number, or out of range, is the session's refusal, whole as it
   // was typed, and changes nothing.

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 #include <system_error>
 
 #include "ControllerLane.h"
@@ -33,6 +34,10 @@ constexpr int kDeepestModulation = 16;
 
 // The longest attack or release a follower takes, in milliseconds.
 constexpr double kLongestTime = 10000.0;
+
+// The furthest either side of 0 a slider of the toolkit runs: it refuses to draw
+// one with an end past half of a float's range.
+constexpr float kWidestReach = std::numeric_limits<float>::max() / 2;
 
 // 1, 2 or 5 of a power of ten, the least at or above `value`, which is
 // positive.
@@ -297,9 +302,10 @@ SliderScale depthScale(const ControlView& modulated, const ControlView& depth) {
   const LaneScale lane = laneScale(modulated);
   double reach = lane.top - lane.bottom;
   if (!(reach > 0) || !std::isfinite(reach)) reach = 1;
-  // A depth typed beyond it widens the slider, so the slider shows it.
+  // A depth typed beyond it widens the slider, so the slider shows it, as far as
+  // the toolkit lets one run.
   if (depth.value && std::isfinite(*depth.value) && std::abs(*depth.value) > reach)
-    reach = roundUp(std::abs(*depth.value));
+    reach = std::min<double>(roundUp(std::abs(*depth.value)), kWidestReach);
   SliderScale scale;
   scale.low = -reach;
   scale.high = reach;

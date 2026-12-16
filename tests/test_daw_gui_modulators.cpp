@@ -562,10 +562,13 @@ TEST_CASE("a depth's slider spans the range of the control it modulates either s
   CHECK(scale.low == -127);
   CHECK(scale.high == 127);
   CHECK(scale.step == 1);
-  // A depth typed beyond it widens it.
+  // A depth typed beyond it widens it, as far as the toolkit's sliders run.
   scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", -3.5));
   CHECK(scale.low == -5);
   CHECK(scale.high == 5);
+  scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", FLT_MAX));
+  CHECK(scale.low == -FLT_MAX / 2);
+  CHECK(scale.high == FLT_MAX / 2);
 
   // A rate's: its own range, ends exact, three figures between.
   ControlView rate = control("pan.mod1.rate", "per beat", 1.0 / 64, 16, 1);
