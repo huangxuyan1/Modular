@@ -179,7 +179,8 @@ bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
     if (GImGui->ActiveIdMouseButton == ImGuiMouseButton_Right)
       erase_.press(roll, lane_, track.id, clip, x, y);
     else
-      drag_.press(roll, lane_, track.id, clip, selection_, x, y, io.KeyCtrl, grid);
+      drag_.press(roll, lane_, track.id, clip, selection_, x, y, io.KeyCtrl, grid,
+                  ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
   }
   if (ImGui::IsItemActive() && dragging()) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -200,8 +201,8 @@ bool ControllerLaneView::pointer(RollView& roll, const TrackView& track,
   ImGui::SetItemTooltip("%s", isPedal(lane_.controller)
                                   ? "Drag to draw a press; drag a block or its edges "
                                     "to move it; right-click to remove it"
-                                  : "Click to add a value; drag one to move it; "
-                                    "right-click to remove it");
+                                  : "Double-click to add a value; drag one to move "
+                                    "it; right-click to remove it");
   // The wheel over the strip moves time alone: with Shift, or sideways, it
   // scrolls; with Ctrl it zooms around the pointer.
   const float step = ImGui::GetTextLineHeight() * kWheelLines;
