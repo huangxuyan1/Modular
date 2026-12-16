@@ -150,10 +150,15 @@ SliderScale rateScale(const modular::daw::ControlView& rate);
 // A follower's attack's or release's, from 0 to 10000 milliseconds on a
 // logarithmic scale.
 SliderScale timeScale();
-// A value as the slider gives it, rounded and held.
+// A value as a drag of the slider gives it, rounded and held.
 double sliderValue(const SliderScale& scale, double value);
-// The same as a line writes it: "0.25", "-6.5", "0.015625".
+// The same as the line it sends writes it: "0.25", "-6.5", "0.015625".
 std::string sliderWord(const SliderScale& scale, double value);
+// A value the project holds, as a slider nobody drags reads it, whatever steps
+// the slider sends: to six significant figures, as many as a float always
+// keeps, and no finer than a millionth, a whole number in full: "8192",
+// "-6.04", "0.015625".
+std::string heldWord(double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,
@@ -208,8 +213,14 @@ public:
   bool busy() const { return busy_; }
   // Whether it has a value it has not sent yet.
   bool waiting() const { return busy_ && value_ != sent_; }
-  // Whether this slider is being dragged: it then shows value().
+  // Whether this is the slider pressed or dragged.
   bool holds(const SliderTarget& target) const { return busy_ && target == target_; }
+  // Whether that slider shows value(): once it has a value to send, until the
+  // drag ends. Before, as when pressed where it stands, it shows what the
+  // project holds, which its steps may pass by.
+  bool shows(const SliderTarget& target) const {
+    return holds(target) && (sentAny_ || waiting());
+  }
   // The value it was dragged to, rounded as a line sends it.
   double value() const { return value_; }
   // The scale it was pressed with, kept while it lasts, so the slider keeps

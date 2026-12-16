@@ -539,7 +539,7 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 | **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
 
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
-  the value it shows changes, every line of one drag under one key, `mod-7-3`, the value
+  the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
   let go sent last, so one `undo` takes the whole drag back. A press jumps the slider to
   the pointer; pressed and let go where it stands, it sends nothing. Let go, a slider
   shows the value let go until the project has been read after its line, and a wave
@@ -550,7 +550,14 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
   of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
   10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
-  no finer than a thousandth; the ends are sent exactly, `0.015625`.
+  no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
+  drag's alone. A slider nobody drags reads the value the project holds, its lane's while
+  the lane plays, to six significant figures and no finer than a millionth, with a whole
+  number in full: a new soundfont track's pitch bend reads `depth 8192`, though its
+  slider sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
+  Dragged, a slider reads the value it sends, from the first it has to send until the
+  project has been read after the last; pressed and not moved, it still reads the
+  project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at
@@ -1219,7 +1226,9 @@ in CTest beside the purity check, on every platform.
   each controller's from where it rests; the modulation range from LFOs, followers and
   controllers, negative depths, a depth's lane and a depth's own modulators, held to the
   range, at silence and for a control the DAW cannot read; the band across a lying and a standing
-  fader; the depth's, rate's and time's scales and words; a slider's drag sending its
+  fader; the depth's, rate's and time's scales and words; what a slider reads, the value
+  the project holds, off its steps too, and its drag's value only once that has one to
+  send; a slider's drag sending its
   lines under one key, none for a move that rounds to the value sent, the value let go
   last, a new key for the next drag and nothing for a press let go where it stood; and a
   depth's drag in a real session as one step of undo.
@@ -1423,7 +1432,10 @@ in CTest beside the purity check, on every platform.
   slider's menu, refused with its reason in the console and nothing changed; a depth, a
   rate, an attack and a release dragged, each drag's lines under one key; a wave chosen
   from its list; a depth's lane added from its slider's menu; a modulator removed from
-  its menu with its depth's lane; and Ctrl+Z taking each back in turn. With a stepped
+  its menu with its depth's lane; and Ctrl+Z taking each back in turn. A new soundfont
+  track's pitch bend row reading `depth 8192`, also while pressed where it stands, then
+  the value its drag sends and 8192 again after an undo, and a volume's depth reading
+  what was typed and what its lane holds. With a stepped
   device, a volume fader showing its lane's value at the song's start and past the
   lane's next point while playing, an LFO's range drawn across it, a hand overriding the
   lane and the fader then showing its hand-set value, and the **M** of a mute lane

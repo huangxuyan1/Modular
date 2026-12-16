@@ -81,15 +81,20 @@ int restingValue(const std::string& controller) {
   return 0;
 }
 
-// The decimals a value is written with: on a straight scale its step's, on a
-// logarithmic one three significant figures', no finer than a thousandth. A
-// negative count rounds to tens, hundreds and so on.
+// The decimals that give a value `figures` significant figures, `most` at the
+// most. A negative count rounds to tens, hundreds and so on.
+int decimalsFor(double value, int figures, int most) {
+  if (value == 0 || !std::isfinite(value)) return 0;
+  const int magnitude = static_cast<int>(std::floor(std::log10(std::abs(value))));
+  return std::min(figures - 1 - magnitude, most);
+}
+
+// The decimals a slider's value is sent with: on a straight scale its step's, on
+// a logarithmic one three significant figures', no finer than a thousandth.
 int decimalsOf(const SliderScale& scale, double value) {
   if (!scale.logarithmic)
     return static_cast<int>(std::max(0.0, -std::floor(std::log10(scale.step) + 1e-9)));
-  if (value == 0) return 0;
-  const int figures = 2 - static_cast<int>(std::floor(std::log10(std::abs(value))));
-  return std::min(figures, 3);
+  return decimalsFor(value, 3, 3);
 }
 
 double roundTo(double value, int decimals) {
@@ -332,6 +337,10 @@ std::string sliderWord(const SliderScale& scale, double value) {
   // The ends exactly, however they round.
   if (held == scale.low || held == scale.high) return exactText(held);
   return decimalText(held, decimalsOf(scale, held));
+}
+
+std::string heldWord(double value) {
+  return decimalText(value, decimalsFor(value, 6, 6));
 }
 
 std::string sliderText(const std::string& what, const std::string& word,

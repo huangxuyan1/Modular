@@ -73,9 +73,10 @@ private:
   };
   std::optional<Shown> shown(const ArrangementView& arrangement, std::size_t row,
                              std::size_t modulator) const;
-  // A slider for the target, showing `value` on `scale`, at `at`; `what` and
-  // `units` name it. A control's slider shows its modulation range and opens
-  // its menu with the right button; a follower's time opens the modulator's.
+  // A slider for the target on `scale`, at `at`: it shows `value`, which the
+  // project holds, or, dragged, the value it sends; `what` and `units` name it.
+  // A control's slider shows its modulation range and opens its menu with the
+  // right button; a follower's time opens the modulator's.
   void slider(const char* id, const std::string& what, const SliderTarget& target,
               const SliderScale& scale, double value, const std::string& units,
               const Area& at, const Shown& row, std::optional<double> playhead);

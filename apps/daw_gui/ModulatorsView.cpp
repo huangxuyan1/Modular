@@ -99,9 +99,13 @@ void ModulatorsView::slider(const char* id, const std::string& what,
                             const SliderTarget& target, const SliderScale& scale,
                             double value, const std::string& units, const Area& at,
                             const Shown& row, std::optional<double> playhead) {
-  const double showing = drag_.holds(target) ? drag_.value() : value;
+  // Dragged, the value it sends, in the slider's steps; else the one the project
+  // holds, as it stands.
+  const bool dragged = drag_.shows(target);
+  const double showing = dragged ? drag_.value() : value;
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, sliderWord(scale, showing), units);
+  const std::string words =
+      sliderText(what, dragged ? sliderWord(scale, showing) : heldWord(showing), units);
   ImGuiSliderFlags flags = kSliderFlags;
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
   ImGui::SetCursorScreenPos(topLeft(at));

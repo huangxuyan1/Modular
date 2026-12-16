@@ -5590,6 +5590,72 @@ TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its ro
   }
 }
 
+TEST_CASE("a modulator's slider reads the value the project holds, and the value it sends "
+          "while it is dragged") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  // A slider's own text: the toolkit's log puts it in braces, and the console's
+  // replies name depths too.
+  const auto reads = [&](const std::string& words) {
+    return contains(toolkit.frame(window), "{ " + words + " }");
+  };
+  const std::string bend = "instrument.pitch-bend";
+  const std::string line =
+      "gesture mod-" + mix.number(0) + "-2 set " + bass + ' ' + bend + ".mod1.depth ";
+  // A soundfont track's pitch bend reaches its instrument whole, at a depth of
+  // 8192, which its slider's steps of 100 pass by.
+  REQUIRE(*controlOf(mix.console, 0, bend + ".mod1.depth").value == 8192);
+  CHECK(reads("depth 8192"));
+  CHECK_FALSE(reads("depth 8200"));
+
+  // Pressed where it stands and let go, it reads 8192 throughout and sends
+  // nothing.
+  const auto at = modulatorAt(toolkit, window, mix.console, 0, bend, 1).depth;
+  const float inset = 2 + ImGui::GetStyle().GrabMinSize / 2;
+  const auto scale = daw_gui::depthScale(controlOf(mix.console, 0, bend),
+                                         controlOf(mix.console, 0, bend + ".mod1.depth"));
+  const float grab =
+      at.x + inset +
+      (at.width - 2 * inset) *
+          static_cast<float>((8192 - scale.low) / (scale.high - scale.low));
+  toolkit.press(window, grab, middle(at));
+  REQUIRE(window.modulators().drag().busy());
+  CHECK(reads("depth 8192"));
+  CHECK_FALSE(reads("depth 8200"));
+  toolkit.release(window);
+  mix.finish();
+  CHECK(mix.sent().empty());
+
+  // Dragged, it reads the value of the last line it sent, held and let go.
+  toolkit.press(window, grab, middle(at));
+  toolkit.move(window, grab - 30, middle(at));
+  mix.finish();
+  REQUIRE_FALSE(mix.sent().empty());
+  REQUIRE_MESSAGE(startsWith(mix.sent().back(), line), mix.sent().back());
+  const std::string word = mix.sent().back().substr(line.size());
+  CHECK(std::fmod(lastNumber(mix.sent().back()), 100) == 0);
+  CHECK(reads("depth " + word));
+  CHECK_FALSE(reads("depth 8192"));
+  toolkit.release(window);
+  mix.finish();
+  CHECK(reads("depth " + word));
+  mix.run("undo");
+  CHECK(reads("depth 8192"));
+
+  // A depth typed between two of its slider's tenths, and a depth lane's value
+  // at the playhead.
+  mix.run("mod add " + bass + " volume lfo");
+  mix.run("set " + bass + " volume.mod1.depth -6.04");
+  CHECK(reads("depth -6.04 dB"));
+  mix.run("lane add " + bass + " volume.mod1.depth");
+  mix.run("point move " + bass + " volume.mod1.depth 1 1:1 -3.25");
+  CHECK(reads("depth -3.25 dB"));
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
 TEST_CASE("faders and the mute button move with their lanes while the song plays, with "
           "their modulation range drawn around them, and a hand overrides them") {
   Mix mix;
