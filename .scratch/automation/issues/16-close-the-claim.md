@@ -34,13 +34,14 @@ claim as proved, and I try lanes, modulators, controllers and tempo in the windo
       unchanged, and the purity check. Nothing else in the roadmap changes. The claim
       closes on the user's word. *Held for the user:* it waits for the tries below; the
       text is drafted under [The roadmap's close, drafted](#the-roadmaps-close-drafted).
-- [ ] The kernel purity check and the window's one-way-in build check pass.
+- [x] The kernel purity check and the window's one-way-in build check pass.
 
 **By hand (the user)**
 
 - [ ] The user tries lanes, overrides, modulators, a clip's pedal, the tempo lane and time
       signatures in the window on Windows, and judges how they look, feel and sound. What
-      they find is recorded here; anything to fix becomes its own ticket.
+      they find is recorded here; anything to fix becomes its own ticket. *Open:* nobody
+      has tried these by hand yet; the script below is for it.
 - [x] This ticket carries a short by-hand script for those tries, as the DAW window's
       close did: build and start, then a step per feature saying what to look and listen
       for.
@@ -207,3 +208,84 @@ this first line and before this close:
 closed, and this ticket's open items are ticked with what the tries found. Moving the
 claim up leaves **Next claim** empty: what stands there next is the user's choice, and no
 part of this ticket.
+
+## Delivery record
+
+**2026-12-16 — implementation.** Branch `claude/auto-16-close-the-claim-619e1b`, from
+`origin/main` at `f5ec653` (tickets 01 to 15, 17 and 18). Tests and docs only: no source
+under `apps/`, `nodes/`, `workspace/` or `kernel/` changed.
+
+- *The replay test.* The claim's session of gestures in `tests/test_daw_gui_window.cpp`
+  moved to the end of the file, after the helpers it now uses, and grew by a gesture of
+  each kind in the spec's table: a clip's pedal and pitch bend in the controller lane, a
+  time signature typed and removed beside the one set and dragged, a volume lane drawn,
+  shaped, overridden and re-enabled, a lane added from a header's list of controls, from
+  a depth's slider and from a mixer strip, an LFO, a follower and a controller
+  modulation, and the tempo lane added, removed, undone, drawn and overridden. One lane
+  is left overridden in the song saved, so the fresh process has an override to give
+  back. The comparison of `view` runs on that song, which is first checked to hold one
+  of each. `docs/daw-gui.md`, The claim, lists the gestures.
+- *Result.* The replay gave the same project file and bounce on its first run. No bug in
+  the replay was found.
+- *Red on purpose.* Three breaks, each built, run and taken back, on the final test. A
+  pedal block's line without its release: the checks on the lines sent fail. A follower's
+  attack run with another number than the console lists: every line check passes, and the
+  replayed project file, the bounce and the view differ. The select node's codec losing
+  the override: file and bounce match, and only the fresh process's `view` differs.
+- *The script.* Its steps were followed in the window's code and dry-run on the window
+  tests' harness in a throwaway test, with a stepped device: the lines sent, the muted
+  beat silent, the bar lines at a 3/4 change on both rulers, the override undone, redone
+  and back after reopening. How it looks and sounds is the user's.
+- *The docs* were checked against the code, and the DAW doc's examples against the built
+  `daw_cli`. Wrong or stale and fixed: the window doc's status, transport bar order and
+  build-check list and a passage garbled by a merge; the DAW doc's codecs, example ids,
+  lists of value changes and structural edits and four test targets it did not name; and
+  sentences in the node, persistence and foundations docs and in ADR-0006 that called
+  the line node, the timer, the clip or the loop "later", "open" or "not yet built".
+
+**Checks**, on Windows with `scripts/build_windows.ps1`:
+
+- Release, full suite, on the final code: 39 of 39 passed, `graph_editor_app`,
+  `kernel_purity`, `purity_check`, `daw_gui_sources` and `daw_gui_check` among them.
+- Debug: 39 of 39 on plain `main` at `f5ec653`, then, on this branch's final code,
+  `daw_gui_window_tests`, the one target whose source changed, with the purity and the
+  window's source checks: 5 of 5 passed.
+- Also run: `python scripts/check_docs.py`, `python scripts/check_line_length.py
+  origin/main HEAD`, `python scripts/check_public_content.py origin/main HEAD` and `git
+  diff --check origin/main`.
+- Not run here: the `web` build (no Emscripten on this machine), which CI's `web` job
+  runs; the window tests are built on Windows alone.
+
+**Found, left for tickets of their own.**
+
+- A pitch bend's controller modulation reads `depth 8200` in its row while the project
+  holds 8192: the slider rounds what it shows to its own step
+  (`apps/daw_gui/ModulatorEdits.cpp`). Nothing changes until it is dragged, but a drag
+  cannot land on 8192 again.
+- A lane's point shows no value while it is dragged, as the controller lane's does. The
+  script asks the user whether they miss it.
+- `docs/windows.md` and `docs/web.md` do not name every node and DAW test target, and
+  `docs/daw.md`'s `device always-on off` example prints `closed` where the program
+  answers `open` first. Both are older than this work.
+
+## Review
+
+**2026-12-16, `/code-review`** over `git diff origin/main...HEAD`, Standards and Spec in
+parallel sub-agents.
+
+*Standards.* Fixed: two lines over 90 columns and a blank line at the test file's end; a
+helper called `sway` that also found the follower's row, now `modulatorOn`; overlong and
+ragged lines in the docs; "every automation gesture", which was not so, in the DAW doc
+and the draft; and a sentence that gave the line node's tests a check they do not make.
+Declined: one helper for the save, bounce, replay and `view` ending that this test
+shares with the lanes', modulators' and tempo lane's replay tests, which rewrites three
+tests this ticket does not touch; and cutting the session into named parts, since it is
+one song by design.
+
+*Spec.* Fixed: the script's last step promised a fade that step 3 had turned into a jump
+and step 10 had overridden; the session gained a lane on a modulator's depth, a typed
+signature, a lane from the header's list and the tempo lane's removal; the script gained
+a controller on a pan; step 10 names what is not kept; and the draft says that the check
+on `Node` was made once, not on every build. Kept: ADR-0006's bullet on the loop, which
+DAW GUI ticket 06 settled, since the ticket asks that its consequences say what was
+built; and two small questions in the script beside the ones asked for.
