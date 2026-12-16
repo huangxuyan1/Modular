@@ -555,9 +555,8 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   the lane plays, to six significant figures and no finer than a millionth, with a whole
   number in full: a new soundfont track's pitch bend reads `depth 8192`, though its
   slider sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
-  Dragged, a slider reads the value it sends, from the first it has to send until the
-  project has been read after the last; pressed and not moved, it still reads the
-  project's.
+  Dragged, a slider reads the value it sends, until the project has been read after the
+  last; pressed, with nothing sent or to send, it still reads the project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at

@@ -5333,6 +5333,10 @@ namespace {
 // ModulatorsView.cpp draw it.
 constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 
+// How far in from its ends a fader's or slider's run starts, as the toolkit
+// draws it: its grab's padding and half its grab.
+float runInset() { return 2 + ImGui::GetStyle().GrabMinSize / 2; }
+
 // The track's control named so, or none.
 const modular::daw::ControlView* findControl(const Console& console, std::size_t row,
                                              const std::string& name) {
@@ -5590,8 +5594,8 @@ TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its ro
   }
 }
 
-TEST_CASE("a modulator's slider reads the value the project holds, and the value it sends "
-          "while it is dragged") {
+TEST_CASE("a modulator's slider reads the value the project holds, and the value it "
+          "sends while it is dragged") {
   Mix mix;
   auto& toolkit = mix.toolkit;
   auto& window = mix.window;
@@ -5613,7 +5617,7 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
   // Pressed where it stands and let go, it reads 8192 throughout and sends
   // nothing.
   const auto at = modulatorAt(toolkit, window, mix.console, 0, bend, 1).depth;
-  const float inset = 2 + ImGui::GetStyle().GrabMinSize / 2;
+  const float inset = runInset();
   const auto scale = daw_gui::depthScale(controlOf(mix.console, 0, bend),
                                          controlOf(mix.console, 0, bend + ".mod1.depth"));
   const float grab =
@@ -5689,8 +5693,7 @@ TEST_CASE("faders and the mute button move with their lanes while the song plays
   mix.run("set " + bass + " volume.mod1.depth 6");
   toolkit.frame(window);
   const auto fader = mix.header(0).volume;
-  const auto band = daw_gui::rangeBand(fader, 2 + ImGui::GetStyle().GrabMinSize / 2, -60,
-                                       6, {-9, 3}, false);
+  const auto band = daw_gui::rangeBand(fader, runInset(), -60, 6, {-9, 3}, false);
   bool banded = false;
   // Within a pixel and a half: an edge off the pixel grid is found half a pixel
   // inside, and the toolkit places the fader on whole pixels.

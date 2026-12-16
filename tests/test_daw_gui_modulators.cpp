@@ -650,25 +650,26 @@ TEST_CASE("a slider's drag is one gesture: its lines share one key, the value le
 TEST_CASE("a slider nobody drags reads the value the project holds, not its own steps") {
   // Off a slider's step: the pitch bend's controller depth, whose slider steps
   // by 100, and a depth typed between two tenths of a decibel, held as a float.
-  CHECK(daw_gui::heldWord(8192) == "8192");
-  CHECK(daw_gui::heldWord(-8192) == "-8192");
-  CHECK(daw_gui::heldWord(-6.04f) == "-6.04");
+  CHECK(daw_gui::projectWord(8192) == "8192");
+  CHECK(daw_gui::projectWord(-8192) == "-8192");
+  CHECK(daw_gui::projectWord(-6.04f) == "-6.04");
   // Six significant figures, no finer than a millionth, and no trailing zeros.
-  CHECK(daw_gui::heldWord(1.0 / 64) == "0.015625");
-  CHECK(daw_gui::heldWord(0.0234567) == "0.023457");
-  CHECK(daw_gui::heldWord(1.23456789) == "1.23457");
-  CHECK(daw_gui::heldWord(1234.5) == "1234.5");
-  CHECK(daw_gui::heldWord(0.7f) == "0.7");
-  CHECK(daw_gui::heldWord(150) == "150");
-  CHECK(daw_gui::heldWord(0) == "0");
-  CHECK(daw_gui::heldWord(-1e-17) == "0");
+  CHECK(daw_gui::projectWord(1.0 / 64) == "0.015625");
+  CHECK(daw_gui::projectWord(0.0234567) == "0.023457");
+  CHECK(daw_gui::projectWord(1.23456789) == "1.23457");
+  CHECK(daw_gui::projectWord(1234.5) == "1234.5");
+  CHECK(daw_gui::projectWord(0.7f) == "0.7");
+  CHECK(daw_gui::projectWord(150) == "150");
+  CHECK(daw_gui::projectWord(0) == "0");
+  CHECK(daw_gui::projectWord(-1e-17) == "0");
   // A whole number is never rounded to its figures.
-  CHECK(daw_gui::heldWord(1234567) == "1234567");
+  CHECK(daw_gui::projectWord(1234567) == "1234567");
 
   // A new soundfont track's pitch bend, and a volume's depth, in a session.
   Song song;
   const auto held = [&](const std::string& name) {
-    return daw_gui::heldWord(*daw_gui::shownValue(song.controlNamed(name), std::nullopt));
+    return daw_gui::projectWord(
+        *daw_gui::shownValue(song.controlNamed(name), std::nullopt));
   };
   CHECK(held("instrument.pitch-bend.mod1.depth") == "8192");
   song.run(daw_gui::modAddLine(song.track(), "volume", "lfo"));

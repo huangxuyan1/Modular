@@ -158,7 +158,7 @@ std::string sliderWord(const SliderScale& scale, double value);
 // the slider sends: to six significant figures, as many as a float always
 // keeps, and no finer than a millionth, a whole number in full: "8192",
 // "-6.04", "0.015625".
-std::string heldWord(double value);
+std::string projectWord(double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,
@@ -215,9 +215,9 @@ public:
   bool waiting() const { return busy_ && value_ != sent_; }
   // Whether this is the slider pressed or dragged.
   bool holds(const SliderTarget& target) const { return busy_ && target == target_; }
-  // Whether that slider shows value(): once it has a value to send, until the
-  // drag ends. Before, as when pressed where it stands, it shows what the
-  // project holds, which its steps may pass by.
+  // Whether that slider shows value(): while it has sent a value or has one to
+  // send. Until then, as when pressed where it stands, it shows what the project
+  // holds, which its steps may pass by.
   bool shows(const SliderTarget& target) const {
     return holds(target) && (sentAny_ || waiting());
   }

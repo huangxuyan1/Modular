@@ -339,7 +339,7 @@ std::string sliderWord(const SliderScale& scale, double value) {
   return decimalText(held, decimalsOf(scale, held));
 }
 
-std::string heldWord(double value) {
+std::string projectWord(double value) {
   return decimalText(value, decimalsFor(value, 6, 6));
 }
 
