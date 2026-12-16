@@ -392,7 +392,7 @@ void PointSelection::keepOnly(const LaneView* lane) {
 // --- the drag ---------------------------------------------------------------
 
 void PointDrag::press(const ShownLane& lane, PointSelection& selection, float x, float y,
-                      bool modifier, bool free) {
+                      bool modifier, bool free, bool twice) {
   *this = PointDrag{};
   shown_ = lane;
   preview_ = lane.lane;
@@ -420,6 +420,12 @@ void PointDrag::press(const ShownLane& lane, PointSelection& selection, float x,
     return;
   }
   if (modifier) return;
+  // On an empty part of the lane a double click adds a point; one click only
+  // leaves no point selected.
+  if (!twice) {
+    selection.clear();
+    return;
+  }
   kind_ = Kind::Add;
   update(x, y, free);
 }

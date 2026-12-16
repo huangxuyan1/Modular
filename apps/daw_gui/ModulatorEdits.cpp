@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "ControllerLane.h"
 #include "Faders.h"
@@ -70,6 +72,39 @@ std::string exactText(double value) {
       std::to_chars(text, text + sizeof text, value + 0.0, std::chars_format::fixed);
   if (result.ec != std::errc{}) return decimalText(value, 3);
   return std::string(text, result.ptr);
+}
+
+// The controller MIDI gives an instrument's control, which a soundfont track is
+// built to hear on it; none for any other control. The window's own copy of the
+// pairs, since the DAW's table is out of its reach (the build check), and the
+// view data does not say which modulation came with the instrument.
+std::string_view ownController(const std::string& control) {
+  constexpr std::pair<std::string_view, std::string_view> kOwn[] = {
+      {"instrument.sustain", "cc64"},       {"instrument.mod-wheel", "cc1"},
+      {"instrument.volume", "cc7"},         {"instrument.pan", "cc10"},
+      {"instrument.expression", "cc11"},    {"instrument.pitch-bend", "pitch-bend"},
+      {"instrument.pressure", "pressure"}};
+  for (const auto& [name, controller] : kOwn)
+    if (name == control) return controller;
+  return {};
+}
+
+// The modulators of a track with a row of their own: all but the first
+// modulation of each instrument control by its own controller, which came with
+// the instrument. A second one was added by a hand and is shown.
+std::vector<ModulatorRow> rowsOf(const TrackView& track) {
+  std::vector<ModulatorRow> rows;
+  for (std::size_t i = 0; i < track.controls.size(); ++i) {
+    const ControlView& control = track.controls[i];
+    const std::string_view own = ownController(control.name);
+    bool found = own.empty();
+    for (std::size_t m = 0; m < control.modulators.size(); ++m) {
+      const bool builtIn = !found && control.modulators[m].controller == own;
+      if (builtIn) found = true;
+      else rows.push_back({i, m});
+    }
+  }
+  return rows;
 }
 
 // A control change's resting value, as the controller node rests it: General
@@ -227,15 +262,13 @@ std::vector<std::vector<ModulatorRow>> shownModulators(const ViewData& view,
                                                        const std::set<NodeId>& folded) {
   std::vector<std::vector<ModulatorRow>> shown;
   for (const TrackView& track : view.tracks) {
-    std::vector<ModulatorRow> rows;
-    if (!folded.contains(track.id))
-      for (std::size_t i = 0; i < track.controls.size(); ++i)
-        for (std::size_t m = 0; m < track.controls[i].modulators.size(); ++m)
-          rows.push_back({i, m});
-    shown.push_back(std::move(rows));
+    shown.push_back(folded.contains(track.id) ? std::vector<ModulatorRow>{}
+                                              : rowsOf(track));
   }
   return shown;
 }
+
+bool hasModulatorRows(const TrackView& track) { return !rowsOf(track).empty(); }
 
 const ControlView* controlNamed(const TrackView& track, const std::string& name) {
   for (const ControlView& control : track.controls)

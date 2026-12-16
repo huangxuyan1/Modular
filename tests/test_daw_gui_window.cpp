@@ -1627,6 +1627,10 @@ struct Mix {
     toolkit.click(window, at.x, at.y);
     REQUIRE(window.mixer().pane().height > 0);
   }
+  void doubleClick(float x, float y) {
+    toolkit.doubleClick(window, x, y);
+    finish();
+  }
   // Presses at the first point, moves through the others and lets go at the
   // last, letting each line the drag sends run before the next move.
   void drag(const std::vector<ImVec2>& points) {
@@ -2398,6 +2402,10 @@ struct Roll {
     finish();
   }
   void click(float atX, float atY, bool ctrl = false) { drag({{atX, atY}}, ctrl); }
+  void doubleClick(float atX, float atY) {
+    toolkit.doubleClick(window, atX, atY);
+    finish();
+  }
 };
 
 // The notes view's line for a note of a clip, as `notes` prints it.
@@ -2906,8 +2914,8 @@ TEST_CASE("a click in the lane takes the selection from the notes, and Delete re
   CHECK(pedal.messages("cc64").size() == 2);
 }
 
-TEST_CASE("pitch bend chosen from the list is drawn as values: added by clicks, dragged, "
-          "deleted, each undone") {
+TEST_CASE("pitch bend chosen from the list is drawn as values: added by double clicks, "
+          "dragged, deleted, each undone") {
   Pedal pedal;
   const auto sent = pedal.sent().size();
   // The list opens the lane on the controller chosen, sending nothing.
@@ -2917,13 +2925,16 @@ TEST_CASE("pitch bend chosen from the list is drawn as values: added by clicks, 
   CHECK(pedal.sent().size() == sent);
   CHECK(contains(pedal.toolkit.frame(pedal.window), "8191"));
 
-  // Two values added by clicks, at beats 5 and 7: one controller add each.
+  // One click adds nothing. Two values added by double clicks, at beats 5 and 7:
+  // one controller add each.
   const float high = pedal.valueY(2000);
   const float low = pedal.valueY(-3000);
   pedal.click(pedal.x(5), high);
+  CHECK(pedal.sent().size() == sent);
+  pedal.doubleClick(pedal.x(5), high);
   CHECK(pedal.last() == pedal.line("add", "pitch-bend",
                                    "2:2 " + std::to_string(pedal.valueAt(high))));
-  pedal.click(pedal.x(7), low);
+  pedal.doubleClick(pedal.x(7), low);
   CHECK(pedal.last() == pedal.line("add", "pitch-bend",
                                    "2:4 " + std::to_string(pedal.valueAt(low))));
   CHECK(pedal.messages("pitch-bend") ==
@@ -3535,6 +3546,10 @@ struct Studio {
     finish();
   }
   void click(float x, float y) { drag({{x, y}}); }
+  void doubleClick(float x, float y) {
+    toolkit.doubleClick(window, x, y);
+    finish();
+  }
 };
 
 } // namespace
@@ -4851,11 +4866,29 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
     states.push_back(*controlOf(mix.console, 0, "volume").lane);
   };
 
-  // A click on the lane adds a point there: at the nearest beat, at the value
-  // of its height.
+  // One click on the lane adds nothing; a double click adds a point there: at
+  // the nearest beat, at the value of its height.
   auto lane = laneShown(toolkit, window, mix.console, 0, 0);
   auto at = inLane(lane, 8.2, -12);
-  mix.drag({at});
+  const std::size_t ran = mix.sent().size();
+  mix.drag({inLane(lane, 5, -20)});
+  CHECK(mix.sent().size() == ran);
+  // The second press held and dragged carries the point; Ctrl+Z takes it back.
+  const auto held = inLane(lane, 20, -30);
+  const auto there = inLane(lane, 24, -6);
+  toolkit.click(window, held.x, held.y);
+  toolkit.press(window, held.x, held.y);
+  toolkit.move(window, there.x, there.y);
+  CHECK(mix.sent().size() == ran);
+  CHECK(window.lanes().drag().preview().points.back().beat == 24);
+  toolkit.release(window);
+  mix.finish();
+  CHECK(mix.sent().back() ==
+        "point add " + bass + " volume 7:1 " + wordAt(lane, there.y));
+  toolkit.key(window, ImGuiKey_Z, true);
+  mix.finish();
+  REQUIRE(samePoints(*controlOf(mix.console, 0, "volume").lane, states.front()));
+  mix.doubleClick(at.x, at.y);
   CHECK(mix.sent().back() == "point add " + bass + " volume 3:1 " + wordAt(lane, at.y));
   CHECK(controlOf(mix.console, 0, "volume").lane->points.at(1).value ==
         doctest::Approx(-12).epsilon(0.1));
@@ -4915,7 +4948,7 @@ TEST_CASE("points are added, moved, shaped and removed on a lane, each by one li
   // A point added, then right-clicked: removed.
   lane = laneShown(toolkit, window, mix.console, 0, 0);
   at = inLane(lane, 16, -20);
-  mix.drag({at});
+  mix.doubleClick(at.x, at.y);
   CHECK(mix.sent().back() == "point add " + bass + " volume 5:1 " + wordAt(lane, at.y));
   record();
   lane = laneShown(toolkit, window, mix.console, 0, 0);
@@ -4994,15 +5027,16 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   const auto bass = modular::daw::idText(bassId);
   mix.run("lane add " + bass + " volume");
   mix.run("lane add " + bass + " mute");
+  mix.run("mod add " + bass + " pan lfo");
   toolkit.frame(window);
   const float rowHeight = window.arrangement().frame.rowHeight;
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
   CHECK(window.arrangement().laneRows.at(0).size() == 2);
-  // Its controller modulations' rows fold with its lanes.
+  // Its modulators' rows fold with its lanes.
   const float modulatorRows =
       static_cast<float>(window.arrangement().modulatorRows.at(0).size()) *
       window.arrangement().frame.modulatorHeight;
-  CHECK(modulatorRows > 0);
+  CHECK(window.arrangement().modulatorRows.at(0).size() == 1);
   const std::size_t before = mix.sent().size();
   const bool unsaved = mix.console.unsaved();
 
@@ -5023,6 +5057,38 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop));
   CHECK(mix.sent().size() == before);
   CHECK(mix.console.unsaved() == unsaved);
+}
+
+TEST_CASE("a new track has nothing to fold, and a fold goes with the last row, so a lane "
+          "added after it shows") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bassId = mix.track(0).id;
+  const auto bass = modular::daw::idText(bassId);
+  mix.run("lane add " + bass + " volume");
+  toolkit.frame(window);
+  const ImVec2 arrow = toolkit.find(window, "##arrangement",
+                                    laneButton(bassId, "", "##fold"), "##fold");
+  mix.run("lane remove " + bass + " volume");
+  // Its controllers alone, which came with its instrument, give it no arrow.
+  toolkit.click(window, arrow.x, arrow.y);
+  mix.finish();
+  CHECK(window.lanes().folded().empty());
+
+  // Folded, then its one lane removed; the next lane shows.
+  mix.run("lane add " + bass + " volume");
+  toolkit.frame(window);
+  toolkit.click(window, arrow.x, arrow.y);
+  mix.finish();
+  toolkit.frame(window);
+  REQUIRE(window.lanes().folded().contains(bassId));
+  CHECK(window.arrangement().laneRows.at(0).empty());
+  mix.run("lane remove " + bass + " volume");
+  toolkit.frame(window);
+  mix.run("lane add " + bass + " pan");
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0).size() == 1);
 }
 
 TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --script, give "
@@ -5049,7 +5115,7 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   CHECK(studio.last() == "lane add " + tone + " volume");
   auto lane = laneShown(toolkit, window, studio.console, 0, 0);
   auto at = inLane(lane, 4, -12);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add " + tone + " volume 2:1 " + wordAt(lane, at.y));
   lane = laneShown(toolkit, window, studio.console, 0, 0);
   const auto from = spotOf(lane, 2);
@@ -5069,7 +5135,7 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   CHECK(startsWith(studio.last(), "point shape " + tone + " volume 1 curve "));
   lane = laneShown(toolkit, window, studio.console, 0, 0);
   at = inLane(lane, 7, 0);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add " + tone + " volume 2:4 " + wordAt(lane, at.y));
   lane = laneShown(toolkit, window, studio.console, 0, 0);
   at = spotOf(lane, 3);
@@ -5085,9 +5151,9 @@ TEST_CASE("lanes drawn by gestures, replayed from the console by daw_cli --scrip
   studio.finish();
   CHECK(studio.last() == "lane add " + tone + " mute");
   lane = laneShown(toolkit, window, studio.console, 0, 1);
-  studio.click(inLane(lane, 2, 1).x, inLane(lane, 2, 1).y);
+  studio.doubleClick(inLane(lane, 2, 1).x, inLane(lane, 2, 1).y);
   CHECK(studio.last() == "point add " + tone + " mute 1:3 on");
-  studio.click(inLane(lane, 3, 0).x, inLane(lane, 3, 0).y);
+  studio.doubleClick(inLane(lane, 3, 0).x, inLane(lane, 3, 0).y);
   CHECK(studio.last() == "point add " + tone + " mute 1:4 off");
 
   // The volume overridden by its fader, re-enabled; overridden, then all
@@ -5207,11 +5273,11 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   const auto bass = modular::daw::idText(mix.track(0).id);
   std::string drawn = toolkit.frame(window);
   // A soundfont track's clips reach its instrument through a controller
-  // modulation on each of its seven controls: a row each.
-  const std::size_t given = window.arrangement().modulatorRows.at(0).size();
-  CHECK(given == 7);
-  CHECK(contains(drawn, "instrument.sustain.mod1"));
-  CHECK(contains(drawn, "cc64 sustain"));
+  // modulation on each of its seven controls, which came with the instrument:
+  // none has a row.
+  REQUIRE(controlOf(mix.console, 0, "instrument.sustain").modulators.size() == 1);
+  CHECK(window.arrangement().modulatorRows.at(0).empty());
+  CHECK_FALSE(contains(drawn, "instrument."));
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
   const float step = window.arrangement().frame.modulatorHeight;
 
@@ -5225,7 +5291,7 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   drawn = toolkit.frame(window);
   for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per beat", "Sine"})
     CHECK_MESSAGE(contains(drawn, part), part);
-  CHECK(window.arrangement().modulatorRows.at(0).size() == given + 1);
+  CHECK(window.arrangement().modulatorRows.at(0).size() == 1);
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop + step));
 
   // The volume fader's menu adds an envelope follower.
@@ -5253,20 +5319,19 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
 
   // A follower on what feeds the instrument would hear itself: the session
-  // refuses it, the console shows why, and nothing changes. The sustain's
-  // controller depth, a control of its own, opens its menu from its slider.
-  const auto sustain =
-      modulatorAt(toolkit, window, mix.console, 0, "instrument.sustain", 1);
-  toolkit.rightClick(window, centre(sustain.depth), middle(sustain.depth));
-  toolkit.clickMenuItem(window, "##arrangement", "##control menu",
-                        "Add envelope follower");
+  // refuses it, the console shows why, and nothing changes. The depth of the
+  // sustain's own controller, which has no row, is in the header's menu.
+  const auto name = headerName(window, 0);
+  toolkit.rightClick(window, name.x, name.y);
+  clickSubmenuItem(toolkit, window, "##arrangement", "##track menu",
+                   "instrument.sustain.mod1.depth", "Add envelope follower");
   mix.finish();
   const auto& refused = mix.console.entries().back();
   CHECK(refused.line == "mod add " + bass + " instrument.sustain.mod1.depth follower");
   CHECK(refused.failed);
   CHECK(contains(toolkit.frame(window), "a follower hears"));
   CHECK(controlOf(mix.console, 0, "instrument.sustain.mod1.depth").modulators.empty());
-  CHECK(window.arrangement().modulatorRows.at(0).size() == given + 3);
+  CHECK(window.arrangement().modulatorRows.at(0).size() == 3);
 }
 
 TEST_CASE("a modulator's depth, rate, wave, attack and release are set in its row, each "
@@ -5551,7 +5616,7 @@ TEST_CASE("modulators added and shaped by gestures, replayed from the console by
   REQUIRE(lane < laneRows.size());
   const auto shown = laneShown(toolkit, window, studio.console, 0, lane);
   const auto point = inLane(shown, 4, 0);
-  studio.click(point.x, point.y);
+  studio.doubleClick(point.x, point.y);
   CHECK(startsWith(studio.last(), "point add " + tone + " pan.mod1.depth 2:1 "));
 
   toolkit.key(window, ImGuiKey_S, true);
@@ -5719,10 +5784,14 @@ TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, 
     states.push_back(tempoLaneOf(mix.console));
   };
 
-  // A click at bar 8 adds a point there, at the tempo of its height.
+  // One click adds nothing. A double click at bar 8 adds a point there, at the
+  // tempo of its height.
   auto lane = tempoShown(toolkit, window, mix.console);
+  const std::size_t ran = mix.sent().size();
+  mix.drag({inLane(lane, 12, 140)});
+  CHECK(mix.sent().size() == ran);
   auto at = inLane(lane, 28.2, 112);
-  mix.drag({at});
+  mix.doubleClick(at.x, at.y);
   CHECK(mix.sent().back() == "point add tempo 8:1 " + wordAt(lane, at.y));
   CHECK(tempoLaneOf(mix.console).points.at(1).value ==
         doctest::Approx(112).epsilon(0.02));
@@ -5733,7 +5802,7 @@ TEST_CASE("tempo points are added, dragged, shaped and removed under the ruler, 
   // nothing sent until it is let go.
   lane = tempoShown(toolkit, window, mix.console);
   at = inLane(lane, 32, 100);
-  mix.drag({at});
+  mix.doubleClick(at.x, at.y);
   CHECK(mix.sent().back() == "point add tempo 9:1 " + wordAt(lane, at.y));
   record();
   lane = tempoShown(toolkit, window, mix.console);
@@ -5895,11 +5964,11 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
   CHECK(studio.last() == "lane add tempo");
   auto lane = tempoShown(toolkit, window, studio.console);
   auto at = inLane(lane, 4, 120);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add tempo 2:1 " + wordAt(lane, at.y));
   lane = tempoShown(toolkit, window, studio.console);
   at = inLane(lane, 7, 100);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add tempo 2:4 " + wordAt(lane, at.y));
   lane = tempoShown(toolkit, window, studio.console);
   const auto from = spotOf(lane, 3);
@@ -5921,7 +5990,7 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
   // A point added at beat 1, then right-clicked away.
   lane = tempoShown(toolkit, window, studio.console);
   at = inLane(lane, 1, 140);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add tempo 1:2 " + wordAt(lane, at.y));
   lane = tempoShown(toolkit, window, studio.console);
   at = spotOf(lane, 2);
@@ -6064,14 +6133,14 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   const auto bendY = [&](double value) { return std::floor(pedals.state().y(value)); };
   const auto bendAt = [&](float y) { return std::to_string(pedals.state().value(y)); };
   const float low = bendY(-2000), high = bendY(5000);
-  studio.click(studio.rollX(5), low);
+  studio.doubleClick(studio.rollX(5), low);
   CHECK(studio.last() == "controller add" + phrase + "pitch-bend 2:2 " + bendAt(low));
   studio.drag({{studio.rollX(5), low},
                {studio.rollX(5.2), high},
                {studio.rollX(5.5), high}});
   CHECK(studio.last() ==
         "controller move" + phrase + "pitch-bend 1 2:2.5 " + bendAt(high));
-  studio.click(studio.rollX(9), low);
+  studio.doubleClick(studio.rollX(9), low);
   CHECK(studio.last() == "controller add" + phrase + "pitch-bend 3:2 " + bendAt(low));
   studio.click(studio.rollX(9), low);
   toolkit.key(window, ImGuiKey_Delete);
@@ -6191,11 +6260,11 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(studio.last() == "lane add " + tone + " volume");
   auto lane = volumeLane();
   auto at = inLane(lane, 8, -12);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add " + tone + " volume 3:1 " + wordAt(lane, at.y));
   lane = volumeLane();
   at = inLane(lane, 43.2, -3);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add " + tone + " volume 12:1 " + wordAt(lane, at.y));
   lane = volumeLane();
   ImVec2 from = spotOf(lane, 2);
@@ -6216,9 +6285,11 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(startsWith(studio.last(), "point shape " + tone + " volume 1 curve "));
   for (const bool byKey : {true, false}) {
     lane = volumeLane();
-    at = inLane(lane, 10, 0);
-    studio.click(at.x, at.y);
-    CHECK(studio.last() == "point add " + tone + " volume 3:3 " + wordAt(lane, at.y));
+    // A beat apart, so the toolkit does not count the clicks as one run.
+    at = inLane(lane, byKey ? 10 : 11, 0);
+    studio.doubleClick(at.x, at.y);
+    CHECK(studio.last() == "point add " + tone + " volume " + (byKey ? "3:3 " : "3:4 ") +
+                               wordAt(lane, at.y));
     lane = volumeLane();
     at = spotOf(lane, 3);
     if (byKey) {
@@ -6310,11 +6381,11 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(studio.last() == "undo");
   lane = tempoLane();
   at = inLane(lane, 4, 130);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add tempo 2:1 " + wordAt(lane, at.y));
   lane = tempoLane();
   at = inLane(lane, 10, 100);
-  studio.click(at.x, at.y);
+  studio.doubleClick(at.x, at.y);
   CHECK(studio.last() == "point add tempo 3:3 " + wordAt(lane, at.y));
   lane = tempoLane();
   from = spotOf(lane, 3);

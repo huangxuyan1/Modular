@@ -384,7 +384,7 @@ void ControllerSelection::keepOnly(const ClipView& clip,
 void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
                            NodeId track, const ClipView& clip,
                            ControllerSelection& selection, float x, float y,
-                           bool modifier, const Grid& grid) {
+                           bool modifier, const Grid& grid, bool twice) {
   *this = ControllerDrag{};
   auto items = controllerItems(clip, lane.controller);
   const ControllerHit hit = hitControllerLane(roll, lane, items, x, y);
@@ -474,6 +474,11 @@ void ControllerDrag::press(const RollView& roll, const ControllerLane& lane,
     between(hit.beat, 1, items_.size());
     beat_ = std::max(grid_.down(hit.beat), after_);
     end_ = std::min(beat_ + grid_.step(beat_), before_);
+    return;
+  }
+  // A value is added by a double click, as a lane's point is.
+  if (!twice) {
+    *this = ControllerDrag{};
     return;
   }
   kind_ = Kind::Add;
