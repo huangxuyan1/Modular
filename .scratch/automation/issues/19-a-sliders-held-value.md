@@ -36,14 +36,17 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
 **Proof**
 
 - [x] A test of the text in `tests/test_daw_gui_modulators.cpp`, and one in
-      `tests/test_daw_gui_window.cpp` that a new soundfont track's pitch bend row reads
-      `depth 8192`, each seen failing first.
+      `tests/test_daw_gui_window.cpp` that a pitch bend's row reads the depth the project
+      holds, each seen failing first.
       *On the old code the window test read `depth 8200`. The text's tests ran first
       against stand-ins giving the old answers: `8200 == 8192`. Tests: "a slider nobody
       drags reads the value the project holds, not its own steps", "a pressed slider
       shows its drag's value only once it moves to one to send"; window: "a modulator's
       slider reads the value the project holds, and the value it sends while it is
-      dragged".*
+      dragged". The window test first read a new soundfont track's own row. Ticket 20
+      takes those built-in rows out of the timeline, so it now reads a modulator added to
+      the pitch bend at 8190, which rounds to 8200 as 8192 does. That a new soundfont
+      track's depth reads `8192` is the first of these tests, in a real session.*
 - [x] `docs/daw-gui.md`, "Modulators", "Values", says what is shown.
 - [x] Test data is made up.
 
@@ -86,10 +89,10 @@ design choice:
 - `scripts/build_windows.ps1` (Debug), `graph_editor_app` and `graph_editor_gesture`
   included: 38 of 39 passed, and `daw_gui_window_tests` failed on one check of the new
   test, which forgot that the test's song has a second soundfont track still reading
-  8192. The test now counts the sliders that read so. With that one test file changed,
-  everything was built again and the four `daw_gui` tests pass; the other 35 were not
-  run again.
-- The new window test as it stands fails eight checks on the old display code.
+  8192. The test now counts the sliders that read so, and later took a modulator of its
+  own (above). With only that test file changed, everything was built again and the four
+  `daw_gui` tests pass; the other 35 were not run again here.
+- The new window test as it stands fails seven checks on the old display code.
 - `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check` pass.
 - Not looked at in the running program by eye: the window test draws the real window's

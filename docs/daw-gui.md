@@ -553,8 +553,8 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
   drag's alone. A slider nobody drags reads the value the project holds, its lane's while
   the lane plays, to six significant figures and no finer than a millionth, with a whole
-  number in full: a new soundfont track's pitch bend reads `depth 8192`, though its
-  slider sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
+  number in full: a pitch bend's depth of 8192 reads `depth 8192`, though its slider
+  sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
   Dragged, a slider reads the value it sends, until the project has been read after the
   last; pressed, with nothing sent or to send, it still reads the project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
@@ -1431,10 +1431,10 @@ in CTest beside the purity check, on every platform.
   slider's menu, refused with its reason in the console and nothing changed; a depth, a
   rate, an attack and a release dragged, each drag's lines under one key; a wave chosen
   from its list; a depth's lane added from its slider's menu; a modulator removed from
-  its menu with its depth's lane; and Ctrl+Z taking each back in turn. A new soundfont
-  track's pitch bend row reading `depth 8192`, also while pressed where it stands, then
-  the value its drag sends and 8192 again after an undo, and a volume's depth reading
-  what was typed and what its lane holds. With a stepped
+  its menu with its depth's lane; and Ctrl+Z taking each back in turn. A pitch bend's
+  depth typed off its slider's steps reading as typed, also while pressed where it
+  stands, then the value its drag sends and the typed one again after an undo, and a
+  volume's depth reading what was typed and what its lane holds. With a stepped
   device, a volume fader showing its lane's value at the song's start and past the
   lane's next point while playing, an LFO's range drawn across it, a hand overriding the
   lane and the fader then showing its hand-set value, and the **M** of a mute lane
