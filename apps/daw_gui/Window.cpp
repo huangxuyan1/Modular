@@ -557,9 +557,11 @@ void Window::drawArrangement() {
   draw->ChannelsSetCurrent(1);
   drawRename(view);
   drawSignatureForm(view);
+  // The modulators' first: a press on a fader ends the typing in a slider, whose
+  // line must go out before the fader's.
+  modulators_.drawControls(arrangement_, playhead());
   mixer_.drawHeaders(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
-  modulators_.drawControls(arrangement_, playhead());
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.

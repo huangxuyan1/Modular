@@ -1,11 +1,14 @@
 #include "ModulatorsView.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <string>
+#include <system_error>
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "imgui_stdlib.h"
 
 namespace daw_gui {
 
@@ -21,8 +24,9 @@ using modular::daw::ViewData;
 constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 // A modulator's header is drawn this much fainter than a track's.
 constexpr float kHeaderShade = 0.4f;
-// A slider takes no typed value and keeps the value it is dragged to as it
-// is, since its text is not a number format.
+// The toolkit's own typing into a slider is off, since it would round the number
+// (typing()), and a slider keeps the value it is dragged to as it is, since its
+// text is not a number format.
 constexpr ImGuiSliderFlags kSliderFlags =
     ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat;
 
@@ -53,6 +57,23 @@ bool within(const Area& box, const Area& area) {
 // How far in from its ends a slider's run starts: the toolkit's grab padding
 // and half its grab.
 float sliderInset() { return 2.0f + ImGui::GetStyle().GrabMinSize / 2; }
+
+// The text without the spaces around it.
+std::string trimmed(const std::string& text) {
+  const std::size_t first = text.find_first_not_of(' ');
+  if (first == std::string::npos) return {};
+  return text.substr(first, text.find_last_not_of(' ') - first + 1);
+}
+
+// The number a word is, when the whole word is one.
+std::optional<double> numberIn(const std::string& word) {
+  double value = 0;
+  const char* end = word.data() + word.size();
+  const auto result = std::from_chars(word.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value))
+    return std::nullopt;
+  return value;
+}
 
 } // namespace
 
@@ -99,18 +120,50 @@ void ModulatorsView::slider(const char* id, const std::string& what,
                             const SliderTarget& target, const SliderScale& scale,
                             double value, const std::string& units, const Area& at,
                             const Shown& row, std::optional<double> playhead) {
-  const double showing = drag_.holds(target) ? drag_.value() : value;
+  if (typing_ && typing_->target == target) {
+    typingInView_ = true;
+    typing(at);
+    return;
+  }
+  // Dragged, the value it sends, in the slider's steps; typed, the number sent
+  // until it is read back; else the one the project holds, as it stands.
+  double showing = value;
+  std::string word;
+  if (drag_.shows(target)) {
+    showing = drag_.value();
+    word = sliderWord(scale, showing);
+  } else if (typedSent_ && typedSent_->target == target) {
+    showing = typedSent_->value;
+    word = typedSent_->word;
+  } else {
+    word = projectWord(value);
+  }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, sliderWord(scale, showing), units);
+  const std::string words = sliderText(what, word, units);
   ImGuiSliderFlags flags = kSliderFlags;
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
+  // A press moves nothing until the pointer has been dragged, further than the
+  // toolkit lets a double click's two clicks lie apart, so neither click of one
+  // changes the value.
+  const float still = ImGui::GetIO().MouseDoubleClickMaxDist;
+  const bool dragging =
+      drag_.holds(target) && ImGui::IsMouseDragging(ImGuiMouseButton_Left, still);
+  if (!dragging) flags |= ImGuiSliderFlags_ReadOnly;
   ImGui::SetCursorScreenPos(topLeft(at));
   ImGui::SetNextItemWidth(at.width);
   ImGui::SliderFloat(id, &position, static_cast<float>(scale.low),
                      static_cast<float>(scale.high), words.c_str(), flags);
-  // A drag starts only when its lines could be sent, as a fader's does.
-  if (ImGui::IsItemActivated() && !console_.busy()) drag_.press(target, scale, showing);
-  if (ImGui::IsItemActive() && drag_.holds(target)) drag_.move(position);
+  // A double click opens the slider for typing. A drag starts only when its
+  // lines could be sent, as a fader's does.
+  if (ImGui::IsItemActivated()) {
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      typing_ = Typing{target, word};
+      typingInView_ = true;
+    } else if (!console_.busy()) {
+      drag_.press(target, scale, showing);
+    }
+  }
+  if (ImGui::IsItemActive() && dragging) drag_.move(position);
   if (ImGui::IsItemDeactivated() && drag_.holds(target)) drag_.release();
   const bool rightClicked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
   if (target.kind != SliderTarget::Kind::Control) {
@@ -134,6 +187,38 @@ void ModulatorsView::slider(const char* id, const std::string& what,
     if (rightClicked && !console_.busy()) menu_ = LaneKey{target.track, target.control};
   }
   pump();
+}
+
+void ModulatorsView::typing(const Area& at) {
+  ImGui::SetCursorScreenPos(topLeft(at));
+  ImGui::SetNextItemWidth(at.width);
+  if (typing_->focus) {
+    ImGui::SetKeyboardFocusHere();
+    typing_->focus = false;
+  }
+  // Escape drops the typing; it is seen before the field takes it.
+  const ImGuiID id = ImGui::GetID("##typing");
+  const bool cancelled =
+      ImGui::GetActiveID() == id && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  // Every character is kept: one dropped, such as the comma of "0,5", would send
+  // another number than the one typed.
+  const bool entered = ImGui::InputText(
+      "##typing", &typing_->text,
+      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+  // The number the slider read, typed again, is sent: the project may hold one that
+  // only reads so, or a lane's.
+  if (ImGui::IsItemEdited()) typing_->edited = true;
+  if (!cancelled && !entered && !ImGui::IsItemDeactivated()) return;
+  const Typing done = *typing_;
+  typing_.reset();
+  // Nothing typed sends nothing, nor does a number while a line runs, as the rest
+  // of the window; what the session refuses is its error.
+  const std::string word = trimmed(done.text);
+  if (cancelled || !done.edited || word.empty() || console_.busy()) return;
+  console_.send(sliderLine(done.target, word));
+  // Only a number is shown in its place: a slider's text is the toolkit's format.
+  if (const auto number = numberIn(word))
+    typedSent_ = TypedSent{done.target, word, *number};
 }
 
 void ModulatorsView::wave(const Area& at, const Shown& row) {
@@ -160,6 +245,7 @@ void ModulatorsView::wave(const Area& at, const Shown& row) {
 void ModulatorsView::drawControls(const ArrangementView& arrangement,
                                   std::optional<double> playhead) {
   pump();
+  typingInView_ = false;
   const float line = ImGui::GetFrameHeight();
   ImGui::PushID("##modulators");
   for (std::size_t row = 0; row < arrangement.modulatorRows.size(); ++row) {
@@ -206,6 +292,9 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
     }
   }
   ImGui::PopID();
+  // A slider out of view, folded away or gone takes what was being typed in it
+  // along.
+  if (!typingInView_) typing_.reset();
 }
 
 void ModulatorsView::draw(ImDrawList* draw, const ArrangementView& arrangement) {

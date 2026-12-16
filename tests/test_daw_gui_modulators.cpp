@@ -596,10 +596,13 @@ TEST_CASE("a depth's slider spans the range of the control it modulates either s
   CHECK(scale.low == -127);
   CHECK(scale.high == 127);
   CHECK(scale.step == 1);
-  // A depth typed beyond it widens it.
+  // A depth typed beyond it widens it, as far as the toolkit's sliders run.
   scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", -3.5));
   CHECK(scale.low == -5);
   CHECK(scale.high == 5);
+  scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", FLT_MAX));
+  CHECK(scale.low == -FLT_MAX / 2);
+  CHECK(scale.high == FLT_MAX / 2);
 
   // A rate's: its own range, ends exact, three figures between.
   ControlView rate = control("pan.mod1.rate", "per beat", 1.0 / 64, 16, 1);
@@ -679,6 +682,78 @@ TEST_CASE("a slider's drag is one gesture: its lines share one key, the value le
   drag.release();
   CHECK_FALSE(drag.press(attack, daw_gui::timeScale(), 10));
   CHECK(drag.holds(depthOf));
+}
+
+TEST_CASE("a slider nobody drags reads the value the project holds, not its own steps") {
+  // Off a slider's step: the pitch bend's controller depth, whose slider steps
+  // by 100, and a depth typed between two tenths of a decibel, held as a float.
+  CHECK(daw_gui::projectWord(8192) == "8192");
+  CHECK(daw_gui::projectWord(-8192) == "-8192");
+  CHECK(daw_gui::projectWord(-6.04f) == "-6.04");
+  // Six significant figures, no finer than a millionth, and no trailing zeros.
+  CHECK(daw_gui::projectWord(1.0 / 64) == "0.015625");
+  CHECK(daw_gui::projectWord(0.0234567) == "0.023457");
+  CHECK(daw_gui::projectWord(1.23456789) == "1.23457");
+  CHECK(daw_gui::projectWord(1234.5) == "1234.5");
+  CHECK(daw_gui::projectWord(0.7f) == "0.7");
+  CHECK(daw_gui::projectWord(150) == "150");
+  CHECK(daw_gui::projectWord(0) == "0");
+  CHECK(daw_gui::projectWord(-1e-17) == "0");
+  // A whole number is never rounded to its figures.
+  CHECK(daw_gui::projectWord(1234567) == "1234567");
+
+  // A new soundfont track's pitch bend, and a volume's depth, in a session.
+  Song song;
+  const auto held = [&](const std::string& name) {
+    return daw_gui::projectWord(
+        *daw_gui::shownValue(song.controlNamed(name), std::nullopt));
+  };
+  CHECK(held("instrument.pitch-bend.mod1.depth") == "8192");
+  song.run(daw_gui::modAddLine(song.track(), "volume", "lfo"));
+  song.run(daw_gui::setLine(song.track(), "volume.mod1.depth", "-6.04"));
+  CHECK(held("volume.mod1.depth") == "-6.04");
+  // What a drag sends reads the same once it is let go.
+  const auto scale = daw_gui::depthScale(song.controlNamed("volume"),
+                                         song.controlNamed("volume.mod1.depth"));
+  const std::string sent = daw_gui::sliderWord(scale, -12.34);
+  CHECK(sent == "-12.3");
+  song.run(daw_gui::setLine(song.track(), "volume.mod1.depth", sent));
+  CHECK(held("volume.mod1.depth") == sent);
+}
+
+TEST_CASE("a pressed slider shows its drag's value only once it moves to one to send") {
+  daw_gui::SliderDrag drag;
+  const Target bend{Target::Kind::Control, 4, "instrument.pitch-bend.mod1.depth"};
+  const Target other{Target::Kind::Control, 4, "pan.mod1.depth"};
+  const auto scale =
+      daw_gui::depthScale(control("instrument.pitch-bend", "", -8192, 8191),
+                          depth("instrument.pitch-bend.mod1.depth", 8192));
+  CHECK(scale.step == 100);
+  CHECK_FALSE(drag.shows(bend));
+  // Pressed where it stands, it has nothing to send, so it shows the 8192 the
+  // project holds, not the step nearest it.
+  REQUIRE(drag.press(bend, scale, 8192));
+  CHECK_FALSE(drag.shows(bend));
+  drag.move(8210);
+  CHECK_FALSE(drag.take());
+  CHECK_FALSE(drag.shows(bend));
+  // Moved, it shows the value it is about to send, then the value sent.
+  drag.move(8320);
+  CHECK(drag.shows(bend));
+  CHECK_FALSE(drag.shows(other));
+  CHECK(drag.value() == 8300);
+  CHECK(drag.take() ==
+        "gesture mod-4-1 set #4 instrument.pitch-bend.mod1.depth 8300");
+  CHECK(drag.shows(bend));
+  // Back by the press it sends the step there, as it did before.
+  drag.move(8192);
+  drag.release();
+  CHECK(drag.take() ==
+        "gesture mod-4-1 set #4 instrument.pitch-bend.mod1.depth 8200");
+  CHECK(drag.shows(bend));
+  // Read back, it shows the project's value again.
+  drag.settle();
+  CHECK_FALSE(drag.shows(bend));
 }
 
 TEST_CASE("a depth's drag in a session is one step of undo") {

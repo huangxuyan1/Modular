@@ -266,7 +266,8 @@ the finished gesture's line reaches the session.
   on, and the sound goes there with it, since the seek drops what the device had
   queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
   the same way, and so do the controls that show the view data: the **Loop** box, a
-  tempo or a velocity typed and ended, and a name renamed in place show what they sent
+  tempo or a velocity typed and ended, a number typed into a
+  [modulator's slider](#modulators) and a name renamed in place show what they sent
   until the project has been read after their line, never their old value for a
   frame. While a note move waits, the velocity field reads the notes moved.
 - **New clips.** Double-clicking empty space in a track's lane makes an empty clip
@@ -546,23 +547,43 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 | **Add LFO** or **Add envelope follower** in a control's menu | `mod add #<track> <control> lfo\|follower` |
 | A controller chosen under **Add controller** | `mod add #<track> <control> controller <controller>` |
 | A depth or a rate pressed, dragged and let go | `gesture mod-<track>-<n> set #<track> <control>.mod<m>.depth\|rate <value>`, each time it moves |
+| A depth or a rate double-clicked and a number typed | `set #<track> <control>.mod<m>.depth\|rate <number>` |
 | A wave chosen from an LFO's list | `mod wave #<track> <control> <m> <wave>` |
 | A follower's attack or release pressed, dragged and let go | `gesture mod-<track>-<n> mod attack\|release #<track> <control> <m> <milliseconds>`, each time it moves |
+| A follower's attack or release double-clicked and a number typed | `mod attack\|release #<track> <control> <m> <number>` |
 | **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
 
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
-  the value it shows changes, every line of one drag under one key, `mod-7-3`, the value
-  let go sent last, so one `undo` takes the whole drag back. A press jumps the slider to
-  the pointer; pressed and let go where it stands, it sends nothing. Let go, a slider
-  shows the value let go until the project has been read after its line, and a wave
-  chosen shows that wave meanwhile.
+  the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
+  let go sent last, so one `undo` takes the whole drag back. A press alone moves nothing
+  and sends nothing, unlike a fader's: once the pointer has moved 6 pixels with the
+  button held, as far as a double click's two clicks may lie apart, the slider goes to
+  it, or, pressed by its grab, moves with it. Let go, a slider shows the value let go
+  until the project has been read after its line, and a wave chosen shows that wave
+  meanwhile.
+- **A number typed.** A double click on a slider, a depth, a rate, an attack or a
+  release, opens it for typing with the number it reads selected, and changes nothing by
+  itself. Enter, or a click elsewhere, sends what was typed as it was typed, without the
+  spaces around it, in one line, so a pitch bend's depth goes back to exactly `8192`; a
+  number out of range, or what is no number, such as `0,5`, is the session's `error:` and
+  changes nothing. Escape, a field left as it opened and an empty one send nothing, as
+  does a slider that leaves the view while it is open. Until its line has run the slider
+  reads the number typed. Typed over a lane that plays, it overrides the lane, as any
+  hand does. A fader pressed to end the typing stays where it is, since its press falls
+  while that line runs ([Slow commands](#slow-commands)).
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
   typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
   of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
   10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
-  no finer than a thousandth; the ends are sent exactly, `0.015625`.
+  no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
+  drag's alone. A slider nobody drags reads the value the project holds, its lane's while
+  the lane plays, to six significant figures and no finer than a millionth, with a whole
+  number in full: a pitch bend's depth of 8192 reads `depth 8192`, though its slider
+  sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
+  Dragged, a slider reads the value it sends, until the project has been read after the
+  last; pressed, with nothing sent or to send, it still reads the project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at
@@ -1251,10 +1272,11 @@ in CTest beside the purity check, on every platform.
   rests; the modulation range from LFOs, followers and controllers, negative depths, a
   depth's lane and a depth's own modulators, held to the range, at silence and for a
   control the DAW cannot read; the band across a lying and a standing fader; the
-  depth's, rate's and time's scales and words; a slider's drag sending its lines under
-  one key, none for a move that rounds to the value sent, the value let go last, a new
-  key for the next drag and nothing for a press let go where it stood; and a depth's
-  drag in a real session as one step of undo.
+  depth's, rate's and time's scales and words; what a slider reads, the value the
+  project holds, off its steps too, and its drag's value only once that has one to send;
+  a slider's drag sending its lines under one key, none for a move that rounds to the
+  value sent, the value let go last, a new key for the next drag and nothing for a press
+  let go where it stood; and a depth's drag in a real session as one step of undo.
   The tempo lane (`tests/test_daw_gui_tempo.cpp`): its lines' words, in 4/4 and in
   6/8's eighths; the tempo's menu with no tempo, with no lane, with a lane playing and
   overridden; where the lane lies under the signature lane only while the song has one,
@@ -1456,8 +1478,20 @@ in CTest beside the purity check, on every platform.
   nothing changed; a depth, a rate, an attack and a release dragged, each drag's lines
   under one key; a wave chosen from its list; a depth's lane added from its slider's
   menu; a modulator removed from its menu with its depth's lane; and Ctrl+Z taking each
-  back in turn. With a stepped device, a volume fader showing its lane's value at the
-  song's start and past the lane's next point while playing, an LFO's range drawn across
+  back in turn. A pitch bend's depth typed off its slider's steps reading as typed, also
+  while pressed where it stands, then the value its drag sends and the typed one again
+  after an undo, and a volume's depth reading what was typed and what its lane holds. A
+  press away from a slider's grab moving nothing, its grab drawn where it was and nothing
+  sent, until the pointer is dragged. A double click on a depth, a rate, an attack and a
+  release opening each for typing and sending nothing itself; the number sent as typed in
+  one line, on Enter, on a click elsewhere and on a press on a header's fader, one step
+  of undo, read by the slider while its line waits, and overriding a depth's lane; the
+  number it read typed again sent too; Escape, an empty field and one left as it opened
+  sending nothing; what is no number, a `%` in it too, and a rate out of range refused
+  and changing nothing; a depth near a float's largest; and a modulator removed while its
+  slider is open taking the field with it. With a stepped device, a volume fader showing
+  its lane's value at the song's start and past the lane's next point while playing, an
+  LFO's range drawn across
   it, a hand overriding the lane and the fader then showing its hand-set value, and the
   **M** of a mute lane holding it on sending `off`. And a session of modulator gestures
   on a new project whose console log, run by the real `daw_cli --script`, saves and
