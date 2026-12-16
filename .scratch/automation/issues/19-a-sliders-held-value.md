@@ -1,21 +1,28 @@
-# 19: A modulator's slider reads the value the project holds
+# 19: A modulator's slider reads the value the project holds, and takes one typed
 
 **What to build:** a modulator's slider that nobody drags shows the value the project
-holds, not that value rounded to the slider's own steps. See the [spec](../spec.md):
-"The window" and "Modulators".
+holds, not that value rounded to the slider's own steps, and a double click opens it to
+type an exact number. See the [spec](../spec.md): "The window" and "Modulators".
 
 **Musician.** Under a new soundfont track, the pitch bend's row reads `depth 8192`, the
-number `controls` prints. A volume's depth I typed as -6.04 reads `depth -6.04 dB`.
+number `controls` prints. A volume's depth I typed as -6.04 reads `depth -6.04 dB`. When
+I have dragged the bend's depth away, I double-click its slider, type 8192 and press
+Enter, and it is whole again.
 
 **Blocked by:** 14 (Modulators in the window).
 
-**Status:** done
+**Status:** ready-for-agent
 
 **Suggested model:** Opus.
 
 **Found by** ticket 16 while dry-running its by-hand script; it changed tests and docs
 only and left the bug. Given on 2026-12-16, with this scope, to a session of its own by
 the session that runs the automation tickets.
+
+**Typing asked for by the user** on 2026-12-16, relayed by the session that runs the
+automation tickets. Asked how a slider should get back to an exact value like 8192, with
+Ctrl+click to type the number suggested, they answered: "usually its like double click".
+It is built here because it answers this ticket's own open question.
 
 **Cause.** `ModulatorsView::slider()` writes its text with `sliderWord()`, which rounds
 to the slider's step first. That is right for the line a drag sends, and wrong for a
@@ -30,8 +37,17 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
 - [x] While dragged it reads the value it sends, as before.
       *`SliderDrag::shows()`: while it has sent a value or has one to send.*
 - [x] The lines a drag sends do not change.
-      *`sliderValue()`, `sliderWord()` and the drag's lines are as they were; every test
-      of them passes unchanged.*
+      *`sliderValue()`, `sliderWord()` and `SliderDrag` send what they did; every test of
+      them passes unchanged. With the press below, a move of less than 4 pixels no longer
+      sends one.*
+- [x] A double click on a depth, a rate, an attack or a release opens it for typing, and
+      the number goes out exactly as typed, in one line the session takes or refuses.
+      Escape sends nothing.
+      *`ModulatorsView::typing()`, as a name and a signature are typed in place.*
+- [x] Neither click of a double click changes the value: a press moves a slider only once
+      the pointer has been dragged.
+      *The toolkit's read-only flag on the slider until the pointer has gone
+      `kDragPixels`.*
 
 **Proof**
 
@@ -47,11 +63,15 @@ value the project already holds. A pitch bend's depth steps by 100, so 8192 read
       takes those built-in rows out of the timeline, so it now reads a modulator added to
       the pitch bend at 8190, which rounds to 8200 as 8192 does. That a new soundfont
       track's depth reads `8192` is the first of these tests, in a real session.*
-- [x] `docs/daw-gui.md`, "Modulators", "Values", says what is shown.
+- [x] Window tests, seen failing first: "a press on a modulator's slider moves nothing
+      until the pointer is dragged", "a double click on a modulator's slider opens it for
+      typing: the number goes out as typed, in one line".
+- [x] `docs/daw-gui.md`, "Modulators", says what is shown, how a press and a drag behave
+      and how a number is typed.
 - [x] Test data is made up.
 
-**Out of scope:** whether a drag should be able to land on 8192 again. It is looked at
-below and reported, not decided.
+**Out of scope:** the faders in the headers and the mixer, a track's volume and pan. The
+user is being asked whether they want the same there.
 
 ## Decided here (app policy)
 
@@ -63,26 +83,19 @@ below and reported, not decided.
   the nearest step, 8200, which it has not sent, so showing it would flash a value the
   project does not hold.
 
-## Left for the user: a drag cannot land on 8192 again
-
-Once dragged, a pitch bend's depth comes back to 8192 only by Ctrl+Z, one step for the
-whole drag, or by typing `set #<track> instrument.pitch-bend.mod1.depth 8192`. The same
-goes for any depth typed off its slider's steps.
-
-At the window's plain size the slider's run is about 180 pixels for 32766 values, some
-180 to a pixel. What would mend it changes what a gesture does or sends, so it is a
-design choice:
-
-- **A step of 1 for the pitch bend's depth.** The toolkit keeps the pointer's place on
-  the grab, so a drag by the grab that comes back to the pixel it began at sends 8192
-  again. One pixel off is some 180 away, a press off the grab still jumps past 8192, and
-  every drag sends odd numbers such as 8107. It mends whole depths only, not a -6.04.
-- **A catch:** the drag takes the value it was pressed at, and perhaps 0, when the
-  pointer comes back within a few pixels. It works for any value held when pressed.
-- **A typed value:** Ctrl with a click types a number into the slider, sent as one `set`
-  line. It reaches any value at any time; the window turns the toolkit's own off now.
-- **A reset:** a double click puts a depth back to its default, which the view data does
-  not give now.
+- **A press no longer jumps the slider to the pointer.** It did, and sent a line, so the
+  first click of a double click would have changed the value. Now the slider waits for
+  the pointer to move 4 pixels, as a clip's, a note's or a point's drag does, and then
+  goes to it as before. The faders still jump on a press, so the two differ until the user has said
+  whether the faders change too.
+- **Any character can be typed.** The signature's field leaves out what is no digit or
+  slash. Doing that to a number would send another one: `0,5` would become 05. So the
+  whole text goes out and the session refuses it.
+- **A click elsewhere sends what was typed,** as it does for a name and a signature. Only
+  Escape drops it, or the slider leaving the view.
+- **A drag still steps by 100** over a pitch bend's depth. Typing reaches any value, so
+  the other ways back to 8192 that this ticket had listed, a finer step, a catch at the
+  value pressed and a reset, are dropped.
 
 ## Checks (2026-12-16)
 

@@ -539,16 +539,27 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 | **Add LFO** or **Add envelope follower** in a control's menu | `mod add #<track> <control> lfo\|follower` |
 | A controller chosen under **Add controller** | `mod add #<track> <control> controller <controller>` |
 | A depth or a rate pressed, dragged and let go | `gesture mod-<track>-<n> set #<track> <control>.mod<m>.depth\|rate <value>`, each time it moves |
+| A depth or a rate double-clicked and a number typed | `set #<track> <control>.mod<m>.depth\|rate <number>` |
 | A wave chosen from an LFO's list | `mod wave #<track> <control> <m> <wave>` |
 | A follower's attack or release pressed, dragged and let go | `gesture mod-<track>-<n> mod attack\|release #<track> <control> <m> <milliseconds>`, each time it moves |
+| A follower's attack or release double-clicked and a number typed | `mod attack\|release #<track> <control> <m> <number>` |
 | **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
 
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
   the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
-  let go sent last, so one `undo` takes the whole drag back. A press jumps the slider to
-  the pointer; pressed and let go where it stands, it sends nothing. Let go, a slider
-  shows the value let go until the project has been read after its line, and a wave
-  chosen shows that wave meanwhile.
+  let go sent last, so one `undo` takes the whole drag back. A press alone moves nothing
+  and sends nothing, unlike a fader's: once the pointer has moved 4 pixels with the
+  button held, the slider goes to it, or, pressed by its grab, moves with it. Let go, a
+  slider shows the value let go until the project has been read after its line, and a
+  wave chosen shows that wave meanwhile.
+- **A number typed.** A double click on a slider, a depth, a rate, an attack or a
+  release, opens it for typing with the number it reads selected, and changes nothing by
+  itself. Enter, or a click elsewhere, sends what was typed as it was typed, in one line,
+  so a pitch bend's depth goes back to exactly `8192`; a number out of range, or what is
+  no number, such as `0,5`, is the session's `error:` and changes nothing. Escape,
+  nothing typed or the number unchanged sends nothing, as does a slider that leaves the
+  view while it is open. Until its line has run the slider reads the number typed. Typed
+  over a lane that plays, it overrides the lane, as any hand does.
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
@@ -1457,7 +1468,15 @@ in CTest beside the purity check, on every platform.
   its menu with its depth's lane; and Ctrl+Z taking each back in turn. A pitch bend's
   depth typed off its slider's steps reading as typed, also while pressed where it
   stands, then the value its drag sends and the typed one again after an undo, and a
-  volume's depth reading what was typed and what its lane holds. With a stepped
+  volume's depth reading what was typed and what its lane holds. A press away from a
+  slider's grab moving nothing, its grab drawn where it was and nothing sent, until the
+  pointer is dragged. A double click on a depth, a rate, an attack and a release opening
+  each for typing and sending nothing itself; the number sent as typed in one line, on
+  Enter and on a click elsewhere, one step of undo, read by the slider while its line
+  waits, and overriding a depth's lane; Escape, nothing typed and the number unchanged
+  sending nothing; what is no number, a `%` in it too, and a rate out of range refused
+  and changing nothing; and a modulator removed while its slider is open taking the
+  field with it. With a stepped
   device, a volume fader showing its lane's value at the song's start and past the
   lane's next point while playing, an LFO's range drawn across it, a hand overriding the
   lane and the fader then showing its hand-set value, and the **M** of a mute lane
