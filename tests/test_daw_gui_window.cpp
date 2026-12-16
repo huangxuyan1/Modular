@@ -3539,191 +3539,6 @@ struct Studio {
 
 } // namespace
 
-TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
-          "the same project file and bounce") {
-  Studio studio;
-  auto& toolkit = studio.toolkit;
-  auto& window = studio.window;
-  const std::string font = quoted(studio.font);
-
-  // Two tracks: one with the defaults, one named and given a preset.
-  toolkit.clickItem(window, "##arrangement", "Add track");
-  toolkit.clickItem(window, "Add track", "OK");
-  studio.finish();
-  CHECK(studio.last() == "track add \"tone\" " + font + " 0:0");
-  toolkit.clickItem(window, "##arrangement", "Add track");
-  toolkit.clickItem(window, "Add track", "Preset");
-  toolkit.retype(window, "0:33");
-  toolkit.clickItem(window, "Add track", "Name");
-  toolkit.retype(window, "Bass");
-  toolkit.clickItem(window, "Add track", "OK");
-  studio.finish();
-  CHECK(studio.last() == "track add \"Bass\" " + font + " 0:33");
-  REQUIRE(studio.console.view().tracks.size() == 2);
-  const auto tone = studio.trackId(0);
-  const auto bass = studio.trackId(1);
-
-  // A MIDI file dropped on Bass's lane: eight beats from bar 1.
-  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(1));
-  studio.finish();
-  CHECK(studio.last() == "clip import " + bass + ' ' + quoted(studio.riff) + " 1:1");
-  REQUIRE(studio.track(1).clips.size() == 1);
-  const auto riff = studio.clipId(1, 0);
-
-  // An empty clip made on tone's lane, and a phrase drawn in it.
-  toolkit.doubleClick(window, studio.beatX(4.4), studio.rowMiddle(0));
-  studio.finish();
-  CHECK(studio.last() == "clip new " + tone + " 2:1");
-  REQUIRE(studio.track(0).clips.size() == 1);
-  const auto empty = studio.clipId(0, 0);
-  REQUIRE(studio.clip(0, 0).start == 4);
-  studio.click(studio.beatX(5), studio.rowMiddle(0));
-  REQUIRE(window.selection().clip == studio.clip(0, 0).id);
-  studio.openTab("Piano roll");
-  REQUIRE(window.pianoRoll().roll().frame.grid.height > 100);
-  studio.click(studio.rollX(4.1), studio.rollY(60));
-  studio.drag({studio.grid(5.1, 64), studio.grid(5.5, 64), studio.grid(5.9, 64)});
-  studio.drag({studio.grid(6.1, 67), studio.grid(6.45, 67)});
-  CHECK(studio.last() == "note add " + tone + ' ' + empty + " 2:3 0.5 67");
-  REQUIRE(studio.clip(0, 0).notes.size() == 3);
-
-  // The riff moved from bar 1 to bar 3, its end trimmed back to beat 14, and
-  // split at beat 11.
-  studio.drag({studio.lane(2, 1), studio.lane(6, 1), studio.lane(10.2, 1)});
-  CHECK(studio.last() == "clip move " + bass + ' ' + riff + " 3:1");
-  studio.drag({{studio.beatX(16) - 2, studio.rowMiddle(1)},
-               {studio.beatX(15) - 2, studio.rowMiddle(1)},
-               {studio.beatX(14.3) - 2, studio.rowMiddle(1)}});
-  CHECK(studio.last() == "clip trim " + bass + ' ' + riff + " end 4:3");
-  toolkit.rightClick(window, studio.beatX(11.2), studio.rowMiddle(1));
-  toolkit.clickMenuItem(window, "##arrangement", "##clip menu", "Split here");
-  studio.finish();
-  CHECK(studio.last() == "clip split " + bass + ' ' + riff + " 3:4");
-  REQUIRE(studio.track(1).clips.size() == 2);
-
-  // The phrase copied with Ctrl to bar 9 of Bass, and the riff's second part
-  // duplicated with Ctrl+D.
-  studio.drag({studio.lane(6, 0), studio.lane(20, 1), studio.lane(34.2, 1)}, true);
-  CHECK(studio.last() == "clip copy " + tone + ' ' + empty + " 9:1 " + bass);
-  studio.click(studio.beatX(12), studio.rowMiddle(1));
-  toolkit.key(window, ImGuiKey_D, true);
-  studio.finish();
-  CHECK(startsWith(studio.last(), "clip copy " + bass + " #"));
-  REQUIRE(studio.track(1).clips.size() == 4);
-
-  // The mixer: Bass's volume from its header, tone's pan from its strip, a
-  // mute taken back by Ctrl+Z and a solo on and off.
-  const auto volume = studio.header(1).volume;
-  studio.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
-  CHECK(startsWith(studio.last(),
-                   "gesture volume-" + bass.substr(1) + "-1 track volume "));
-  CHECK(studio.track(1).volume < 0);
-  studio.openTab("Mixer");
-  REQUIRE(window.mixer().pane().height > 0);
-  const auto pan = studio.strip(0).controls.pan;
-  studio.drag({across(pan, 0.5f), across(pan, 0.7f), across(pan, 0.8f)});
-  CHECK(startsWith(studio.last(), "gesture pan-" + tone.substr(1) + "-2 track pan "));
-  CHECK(studio.track(0).pan > 0.3);
-  const auto mute = studio.header(0).mute;
-  studio.click(centre(mute), middle(mute));
-  CHECK(studio.last() == "track mute " + tone + " on");
-  toolkit.key(window, ImGuiKey_Z, true);
-  studio.finish();
-  CHECK(studio.last() == "undo");
-  CHECK_FALSE(studio.track(0).mute);
-  const auto solo = studio.strip(1).controls.solo;
-  studio.click(centre(solo), middle(solo));
-  CHECK(studio.last() == "track solo " + bass + " on");
-  studio.click(centre(solo), middle(solo));
-  CHECK(studio.last() == "track solo " + bass + " off");
-
-  // The loop's handles dragged, its end from bar 5 to bar 4 and its start from
-  // bar 1 to bar 2, then switched on and off by Loop; the switch undone, redone
-  // with Ctrl+Y and undone again with the Undo button.
-  studio.drag(
-      {studio.onLoopStrip(16), studio.onLoopStrip(13.2), studio.onLoopStrip(11.6)});
-  CHECK(studio.last() == "loop 1:1 4:1");
-  studio.drag({studio.onLoopStrip(0), studio.onLoopStrip(2.2), studio.onLoopStrip(4.3)});
-  CHECK(studio.last() == "loop 2:1 4:1");
-  toolkit.clickItem(window, "##transport", "Loop");
-  studio.finish();
-  CHECK(studio.last() == "loop on");
-  toolkit.clickItem(window, "##transport", "Loop");
-  studio.finish();
-  CHECK(studio.last() == "loop off");
-  toolkit.key(window, ImGuiKey_Z, true);
-  studio.finish();
-  CHECK(studio.last() == "undo");
-  toolkit.key(window, ImGuiKey_Y, true);
-  studio.finish();
-  CHECK(studio.last() == "redo");
-  toolkit.clickItem(window, "##transport", "Undo");
-  studio.finish();
-  CHECK(studio.last() == "undo");
-  REQUIRE(studio.console.view().transport.loop);
-  CHECK(studio.console.view().transport.loop->on);
-
-  // A waltz from bar 9, set from the signature lane's menu, then dragged to
-  // bar 11.
-  const float signatures = middle(window.arrangement().frame.signatureLane);
-  toolkit.rightClick(window, studio.beatX(33.5), signatures);
-  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
-  studio.finish();
-  CHECK(studio.last() == "signature 9 3/4");
-  studio.drag({{studio.beatX(32) + 5, signatures},
-               {studio.beatX(36) + 5, signatures},
-               {studio.beatX(40.2) + 5, signatures}});
-  CHECK(studio.last() == "signature move 9 11");
-
-  // A seek; then Ctrl+S saves through the chooser, and the File menu bounces.
-  studio.click(studio.beatX(9.5), studio.ruler());
-  CHECK(studio.last() == "seek 3:2");
-  toolkit.key(window, ImGuiKey_S, true);
-  studio.finish();
-  CHECK(studio.last() == "save " + quoted(studio.project));
-  toolkit.clickItem(window, "##transport", "File");
-  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
-  studio.finish();
-  CHECK(studio.last() == "bounce " + quoted(studio.wav));
-
-  const Lines lines = linesOf(studio.console);
-  for (const auto& entry : studio.console.entries())
-    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
-  // No line stopped anything, and none was typed: every one came from a gesture.
-  for (const std::string& line : lines) CHECK(line != "stop");
-  const std::string view = studio.session.run("view");
-  const auto savedBytes = bytesOf(studio.project);
-  const auto bouncedBytes = bytesOf(studio.wav);
-  REQUIRE(savedBytes.size() > 100);
-  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
-
-  // The console's lines, as a script, on a new project in a fresh daw_cli: it
-  // saves and bounces to the same files, which hold the same bytes.
-  std::filesystem::remove(studio.project);
-  std::filesystem::remove(studio.wav);
-  std::string script;
-  for (const std::string& line : lines) script += line + '\n';
-  const auto scriptFile = studio.folder.write("session.txt", bytesOfText(script));
-  const auto out = studio.folder.file("out.txt");
-  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
-  const std::string replayed = textOf(out);
-  CAPTURE(replayed);
-  CHECK(replayed.find("error:") == std::string::npos);
-  CHECK(bytesOf(studio.project) == savedBytes);
-  CHECK(bytesOf(studio.wav) == bouncedBytes);
-
-  // The serialized view data the window drew from is printed again, byte for
-  // byte, by a fresh daw_cli that opens the saved project, but the playhead,
-  // which is where the user is and is not saved (docs/daw.md, View data).
-  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
-  const std::string opening =
-      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
-  REQUIRE(runCli(opening, out) == 0);
-  const std::string reopened = textOf(out);
-  CHECK(withoutPlayhead(reopened, "0") ==
-        "opened " + studio.project + '\n' + withoutPlayhead(view, "9"));
-}
-
 TEST_CASE("Copy lines puts the console's lines on the clipboard, a script daw_cli "
           "replays to the same project file and bounce") {
   Studio studio;
@@ -6245,4 +6060,444 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
   REQUIRE(runCli(opening, out) == 0);
   CHECK(withoutPlayhead(textOf(out), "0") ==
         "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
+}
+
+// --- the claim: one session of gestures of every kind -------------------------------
+
+TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
+          "the same project file and bounce") {
+  Studio studio;
+  auto& toolkit = studio.toolkit;
+  auto& window = studio.window;
+  const std::string font = quoted(studio.font);
+
+  // Two tracks: one with the defaults, one named and given a preset.
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  CHECK(studio.last() == "track add \"tone\" " + font + " 0:0");
+  toolkit.clickItem(window, "##arrangement", "Add track");
+  toolkit.clickItem(window, "Add track", "Preset");
+  toolkit.retype(window, "0:33");
+  toolkit.clickItem(window, "Add track", "Name");
+  toolkit.retype(window, "Bass");
+  toolkit.clickItem(window, "Add track", "OK");
+  studio.finish();
+  CHECK(studio.last() == "track add \"Bass\" " + font + " 0:33");
+  REQUIRE(studio.console.view().tracks.size() == 2);
+  const auto tone = studio.trackId(0);
+  const auto bass = studio.trackId(1);
+
+  // A MIDI file dropped on Bass's lane: eight beats from bar 1.
+  window.drop({studio.riff}, studio.beatX(0.3), studio.rowMiddle(1));
+  studio.finish();
+  CHECK(studio.last() == "clip import " + bass + ' ' + quoted(studio.riff) + " 1:1");
+  REQUIRE(studio.track(1).clips.size() == 1);
+  const auto riff = studio.clipId(1, 0);
+
+  // An empty clip made on tone's lane, and a phrase drawn in it.
+  toolkit.doubleClick(window, studio.beatX(4.4), studio.rowMiddle(0));
+  studio.finish();
+  CHECK(studio.last() == "clip new " + tone + " 2:1");
+  REQUIRE(studio.track(0).clips.size() == 1);
+  const auto empty = studio.clipId(0, 0);
+  REQUIRE(studio.clip(0, 0).start == 4);
+  studio.click(studio.beatX(5), studio.rowMiddle(0));
+  REQUIRE(window.selection().clip == studio.clip(0, 0).id);
+  studio.openTab("Piano roll");
+  REQUIRE(window.pianoRoll().roll().frame.grid.height > 100);
+  studio.click(studio.rollX(4.1), studio.rollY(60));
+  studio.drag({studio.grid(5.1, 64), studio.grid(5.5, 64), studio.grid(5.9, 64)});
+  studio.drag({studio.grid(6.1, 67), studio.grid(6.45, 67)});
+  CHECK(studio.last() == "note add " + tone + ' ' + empty + " 2:3 0.5 67");
+  REQUIRE(studio.clip(0, 0).notes.size() == 3);
+
+  // The controller lane opened under the phrase by its arrow: a pedal block drawn
+  // over its second note, moved half a beat on and its release dragged out, and
+  // another drawn and right-clicked away.
+  const auto& pedals = window.pianoRoll().controllerLane();
+  const std::string phrase = ' ' + tone + ' ' + empty + ' ';
+  studio.click(centre(pedals.fold()), middle(pedals.fold()));
+  REQUIRE_FALSE(pedals.state().folded);
+  const float strip = middle(pedals.state().frame.strip);
+  const auto onStrip = [&](double beat) { return ImVec2(studio.rollX(beat), strip); };
+  studio.drag({onStrip(5.1), onStrip(6), onStrip(6.9)});
+  CHECK(studio.last() == "controller add" + phrase + "cc64 2:2 127 2:4 0");
+  studio.drag({onStrip(6), onStrip(6.3), onStrip(6.5)});
+  CHECK(studio.last() == "controller move" + phrase + "cc64 1-2 2:2.5");
+  studio.drag({{studio.rollX(7.5) - 2, strip}, onStrip(8), onStrip(8.5)});
+  CHECK(studio.last() == "controller move" + phrase + "cc64 2 3:1.5");
+  studio.drag({onStrip(12.1), onStrip(13), onStrip(13.9)});
+  CHECK(studio.last() == "controller add" + phrase + "cc64 4:1 127 4:3 0");
+  toolkit.rightClick(window, onStrip(13).x, strip);
+  studio.finish();
+  CHECK(studio.last() == "controller remove" + phrase + "cc64 3-4");
+
+  // The pitch bend chosen from the lane's list: a value added by a click and
+  // dragged, and another added, selected and deleted.
+  toolkit.click(window, centre(pedals.chooser()), middle(pedals.chooser()));
+  toolkit.clickItem(window, "##Combo_00", "pitch-bend");
+  studio.finish();
+  REQUIRE(pedals.state().controller == "pitch-bend");
+  // A whole pixel, as the pointer reads it, and the value the lane reads there.
+  const auto bendY = [&](double value) { return std::floor(pedals.state().y(value)); };
+  const auto bendAt = [&](float y) { return std::to_string(pedals.state().value(y)); };
+  const float low = bendY(-2000), high = bendY(5000);
+  studio.click(studio.rollX(5), low);
+  CHECK(studio.last() == "controller add" + phrase + "pitch-bend 2:2 " + bendAt(low));
+  studio.drag({{studio.rollX(5), low},
+               {studio.rollX(5.2), high},
+               {studio.rollX(5.5), high}});
+  CHECK(studio.last() ==
+        "controller move" + phrase + "pitch-bend 1 2:2.5 " + bendAt(high));
+  studio.click(studio.rollX(9), low);
+  CHECK(studio.last() == "controller add" + phrase + "pitch-bend 3:2 " + bendAt(low));
+  studio.click(studio.rollX(9), low);
+  toolkit.key(window, ImGuiKey_Delete);
+  studio.finish();
+  CHECK(studio.last() == "controller remove" + phrase + "pitch-bend 2");
+  REQUIRE(studio.clip(0, 0).controllers.size() == 3);
+
+  // The riff moved from bar 1 to bar 3, its end trimmed back to beat 14, and
+  // split at beat 11.
+  studio.drag({studio.lane(2, 1), studio.lane(6, 1), studio.lane(10.2, 1)});
+  CHECK(studio.last() == "clip move " + bass + ' ' + riff + " 3:1");
+  studio.drag({{studio.beatX(16) - 2, studio.rowMiddle(1)},
+               {studio.beatX(15) - 2, studio.rowMiddle(1)},
+               {studio.beatX(14.3) - 2, studio.rowMiddle(1)}});
+  CHECK(studio.last() == "clip trim " + bass + ' ' + riff + " end 4:3");
+  toolkit.rightClick(window, studio.beatX(11.2), studio.rowMiddle(1));
+  toolkit.clickMenuItem(window, "##arrangement", "##clip menu", "Split here");
+  studio.finish();
+  CHECK(studio.last() == "clip split " + bass + ' ' + riff + " 3:4");
+  REQUIRE(studio.track(1).clips.size() == 2);
+
+  // The phrase copied with Ctrl to bar 9 of Bass, and the riff's second part
+  // duplicated with Ctrl+D.
+  studio.drag({studio.lane(6, 0), studio.lane(20, 1), studio.lane(34.2, 1)}, true);
+  CHECK(studio.last() == "clip copy " + tone + ' ' + empty + " 9:1 " + bass);
+  studio.click(studio.beatX(12), studio.rowMiddle(1));
+  toolkit.key(window, ImGuiKey_D, true);
+  studio.finish();
+  CHECK(startsWith(studio.last(), "clip copy " + bass + " #"));
+  REQUIRE(studio.track(1).clips.size() == 4);
+
+  // The mixer: Bass's volume from its header, tone's pan from its strip, a
+  // mute taken back by Ctrl+Z and a solo on and off.
+  const auto volume = studio.header(1).volume;
+  studio.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
+  CHECK(startsWith(studio.last(),
+                   "gesture volume-" + bass.substr(1) + "-1 track volume "));
+  CHECK(studio.track(1).volume < 0);
+  studio.openTab("Mixer");
+  REQUIRE(window.mixer().pane().height > 0);
+  const auto pan = studio.strip(0).controls.pan;
+  studio.drag({across(pan, 0.5f), across(pan, 0.7f), across(pan, 0.8f)});
+  CHECK(startsWith(studio.last(), "gesture pan-" + tone.substr(1) + "-2 track pan "));
+  CHECK(studio.track(0).pan > 0.3);
+  const auto mute = studio.header(0).mute;
+  studio.click(centre(mute), middle(mute));
+  CHECK(studio.last() == "track mute " + tone + " on");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  CHECK_FALSE(studio.track(0).mute);
+  const auto solo = studio.strip(1).controls.solo;
+  studio.click(centre(solo), middle(solo));
+  CHECK(studio.last() == "track solo " + bass + " on");
+  studio.click(centre(solo), middle(solo));
+  CHECK(studio.last() == "track solo " + bass + " off");
+
+  // The loop's handles dragged, its end from bar 5 to bar 4 and its start from
+  // bar 1 to bar 2, then switched on and off by Loop; the switch undone, redone
+  // with Ctrl+Y and undone again with the Undo button.
+  studio.drag(
+      {studio.onLoopStrip(16), studio.onLoopStrip(13.2), studio.onLoopStrip(11.6)});
+  CHECK(studio.last() == "loop 1:1 4:1");
+  studio.drag({studio.onLoopStrip(0), studio.onLoopStrip(2.2), studio.onLoopStrip(4.3)});
+  CHECK(studio.last() == "loop 2:1 4:1");
+  toolkit.clickItem(window, "##transport", "Loop");
+  studio.finish();
+  CHECK(studio.last() == "loop on");
+  toolkit.clickItem(window, "##transport", "Loop");
+  studio.finish();
+  CHECK(studio.last() == "loop off");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  toolkit.key(window, ImGuiKey_Y, true);
+  studio.finish();
+  CHECK(studio.last() == "redo");
+  toolkit.clickItem(window, "##transport", "Undo");
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  REQUIRE(studio.console.view().transport.loop);
+  CHECK(studio.console.view().transport.loop->on);
+
+  // A waltz from bar 9, set from the signature lane's menu, then dragged to
+  // bar 11; a 6/8 typed at bar 5 after a double click and removed from its menu.
+  const float signatures = middle(window.arrangement().frame.signatureLane);
+  toolkit.rightClick(window, studio.beatX(33.5), signatures);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "3/4");
+  studio.finish();
+  CHECK(studio.last() == "signature 9 3/4");
+  studio.drag({{studio.beatX(32) + 5, signatures},
+               {studio.beatX(36) + 5, signatures},
+               {studio.beatX(40.2) + 5, signatures}});
+  CHECK(studio.last() == "signature move 9 11");
+  toolkit.doubleClick(window, studio.beatX(17), signatures);
+  toolkit.retype(window, "6/8");
+  studio.finish();
+  CHECK(studio.last() == "signature 5 6/8");
+  toolkit.rightClick(window, studio.beatX(16) + 4, signatures);
+  toolkit.clickMenuItem(window, "##arrangement", "##signature menu", "Remove");
+  studio.finish();
+  CHECK(studio.last() == "signature remove 5");
+
+  // A volume lane on tone from its fader's menu: points clicked in, one of them
+  // in the waltz, one dragged, its segment made a curve and bent, and two more
+  // added and taken away, by Delete and by a right-click.
+  const auto volumeLane = [&] {
+    return laneShown(toolkit, window, studio.console, 0, 0);
+  };
+  const auto controlMenu = [&](const daw_gui::Area& fader, const char* item) {
+    toolkit.rightClick(window, centre(fader), middle(fader));
+    toolkit.clickMenuItem(window, "##arrangement", "##control menu", item);
+    studio.finish();
+  };
+  const auto level = studio.header(0).volume;
+  controlMenu(level, "Add lane");
+  CHECK(studio.last() == "lane add " + tone + " volume");
+  auto lane = volumeLane();
+  auto at = inLane(lane, 8, -12);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add " + tone + " volume 3:1 " + wordAt(lane, at.y));
+  lane = volumeLane();
+  at = inLane(lane, 43.2, -3);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add " + tone + " volume 12:1 " + wordAt(lane, at.y));
+  lane = volumeLane();
+  ImVec2 from = spotOf(lane, 2);
+  ImVec2 to = inLane(lane, 6, -20);
+  studio.drag({from, inLane(lane, 7, -16), to});
+  CHECK(studio.last() == "point move " + tone + " volume 2 2:3 " +
+                             movedWord(lane, lane.lane.points.at(1), from.y, to.y));
+  lane = volumeLane();
+  at = inLane(lane, 3, -10);
+  toolkit.rightClick(window, at.x, at.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  studio.finish();
+  CHECK(studio.last() == "point shape " + tone + " volume 1 curve");
+  lane = volumeLane();
+  auto bend = daw_gui::curveHandle(lane, 0);
+  REQUIRE(bend);
+  studio.drag({{bend->x, bend->y}, {bend->x, bend->y + 8}});
+  CHECK(startsWith(studio.last(), "point shape " + tone + " volume 1 curve "));
+  for (const bool byKey : {true, false}) {
+    lane = volumeLane();
+    at = inLane(lane, 10, 0);
+    studio.click(at.x, at.y);
+    CHECK(studio.last() == "point add " + tone + " volume 3:3 " + wordAt(lane, at.y));
+    lane = volumeLane();
+    at = spotOf(lane, 3);
+    if (byKey) {
+      studio.click(at.x, at.y);
+      toolkit.key(window, ImGuiKey_Delete);
+    } else {
+      toolkit.rightClick(window, at.x, at.y);
+    }
+    studio.finish();
+    CHECK(studio.last() == "point remove " + tone + " volume 3");
+  }
+
+  // The fader overrides the lane, and the lane's Re-enable plays it again. A
+  // mute lane from the header's list of controls, removed from the M's menu.
+  studio.drag({across(level, 0.5f), across(level, 0.6f)});
+  REQUIRE(controlOf(studio.console, 0, "volume").lane->overridden);
+  clickLaneButton(toolkit, window, studio.track(0).id, "volume", "Re-enable");
+  studio.finish();
+  CHECK(studio.last() == "lane enable " + tone + " volume");
+  const auto name = headerName(window, 0);
+  toolkit.rightClick(window, name.x, name.y);
+  clickSubmenuItem(toolkit, window, "##arrangement", "##track menu", "mute", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add " + tone + " mute");
+  controlMenu(studio.header(0).mute, "Remove lane");
+  CHECK(studio.last() == "lane remove " + tone + " mute");
+
+  // An LFO on tone's pan from its fader's menu, its depth and rate dragged, its
+  // wave chosen and its depth given a lane; a follower on its volume, its depth,
+  // attack and release dragged; and a controller on the pan, removed again.
+  const auto modulatorOn = [&](const char* control) {
+    return modulatorAt(toolkit, window, studio.console, 0, control, 1);
+  };
+  const auto balance = studio.header(0).pan;
+  controlMenu(balance, "Add LFO");
+  CHECK(studio.last() == "mod add " + tone + " pan lfo");
+  const std::string set = " set " + tone + ' ';
+  auto slider = modulatorOn("pan").depth;
+  studio.drag({across(slider, 0.5f), across(slider, 0.7f), across(slider, 0.8f)});
+  CHECK(contains(studio.last(), set + "pan.mod1.depth "));
+  slider = modulatorOn("pan").rate;
+  studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
+  CHECK(contains(studio.last(), set + "pan.mod1.rate "));
+  const auto wave = modulatorOn("pan").wave;
+  toolkit.click(window, centre(wave), middle(wave));
+  toolkit.clickItem(window, "##Combo_00", "Triangle");
+  studio.finish();
+  CHECK(studio.last() == "mod wave " + tone + " pan 1 triangle");
+  controlMenu(modulatorOn("pan").depth, "Add lane");
+  CHECK(studio.last() == "lane add " + tone + " pan.mod1.depth");
+  controlMenu(level, "Add envelope follower");
+  CHECK(studio.last() == "mod add " + tone + " volume follower");
+  slider = modulatorOn("volume").depth;
+  studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
+  CHECK(contains(studio.last(), set + "volume.mod1.depth "));
+  slider = modulatorOn("volume").attack;
+  studio.drag({across(slider, 0.5f), across(slider, 0.3f)});
+  CHECK(contains(studio.last(), " mod attack " + tone + " volume 1 "));
+  slider = modulatorOn("volume").release;
+  studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
+  CHECK(contains(studio.last(), " mod release " + tone + " volume 1 "));
+  toolkit.rightClick(window, centre(balance), middle(balance));
+  clickSubmenuItem(toolkit, window, "##arrangement", "##control menu", "Add controller",
+                   "cc1 mod wheel");
+  studio.finish();
+  CHECK(studio.last() == "mod add " + tone + " pan controller cc1");
+  const auto wheel = modulatorHeader(toolkit, window, studio.console, 0, "pan", 2);
+  toolkit.rightClick(window, wheel.x, wheel.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##modulator menu", "Remove");
+  studio.finish();
+  CHECK(studio.last() == "mod remove " + tone + " pan 2");
+
+  // The tempo lane from the Tempo field's menu, removed from its name's and
+  // brought back by Ctrl+Z: points clicked in, one dragged, and the slowing
+  // between them made a curve and bent.
+  rightClickTempo(toolkit, window);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  studio.finish();
+  CHECK(studio.last() == "lane add tempo");
+  const auto tempoLane = [&] { return tempoShown(toolkit, window, studio.console); };
+  lane = tempoLane();
+  const auto tempoName = window.arrangement().frame.tempoName;
+  toolkit.rightClick(window, tempoName.x + 10, tempoName.y + 6);
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Remove lane");
+  studio.finish();
+  CHECK(studio.last() == "lane remove tempo");
+  toolkit.key(window, ImGuiKey_Z, true);
+  studio.finish();
+  CHECK(studio.last() == "undo");
+  lane = tempoLane();
+  at = inLane(lane, 4, 130);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add tempo 2:1 " + wordAt(lane, at.y));
+  lane = tempoLane();
+  at = inLane(lane, 10, 100);
+  studio.click(at.x, at.y);
+  CHECK(studio.last() == "point add tempo 3:3 " + wordAt(lane, at.y));
+  lane = tempoLane();
+  from = spotOf(lane, 3);
+  to = inLane(lane, 12, 90);
+  studio.drag({from, inLane(lane, 11, 95), to});
+  CHECK(studio.last() == "point move tempo 3 4:1 " +
+                             movedWord(lane, lane.lane.points.at(2), from.y, to.y));
+  lane = tempoLane();
+  at = inLane(lane, 8, 110);
+  toolkit.rightClick(window, at.x, at.y);
+  toolkit.clickMenuItem(window, "##arrangement", "##point menu", "Curve");
+  studio.finish();
+  CHECK(studio.last() == "point shape tempo 2 curve");
+  lane = tempoLane();
+  bend = daw_gui::curveHandle(lane, 1);
+  REQUIRE(bend);
+  studio.drag({{bend->x, bend->y}, {bend->x, bend->y - 8}});
+  CHECK(startsWith(studio.last(), "point shape tempo 2 curve "));
+
+  // A tempo typed in the field overrides the lane until its Re-enable; typed
+  // again, and the volume's lane overridden too, Re-enable all plays both.
+  typeTempo(toolkit, window, "132");
+  studio.finish();
+  CHECK(studio.last() == "tempo 132");
+  clickTempoReenable(toolkit, window);
+  studio.finish();
+  CHECK(studio.last() == "lane enable tempo");
+  typeTempo(toolkit, window, "126");
+  studio.finish();
+  CHECK(studio.last() == "tempo 126");
+  // The tempo lane moved the tracks down by a row.
+  const auto lowered = studio.header(0).volume;
+  studio.drag({across(lowered, 0.5f), across(lowered, 0.4f)});
+  REQUIRE(tempoLaneOf(studio.console).overridden);
+  REQUIRE(controlOf(studio.console, 0, "volume").lane->overridden);
+  toolkit.clickItem(window, "##transport", "Re-enable all");
+  studio.finish();
+  CHECK(studio.last() == "lane enable all");
+  CHECK_FALSE(tempoLaneOf(studio.console).overridden);
+  CHECK_FALSE(controlOf(studio.console, 0, "volume").lane->overridden);
+
+  // A pan lane from the mixer strip's fader, which then overrides it: the
+  // override is left in the song that is saved.
+  const auto stripPan = studio.strip(0).controls.pan;
+  controlMenu(stripPan, "Add lane");
+  CHECK(studio.last() == "lane add " + tone + " pan");
+  studio.drag({across(stripPan, 0.5f), across(stripPan, 0.3f)});
+  CHECK(contains(studio.last(), " track pan " + tone + ' '));
+  CHECK(controlOf(studio.console, 0, "pan").lane->overridden);
+
+  // A seek; then Ctrl+S saves through the chooser, and the File menu bounces.
+  studio.click(studio.beatX(9.5), studio.ruler());
+  CHECK(studio.last() == "seek 3:2");
+  toolkit.key(window, ImGuiKey_S, true);
+  studio.finish();
+  CHECK(studio.last() == "save " + quoted(studio.project));
+  toolkit.clickItem(window, "##transport", "File");
+  toolkit.clickMenuItem(window, "##transport", "##file", "Bounce...");
+  studio.finish();
+  CHECK(studio.last() == "bounce " + quoted(studio.wav));
+
+  const Lines lines = linesOf(studio.console);
+  for (const auto& entry : studio.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  // No line stopped anything, and none was typed at the prompt: every one came
+  // from a gesture.
+  for (const std::string& line : lines) CHECK(line != "stop");
+  // The song saved holds one of each: what the replay and the fresh process
+  // below have to give back.
+  const std::string view = studio.session.run("view");
+  for (const char* part :
+       {"signature bar 11 beat 40 numerator 3 denominator 4", "tempo-lane state on",
+        "lane state on", "lane state overridden", "shape curve tension ",
+        "kind lfo wave triangle", "kind follower attack ",
+        "controller name cc64 number 2", "controller name pitch-bend number 1"})
+    CHECK_MESSAGE(contains(view, part), part);
+  const auto savedBytes = bytesOf(studio.project);
+  const auto bouncedBytes = bytesOf(studio.wav);
+  REQUIRE(savedBytes.size() > 100);
+  REQUIRE(bouncedBytes.size() > 44 + 4 * 48000);
+
+  // The console's lines, as a script, on a new project in a fresh daw_cli: it
+  // saves and bounces to the same files, which hold the same bytes.
+  std::filesystem::remove(studio.project);
+  std::filesystem::remove(studio.wav);
+  std::string script;
+  for (const std::string& line : lines) script += line + '\n';
+  const auto scriptFile = studio.folder.write("session.txt", bytesOfText(script));
+  const auto out = studio.folder.file("out.txt");
+  CHECK(runCli("--script " + quoted(scriptFile), out) == 0);
+  const std::string replayed = textOf(out);
+  CAPTURE(replayed);
+  CHECK(replayed.find("error:") == std::string::npos);
+  CHECK(bytesOf(studio.project) == savedBytes);
+  CHECK(bytesOf(studio.wav) == bouncedBytes);
+
+  // The serialized view data the window drew from is printed again, byte for
+  // byte, by a fresh daw_cli that opens the saved project, but the playhead,
+  // which is where the user is and is not saved (docs/daw.md, View data).
+  const auto viewFile = studio.folder.write("view.txt", bytesOfText("view\n"));
+  const std::string opening =
+      "--script " + quoted(viewFile) + ' ' + quoted(studio.project);
+  REQUIRE(runCli(opening, out) == 0);
+  const std::string reopened = textOf(out);
+  CHECK(withoutPlayhead(reopened, "0") ==
+        "opened " + studio.project + '\n' + withoutPlayhead(view, "9"));
 }

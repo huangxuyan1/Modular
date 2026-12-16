@@ -72,7 +72,8 @@ a transport supernode. Tracks see the same single wire either way.
 - **Tempo changes inside a song are not locked out.** A later tempo list is the timer sending
   a *tempo* anchor at each change. The skeleton already sends that anchor when the tempo
   changes during playback, so no clip changes then. Gradual ramps and a carried sub-frame
-  remainder are not designed; the anchor uses well under the event payload's 32 bytes.
+  remainder were not designed here; the anchor uses well under the event payload's 32
+  bytes.
   The automation claim built the tempo list as tempo steps
   ([ADR-0012](0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)),
   each an ordinary *tempo* anchor: every point on its own beat's frame, a ramp on a
@@ -90,6 +91,7 @@ a transport supernode. Tracks see the same single wire either way.
   note its signature's denominator names, so `9:4` in 6/8 is the fourth eighth.
 - A MIDI file's notes are imported at their beat positions and its own tempo is ignored. The
   existing MIDI file node keeps playing a file at the file's own tempo.
-- **Loop is still open.** The user's sketch has a loop node send a jump back to the timer,
-  which is a cycle. A loop node placed after the timer avoids the cycle, but the timer's
-  position would then drift from what is heard. That trade-off belongs to the loop claim.
+- **The loop is a node after the timer** (DAW GUI ticket 06). The user's sketch had a loop
+  node send a jump back to the timer, which is a cycle. Placed after the timer it makes
+  none, but the timer counts straight on past a wrap, so its position is then not what is
+  heard: the loop node gives the beat heard, and Stop sets the timer to it.
