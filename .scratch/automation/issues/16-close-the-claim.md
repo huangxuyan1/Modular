@@ -40,8 +40,9 @@ claim as proved, and I try lanes, modulators, controllers and tempo in the windo
 
 - [ ] The user tries lanes, overrides, modulators, a clip's pedal, the tempo lane and time
       signatures in the window on Windows, and judges how they look, feel and sound. What
-      they find is recorded here; anything to fix becomes its own ticket. *Open:* nobody
-      has tried these by hand yet; the script below is for it.
+      they find is recorded here; anything to fix becomes its own ticket. *Open:* the
+      first findings are below (2026-12-16); the rest of the script and its questions
+      are still the user's.
 - [x] This ticket carries a short by-hand script for those tries, as the DAW window's
       close did: build and start, then a step per feature saying what to look and listen
       for.
@@ -60,69 +61,70 @@ from bar 1 with a click on the ruler there, and take any gesture back with Ctrl+
    piano `.mid` that uses the sustain pedal from Explorer onto its lane at bar 1. **Add
    track** again, a held sound, name `Strings` (`0:48` in a General MIDI font).
    Double-click its lane at bar 1, click the new clip, open **Piano roll** and drag one
-   note along the four bars. Under each track stand seven thin rows, from
-   `instrument.sustain.mod1 cc64 sustain` on: they carry the clips' pedal and
-   controllers to the instrument. The arrow at the end of a track's name folds them:
-   fold `Keys`. Should a new track start with them folded?
+   note along the four bars. Right-click a track's header: the instrument's controls are
+   listed there, each with **Add lane**. (Changed by ticket 20: they had seven rows under
+   every track.)
 3. *A volume lane.* Right-click `Strings`'s volume fader, **Add lane**: a row named
    `volume` opens under the track, its line flat at the fader's level. Drag its point at
-   bar 1 halfway down and click near the top of the row at bar 3. Play from bar 1: a
-   smooth fade-in over two bars, no steps or clicks, the fader moving with it.
-   Right-click the line between the points, **Curve**, and drag the ring in its middle
-   up, then down: the rise comes early, then late. **Hold**: quiet, then a jump exactly
-   on bar 3. Set it back to **Curve**. Click a third point in, then right-click it: it
-   goes. While a point is dragged no number stands beside it; its value is in the
-   console's line after it is let go. Do you miss it?
+   bar 1 halfway down and double-click near the top of the row at bar 3; one click there
+   adds nothing (ticket 20). Play from bar 1: a smooth fade-in over two bars, no steps
+   or clicks, the fader moving with it. Right-click the line between the points,
+   **Curve**, and drag the ring in its middle up, then down: the rise comes early, then
+   late. **Hold**: quiet, then a jump exactly on bar 3. Set it back to **Curve**.
+   Double-click a third point in, then right-click it: it goes. While a point is dragged
+   no number stands beside it; its value is in the console's line after it is let go. Do
+   you miss it?
 4. *Override.* While it plays, drag `Strings`'s volume fader: you hear your hand, the
    lane turns grey and says `overridden`. Stop and play again: still overridden. Click
-   **Re-enable** under the lane's name: the lane plays again. Right-click the **M**, **Add
-   lane**: in this lane the top is muted and the foot is not. Click a point at the top,
-   and one at the foot a beat later: that beat is silent, with the **M** lit. Drag the
-   volume fader and click the **M**, so both lanes are grey, then **Re-enable all** in
-   the transport bar: both play.
+   **Re-enable** under the lane's name: the lane plays again. Right-click the **M**,
+   **Add lane**: in this lane the top is muted and the foot is not. Double-click a point
+   at the top, and one at the foot a beat later: that beat is silent, with the **M**
+   lit. Drag the volume fader and click the **M**, so both lanes are grey, then
+   **Re-enable all** in the transport bar: both play.
 5. *An LFO.* Right-click `Strings`'s pan fader, **Add LFO**: a row `pan.mod1 LFO` with
    `depth 0`, `rate 1 per beat` and `Sine`, and nothing heard changes. While it plays,
    drag the depth to about 0.5: the sound sways from side to side once a beat, and a
    faint band on the pan fader shows how far. Drag the rate to 0.25: once in four beats.
    Choose **Square**: it jumps between the sides. Right-click the depth, **Add lane**:
-   in its row, drag the point at bar 1 to the middle, which is 0, and click a higher one
-   at bar 5. The sway grows from nothing, and the depth's slider follows. How do the
-   rows, the sliders and the band look and feel?
-6. *An envelope follower.* Show `Keys`'s rows again by its arrow. Right-click its volume
-   fader, **Add envelope follower**. Drag its depth to about -12 dB while it plays: loud
-   chords are pushed down. Drag its release to about 1000 ms: the level comes back
-   slower. Right-click the row's name, **Remove**: as before.
+   in its row, drag the point at bar 1 to the middle, which is 0, and double-click a
+   higher one at bar 5. The sway grows from nothing, and the depth's slider follows. How
+   do the rows, the sliders and the band look and feel?
+6. *An envelope follower.* Right-click `Keys`'s volume fader, **Add envelope follower**.
+   Drag its depth to about -12 dB while it plays: loud chords are pushed down. Drag its
+   release to about 1000 ms: the level comes back slower. Right-click the row's name,
+   **Remove**: as before.
 7. *A clip's pedal.* Click the clip on `Keys` and open **Piano roll**. A clip with a
    pedal opens the lane at the foot by itself, the presses drawn as blocks; otherwise
    click the arrow beside **Controller**. Play: notes let go under a block ring on until
    it ends. Drag a block's right end further, and drag on empty strip to draw a new one:
    each is one line, and you hear it. Right-click a block: it goes. Choose
-   `cc11 expression` from the list and click a few falling values: the part gets softer.
-   Choose `pitch-bend` and click above the middle line under a held chord, then on the
-   middle line after it: the pitch jumps up and comes back. Right-click `Keys`'s pan
-   fader, **Add controller**, `cc1 mod wheel`, and drag the new row's depth to about 1.
-   Choose `cc1 mod wheel` in the lane and click a few rising values: the piano moves to
-   the right with them, and wavers, as a mod wheel makes it.
+   `cc11 expression` from the list and double-click a few falling values: the part gets
+   softer. Choose `pitch-bend` and double-click above the middle line under a held
+   chord, then on the middle line after it: the pitch jumps up and comes back.
+   Right-click `Keys`'s pan fader, **Add controller**, `cc1 mod wheel`, and drag the new
+   row's depth to about 1. Choose `cc1 mod wheel` in the lane and double-click a few
+   rising values: the piano moves to the right with them, and wavers, as a mod wheel
+   makes it.
 8. *The tempo lane.* First look for a way to draw the tempo without reading on. It is
    the right button on the **Tempo** field, then **Add lane**. Was it easy enough to
-   find? The lane `tempo` opens under `Signature` and the tracks move down. Click a point
-   at bar 3, at the line's height, and one at bar 5, and drag that one down: the song
-   slows over those two bars. Right-click the line between them, **Curve**, and bend it.
-   Play over it: the notes slow smoothly, with no click, and the **Tempo** field shows
-   the lane's tempo as it moves. Is that what you want it to show? Drag a point to the
-   lane's top or foot and let go: the span beside its name (`160 bpm`, `80 bpm` in a
-   song at 120) changes and the line shrinks to fit it. Is that fine? Switch **Loop** on,
-   its handles still at bars 1 and 5: every pass slows alike. **Loop** off. Type a tempo
-   in the field and press Enter: the lane turns grey and says `overridden`, and the song
-   plays at your tempo. **Re-enable** plays the lane; type again and try **Re-enable
-   all**.
+   find? The lane `tempo` opens under `Signature` and the tracks move down. Double-click
+   a point at bar 3, at the line's height, and one at bar 5, and drag that one down: the
+   song slows over those two bars. Right-click the line between them, **Curve**, and
+   bend it. Play over it: the notes slow smoothly, with no click, and the **Tempo**
+   field shows the lane's tempo as it moves. Is that what you want it to show? Drag a
+   point to the lane's top or foot and let go: the span beside its name (`160 bpm`,
+   `80 bpm` in a song at 120) changes and the line shrinks to fit it. Is that fine?
+   Switch **Loop** on, its handles still at bars 1 and 5: every pass slows alike.
+   **Loop** off. Type a tempo in the field and press Enter: the lane turns grey and says
+   `overridden`, and the song plays at your tempo. **Re-enable** plays the lane; type
+   again and try **Re-enable all**.
 9. *Time signatures.* Right-click the `Signature` lane in bar 2, **6/8**. The bars get
    shorter and renumber, the counter's middle number counts six eighths, and no clip,
    note or point moves: play, and it sounds the same. Turn the wheel with Ctrl over the
-   arrangement until faint lines stand on the eighths, then click points on `Strings`'s
-   volume lane inside a 6/8 bar: they land on eighths (`... volume 2:4 ...` in the
-   console). Double-click the `Signature` lane a few bars on and type `3/4`; drag that
-   change a bar later. Click the clip on `Keys` again, choose `cc64 sustain` in the
+   arrangement until faint lines stand on the eighths, then double-click points on
+   `Strings`'s volume lane inside a 6/8 bar: they land on eighths (`... volume 2:4 ...`
+   in the console). Double-click the `Signature` lane a few bars on and type `3/4`; drag
+   that change a bar later. Click the clip on `Keys` again, choose `cc64 sustain` in the
    **Piano roll** and draw a pedal block across the change: the strip's bar lines, the
    piano roll's ruler and the arrangement's agree. Right-click a change, **Remove**.
 10. *Undo, save and reopen.* Ctrl+Z several times, then Ctrl+Y: one gesture at a time,
@@ -136,12 +138,36 @@ from bar 1 with a click on the ruler there, and take any gesture back with Ctrl+
     a `.wav` and play it in another program: the fade, the sway, the pedal and the
     slowing sound as they did in the window.
 
-The questions inside the steps, together: should a new track's seven rows start folded
-(2); is a value missed beside a dragged point (3); how do a modulator's row, sliders and
-band look and feel (5); is the right button on **Tempo** easy enough to find, is it fine
-that the **Tempo** field shows the lane's tempo while it plays, and is it fine that the
-tempo lane's height fits itself to its points (8). Replaying the console's log needs no
-try: the tests do it on every build.
+The questions inside the steps, together: is a value missed beside a dragged point (3);
+how do a modulator's row, sliders and band look and feel (5); is the right button on
+**Tempo** easy enough to find, is it fine that the **Tempo** field shows the lane's
+tempo while it plays, and is it fine that the tempo lane's height fits itself to its
+points (8). Replaying the console's log needs no try: the tests do it on every build.
+
+**2026-12-16 — the user's first findings.** From the window tried on Windows, in the
+user's words, with what was agreed when they were put back as questions ("agree"):
+
+- "Adding a dot should be a double click": ticket 20.
+- The soundfont's controls should not fill the timeline, "which is going to make it like
+  looking bad". They belong to the soundfont as a device in the track's chain, where
+  VST3 instruments and effects will join it, and a right-click on one adds its lane. The
+  rows go in ticket 20. The chain is to be a ticket of its own: a **Device** tab in the
+  bottom pane that draws the selected track's chain from left to right. This takes the
+  place of the answer of 2026-12-12 that every modulator a track has is shown, and
+  answers the question whether the seven rows should start folded.
+- An LFO's rate makes no sense as a fraction of a beat. It is to be a length in beats, one
+  of 1/8, 1/4, 1/2, 1, 2, 4, 8 and 16, each straight, dotted or triplet, or a time in
+  milliseconds, as the user chooses, and its phase can be set. In milliseconds the wave
+  is where it would be had the song played from bar 1, so a curve drawn is the one heard.
+  A ticket of its own.
+- An LFO should be set on the line and show the curve it makes: its control's row draws
+  the value it gives over the lane or the hand-set value, with its settings beside it. An
+  envelope follower depends on the sound, so it keeps its shaded range. A ticket of its
+  own, after the one above.
+
+None of them is an edit outside the command line, a replay that differed or a sound that
+was wrong. Not answered yet: the value beside a dragged point, the **Tempo** field's right
+button, what the field shows while the lane plays, and the tempo lane's height.
 
 ## The roadmap's close, drafted
 

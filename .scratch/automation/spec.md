@@ -721,8 +721,9 @@ alone (ADR-0009). **(user, Q4, Q16, Q20)**
 - **Lanes under each track**, opened from a control. Every lane a track has is shown under
   it, so a lane is shown exactly when it exists; folding a track's lanes is where the user
   is looking and is not saved. **(user, Q16; spec)**
-- **Points** drawn by a click and dragged, each segment's shape chosen from a point's
-  menu and a curve's tension dragged, removed by Delete or a right-click, as notes are.
+- **Points** drawn by a click (a double click since ticket 20) and dragged, each
+  segment's shape chosen from a point's menu and a curve's tension dragged, removed by
+  Delete or a right-click, as notes are.
   **(user, Q16; spec for the gestures)**
 - **Tempo and time-signature lanes under the ruler.** The ruler, the counter and the
   piano roll's ruler draw bars through the time signatures; the window's own bar
@@ -746,7 +747,7 @@ alone (ADR-0009). **(user, Q4, Q16, Q20)**
   | Gesture | Line sent |
   | --- | --- |
   | A control's menu: add a lane, an LFO, a follower or a controller | `lane add` or `mod add` |
-  | A click on a lane, or the tempo lane | `point add` |
+  | A click on a lane, or the tempo lane (a double click: ticket 20, asked for by the user 2026-12-16) | `point add` |
   | A point dragged and let go | `point move` |
   | A shape chosen, or a curve's tension dragged and let go | `point shape` |
   | Delete with points selected, or a right-click on a point | `point remove` |
