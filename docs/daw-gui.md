@@ -12,18 +12,19 @@ the File menu), 10 (the arrangement's gestures at parity with the walking
 skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
 18 (the loop) and 19 (the claim's automated proof), and automation tickets 10 (lanes
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
-the piano roll) and 14 (modulators in the window). The window opens, plays, seeks,
+the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window) and
+16 (the replay of them all). The window opens, plays, seeks,
 loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
 removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
 by mouse, writes and edits notes in the piano roll and a clip's pedal and other
 controllers in the lane under it, undoes and redoes, sets each track's volume, pan,
 mute and solo with meters to watch, draws a lane for any of a track's controls, adds,
 shapes and removes its modulators, its faders moving with their lanes as the song
-plays, and sets, moves and removes time signatures under the ruler, its bars following
-them everywhere. The spec's claim, that the window drives the DAW system through
-command text alone and holds nothing the graph does not, is
-[proved by test](#the-claim) but for the user's song written by hand, which closes it
-in the roadmap.
+plays, sets, moves and removes time signatures under the ruler, its bars following
+them everywhere, and draws the tempo in a lane below them. The spec's claim, that the
+window drives the DAW system through command text alone and holds nothing the graph does
+not, is [checked by tests](#the-claim) that run on every build, and closed in the
+[roadmap](roadmap.md) on the user's tries.
 
 ## Starting it
 
@@ -40,10 +41,11 @@ Build it with the normal Windows build ([windows.md](windows.md)); it is
 
 One window, top to bottom:
 
-- a transport bar: the **File** and **Edit** menus, **Play**, **Stop**, **Loop**,
-  **Undo**, **Redo**, the playhead's position as `Bar <bar>:<beat>`, the **Tempo** and
-  **Re-enable all**;
-- the arrangement, in the middle;
+- a transport bar: the **File** and **Edit** menus, **Play**, **Stop**, **Undo**,
+  **Redo**, **Loop**, the playhead's position as `<bar>.<beat>.<sixteenth>`, the
+  **Tempo** and **Re-enable all**;
+- the arrangement, in the middle: the ruler, the signature lane, the tempo lane when the
+  song has one, and the tracks, each with its lanes and modulators under it;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console. A splitter along the pane's top edge, dragged up or
   down, makes it taller or shorter, leaving it and the arrangement at least four lines
@@ -91,7 +93,8 @@ eighth holds two, a half eight, and a beat shorter than a sixteenth, in x/32, on
 the fourth eighth of a bar of 6/8 reads `13.4.1` and `13.4.2`. It is read from the view
 data, the same way playing or stopped, and while the song plays it changes four times
 a beat. While the playhead is dragged on the ruler, and until its `seek` has run, the
-counter follows the playhead being dragged, as the piano roll's playhead does. A project without a single transport has no position, and the counter reads
+counter follows the playhead being dragged, as the piano roll's playhead does. A
+project without a single transport has no position, and the counter reads
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded first
 as the console writes it, to a thousandth of the bar's own beat, or of a beat where its
@@ -385,7 +388,8 @@ gesture, ending in one line on `tempo`.
   name, and on the lane away from its points and segments. It holds **Add lane** while
   the song has no tempo lane, and otherwise **Re-enable lane**, greyed unless a typed
   tempo overrides the lane, and **Remove lane**. The tempo takes no modulator. A project
-  without a single transport has no tempo: its Tempo field is greyed and opens no menu. A new project's transport becomes the
+  without a single transport has no tempo: its Tempo field is greyed and opens no menu.
+  A transport that is a bare timer, as in a project saved before the loop, becomes the
   transport supernode at `lane add tempo`, as at its first `loop`; the lane starts with
   one point at the hand-set tempo.
 - **The lane's height** spans its points, from below the slowest to above the fastest by
@@ -416,8 +420,9 @@ controls, so a lane is shown exactly when it exists, from the view data alone
 ([daw.md](daw.md#lanes)). A lane's header names its control as commands name it
 (`volume`, `pan.mod1.rate`); beside it, the lane's line runs across the timeline, with a
 square at each point and, on a curve, a ring in the middle of its segment, the curve's
-handle. A track with lanes has an arrow at the end of its name: clicked, it folds its
-lanes away and shows them again. Folding is where the user is looking: it sends nothing,
+handle. A track with lanes or [modulators](#modulators) has an arrow at the end of its
+name: clicked, it folds their rows away and shows them again. Folding is where the user
+is looking: it sends nothing,
 is not saved, and the lanes, folded or not, play as they are.
 
 The line is the line the lane's node plays, worked out from the points in the view data
@@ -966,23 +971,42 @@ checked:
 - **No other way in.** The [build check](#the-build-check) fails a `daw_gui` source
   that reaches past the session's calls and the view data.
 - **The log replays.** A window test performs one session of gestures covering every
-  feature, by the pointer and the keys, with no line typed: two tracks added with
+  feature, by the pointer and the keys, with no line typed at the prompt: two tracks
+  added with
   **Add track**, a MIDI file dropped on a lane (through `drop()`, as the program
   passes a drop on), an empty clip made by a double click and three notes
   drawn in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and
   duplicated with Ctrl+D, a volume fader dragged in a header and a pan fader in a
   strip, a mute clicked and taken back by Ctrl+Z, a solo clicked on and off, the
   loop's end and start handles dragged, the loop switched on and off by **Loop**, the
-  switch undone, redone with Ctrl+Y and undone with **Undo**, a 3/4 set at bar 9 from
-  the signature lane's menu and dragged to bar 11, a seek, Ctrl+S through the chooser
-  and **Bounce...**. The console's
+  switch undone, redone with Ctrl+Y and undone with **Undo**, a seek, Ctrl+S through the
+  chooser and **Bounce...**. Automation ticket 16 grew it by that work's gestures, so
+  one song holds them all:
+  - in the controller lane, a pedal block drawn, moved and stretched and another
+    right-clicked away, and a pitch bend added, dragged and another deleted;
+  - in the signature lane, a 3/4 set at bar 9 and dragged to bar 11, and a 6/8 set and
+    removed;
+  - a volume lane added from its fader's menu, points added, one of them inside the 3/4,
+    dragged and removed by Delete and by a right-click, a curve chosen and bent, the lane
+    overridden by its fader and re-enabled, and a mute lane added and removed;
+  - an LFO on the pan with its depth and rate dragged and its wave chosen, a follower on
+    the volume with its depth, attack and release dragged, and a controller added from
+    the list and removed;
+  - the tempo lane added from the Tempo field's menu, its points added and dragged, a
+    curve chosen and bent, a tempo typed over it and its **Re-enable**, then the tempo
+    and the volume both overridden and **Re-enable all**;
+  - a pan lane added from a mixer strip and left overridden in the song that is saved.
+
+  The console's
   lines, written to a file as they stand, go to the real `daw_cli --script` on a new
   project, which saves and bounces to the same files: both are the window's bytes.
   A second test takes the lines as a person would, from **Copy lines**, after typed
   lines one of which failed, and replays them to the same bytes.
 - **Nothing shown lives outside the project.** The view data the window drew from,
   printed by `view`, is printed again byte for byte by a fresh `daw_cli` that opens
-  the saved project, but the playhead, which is [not saved](daw.md#view-data).
+  the saved project, but the playhead, which is [not saved](daw.md#view-data): the
+  lanes, the override, the modulators, the tempo lane, the time signatures and the
+  clip's pedal among them.
 - **Edits while playing.** A window test plays with a stepped device, draws a note in
   the piano roll and drags a fader between two blocks, and from the block after the
   edit, past the fader's few milliseconds of smoothing, the samples heard are the
@@ -1072,13 +1096,11 @@ comments are removed, a source fails on:
   header of `apps/daw/`;
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
-  `OtherView`, `ProblemView`, `TransportView`, `ControlView`, `SignatureView`, `LaneView`,
-  `LanePointView`), `idText`, `kindWord` and a lane's value at a beat (`laneValueAt`),
-  and the id type and no-node
-  value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
-  takes the project, and `serializeView()`, the printed form, are refused;
-  the controller lane adds a clip's controller messages, `ControllerView`, to the
-  records, and the modulators a control's modulators, `ModulatorView`;
+  `ControllerView`, `OtherView`, `ProblemView`, `TransportView`, `ControlView`,
+  `ModulatorView`, `SignatureView`, `LaneView`, `LanePointView`), `idText`, `kindWord`
+  and a lane's value at a beat (`laneValueAt`), and the id type and no-node value its
+  fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which takes the
+  project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable
   unqualified;
 - a name qualified by an alias of `modular` (`namespace m = modular;`);
@@ -1429,10 +1451,8 @@ in CTest beside the purity check, on every platform.
   lane and the fader then showing its hand-set value, and the **M** of a mute lane
   holding it on sending `off`. And a session of modulator gestures on a new project
   whose console log, run by the real `daw_cli --script`, saves and bounces the window's
-  bytes and prints its view data again from the saved file. It runs in hosted CI.
-  nothing; and a session of lane gestures on a new project whose console log, run by the
-  real `daw_cli --script`, saves and bounces the window's bytes and prints its view data
-  again from the saved file. The tempo lane, each checked by the console's lines and the
+  bytes and prints its view data again from the saved file. The tempo lane, each checked
+  by the console's lines and the
   view data: **Add lane** from the Tempo field's menu, the lane drawn under the signature
   lane with its tempos' span and the tracks a row lower, **Remove lane** from its name's
   menu, and Ctrl+Z taking each back; tempo points added by clicks, one dragged with its
@@ -1460,9 +1480,11 @@ Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`):
 it opens, rests, resizes, sets its title, shows the system's file choosers and ends on
 close or `quit`. Those were checked by starting the program: it opened titled
 `Untitled - daw_gui`, used no processor time while left alone and ended with status 0
-when told to close; started with a saved project, its title named the file. Nobody
-has looked at the window or used the file choosers by hand; how it looks is not
-checked by a test. Nor is a Windows input method: the tests type characters into Dear
+when told to close; started with a saved project, its title named the file. How the
+window looks is not checked by a test: the user tried it by hand, in four rounds for
+[the claim](#the-claim), and the automation's lanes, modulators, controllers and tempo
+wait for the same tries (automation ticket 16 holds their script). Nor is a Windows
+input method: the tests type characters into Dear
 ImGui's queue as the Win32 backend would, so where the input method's windows open
 waits for a check by hand.
 

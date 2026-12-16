@@ -21,8 +21,9 @@ relevant linked contract instead of treating this summary as the complete design
   work. Latest closed: the walking skeleton, on the user's window tries, after the DAW's
   window (ADR-0009) — `daw_gui` changes the project only through command text, and its
   console log replays through `daw_cli --script` to the same project and bounce. Next:
-  automation and modulation as one mechanism (ADR-0012), specified in
-  `.scratch/automation/spec.md` with sixteen tickets.
+  automation and modulation as one mechanism (ADR-0012), built to
+  `.scratch/automation/spec.md`; its claim waits on the user's by-hand tries
+  (automation ticket 16).
 - **Current Windows GUI:** Tickets 01–05 (authoring, playback, WAV takes,
   Save/Open) are implemented; Undo/Redo and supernode import remain deferred.
   Read `.scratch/graph-editor/spec.md` for agreed scope,
@@ -30,7 +31,9 @@ relevant linked contract instead of treating this summary as the complete design
   `docs/graph-editor.md` for app behavior, `docs/node-io.md` for nodes and
   `docs/graph-persistence.md` for Save/Open. The DAW's window, `daw_gui`, is built
   (daw-gui tickets 01–31): a console log replays through `daw_cli --script` to the same
-  project and bounce; its claim closed 2026-12-09 on the user's by-hand tries. Read
+  project and bounce; its claim closed 2026-12-09 on the user's by-hand tries. It also
+  draws the automation claim's lanes, modulators, clip controllers, tempo lane and time
+  signatures (automation tickets 10–14), in the same replay. Read
   `.scratch/daw-gui/spec.md` and `docs/daw-gui.md`.
 - **Build and tests:** On Windows run
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1`.

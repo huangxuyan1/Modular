@@ -3,25 +3,37 @@
 `daw_cli` is a small DAW driven by typed commands with text views. Its project is
 nothing but an authored Modular graph and the annotations on it: the track list, the
 arrangement and the sound are all read from that graph each time, and no list of
-tracks is kept anywhere beside it. It is the walking skeleton of
-[the roadmap](roadmap.md); its spec is `.scratch/walking-skeleton/spec.md`, and the
-decisions behind it are [ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
-to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md).
+tracks is kept anywhere beside it. It began as the walking skeleton of
+[the roadmap](roadmap.md) (`.scratch/walking-skeleton/spec.md`) and has grown with the
+DAW's window (`.scratch/daw-gui/spec.md`) and with automation and modulation
+(`.scratch/automation/spec.md`). The decisions behind it are
+[ADR-0005](adr/0005-app-data-lives-on-nodes-and-app-rules-are-checks.md)
+to [ADR-0008](adr/0008-a-node-reports-its-own-warnings.md) and
+[ADR-0010](adr/0010-undo-is-a-journal-the-workspace-keeps.md) to
+[ADR-0012](adr/0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md).
 
-Status: walking-skeleton tickets 07 (the first song), 08 (Save and Open), 09 (rules
-and problems), 10 (Play and Stop) and 11 (the remaining commands and scripts); DAW GUI
-ticket 09 (editing while playing); ticket 13 adds [the mixer](#the-mixer), and ticket
-14 the transport supernode and the loop (`.scratch/daw-gui/`).
+Status: walking-skeleton tickets 07 to 11; the DAW GUI's command tickets, from undo and
+editing while playing to [the mixer](#the-mixer), the loop and the instrument's level;
+and automation tickets 01 ([controls](#controls)), 03
+([time signatures](#time-signatures)), 04 ([a clip's controllers](#controllers)), 06
+([lanes](#lanes)), 07 and 17 ([modulators](#modulators)), 08
+([the tempo lane](#the-tempo-lane)) and 09
+([the instrument's controls](#the-instruments-controls)), with ticket 15 their
+[demo](#verification).
 
 ## Layers
 
 Everything DAW-shaped lives in `apps/daw/` (`modular_daw`, and `daw_cli` around it):
-the Track and Instrument roles, the templates that build them, the views, bounce and
+the Track and Instrument roles, the templates that build them, the table of controls,
+the lanes and modulators on them, the tempo lane and the bars, the views, bounce and
 the session. The words "track" and "clip" are spelled there and nowhere below it: the
 kernel and the workspace never learn them, and `kernel_purity` checks both. The nodes
 it uses live in `nodes/`: the timer, the loop node and the clip (`TimelineNodes.h`), the event merge
-and the mix node (`BasicNodes.h`), the soundfont node and the main output
-(`MainOutputNode.h`). See [node-io.md](node-io.md).
+and the mix node (`BasicNodes.h`), the soundfont node, the main output
+(`MainOutputNode.h`), the mixer's nodes (`MixerNodes.h`), the nodes of a control's
+chain (`ValueNodes.h`), a lane's line node (`LineNode.h`), the LFO and the envelope
+follower (`ModulatorNodes.h`) and the controller node (`ControllerNode.h`). See
+[node-io.md](node-io.md).
 
 ## The project's shape
 
@@ -62,7 +74,7 @@ inside the instrument: MIDI in ──► soundfont node ──► level gain ─
 - **An instrument** is a supernode inside a track that declares the Instrument role,
   with one MIDI input and one audio output. The instrument is an argument of
   `makeTrack`: a template that builds it in the track's graph and returns its
-  supernode and ports; `makeTrack` declares the role. The skeleton has one,
+  supernode and ports; `makeTrack` declares the role. The DAW has one,
   `soundFontInstrument`: one soundfont node linked to its file (ADR-0007) at a chosen
   preset, then its [level stage](#the-instruments-level), with its seven
   [controls](#the-instruments-controls) on its face, each fed in the track at rest and
@@ -196,7 +208,7 @@ A track is named by its id, its name, or the number the views print. A clip is n
 the same way within its track: by its id, its name, or its number in the arrangement.
 An **id** is the node id the graph minted, written with a leading `#`: `#7` is the track
 whose supernode is node 7 at the top level, and a clip's id is its node's id inside its
-track's graph, so `clip move #7 #46 3` names clip 46 of track 7. The views print both.
+track's graph, so `clip move #7 #168 3` names clip 168 of track 7. The views print both.
 An id never shifts when other tracks or clips are added, renamed, moved or removed, and
 it survives save and open; a removed node's id is never minted again, except that an
 undo also takes back the ids its command minted (see [Undo and redo](#undo-and-redo)).
@@ -310,7 +322,8 @@ soundfont, about 8 ms. The key is then heard after what the device has queued: u
 three blocks stopped, so about 40 ms from the command, and Play's queue while playing,
 about 100 ms. Only a
 soundfont instrument can be auditioned, and only one whose file is loaded. It does not
-pass through the track's mixer strip. Without a sound device it answers
+pass through the track's mixer strip, nor follow the instrument's controls, which are
+at rest. Without a sound device it answers
 `error: audition: there is no sound device`.
 
 ### Controllers
@@ -377,11 +390,12 @@ of each controller and channel its content sets before the beat (see
 controllers its clip set before it, as when the song plays through. A controller is a
 value, so the content before the window counts too: a clip trimmed at its start keeps
 what was set before it in force at its start, and so does the second half of a `clip
-split`, a copy trimmed at the cut, which inherits a pedal held across the cut (user,
-held-pedal question). Such a clip sends those values on reaching its start as well,
+split`, a copy trimmed at the cut, which inherits a pedal held across the cut. Such a
+clip sends those values on reaching its start as well,
 whether the song plays into it or jumps there, so a seek or a loop inside it hears the
 pedal down. A clip whose window has ended sends nothing. A clip with nothing set before
-its window sends nothing more from beat 0. The controller node puts every controller
+its window, played from its start, sends only its own messages. The controller node
+puts every controller
 back to rest at that frame before the chase, so a passage heard after a jump hears what
 its clips set before it, and nothing an earlier play left.
 
@@ -491,9 +505,10 @@ instrument ──► volume gain ──► pan ──► gate gain ──► lev
 ```
 
 - **Values.** Each control's number comes down a value wire from a value source (a
-  `ConstFloatNode`) inside the track, so an automation lane later is a node feeding the
-  same input, and no track changes shape for it. The volume source holds the gain the
-  volume gain multiplies by, 1 for 0 dB and 0 for silence; the pan source the balance;
+  `ConstFloatNode`) inside the track. A lane or a modulator puts the control's chain
+  between the two (see [Controls](#controls)). The volume source holds the gain the
+  volume gain multiplies by, 1 for 0 dB and 0 for silence, or decibels once its control
+  has a chain; the pan source the balance;
   the mute and solo sources 1 or 0. They are node settings, saved by the nodes'
   codecs, so the mix is part of the project and survives Save and Open; nothing
   annotates the strip, and it is found by its chain of wires alone, read upstream from
@@ -569,8 +584,9 @@ unchanged; level is a gain node's job.
 - **The fader** still runs from silence to +6 dB, and its 0 dB is the instrument's
   level. Nothing names the level in the views; it is the stage's setting, saved with
   the project.
-- **An audition** plays through a level stage at its track's gain, so a key sounds as
-  the track plays it.
+- **An audition** plays through a level stage at its track's gain, with the
+  instrument's controls at rest, so a key sounds as the track plays it before any of
+  them is moved.
 - **Found by its wires**: the gain node the soundfont node alone feeds, which feeds the
   instrument's audio output, with a value source on its gain input. The rules check
   only the instrument's ports, so the stage breaks none.
@@ -611,8 +627,8 @@ nothing else in the DAW knows a control by kind.
 | A modulator's depth | `<control>.mod<n>.depth` | the modulated control's units, any finite number | 0 | the modulator's `depth` | none |
 | An LFO's rate | `<control>.mod<n>.rate` | cycles per beat (`per beat`), 1/64 to 16 | 1 | the LFO's `rate` | none |
 
-A modulator's controls are not rows of the table: they are read through their
-modulator, as the rows below them describe.
+The last two rows are not in the code's table: a modulator's controls are read through
+their modulator (see [Modulators](#modulators)).
 
 Solo is not a control: the DAW keeps it out of automation as a listening switch.
 
@@ -621,13 +637,18 @@ daw> controls Keys
 volume: -6 dB, lane on with 2 points, modulators none
 pan: 0, lane none, modulators none
 mute: off, lane none, modulators none
+...
 daw> set Keys volume -9
 Keys volume -9 dB
 daw> controls Keys
 volume: -9 dB, lane overridden with 2 points, modulators none
 pan: 0, lane none, modulators none
 mute: off, lane none, modulators none
+...
 ```
+
+The `...` here and below stands for the [instrument's controls](#the-instruments-controls),
+which follow on a soundfont track.
 
 - **`controls <track>`** lists the track's controls in the table's order, each with its
   hand-set value, its lane and its modulators, and each followed by its modulators'
@@ -830,7 +851,8 @@ daw> points Keys volume
   `track pan` or `track mute`, sets its value source and switches its select to the
   hand-set value in one batch, a value change. The lane is then off, **overridden**,
   until `lane enable <track> <control>` switches it back (`Keys volume lane on`), or
-  `lane enable all` switches back every overridden lane of every track
+  `lane enable all` switches back every overridden lane of every track, and
+  [the tempo's](#the-tempo-lane)
   (`enabled 2 lanes`, or `no lane is overridden`). Play does not enable a lane.
 - `controls` shows the lane `overridden`, and `mixer` prints the hand-set values.
 - The switch is a setting of the select node, so an override is saved, undone and
@@ -866,6 +888,7 @@ pan: 0, lane none, modulators mod1 lfo square
 pan.mod1.depth: 0.5, lane none, modulators none
 pan.mod1.rate: 0.25 per beat, lane none, modulators none
 mute: off, lane none, modulators none
+...
 ```
 
 - **`mod add <track> <control> lfo|follower|controller <controller>`** adds a
@@ -964,15 +987,18 @@ The project file is an ordinary `MODULAR_GRAPH 3` file
 ([graph-persistence.md](graph-persistence.md)): the graph part holds every node and
 wire, supernodes and their inner graphs included, and the app part holds the
 annotations, so a track's role, name and order, a clip's name and the instrument's
-role come back with it. The tempo is the timer's own setting and the loop's range and
-switch are the loop node's (`modular.loop/1`); the playhead is where the user is, not
+role come back with it. The tempo and the time signatures are the timer's own settings;
+the loop's range and switch and the tempo lane are the loop node's (`modular.loop/1`, or
+`modular.loop/2` with a tempo lane). Lanes, overrides and modulators are nodes and
+settings like any other, so they are saved too. The playhead is where the user is, not
 what they authored, and is not saved. A project saved before the transport supernode
 opens as it is, with its bare timer, and plays and bounces as it did. `ProjectFile.h` holds
 `saveProject` and `openProject`.
 
 - **Linked files.** A soundfont is linked, never held (ADR-0007): the project file
   names it by its path relative to the project file's folder, with forward slashes,
-  in the `modular.soundfont-link/1` codec, and holds none of its bytes. Three tracks
+  in the `modular.soundfont-link/2` codec, or `/1` for a track made before its
+  instrument had controls, and holds none of its bytes. Three tracks
   on one soundfont name it three times. An absolute path is never written: where a
   soundfont has no relative path from that folder, such as one on another drive on
   Windows, Save refuses and names the file. The DAW passes only the link codec, so a
@@ -1027,7 +1053,8 @@ shows and plays what its graph plays.
    and a clip outside any track. Where rule 3 is broken, what would be wired to the
    missing or doubled node is not checked.
 
-Rules 1 and 2 check no other port, so a later input such as automation breaks no role.
+Rules 1 and 2 check no other port, so a strip's value ports and an instrument's control
+inputs break no role.
 Not violations: an empty project, a track with no clips, equal names, equal or missing
 order numbers, an unknown `daw.role` value, and a role on a primitive node.
 
@@ -1086,10 +1113,10 @@ daw> tracks
 daw> arrangement
 tempo 128
 1. #7 Bass: soundfont bass.sf2, preset 0:33
-   1. #42 riff: bar 1:1 at 0.000 s, 4 bars
-   2. #46 riff: bar 9:1 at 15.000 s, 4 bars
+   1. #164 riff: bar 1:1 at 0.000 s, 4 bars
+   2. #168 riff: bar 9:1 at 15.000 s, 4 bars
 2. #12 Keys: soundfont keys.sf2, preset 0:0
-   1. #42 chorus: bar 5:3 at 8.438 s, 1.5 bars
+   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars
 ```
 
 Each track and clip prints its number, then its id, then its name. A clip's id is
@@ -1114,7 +1141,7 @@ current tempo, to the millisecond, through the [tempo lane](#the-tempo-lane) whi
 plays; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
 start of its content says where it begins, counted in the content from 1:1:
-`2. #48 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
+`2. #172 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this layout character
 by character. Bars are read through the [time signatures](#time-signatures): a length in
 bars as the ruler counts them from the clip's start, and the content's bars as if the
 content began at bar 1.
@@ -1167,10 +1194,11 @@ track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volum
       point number 2 beat 16 value -inf shape curve tension 0.5
   control name "pan" units "" value 0 low -1 high 1
   control name "mute" units "flag" value off low off high on
-  clip #42 number 1 name "riff" start 0 length 16 offset 0 others 0
+  ...
+  clip #164 number 1 name "riff" start 0 length 16 offset 0 others 0
     note number 1 start 0 length 0.5 key 40 velocity 100 channel 1
     note number 2 start 1 length 0.5 key 40 velocity 100 channel 1
-  clip #46 number 2 name "riff" start 32 length 16 offset 0 others 2
+  clip #168 number 2 name "riff" start 32 length 16 offset 0 others 2
     note number 1 start 0 length 1 key 45 velocity 80 channel 1
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
   control name "volume" units "dB" value 0 low -inf high 6
@@ -1179,10 +1207,14 @@ track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volum
   control name "pan.mod1.depth" units "" value 0.5 low -3.4028234663852886e+38 high 3.4028234663852886e+38
   control name "pan.mod1.rate" units "per beat" value 0.25 low 0.015625 high 16
   control name "mute" units "flag" value off low off high on
-  clip #42 number 1 name "chorus" start 18 length 6 offset 0 others 0
+  ...
+  clip #164 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
+
+Each `...` stands for the instrument's seven controls, each with its controller
+modulation and then that modulation's depth.
 
 The time signatures follow the transport's line, one `signature` record each, by beat,
 the first at bar 1. The tempo lane follows them, its state `on` or `overridden`, and
@@ -1207,9 +1239,9 @@ exact form, a silent volume as `-inf` and a flag as `on` or `off`; text is quote
 a line feed written `\n`. A missing tempo or position is `none`, and a bare timer's
 missing loop is `loop none`, with no range; an `other` node of no known kind has no
 `kind`, and a problem that concerns no track has no `track`. While
-playing, the transport record ends with the song's `level` and a `meter` record follows
-for each track with a strip, `meter track #7 level 0.25`: the largest sample magnitude of
-the last block, the song's read from the main output and a track's from its strip's
+playing, the transport record ends with the song's `level`, and after the tempo lane a
+`meter` record follows for each track with a strip, `meter track #7 level 0.25`: the
+largest sample magnitude of the last block, the song's read from the main output and a track's from its strip's
 level meter, between blocks on the play loop's thread. Play finds those meters and the
 main output when it starts, and the session finds them again after each command while
 it holds the play loop, since an edit may add or take away a track; the play loop reads
@@ -1377,12 +1409,13 @@ undid track add Pad sounds/pad.sf2
   node at every depth with its ports and every wire, with the shape its Engine was
   compiled for. A **value change** (`tempo`, `clip move`, `clip trim`, a note command,
   a controller command, a rename, a track's place, its volume, pan, mute and solo, a
-  control set by hand, a lane's points and override, the loop's range and switch, the
-  time signatures, the tempo lane added or removed, its points and its override) leaves
-  the
+  control set by hand, a lane's points and override, a modulator's wave, attack and
+  release, the loop's range and switch, the time signatures, the tempo lane added or
+  removed, its points and its override) leaves the
   shape as it was: the node is set between two blocks and no Engine is built. A
-  **structural edit** (a track or a clip added, copied, split or removed, a lane added
-  or removed, `track sound`, the first `loop` on a project saved before the loop, and
+  **structural edit** (a track or a clip added, copied, split or removed, a lane or a
+  modulator added or removed, `track sound`, the strips given to a project saved before
+  them, the first `loop` or `lane add tempo` on a project with a bare timer, and
   an `undo` or `redo` of one) changes it: the next Engine is built from the edited graph
   and the running one, so nodes in both keep their state and the stream clock counts
   on. The comparison is the whole test; the session keeps no list of which command is
@@ -1407,12 +1440,12 @@ undid track add Pad sounds/pad.sf2
   starts from the current place, and chases, a pedal held across the cut included: a
   note sounding across the cut is released, and plays again only from its next note-on.
 - **The mixer.** `track volume`, `pan`, `mute` and `solo` each set a value source the
-  strip reads at its next block.
+  strip reads at its next block. A track added or removed is wired into or out of the
+  solo node as part of that structural edit.
 - **Lanes.** A lane added starts following from the current place, as a new clip does,
   so adding one changes no sample. A lane's points edited, or its override switched,
   are set between two blocks and build no Engine; the lane works its value out again
-  at its next block, from the anchor it follows. A track added or removed is wired into or out of the
-  solo node as part of that structural edit.
+  at its next block, from the anchor it follows.
 - **Modulators.** `set` on a depth or a rate, `mod wave`, `mod attack` and `mod release`
   are value changes, taken at the next block. `mod add` and `mod remove` are
   structural edits; a new modulator starts following at the timer's place anchor, an
@@ -1445,7 +1478,8 @@ undid track add Pad sounds/pad.sf2
 
 The transport supernode holds the timer and the loop node (`Transport.h`, and the
 nodes in [node-io.md](node-io.md)). The timer counts straight on and does not know the
-loop. The loop node passes every anchor through while it is off; while it is on, when
+loop. The loop node passes every anchor through while the loop is off and no
+[tempo lane](#the-tempo-lane) plays; while the loop is on, when
 the beat it sends reaches the loop's end it sends "play from the loop's start" on that
 exact frame, releasing held notes, and again each time round. Tracks see the one wire
 either way.
@@ -1631,7 +1665,8 @@ the tempo lane on
   `error: lane: the tempo has no lane`, and upgrade nothing.
 - **Each command is one batch** and one step of undo when it changes something; a
   refusal changes nothing. The lane, its points and its override are settings of the
-  loop node, so while playing they build no Engine, but the upgrade of a bare timer.
+  loop node, so while playing they build no Engine, except where the first replaces a
+  bare timer.
 - **Saved** as the points drawn and the switch, in the loop node's `modular.loop/2`
   ([graph-persistence.md](graph-persistence.md#timeline-representation)); a loop node
   with no tempo lane saves `modular.loop/1`, so a project without one saves the bytes
@@ -1643,7 +1678,7 @@ the tempo lane on
 ## Verification
 
 `daw_tests` (`tests/test_daw_session.cpp`) drives the session with command text and
-builds every soundfont and MIDI file it uses; the repository ships none. It checks the
+builds every soundfont and MIDI file it uses. It checks the
 project's and the track's shape node by node, the views character by character, the
 naming and position rules, that each failed command changes nothing at any depth, and
 the bounce: the WAV's format, the ring-out, the same bytes at four block sizes, the
@@ -1697,9 +1732,9 @@ pressure on two channels: `controllers` of all and of one, messages outside the 
 marked; the view data and the `view` records; the notes view counting controllers among
 the other messages; each of add, move and remove, a pedal block as one step of undo;
 each refusal changing nothing; undo and redo of each giving back the view, the saved
-bytes and the bounce, and a move that changes nothing being no step; no bounce changed
-by any of them; save and reopen; and, while playing, every command, undo and redo
-building no Engine; and a split's second half listing the pedal held across the cut
+bytes and the bounce, and a move that changes nothing being no step; each command that
+changes what a controller sets changing the bounce; save and reopen; and, while playing,
+every command, undo and redo building no Engine; and a split's second half listing the pedal held across the cut
 as heard at its start. `node_tests` checks the clip's chase by the MIDI it sends
 (`tests/test_clip_controllers.cpp`), with a clip split across a held pedal: sought into
 the second half, or looped inside it, the pedal is down, and played from beat 0 it goes
@@ -1707,8 +1742,8 @@ down and up on the same frames as before the split.
 `daw_gui_window_tests` runs the same program on a log the window made: the console's
 lines from a session of gestures on a new project, replayed by `daw_cli --script`, save
 and bounce the bytes the window saved and bounced, and a fresh program that opens the
-file prints the window's view data again but for the playhead
-([daw-gui.md](daw-gui.md#the-claim)).
+file prints the window's view data again but for the playhead. The session holds every
+automation gesture too ([daw-gui.md](daw-gui.md#the-claim)).
 `main_output_tests` covers the main output node and its codec.
 `daw_mixer_tests` (`tests/test_daw_mixer.cpp`) covers the mixer: the strip's and the
 solo node's shape, kept in step as tracks come and go; each command's text, the `mixer`
@@ -1823,6 +1858,29 @@ refusals, undo and redo; save and reopen; edits while playing building no Engine
 project saved before automation opening with no lane and bouncing its bytes; and a bare
 timer upgraded at `lane add tempo` and given back by one `undo`. `daw_cli_tests`'
 fresh-process comparison of `view` covers the lane too.
+`daw_controls_tests` (`tests/test_daw_controls.cpp`) covers the controls: what `controls`
+and `view` print; `set` moving each as its mixer command does, sample for sample; a
+gesture's run as one step; a track made before strips; a control the DAW cannot read; a
+chain on every control leaving the bounce the same at every block size; `set` while
+playing building no Engine; and the project saved before automation
+(`tests/fixtures/before-automation/`) bouncing the bytes it did.
+`daw_lanes_tests` (`tests/test_daw_lanes.cpp`) covers the lanes: a new lane changing no
+sample; each point heard from its own beat's frame, worked out by the test, at every
+block size; ramps in decibels, `-inf`, held and curved segments and a flag's lane; the
+point commands and their refusals; the override and `lane enable`; save, reopen and every
+annotation stripped; and, while playing, a lane added building one Engine and a point
+edit none.
+`daw_modulators_tests` (`tests/test_daw_modulators.cpp`) covers the LFO and the envelope
+follower: a new one changing no sample; an LFO heard on the frames its phase works out
+to; a follower hearing the instrument before the strip; modulators and lanes on depths
+and rates; every pass of a loop alike; attack and release; `mod remove`; refusals, undo,
+save and reopen; and edits while playing.
+`daw_instrument_controls_tests` (`tests/test_daw_instrument_controls.cpp`) covers the
+instrument's controls: each of the seven carrying its controller; the pedal holding
+notes; a clip's controller heard as the same value set by hand and as a lane on the
+control; a seek and a loop hearing what was set before them; controller modulations on
+any control; a follower refused; and an older track ignoring its controllers until
+`track sound`.
 `daw_automation_demo_tests` (`tests/test_daw_automation_demo.cpp`) is the automation
 claim's demo (ADR-0012). The falsifier's song, a script with a volume lane, a tempo
 curve, a pan LFO, a clip with a sustain pedal and an envelope follower, bounces the same

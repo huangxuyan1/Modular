@@ -18,7 +18,9 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   Framework-free and media-agnostic. `Supernode.h` holds composition; private
   `kernel/src/Flatten.h` and `.cpp` erase it at compile.
 - `nodes/`: user-space primitive nodes, outside the kernel. `Payloads.h` declares media
-  payloads. `BasicNodes.h` stays medium-neutral; `MidiNodes.h` knows about notes.
+  payloads. `BasicNodes.h` stays medium-neutral; `MidiNodes.h` knows about notes and
+  `TimelineNodes.h` about beats and the tempo. The line, modulator and controller nodes
+  follow that timeline and write steps on value wires; `ValueNodes.h` combines them.
   Compiled adapters include MIDI-file parsing, the SoundFont 2 instrument
   (`modular_soundfont`) and Windows audio output.
 - `workspace/`: GUI-independent authored Graph ownership, annotations, and the edit
@@ -26,12 +28,13 @@ does the capability arise from the graph model, or is it inherited from DAW trad
   `docs/graph-persistence.md`). Policy and media-specific content remain with clients.
 - `apps/render_cli/`, `apps/midi_cli/`, `apps/graph_editor/`: offline render, MIDI-file
   render/playback and the Windows editor respectively. `apps/daw/` (`modular_daw`,
-  `daw_cli`) is the command-line DAW: its roles, templates, views, bounce and session
-  are app policy over an authored graph, and the words "track" and "clip" are spelled
-  there and nowhere below it. `apps/daw_gui/` (`daw_gui`, Windows) is the DAW's
-  window, which reaches the project only through the session's command text
-  (ADR-0009) and draws only the session's view data: its console log, replayed by
-  `daw_cli --script`, gives the same project file and bounce
+  `daw_cli`) is the command-line DAW: its roles, templates, views, bounce and session,
+  the table of a track's controls, the lanes and modulators that move them, the tempo
+  lane and the bars its time signatures make are app policy over an authored graph, and
+  the kernel and the workspace learn none of its words. `apps/daw_gui/` (`daw_gui`,
+  Windows) is the DAW's window, which reaches the project only through the session's
+  command text (ADR-0009) and draws only the session's view data: its console log,
+  replayed by `daw_cli --script`, gives the same project file and bounce
   ([daw-gui.md](daw-gui.md#the-claim)). `apps/web/` (`modular_web_core`)
   holds the web render surface's C++ core, which builds and is tested on every platform,
   and, under Emscripten only, the web module (`modular_web`), its loader and declarations.
@@ -116,7 +119,8 @@ not settled by the feature spec.
     does depends on the block size once its input steps.
 - Events use a fixed 32-byte inline payload, copyable as a
   value; overflow remains a `static_assert`. An event carries no musical position:
-  a node needing ppq reads a value input. `EventBuffer` iteration is forward-only.
+  a node that needs the beat follows the transport's anchors on an event input
+  (ADR-0006). `EventBuffer` iteration is forward-only.
   Event-path PDC or unbounded words may require revisiting the stride; out-of-line
   handles are deferred. See ADR-0002.
 - Ports may be added or removed while authoring, including on wired-in nodes, but
@@ -137,8 +141,9 @@ not settled by the feature spec.
   `docs/graph-persistence.md`.
 - One connection per input, unlimited fan-out. A node implements fan-in with variable
   arity; the kernel must not decide how to sum audio, order events or arbitrate
-  values from multiple incoming wires. `MixNode` and `EventMergeNode` are those nodes
-  for audio and events (`docs/node-io.md`). A visual multi-input port is a
+  values from multiple incoming wires. `MixNode`, `EventMergeNode` and `SumNode` are
+  those nodes for audio, events and values (`docs/node-io.md`). A visual multi-input
+  port is a
   presentation-level group over individual ports. The runtime never changes arity
   within an executed graph.
 - An externally writable value source is needed for UI/configuration input, without
@@ -165,8 +170,10 @@ beats, follows the anchors a timer node sends on one event wire ("at this frame 
 timeline is at beat B and moves at tempo T"), and emits its notes at the right frames.
 Map ticket 06 made a clip one primitive node rather than a supernode. Seek and
 tempo-follow are more anchors on the same wire; no kernel transport is needed. See
-ADR-0006. The timer and clip nodes are specified in `.scratch/walking-skeleton/spec.md`
-and not yet built.
+ADR-0006. The timer, the clip and the loop node between them are in `TimelineNodes.h`
+(`docs/node-io.md`). A lane and a modulator follow the same anchors and write their
+control as steps on its value wire, so every change is heard on its own frame and a
+song with automation renders the same at every block size (ADR-0012, `docs/daw.md`).
 
 ## Supernodes and history
 
@@ -228,7 +235,8 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
 ## Related contracts
 
 - `docs/graph-editor.md`: editor interactions, node settings and execution contracts.
-- `docs/node-io.md`: MIDI-file and hardware-node behavior.
+- `docs/node-io.md`: what each node does: MIDI files, the timeline, the soundfont, the
+  mixer, value, line, modulator and controller nodes, and the device nodes.
 - `docs/graph-persistence.md`: Save/Open, id restoration and content codecs.
 - `docs/daw.md`: the command-line DAW: project shape, commands, views and bounce.
 - `docs/daw-gui.md`: the DAW's window, its layers and its build check.
