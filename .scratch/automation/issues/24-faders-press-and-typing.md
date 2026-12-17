@@ -11,7 +11,7 @@ type `L25`, and it is as far on the other side. I type `-inf` and the track is s
 
 **Blocked by:** 19 (A modulator's slider reads the value the project holds).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -92,6 +92,35 @@ Points the brief left open. The user has not seen them.
   scrolled away does.
 - **A silenced track's field is faint,** as its faders are.
 
-## Checks
+## Checks (2026-12-17)
 
-## Review
+- Full suite on the last code commit, `scripts/build_windows.ps1` (Debug),
+  `graph_editor_app` and `graph_editor_gesture` included: 39 of 39 pass, from a clean
+  build. Only this file changed afterwards.
+- Two guards broken on purpose, each then failing its test: the typing ended before the
+  faders are drawn ("a press that ends the typing..."), and a field out of sight dropped
+  ("a strip scrolled out of sight...").
+- `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
+  `git diff --check` pass.
+- The four fields, open, were looked at in pictures rasterized from the shapes the
+  window's own code drew on the toolkit's null backend. Nobody has tried it in the
+  running program.
+
+## Review (2026-12-17)
+
+`/code-review` on the Standards and Spec axes, pinned to `origin/main...HEAD`. The fixes
+were checked by tests and not reviewed again.
+
+- **Spec.** Fixed: a click on **Play** that ended the typing sent the number and was then
+  lost, in a modulator's slider too, where it had worked, since the typing ended before
+  the transport bar was drawn; a depth typed as `-inf` read so until it was refused.
+  Nothing else missing or wrong. For the user to judge: a header reads `-6.0 dB`, and that
+  typed back with its unit is refused.
+- **Standards.** Fixed: two lines of 91 columns; comments that gave a drag's rounding as
+  every line's, and one that described nothing the class does; a test's reach overstated
+  in the docs; `control` for a toolkit item's id, which is no Control; `command` for a
+  line's head; the standing fader's field worked out in the drawing code, now laid out
+  with the strip in `Faders`; `FaderDrag::take()` picking its line by hand. Declined: one
+  class for `FaderDrag` and `SliderDrag`, which were two before this ticket and differ in
+  how they round and what they write, and so one copy of the five lines that hand a press
+  to either; a type for a line's head, which is also what tells one fader from another.
