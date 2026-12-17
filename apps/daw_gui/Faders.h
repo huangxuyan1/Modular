@@ -20,6 +20,12 @@ namespace daw_gui {
 inline constexpr double kFaderFloorDecibels = -60.0;
 inline constexpr double kFaderTopDecibels = 6.0;
 
+// The two faders of a track.
+enum class Fader { Volume, Pan };
+
+// The line a fader sends up to its value, naming the track by id, "track volume #7 ",
+// which tells one fader from every other.
+std::string faderCommand(modular::NodeId track, Fader fader);
 // The lines the mixer's controls send, naming the track by id. A volume is
 // sent to a tenth of a decibel, silence at the fader's floor or below; a pan
 // to a hundredth.
@@ -41,6 +47,17 @@ std::string volumeText(double decibels);
 std::string decibelsText(double decibels);
 std::string panText(double pan);
 
+// What a fader opened for typing holds: the value the project holds, whatever steps
+// the fader is dragged in, in the words the fader reads it in: "-6.04", "-inf" for
+// silence; "L50.4", "C", "R25".
+std::string openedText(Fader fader, double value);
+// The value's word in the fader's line for what was typed into it, with no space
+// around it. A pan is taken as a fader reads it, its side and a share of the way
+// there, or "C", in letters of either case, and written as the number its command
+// takes, "-0.5" for "L50"; silence is "-inf" in either case. Anything else is the
+// session's to take or refuse, as it was typed.
+std::string typedWord(Fader fader, const std::string& typed);
+
 // A meter: a track's level while playing, from the view data's transport
 // status, or nothing (at rest) for a track not metered or while stopped.
 std::optional<double> trackLevel(const modular::daw::ViewData& view,
@@ -53,9 +70,6 @@ std::string levelText(std::optional<double> level);
 
 // Whether the track is heard: not muted, and soloed or nothing is.
 bool heard(const modular::daw::ViewData& view, const modular::daw::TrackView& track);
-
-// The two faders of a track.
-enum class Fader { Volume, Pan };
 
 // A drag of one fader, from press to release: one gesture. Each value it moves
 // to becomes a line under one merge key of its own, so the session hears it
@@ -84,8 +98,14 @@ public:
   bool busy() const { return track_ != modular::kNoNode; }
   // Whether it has a value it has not sent yet.
   bool waiting() const { return busy() && value_ != sent_; }
-  // Whether this fader of this track is being dragged: it then shows value().
+  // Whether this is the fader pressed or dragged.
   bool holds(modular::NodeId track, Fader fader) const;
+  // Whether that fader shows value(): while it has sent a value or has one to send.
+  // Until then it shows what the project holds, which its steps may pass by.
+  bool shows(modular::NodeId track, Fader fader) const {
+    return holds(track, fader) && (sentAny_ || waiting());
+  }
+  // The value it was dragged to, rounded as a line sends it.
   double value() const { return value_; }
 
 private:

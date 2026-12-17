@@ -158,11 +158,6 @@ SliderScale timeScale();
 double sliderValue(const SliderScale& scale, double value);
 // The same as the line it sends writes it: "0.25", "-6.5", "0.015625".
 std::string sliderWord(const SliderScale& scale, double value);
-// A value the project holds, as a slider nobody drags reads it, whatever steps
-// the slider sends: to six significant figures, as many as a float always
-// keeps, and no finer than a millionth, a whole number in full: "8192",
-// "-6.04", "0.015625".
-std::string projectWord(double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,

@@ -341,10 +341,11 @@ Window::Window(Console& console, FileChoosers choosers)
     : console_(console),
       chooseSoundFont_(choosers.soundFont),
       files_(console, std::move(choosers)),
-      mixer_(console),
+      numbers_(console),
+      mixer_(console, numbers_),
       piano_(console),
       lanes_(console),
-      modulators_(console) {}
+      modulators_(console, numbers_) {}
 
 void Window::draw() {
   console_.update();
@@ -355,6 +356,7 @@ void Window::draw() {
     signatureDrag_.settle();
     drag_.settle();
     edit_.settle();
+    numbers_.settle();
     mixer_.settle();
     piano_.settle();
     lanes_.settle();
@@ -366,6 +368,7 @@ void Window::draw() {
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                         ImGui::GetFrameHeight(), pane_);
+  numbers_.begin();
   keys();
   area("##transport", layout_.transport, [this] { drawTransport(); });
   area("##arrangement", layout_.middle, [this] { drawArrangement(); },
@@ -379,6 +382,7 @@ void Window::draw() {
   area("##status", layout_.status, [this] { drawStatus(); });
   drawQuestion();
   drawTrackForm();
+  numbers_.end();
   firstFrame_ = false;
 }
 
@@ -557,10 +561,8 @@ void Window::drawArrangement() {
   draw->ChannelsSetCurrent(1);
   drawRename(view);
   drawSignatureForm(view);
-  // The modulators' first: a press on a fader ends the typing in a slider, whose
-  // line must go out before the fader's.
-  modulators_.drawControls(arrangement_, playhead());
   mixer_.drawHeaders(arrangement_, playhead());
+  modulators_.drawControls(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);

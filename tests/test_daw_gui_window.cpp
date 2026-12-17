@@ -4269,28 +4269,30 @@ TEST_CASE("a fader let go shows the value sent while its line runs") {
                   daw_gui::volumeText(decibels));
   };
 
-  // A click jumps the fader to where it is pressed, a line that waits; let go,
-  // the fader stays there while it waits and once it has run.
+  // Dragged once, a line that waits; let go, the fader stays where the pointer
+  // left it while it waits and once it has run.
   console.hold(true);
   const ImVec2 low = across(box, 0.3f);
-  toolkit.press(window, low.x, low.y);
-  const double clicked = window.mixer().drag().value();
-  REQUIRE(clicked < -6);
+  toolkit.press(window, low.x + 10, low.y);
+  toolkit.move(window, low.x, low.y);
+  const double first = window.mixer().drag().value();
+  REQUIRE(first < -6);
   letGoAndWatch(toolkit, window, console, [&](const std::string& drawn) {
-    shows(drawn, clicked);
+    shows(drawn, first);
   });
-  CHECK(daw_gui::volumeText(mix.track(0).volume) == daw_gui::volumeText(clicked));
+  CHECK(daw_gui::volumeText(mix.track(0).volume) == daw_gui::volumeText(first));
 
-  // Pressed at the middle, a line that waits, and dragged on while it does:
-  // let go, the last value is sent once the first has run, and the fader
-  // stays at it while it waits and once it has run.
+  // Dragged, a line that waits, and dragged on while it does: let go, the last
+  // value is sent once the first has run, and the fader stays at it while it
+  // waits and once it has run.
   console.hold(true);
   const ImVec2 half = across(box, 0.5f);
   const ImVec2 high = across(box, 0.8f);
-  toolkit.press(window, half.x, half.y);
+  toolkit.press(window, low.x, low.y);
+  toolkit.move(window, half.x, half.y);
   toolkit.move(window, high.x, high.y);
   const double last = window.mixer().drag().value();
-  REQUIRE(last > clicked);
+  REQUIRE(last > first);
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
   shows(toolkit.frame(window), last);
   console.hold(false);
@@ -5770,6 +5772,373 @@ TEST_CASE("a double click on a modulator's slider opens it for typing: the numbe
   CHECK(mix.sent().back() == "undo");
 }
 
+namespace {
+
+// One of a track's faders as the window draws it: its volume or its pan, in the
+// track's header or in its strip in the mixer pane, where the volume's stands.
+struct FaderAt {
+  std::string name;
+  bool volume;
+  daw_gui::Area area;
+  bool standing;
+  // The toolkit window that draws it.
+  const char* drawnIn;
+
+  // The middle of its grab when it stands at `value`, `further` pixels on along
+  // it, towards its higher end.
+  ImVec2 at(double value, float further = 0) const {
+    const daw_gui::SliderScale scale{volume ? -60.0 : -1.0, volume ? 6.0 : 1.0};
+    if (!standing) return {grabX(area, scale, value) + further, middle(area)};
+    const daw_gui::Area lying{0, 0, area.height, area.width};
+    return {centre(area), area.y + area.height - grabX(lying, scale, value) - further};
+  }
+  // Where along it a point lies.
+  float along(ImVec2 point) const { return standing ? point.y : point.x; }
+};
+
+// The four faders of the track in `row`, with the mixer pane open.
+std::vector<FaderAt> fadersOf(const Mix& mix, std::size_t row) {
+  const auto header = mix.header(row);
+  const auto strip = mix.strip(row).controls;
+  return {{"the header's volume", true, header.volume, false, "##arrangement"},
+          {"the header's pan", false, header.pan, false, "##arrangement"},
+          {"the strip's volume", true, strip.volume, true, "##bottom/##mixer"},
+          {"the strip's pan", false, strip.pan, false, "##bottom/##mixer"}};
+}
+
+} // namespace
+
+TEST_CASE("a press on a fader moves nothing until the pointer is dragged") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.openMixer();
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  // Between the steps a drag sends.
+  mix.run("track volume " + bass + " -6.04");
+  mix.run("track pan " + bass + " -0.504");
+  for (const FaderAt& fader : fadersOf(mix, 0)) {
+    CAPTURE(fader.name);
+    const double held = fader.volume ? -6.04 : -0.504;
+    const double there = fader.volume ? -50 : 0.5;
+    const double within = fader.volume ? 3 : 0.08;
+    const auto value = [&] {
+      return fader.volume ? mix.track(0).volume : mix.track(0).pan;
+    };
+    // Where its grab is drawn while it is held.
+    const auto grab = [&]() -> float {
+      toolkit.frame(window);
+      const auto drawn = filledIn(drawnBy(fader.drawnIn),
+                                  ImGui::GetColorU32(ImGuiCol_SliderGrabActive));
+      REQUIRE(drawn.size() == 1);
+      return fader.along({(drawn[0][0] + drawn[0][2]) / 2,
+                          (drawn[0][1] + drawn[0][3]) / 2});
+    };
+    const auto move = [&](ImVec2 to) {
+      toolkit.move(window, to.x, to.y);
+      mix.finish();
+    };
+
+    // Pressed far from its grab, and moved no further than a double click's two
+    // clicks may lie apart: it stays, and reads what it did.
+    const std::size_t before = mix.sent().size();
+    const ImVec2 away = fader.at(there);
+    pause(toolkit, window);
+    toolkit.press(window, away.x, away.y);
+    mix.finish();
+    CHECK(std::abs(grab() - fader.along(fader.at(held))) <= 1.5f);
+    move(fader.at(there, 5));
+    CHECK(std::abs(grab() - fader.along(fader.at(held))) <= 1.5f);
+    CHECK(inBraces(toolkit.frame(window), "-6.0 dB") == 1);
+    CHECK(inBraces(toolkit.frame(window), "L50") == 2);
+    toolkit.release(window);
+    mix.finish();
+    CHECK(mix.sent().size() == before);
+    CHECK(value() == doctest::Approx(held));
+
+    // Dragged, it goes to the pointer, and follows it back to where it was
+    // pressed.
+    pause(toolkit, window);
+    toolkit.press(window, away.x, away.y);
+    move(fader.at(there, 8));
+    CHECK(std::abs(grab() - fader.along(fader.at(there, 8))) <= 1.5f);
+    move(away);
+    toolkit.release(window);
+    mix.finish();
+    CHECK(mix.sent().size() > before);
+    CHECK(std::abs(value() - there) < within);
+    mix.run("undo");
+    CHECK(value() == doctest::Approx(held));
+  }
+}
+
+TEST_CASE("a double click on a fader opens it for typing: the value typed goes out in "
+          "one line") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.openMixer();
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const std::string volumeIs = "track volume " + bass + ' ';
+  const std::string panIs = "track pan " + bass + ' ';
+  const auto faders = fadersOf(mix, 0);
+  const FaderAt& volume = faders[0];
+  const FaderAt& pan = faders[1];
+  // Double-clicks a fader away from its grab, which sends nothing.
+  const auto open = [&](const FaderAt& fader) {
+    const std::size_t before = mix.sent().size();
+    const ImVec2 at = fader.at(fader.volume ? -50 : 0.5);
+    pause(toolkit, window);
+    toolkit.doubleClick(window, at.x, at.y);
+    mix.finish();
+    CHECK(mix.sent().size() == before);
+  };
+  // Types over what the field holds, then Enter: one line.
+  const auto type = [&](const std::string& words) {
+    const std::size_t before = mix.sent().size();
+    toolkit.retype(window, words);
+    mix.finish();
+    REQUIRE(mix.sent().size() == before + 1);
+    return mix.sent().back();
+  };
+  const auto refused = [&] { return mix.console.entries().back().failed; };
+
+  // Each of the four opens, alone, with the value the project holds, off the
+  // steps a drag sends; what is typed goes out as it was typed, and the project
+  // holds it. One step of undo.
+  mix.run(volumeIs + "-6.04");
+  mix.run(panIs + "-0.504");
+  for (const FaderAt& fader : faders) {
+    CAPTURE(fader.name);
+    const std::string opened = fader.volume ? "-6.04" : "L50.4";
+    const std::string typed = fader.volume ? "-7.26" : "-0.123";
+    const auto value = [&] {
+      return fader.volume ? mix.track(0).volume : mix.track(0).pan;
+    };
+    CHECK(inBraces(toolkit.frame(window), opened) == 0);
+    open(fader);
+    CHECK(inBraces(toolkit.frame(window), opened) == 1);
+    CHECK(type(typed) == (fader.volume ? volumeIs : panIs) + typed);
+    CHECK_FALSE(refused());
+    CHECK(value() == doctest::Approx(std::stod(typed)));
+    CHECK(inBraces(toolkit.frame(window), typed) == 0);
+    mix.run("undo");
+    CHECK(value() == doctest::Approx(std::stod(opened[0] == 'L' ? "-0.504" : opened)));
+  }
+  // At rest a fader reads as it did, to a tenth and a hundredth.
+  CHECK(inBraces(toolkit.frame(window), "-6.0 dB") == 1);
+  CHECK(inBraces(toolkit.frame(window), "L50") == 2);
+
+  // Silence, typed, read and left alone.
+  open(volume);
+  CHECK(type("-inf") == volumeIs + "-inf");
+  CHECK(mix.track(0).volume < -1000);
+  CHECK(inBraces(toolkit.frame(window), "-inf dB") == 1);
+  std::size_t before = mix.sent().size();
+  open(volume);
+  CHECK(inBraces(toolkit.frame(window), "-inf") == 1);
+  toolkit.key(window, ImGuiKey_Enter);
+  mix.finish();
+  CHECK(mix.sent().size() == before);
+  open(volume);
+  CHECK(type("-3") == volumeIs + "-3");
+
+  // A pan takes back what it reads, a side and how far, and the centre; the line
+  // holds the number the command takes.
+  open(pan);
+  CHECK(type("R25") == panIs + "0.25");
+  CHECK(mix.track(0).pan == 0.25);
+  CHECK(inBraces(toolkit.frame(window), "R25") == 2);
+  open(pan);
+  CHECK(type("l 33.3") == panIs + "-0.333");
+  open(pan);
+  CHECK(inBraces(toolkit.frame(window), "L33.3") == 1);
+  CHECK(type("C") == panIs + "0");
+  CHECK(mix.track(0).pan == 0);
+  // The field in the header, the strip's fader, and the other track's two.
+  open(pan);
+  CHECK(inBraces(toolkit.frame(window), "C") == 4);
+  toolkit.key(window, ImGuiKey_Escape);
+  CHECK(inBraces(toolkit.frame(window), "C") == 4);
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+
+  // Escape, nothing typed and a field entered as it opened send nothing, and the
+  // fader is back.
+  before = mix.sent().size();
+  open(volume);
+  toolkit.characters(window, "-9");
+  toolkit.key(window, ImGuiKey_Escape);
+  CHECK(inBraces(toolkit.frame(window), "-3.0 dB") == 1);
+  open(volume);
+  toolkit.key(window, ImGuiKey_Enter);
+  open(volume);
+  toolkit.key(window, ImGuiKey_Delete);
+  toolkit.key(window, ImGuiKey_Enter);
+  mix.finish();
+  CHECK(mix.sent().size() == before);
+  CHECK(inBraces(toolkit.frame(window), "-3.0 dB") == 1);
+
+  // A click elsewhere sends what was typed.
+  open(faders[2]);
+  toolkit.characters(window, "-4.5");
+  const auto lane = daw_gui::rowArea(window.arrangement(), 1);
+  toolkit.click(window, lane.x + lane.width - 20, middle(lane));
+  mix.finish();
+  CHECK(mix.sent().size() == before + 1);
+  CHECK(mix.sent().back() == volumeIs + "-4.5");
+
+  // What is no value, or out of range, is the session's refusal and changes
+  // nothing.
+  for (const char* words : {"7", "0,5", "%s%s", "loud"}) {
+    open(volume);
+    CHECK(type(words) == volumeIs + words);
+    CHECK_MESSAGE(refused(), words);
+  }
+  for (const char* words : {"50", "L-5", "Left", "R"}) {
+    open(pan);
+    CHECK(type(words) == panIs + words);
+    CHECK_MESSAGE(refused(), words);
+  }
+  open(pan);
+  CHECK(type("L150") == panIs + "-1.5");
+  CHECK(refused());
+  CHECK(mix.track(0).volume == -4.5);
+  CHECK(mix.track(0).pan == 0);
+
+  // Typed and entered, the fader reads the value from the key on, in the header
+  // and in the strip, while its line waits and after.
+  open(volume);
+  toolkit.characters(window, "-12.34");
+  mix.console.hold(true);
+  enterAndWatch(toolkit, window, mix.console, [&](const std::string& drawn) {
+    CHECK(inBraces(drawn, "-12.3 dB") + inBraces(drawn, "-12.34") == 1);
+    CHECK_FALSE(contains(drawn, "-4.5"));
+  });
+  CHECK(inBraces(toolkit.frame(window), "-12.3 dB") == 1);
+
+  // Typed over a lane that plays, it is a hand's: the lane is overridden. The
+  // fader opens with the lane's value, which it shows.
+  mix.run("lane add " + bass + " volume");
+  mix.run("point move " + bass + " volume 1 1:1 -20.25");
+  open(volume);
+  CHECK(inBraces(toolkit.frame(window), "-20.25") == 1);
+  CHECK(type("-9.5") == volumeIs + "-9.5");
+  CHECK(controlOf(mix.console, 0, "volume").lane->overridden);
+  CHECK(inBraces(toolkit.frame(window), "-9.5 dB") == 1);
+
+  // A track gone while its fader is open takes the field with it, and what was
+  // typed.
+  open(volume);
+  toolkit.characters(window, "-1.25");
+  CHECK(inBraces(toolkit.frame(window), "-1.25") == 1);
+  mix.run("track remove " + bass);
+  CHECK(inBraces(toolkit.frame(window), "-1.25") == 0);
+  toolkit.key(window, ImGuiKey_Enter);
+  mix.finish();
+  CHECK(mix.sent().back() == "track remove " + bass);
+}
+
+TEST_CASE("a press that ends the typing in a fader or a slider sends what was typed and "
+          "moves nothing, wherever it lands") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.openMixer();
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const auto keys = modular::daw::idText(mix.track(1).id);
+  mix.run("mod add " + bass + " pan lfo");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
+  // Where each is double-clicked and pressed, and its line up to the value.
+  struct Place {
+    std::string name;
+    ImVec2 at;
+    ImVec2 further;
+    std::string line;
+  };
+  std::vector<Place> places;
+  // The modulator's row has moved the next header down.
+  toolkit.frame(window);
+  for (const std::size_t row : {0u, 1u})
+    for (const FaderAt& fader : fadersOf(mix, row)) {
+      const double value = fader.volume ? -30 : 0.2;
+      places.push_back({fader.name + (row ? " of Keys" : " of Bass"),
+                        fader.at(value), fader.at(value, 20),
+                        (fader.volume ? "track volume " : "track pan ") +
+                            (row ? keys : bass) + ' '});
+    }
+  const auto depth = modulatorAt(toolkit, window, mix.console, 0, "pan", 1).depth;
+  places.push_back({"the depth", across(depth, 0.3f), across(depth, 0.5f),
+                    "set " + bass + " pan.mod1.depth "});
+  const auto open = [&](const Place& place) {
+    pause(toolkit, window);
+    toolkit.doubleClick(window, place.at.x, place.at.y);
+    mix.finish();
+  };
+  const auto pressAndDrag = [&](const Place& place) {
+    toolkit.press(window, place.at.x, place.at.y);
+    mix.finish();
+    toolkit.move(window, place.further.x, place.further.y);
+    mix.finish();
+    toolkit.release(window);
+    mix.finish();
+  };
+  for (const Place& typed : places)
+    for (const Place& pressed : places) {
+      if (&typed == &pressed) continue;
+      CAPTURE(typed.name);
+      CAPTURE(pressed.name);
+      const std::size_t before = mix.sent().size();
+      open(typed);
+      toolkit.characters(window, "0.25");
+      pressAndDrag(pressed);
+      REQUIRE(mix.sent().size() == before + 1);
+      CHECK(mix.sent().back() == typed.line + "0.25");
+      CHECK_FALSE(mix.console.entries().back().failed);
+      mix.run("undo");
+    }
+  // With nothing typed there is nothing to send, and the press is the fader's or
+  // the slider's own.
+  for (const Place& opened : places)
+    for (const Place& pressed : places) {
+      if (&opened == &pressed) continue;
+      CAPTURE(opened.name);
+      CAPTURE(pressed.name);
+      const std::size_t before = mix.sent().size();
+      open(opened);
+      pressAndDrag(pressed);
+      REQUIRE(mix.sent().size() > before);
+      CHECK(startsWith(mix.sent().back(), "gesture "));
+      CHECK(contains(mix.sent().back(), ' ' + pressed.line));
+      mix.run("undo");
+    }
+}
+
+TEST_CASE("a strip scrolled out of sight takes what was being typed in its fader along") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  addTracks(mix.console, mix.folder, 20);
+  toolkit.settle(window);
+  mix.openMixer();
+  const FaderAt fader = fadersOf(mix, 0)[3];
+  const ImVec2 at = fader.at(0.5);
+  toolkit.doubleClick(window, at.x, at.y);
+  mix.finish();
+  toolkit.characters(window, "L25");
+  REQUIRE(inBraces(toolkit.frame(window), "L25") == 1);
+  const std::size_t before = mix.sent().size();
+  const auto& name = mix.strip(2).name;
+  for (int turn = 0; turn < 10; ++turn)
+    toolkit.swipe(window, centre(name), middle(name), -1);
+  toolkit.key(window, ImGuiKey_Enter);
+  for (int turn = 0; turn < 10; ++turn)
+    toolkit.swipe(window, centre(name), middle(name), 1);
+  mix.finish();
+  CHECK(mix.sent().size() == before);
+  CHECK(inBraces(toolkit.frame(window), "L25") == 0);
+}
+
 TEST_CASE("faders and the mute button move with their lanes while the song plays, with "
           "their modulation range drawn around them, and a hand overrides them") {
   Mix mix;
@@ -6734,6 +7103,11 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.drag({across(stripPan, 0.5f), across(stripPan, 0.3f)});
   CHECK(contains(studio.last(), " track pan " + tone + ' '));
   CHECK(controlOf(studio.console, 0, "pan").lane->overridden);
+  // Typed into the same fader as it reads, the line holds the command's number.
+  studio.doubleClick(across(stripPan, 0.8f).x, middle(stripPan));
+  toolkit.retype(window, "L12.5");
+  studio.finish();
+  CHECK(studio.last() == "track pan " + tone + " -0.125");
 
   // A seek; then Ctrl+S saves through the chooser, and the File menu bounces.
   studio.click(studio.beatX(9.5), studio.ruler());

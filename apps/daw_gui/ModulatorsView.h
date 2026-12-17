@@ -9,6 +9,7 @@
 #include "Console.h"
 #include "LaneEdits.h"
 #include "ModulatorEdits.h"
+#include "NumberField.h"
 #include "ViewData.h"
 
 struct ImDrawList;
@@ -32,7 +33,8 @@ void drawRangeBand(const ValueRange& range, double low, double high, bool standi
 
 class ModulatorsView {
 public:
-  explicit ModulatorsView(Console& console) : console_(console) {}
+  ModulatorsView(Console& console, NumberField& numbers)
+      : console_(console), numbers_(numbers) {}
 
   // Each modulator's controls in the rows in view, in the toolkit window the
   // arrangement is drawn in, before its own item, so the pointer finds them
@@ -55,11 +57,10 @@ public:
   // Whether a slider's drag has a line it has not sent yet, so the window
   // draws the next frame, which sends it, without waiting for input.
   bool waiting() const { return drag_.waiting(); }
-  // The console has read the project after every line sent: a slider let go or
-  // typed into and a wave chosen show the view data again.
+  // The console has read the project after every line sent: a slider let go and a
+  // wave chosen show the view data again.
   void settle() {
     drag_.settle();
-    typedSent_.reset();
     waveSent_.reset();
   }
   const SliderDrag& drag() const { return drag_; }
@@ -83,9 +84,6 @@ private:
   void slider(const char* id, const std::string& what, const SliderTarget& target,
               const SliderScale& scale, double value, const std::string& units,
               const Area& at, const Shown& row, std::optional<double> playhead);
-  // The field open in a slider's place, at `at`: the number typed goes out in one
-  // line as it was typed, on Enter or a click elsewhere, unless a line runs.
-  void typing(const Area& at);
   void wave(const Area& at, const Shown& row);
   // Asks for the modulator's menu, opened where drawMenus() draws it.
   void askMenu(const Shown& row);
@@ -93,25 +91,10 @@ private:
   void pump();
 
   Console& console_;
+  // The field a slider double-clicked opens, and the number sent from it, shared
+  // with the mixer's faders.
+  NumberField& numbers_;
   SliderDrag drag_;
-  // A number being typed into a slider, until Enter or a click elsewhere sends
-  // it and Escape drops it, and whether that slider is in view this frame.
-  struct Typing {
-    SliderTarget target;
-    std::string text;
-    bool focus = true;
-    bool edited = false;
-  };
-  std::optional<Typing> typing_;
-  bool typingInView_ = false;
-  // A number typed and sent, shown until the project has been read after its
-  // line.
-  struct TypedSent {
-    SliderTarget target;
-    std::string word;
-    double value = 0;
-  };
-  std::optional<TypedSent> typedSent_;
   std::optional<LaneKey> menu_;
   // The modulator whose menu is open, or asked for, and its title.
   ModulatorKey menuModulator_;

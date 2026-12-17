@@ -8,6 +8,7 @@
 #include "Faders.h"
 #include "LaneEdits.h"
 #include "Layout.h"
+#include "NumberField.h"
 #include "ViewData.h"
 
 // The mixer's drawing code: each track's mute and solo buttons and its volume
@@ -16,12 +17,13 @@
 // playhead, and one with modulators the range they move it through. It draws
 // from the console's view data and changes the project only by lines handed
 // to the console: a button's line on its click, a fader's lines while it is
-// dragged, under one merge key for the drag.
+// dragged, under one merge key for the drag, or one when a value is typed into it.
 namespace daw_gui {
 
 class MixerView {
 public:
-  explicit MixerView(Console& console) : console_(console) {}
+  MixerView(Console& console, NumberField& numbers)
+      : console_(console), numbers_(numbers) {}
 
   // The controls in the headers of the rows in view, in the toolkit window and
   // at the arrangement the caller draws. `playhead` is where the playhead
@@ -50,8 +52,11 @@ private:
   void controls(const modular::daw::ViewData& view,
                 const modular::daw::TrackView& track, const MixerControls& at,
                 bool standing);
+  // A fader at `at`, the volume's standing in a strip: it shows its control, or,
+  // dragged or typed into, the value it sends. A double click opens it for typing, in
+  // a field at `field`, and the right button opens its control's menu.
   void fader(const modular::daw::TrackView& track, Fader which, const Area& at,
-             bool standing);
+             const Area& field, bool standing);
   void button(const char* label, bool on, unsigned colour, const Area& at,
               const std::string& line);
   // Sends the drag's next line when the console can take one.
@@ -60,6 +65,9 @@ private:
   void askMenu(modular::NodeId track, const char* control);
 
   Console& console_;
+  // The field a fader double-clicked opens, and the value sent from it, shared with
+  // the modulators' sliders.
+  NumberField& numbers_;
   FaderDrag drag_;
   Area pane_;
   std::optional<LaneKey> menu_;

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <limits>
 
+#include "Numbers.h"
+
 namespace daw_gui {
 
 namespace {
@@ -34,6 +36,12 @@ std::string oneDecimal(double value) {
   return text;
 }
 
+std::string lowerCase(std::string word) {
+  for (char& letter : word)
+    if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
+  return word;
+}
+
 // A value as a line writes it: "-inf" for silence, or its shortest form.
 std::string valueWord(double value) {
   return std::isinf(value) ? "-inf" : numberText(value);
@@ -51,12 +59,16 @@ double panValue(double pan) {
   return std::clamp(std::round(pan * 100.0) / 100.0, -1.0, 1.0) + 0.0;
 }
 
+std::string faderCommand(NodeId track, Fader fader) {
+  return (fader == Fader::Volume ? "track volume " : "track pan ") + idText(track) + ' ';
+}
+
 std::string volumeLine(NodeId track, double decibels) {
-  return "track volume " + idText(track) + ' ' + valueWord(volumeValue(decibels));
+  return faderCommand(track, Fader::Volume) + valueWord(volumeValue(decibels));
 }
 
 std::string panLine(NodeId track, double pan) {
-  return "track pan " + idText(track) + ' ' + valueWord(panValue(pan));
+  return faderCommand(track, Fader::Pan) + valueWord(panValue(pan));
 }
 
 std::string muteLine(NodeId track, bool on) {
@@ -83,6 +95,25 @@ std::string panText(double pan) {
   const long percent = std::lround(std::abs(value) * 100.0);
   if (percent == 0) return "C";
   return (value < 0 ? "L" : "R") + std::to_string(percent);
+}
+
+std::string openedText(Fader fader, double value) {
+  if (fader == Fader::Volume) return std::isinf(value) ? "-inf" : projectWord(value);
+  const std::string share = projectWord(std::abs(value) * 100.0);
+  if (share == "0") return "C";
+  return (value < 0 ? "L" : "R") + share;
+}
+
+std::string typedWord(Fader fader, const std::string& typed) {
+  const std::string word = lowerCase(typed);
+  if (fader == Fader::Volume) return word == "-inf" ? word : typed;
+  if (word == "c") return "0";
+  if (word.empty() || (word[0] != 'l' && word[0] != 'r')) return typed;
+  const std::string share = trimmed(word.substr(1));
+  // The hundredths as one number, so 33.3 of them are 0.333 exactly.
+  const auto pan = share.starts_with('-') ? std::nullopt : numberIn(share + "e-2");
+  if (!pan) return typed;
+  return exactText(word[0] == 'l' ? -*pan : *pan);
 }
 
 std::optional<double> trackLevel(const ViewData& view, NodeId track) {
