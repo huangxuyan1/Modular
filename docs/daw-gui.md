@@ -14,17 +14,18 @@ skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the m
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
 the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window), 16
 (the replay of them all), 19 and 24 (a value typed into a modulator's slider or a
-fader) and 20 (points by a double click, no rows for an instrument's own controllers). The window opens, plays, seeks, loops, sets the tempo, saves, opens
-and bounces, adds, renames, reorders, resounds and removes tracks, makes, imports,
-moves, trims, splits, copies, renames and removes clips by mouse, writes and edits notes
-in the piano roll and a clip's pedal and other controllers in the lane under it, undoes
-and redoes, sets each track's volume, pan, mute and solo with meters to watch, draws a
-lane for any of a track's controls, adds, shapes and removes its modulators, its faders
-moving with their lanes as the song plays, sets, moves and removes time signatures under
-the ruler, its bars following them everywhere, and draws the tempo in a lane below them.
-The spec's claim, that the window drives the DAW system through command text alone and
-holds nothing the graph does not, is [checked by tests](#the-claim) that run on every
-build, and closed in the [roadmap](roadmap.md) on the user's tries.
+fader) and 20 (points by a double click, no rows for an instrument's own controllers).
+The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
+renames, reorders, resounds and removes tracks, makes, imports, moves, trims, splits,
+copies, renames and removes clips by mouse, writes and edits notes in the piano roll and
+a clip's pedal and other controllers in the lane under it, undoes and redoes, sets each
+track's volume, pan, mute and solo with meters to watch, draws a lane for any of a
+track's controls, adds, shapes and removes its modulators, its faders moving with their
+lanes as the song plays, sets, moves and removes time signatures under the ruler, its
+bars following them everywhere, and draws the tempo in a lane below them. The spec's
+claim, that the window drives the DAW system through command text alone and holds
+nothing the graph does not, is [checked by tests](#the-claim) that run on every build,
+and closed in the [roadmap](roadmap.md) on the user's tries.
 
 ## Starting it
 
@@ -1094,7 +1095,8 @@ in `Selection` the selected track or clips, the box that selects clips and the o
 line removing what is selected, in `ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
 the pointer and the split and copy lines, in `Faders` the mixer's lines, a fader's
 drag as one gesture, what a fader opens for typing with and what its line says for what
-was typed, the meters' scale and where the controls lie in a header and a strip, in `LoopRegion` the loop's band and handles in the loop strip, the ruler's press
+was typed, the meters' scale and where the controls lie in a header and a strip, in
+`LoopRegion` the loop's band and handles in the loop strip, the ruler's press
 taking the playhead or a handle, and the `seek` and `loop` lines, in `Layout` the
 bottom pane's height, fold and splitter, and in `PianoRoll` keys and beats to pixels
 and back, the zoom buttons, the octaves' names, the snap,
@@ -1223,7 +1225,8 @@ in CTest beside the purity check, on every platform.
   holding its value until it settles, or ending at once when it sent nothing; a pressed
   fader showing the project's value until it has one to send; what a fader opens for
   typing with, off its steps and at silence, and the word its line takes for what was
-  typed, each side of a pan, its centre and each hundredth back again; a meter's level, fill and readout while
+  typed, each side of a pan, its centre and each hundredth back again; a meter's level,
+  fill and readout while
   playing and at rest; which tracks are heard under mute and solo; and where the
   controls lie in a header and a strip.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
