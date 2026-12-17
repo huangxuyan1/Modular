@@ -92,8 +92,7 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   const ImGuiID item = ImGui::GetID(id);
   if (numbers_.openOn(item)) {
     if (standing) {
-      // The field lies across the fader's head, over the meter beside it, so a
-      // longer number shows whole.
+      // Its frame stays, and the field lies over its head and the meter's.
       ImDrawList* draw = ImGui::GetWindowDrawList();
       draw->AddRectFilled(topLeft(at), bottomRight(at),
                           ImGui::GetColorU32(ImGuiCol_FrameBg));
@@ -107,10 +106,10 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   // until it is read back; else the lane's at the playhead while its lane plays, or
   // the hand-set one.
   const ControlView* control = controlNamed(track, volume ? "volume" : "pan");
-  const std::string command = faderCommand(track.id, which);
+  const std::string head = faderLine(track.id, which, "");
   double shown = volume ? track.volume : track.pan;
   if (drag_.shows(track.id, which)) shown = drag_.value();
-  else if (const auto* sent = numbers_.sent(command)) shown = sent->value;
+  else if (const auto* sent = numbers_.sent(head)) shown = sent->value;
   else if (control) shown = shownValue(*control, playhead_).value_or(shown);
   float value = static_cast<float>(volume ? std::max(shown, kFaderFloorDecibels) : shown);
   const float low = volume ? static_cast<float>(kFaderFloorDecibels) : -1.0f;
@@ -131,7 +130,7 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
       numbers_.open(item, openedText(which, shown),
-                    {command, [which](const std::string& typed) {
+                    {head, [which](const std::string& typed) {
                        return typedWord(which, typed);
                      }});
     else if (!console_.busy())
@@ -160,11 +159,7 @@ void MixerView::controls(const ViewData& view, const TrackView& track,
   // A track silenced by its mute or by another's solo has faint faders.
   const bool faint = !heard(view, track);
   if (faint) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, kSilencedAlpha);
-  // A standing fader is too narrow to type in: its field is as wide as its strip,
-  // as the pan fader is.
-  const Area field = standing ? Area{at.volume.x, at.volume.y, at.pan.width, at.pan.height}
-                              : at.volume;
-  fader(track, Fader::Volume, at.volume, field, standing);
+  fader(track, Fader::Volume, at.volume, at.volumeField, standing);
   fader(track, Fader::Pan, at.pan, at.pan, false);
   if (faint) ImGui::PopStyleVar();
   ImGui::PopID();

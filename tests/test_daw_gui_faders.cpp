@@ -120,7 +120,8 @@ TEST_CASE("a fader opens for typing with the value the project holds, as it read
   CHECK(openedText(Fader::Pan, -1e-12) == "C");
 }
 
-TEST_CASE("what is typed into a fader goes out as typed, a pan as it reads, as a number") {
+TEST_CASE("what is typed into a fader goes out as typed, a pan as it reads, as a "
+          "number") {
   using daw_gui::Fader;
   using daw_gui::typedWord;
   for (const char* words : {"-6.04", "0", "6", "7", "0,5", "loud", "inf", "-6 dB"})
@@ -326,6 +327,11 @@ TEST_CASE("a header's controls lie along the foot of its row, inside the header"
     CHECK(apart(controls.solo, controls.volume));
     CHECK(apart(controls.volume, controls.pan));
     CHECK(controls.volume.width > controls.pan.width);
+    // The volume is typed in its fader's place.
+    CHECK(controls.volumeField.x == controls.volume.x);
+    CHECK(controls.volumeField.y == controls.volume.y);
+    CHECK(controls.volumeField.width == controls.volume.width);
+    CHECK(controls.volumeField.height == controls.volume.height);
     CHECK(controls.pan.width > 20);
   }
   // Scrolled, they move with their row.
@@ -359,6 +365,11 @@ TEST_CASE("channel strips stand side by side, the volume fader beside the meter"
   CHECK(first.readout.y >= controls.volume.y + controls.volume.height);
   CHECK(first.readout.y + first.readout.height == doctest::Approx(350));
   CHECK(controls.volume.height > 100);
+  // The volume is typed across the strip, over its fader's head.
+  CHECK(inside(controls.volumeField, column));
+  CHECK(controls.volumeField.y == controls.volume.y);
+  CHECK(controls.volumeField.width == controls.pan.width);
+  CHECK(controls.volumeField.height == 20);
   // A pane too short for a fader gives it no negative height.
   const auto squeezed = daw_gui::stripAt(0, 0, 30, 0, 20);
   CHECK(squeezed.controls.volume.height == 0);

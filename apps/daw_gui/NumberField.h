@@ -23,47 +23,47 @@ bool pointerDragged();
 // number format.
 int sliderFlags(bool dragged);
 
-// The line a value typed into a slider or a fader goes out in: `command`, the line up
-// to the value ("track pan #4 "), which also names the slider or the fader wherever it
-// is drawn, then the word `word` gives for what was typed; with none, the text itself.
+// The line a value typed into a slider or a fader goes out in: `head`, the line up to
+// the value ("track pan #4 "), which also names the slider or the fader wherever it is
+// drawn, then the word `word` gives for what was typed; with none, the text itself.
 struct TypedLine {
-  std::string command;
+  std::string head;
   std::function<std::string(const std::string&)> word;
 };
 
 // The one field open in a slider's or a fader's place. Enter or a click elsewhere
-// sends what was typed, as the view data and the session read it; Escape, an empty
-// field and one left as it opened send nothing, nor does one whose slider leaves the
-// view. What the session refuses is its error.
+// sends what was typed; Escape, an empty field and one left as it opened send nothing,
+// nor does one that leaves the view. What the session refuses is its error.
 class NumberField {
 public:
   explicit NumberField(Console& console) : console_(console) {}
 
-  // The frame's start, before anything is drawn. A press elsewhere ends the typing
-  // here, so its line goes out before any the press could bring, whatever is drawn
-  // first; what is pressed then waits for that line, as for any other.
+  // Before any slider or fader of the frame is drawn, and all else that takes a press
+  // as it comes. A press elsewhere ends the typing here, so its line goes out before any
+  // the press could bring, whatever is drawn first; what is pressed then waits for that
+  // line, as for any other.
   void begin();
   // The frame's end: a field not drawn in it, or drawn out of sight, is dropped.
   void end();
   // The console has read the project after every line sent.
   void settle() { sent_.reset(); }
 
-  // Opens the field in place of the toolkit's item `control`, holding `text`, all of
-  // it selected.
-  void open(unsigned control, const std::string& text, TypedLine line);
+  // Opens the field in place of the toolkit's item with this id, holding `text`, all
+  // of it selected.
+  void open(unsigned item, const std::string& text, TypedLine line);
   // Whether it is open in that item's place, where draw() then draws it.
-  bool openOn(unsigned control) const { return open_ && open_->control == control; }
+  bool openOn(unsigned item) const { return open_ && open_->item == item; }
   void draw(const Area& at);
 
   // A value typed and sent, shown until settle() wherever its slider or fader is
   // drawn: the word sent and the number it is.
   struct Sent {
-    std::string command;
+    std::string head;
     std::string word;
     double value = 0;
   };
-  const Sent* sent(const std::string& command) const {
-    return sent_ && sent_->command == command ? &*sent_ : nullptr;
+  const Sent* sent(const std::string& head) const {
+    return sent_ && sent_->head == head ? &*sent_ : nullptr;
   }
 
 private:
@@ -71,7 +71,7 @@ private:
   void finish();
 
   struct Open {
-    unsigned control = 0;
+    unsigned item = 0;
     std::string text;
     TypedLine line;
     // Where it was last drawn; none until it has been.

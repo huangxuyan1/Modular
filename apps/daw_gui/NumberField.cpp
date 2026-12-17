@@ -34,8 +34,8 @@ void NumberField::end() {
   if (!inView_) open_.reset();
 }
 
-void NumberField::open(unsigned control, const std::string& text, TypedLine line) {
-  open_ = Open{control, text, std::move(line)};
+void NumberField::open(unsigned item, const std::string& text, TypedLine line) {
+  open_ = Open{item, text, std::move(line)};
   inView_ = true;
 }
 
@@ -72,10 +72,10 @@ void NumberField::finish() {
   const std::string typed = trimmed(done.text);
   if (!done.edited || typed.empty() || console_.busy()) return;
   const std::string word = done.line.word ? done.line.word(typed) : typed;
-  console_.send(done.line.command + word);
+  console_.send(done.line.head + word);
   // Only a number is shown in its place: a slider's text is the toolkit's format.
   if (const auto number = numberIn(word))
-    sent_ = Sent{done.line.command, word, *number};
+    sent_ = Sent{done.line.head, word, *number};
 }
 
 } // namespace daw_gui

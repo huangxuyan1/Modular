@@ -59,16 +59,17 @@ double panValue(double pan) {
   return std::clamp(std::round(pan * 100.0) / 100.0, -1.0, 1.0) + 0.0;
 }
 
-std::string faderCommand(NodeId track, Fader fader) {
-  return (fader == Fader::Volume ? "track volume " : "track pan ") + idText(track) + ' ';
+std::string faderLine(NodeId track, Fader fader, const std::string& word) {
+  return (fader == Fader::Volume ? "track volume " : "track pan ") + idText(track) +
+         ' ' + word;
 }
 
 std::string volumeLine(NodeId track, double decibels) {
-  return faderCommand(track, Fader::Volume) + valueWord(volumeValue(decibels));
+  return faderLine(track, Fader::Volume, valueWord(volumeValue(decibels)));
 }
 
 std::string panLine(NodeId track, double pan) {
-  return faderCommand(track, Fader::Pan) + valueWord(panValue(pan));
+  return faderLine(track, Fader::Pan, valueWord(panValue(pan)));
 }
 
 std::string muteLine(NodeId track, bool on) {
@@ -169,9 +170,7 @@ std::optional<std::string> FaderDrag::take() {
   if (!busy() || value_ == sent_) return std::nullopt;
   sent_ = value_;
   sentAny_ = true;
-  return gestureLine(
-      key_,
-      fader_ == Fader::Volume ? volumeLine(track_, value_) : panLine(track_, value_));
+  return gestureLine(key_, faderLine(track_, fader_, valueWord(value_)));
 }
 
 void FaderDrag::settle() {
@@ -194,6 +193,7 @@ MixerControls headerControls(const ArrangementView& view, std::size_t row, float
   const float faders = std::max(0.0f, headers.x + headers.width - gap - left - gap);
   const float volume = faders * kHeaderVolumeShare;
   controls.volume = {left, y, volume, line};
+  controls.volumeField = controls.volume;
   controls.pan = {left + volume + gap, y, faders - volume, line};
   return controls;
 }
@@ -219,6 +219,7 @@ StripAreas stripAt(float originX, float originY, float height, std::size_t index
   const float tall = std::max(0.0f, strip.readout.y - gap - y);
   const float fader = (width - gap) * kFaderShare;
   strip.controls.volume = {x, y, fader, tall};
+  strip.controls.volumeField = {x, y, width, line};
   strip.meter = {x + fader + gap, y, width - fader - gap, tall};
   return strip;
 }

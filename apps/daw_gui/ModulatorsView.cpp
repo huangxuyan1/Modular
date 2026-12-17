@@ -22,6 +22,7 @@ using modular::daw::ViewData;
 constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 // A modulator's header is drawn this much fainter than a track's.
 constexpr float kHeaderShade = 0.4f;
+
 ImVec2 topLeft(const Area& area) { return {area.x, area.y}; }
 ImVec2 bottomRight(const Area& area) {
   return {area.x + area.width, area.y + area.height};
@@ -100,15 +101,17 @@ void ModulatorsView::slider(const char* id, const std::string& what,
     numbers_.draw(at);
     return;
   }
-  const std::string command = sliderLine(target, "");
+  const std::string head = sliderLine(target, "");
   // Dragged, the value it sends, in the slider's steps; typed, the number sent
-  // until it is read back; else the one the project holds, as it stands.
+  // until it is read back, but for "-inf", a volume's alone; else the one the project
+  // holds, as it stands.
   double showing = value;
   std::string word;
   if (drag_.shows(target)) {
     showing = drag_.value();
     word = sliderWord(scale, showing);
-  } else if (const auto* typed = numbers_.sent(command)) {
+  } else if (const auto* typed = numbers_.sent(head);
+             typed && std::isfinite(typed->value)) {
     showing = typed->value;
     word = typed->word;
   } else {
@@ -127,7 +130,7 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers_.open(item, word, {command, nullptr});
+      numbers_.open(item, word, {head, nullptr});
     } else if (!console_.busy()) {
       drag_.press(target, scale, showing);
     }

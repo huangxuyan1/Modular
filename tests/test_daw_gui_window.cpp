@@ -5753,6 +5753,16 @@ TEST_CASE("a double click on a modulator's slider opens it for typing: the numbe
   });
   CHECK(inBraces(toolkit.frame(window), "depth -0.75") == 1);
 
+  // Silence is a volume's alone: a depth keeps reading what it did until it is refused.
+  open(at("pan", 1).depth);
+  toolkit.characters(window, "-inf");
+  mix.console.hold(true);
+  toolkit.key(window, ImGuiKey_Enter);
+  CHECK(inBraces(toolkit.frame(window), "depth -0.75") == 1);
+  mix.console.hold(false);
+  mix.finish();
+  CHECK(mix.console.entries().back().failed);
+
   // Typed over a lane that plays, it is a hand's: the lane is overridden.
   mix.run("lane add " + bass + " pan.mod1.depth");
   open(at("pan", 1).depth);
@@ -6112,6 +6122,43 @@ TEST_CASE("a press that ends the typing in a fader or a slider sends what was ty
       CHECK(contains(mix.sent().back(), ' ' + pressed.line));
       mix.run("undo");
     }
+}
+
+TEST_CASE("a click on Play that ends the typing in a fader or a slider sends what was "
+          "typed and plays") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  mix.openMixer();
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("mod add " + bass + " pan lfo");
+  const ImVec2 play = toolkit.find(window, "##transport", "Play");
+  const auto depth = modulatorAt(toolkit, window, mix.console, 0, "pan", 1).depth;
+  const auto faders = fadersOf(mix, 0);
+  const std::vector<std::pair<ImVec2, std::string>> places{
+      {faders[0].at(-50), "track volume " + bass + ' '},
+      {faders[2].at(-50), "track volume " + bass + ' '},
+      {across(depth, 0.1f), "set " + bass + " pan.mod1.depth "}};
+  for (const auto& [at, head] : places) {
+    CAPTURE(head);
+    pause(toolkit, window);
+    toolkit.doubleClick(window, at.x, at.y);
+    mix.finish();
+    toolkit.characters(window, "0.25");
+    const std::size_t before = mix.sent().size();
+    // A person's click outlasts the line: it has run by the frame after the press.
+    toolkit.move(window, play.x, play.y);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    toolkit.frame(window);
+    mix.console.finish();
+    toolkit.release(window);
+    mix.finish();
+    REQUIRE(mix.sent().size() == before + 2);
+    CHECK(mix.sent()[before] == head + "0.25");
+    CHECK(mix.sent().back() == "play");
+    mix.run("stop");
+    mix.run("undo");
+  }
 }
 
 TEST_CASE("a strip scrolled out of sight takes what was being typed in its fader along") {

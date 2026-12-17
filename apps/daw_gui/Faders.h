@@ -23,11 +23,11 @@ inline constexpr double kFaderTopDecibels = 6.0;
 // The two faders of a track.
 enum class Fader { Volume, Pan };
 
-// The line a fader sends up to its value, naming the track by id, "track volume #7 ",
-// which tells one fader from every other.
-std::string faderCommand(modular::NodeId track, Fader fader);
-// The lines the mixer's controls send, naming the track by id. A volume is
-// sent to a tenth of a decibel, silence at the fader's floor or below; a pan
+// The line setting a fader to a value as a line writes it, naming the track by id:
+// "track volume #7 -6.04".
+std::string faderLine(modular::NodeId track, Fader fader, const std::string& word);
+// The lines the mixer's controls send, naming the track by id. A drag sends a
+// volume to a tenth of a decibel, silence at the fader's floor or below, and a pan
 // to a hundredth.
 std::string volumeLine(modular::NodeId track, double decibels);
 std::string panLine(modular::NodeId track, double pan);
@@ -36,7 +36,7 @@ std::string soloLine(modular::NodeId track, bool on);
 // A line run as one step of undo with the others of its key (`gesture`).
 std::string gestureLine(const std::string& key, const std::string& line);
 
-// The values as a line sends them: a volume to a tenth of a decibel, minus
+// The values as a drag sends them: a volume to a tenth of a decibel, minus
 // infinity at the fader's floor or below; a pan to a hundredth within -1 to 1.
 double volumeValue(double decibels);
 double panValue(double pan);
@@ -47,9 +47,9 @@ std::string volumeText(double decibels);
 std::string decibelsText(double decibels);
 std::string panText(double pan);
 
-// What a fader opened for typing holds: the value the project holds, whatever steps
-// the fader is dragged in, in the words the fader reads it in: "-6.04", "-inf" for
-// silence; "L50.4", "C", "R25".
+// What a fader standing at a value opens for typing with: the value itself, whatever
+// steps the fader is dragged in, in the words the fader reads it in: "-6.04", "-inf"
+// for silence; "L50.4", "C", "R25".
 std::string openedText(Fader fader, double value);
 // The value's word in the fader's line for what was typed into it, with no space
 // around it. A pan is taken as a fader reads it, its side and a share of the way
@@ -121,9 +121,10 @@ private:
 };
 
 // Where a track's mixer controls lie: its mute and solo buttons and its volume
-// and pan faders.
+// and pan faders; and where the volume is typed once its fader is opened, as a pan is
+// in its fader's place.
 struct MixerControls {
-  Area mute, solo, volume, pan;
+  Area mute, solo, volume, pan, volumeField;
 };
 
 // In a track's header, along the foot of its row, below its name and
@@ -133,8 +134,9 @@ MixerControls headerControls(const ArrangementView& view, std::size_t row, float
 // A channel strip in the mixer pane, left to right from `origin`, for controls
 // `line` tall in a pane `height` tall: the track's name, the mute and solo
 // buttons, the pan fader, the volume fader standing beside the meter, and the
-// meter's readout at the foot. The song's strip, after the tracks', has the
-// name, the meter and the readout only.
+// meter's readout at the foot. The volume is typed across the strip, over the heads
+// of its fader and the meter, since the fader alone is too narrow. The song's strip,
+// after the tracks', has the name, the meter and the readout only.
 struct StripAreas {
   Area name;
   MixerControls controls;

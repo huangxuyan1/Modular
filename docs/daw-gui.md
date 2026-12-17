@@ -877,7 +877,8 @@ wheel or a sideways wheel.
   typed, in the header and in the strip. Typed over a lane that plays, it overrides the
   lane. Another fader or a modulator's slider pressed to end the typing stays where it
   is, since its press falls while that line runs ([Slow commands](#slow-commands)); with
-  nothing typed, the press is its own.
+  nothing typed, the press is its own. A button clicked to end it, such as **Play**, acts
+  on the release, after that line.
 - **Values.** The volume fader runs from -60 dB, which it sends as `-inf`, silence,
   to +6 dB, and sends to a tenth of a decibel; the pan fader from -1, full left, to
   1, and sends to a hundredth. A header shows them as `-6.0 dB` and `L50`, `C` or
@@ -1226,9 +1227,8 @@ in CTest beside the purity check, on every platform.
   fader showing the project's value until it has one to send; what a fader opens for
   typing with, off its steps and at silence, and the word its line takes for what was
   typed, each side of a pan, its centre and each hundredth back again; a meter's level,
-  fill and readout while
-  playing and at rest; which tracks are heard under mute and solo; and where the
-  controls lie in a header and a strip.
+  fill and readout while playing and at rest; which tracks are heard under mute and
+  solo; and where the controls lie in a header and a strip, and where a volume is typed.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
   takes them, a range keeping the switch; the loop shown, a bare timer's included;
   the band and handles in the loop strip at several scrolls and zooms; a press and
@@ -1394,13 +1394,13 @@ in CTest beside the purity check, on every platform.
   at its centre; Escape, an empty field and one left as it opened sending nothing, and
   what is no value or out of range refused and changing nothing; a track removed, or a
   strip scrolled out of sight, while its fader is open taking the field with it; a press
-  from any fader or modulator's slider being typed into onto any other sending what was
-  typed and moving nothing, or, with nothing typed, dragging as ever; the
-  mute and solo buttons of headers and strips sending their lines, solo leaving mute
-  alone; and, with a session stepped by hand, the meters' readouts following the levels
-  while playing, a strip's fader dragged while playing taking every line, and the
-  meters resting once stopped; and Ctrl+Z taking back a whole fader drag in one step
-  and Ctrl+Y bringing it back.
+  from any of two tracks' faders or a depth being typed into onto any other sending what
+  was typed and moving nothing, or, with nothing typed, dragging as ever, and a click on
+  **Play** that ends the typing playing after the line; the mute and solo buttons of
+  headers and strips sending their lines, solo leaving mute alone; and, with a session
+  stepped by hand, the meters' readouts following the levels while playing, a strip's
+  fader dragged while playing taking every line, and the meters resting once stopped;
+  and Ctrl+Z taking back a whole fader drag in one step and Ctrl+Y bringing it back.
   The ruler and the loop: a drag across the ruler moving the playhead drawn with
   nothing sent until one `seek` on release, the loop untouched; the same in the loop
   strip away from the handles, a click and Escape; a new project's end handle and then

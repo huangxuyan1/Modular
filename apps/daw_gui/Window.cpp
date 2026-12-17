@@ -368,9 +368,11 @@ void Window::draw() {
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   layout_ = layoutFrame(viewport->WorkSize.x, viewport->WorkSize.y,
                         ImGui::GetFrameHeight(), pane_);
-  numbers_.begin();
   keys();
   area("##transport", layout_.transport, [this] { drawTransport(); });
+  // After the transport bar, whose buttons are greyed while a line runs and would not
+  // hear a press that ends the typing; they act on the release.
+  numbers_.begin();
   area("##arrangement", layout_.middle, [this] { drawArrangement(); },
        ImGuiWindowFlags_NoScrollWithMouse);
   area("##bottom", layout_.bottom, [this] { drawBottomPane(); },

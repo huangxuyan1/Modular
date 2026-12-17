@@ -48,8 +48,9 @@ way".
       `tests/test_daw_gui_window.cpp`, "a press on a fader moves nothing until the
       pointer is dragged", "a double click on a fader opens it for typing: the value typed
       goes out in one line", "a press that ends the typing in a fader or a slider sends
-      what was typed and moves nothing, wherever it lands" and "a strip scrolled out of
-      sight takes what was being typed in its fader along".
+      what was typed and moves nothing, wherever it lands", "a click on Play that ends the
+      typing in a fader or a slider sends what was typed and plays" and "a strip scrolled
+      out of sight takes what was being typed in its fader along".
       *The window tests ran on the faders as they were: a press sent two lines and moved
       a volume from -6.04 to -46.5, and nothing opened. The core ones ran against
       stand-ins giving the old answers.*
@@ -78,9 +79,11 @@ Points the brief left open. The user has not seen them.
 - **No unit is typed.** `-3 dB` is the session's refusal, as it is in a depth's slider.
 - **A press that ends the typing moves nothing, between any two.** Ticket 19 had this by
   drawing the sliders before the headers, which cannot hold both ways nor reach the
-  strips. Now a press outside the field ends the typing at the frame's start, so its line
-  goes out before anything drawn can hear the press, which then waits for that line like
-  any other. With nothing typed there is no line, and the press is the fader's own.
+  strips. Now a press outside the field ends the typing before anything in the
+  arrangement or the panes is drawn, so its line goes out first and the press waits for
+  it like any other. With nothing typed there is no line, and the press is the fader's
+  own. The transport bar is drawn before that, so a click on **Play** that ends the
+  typing still plays, on its release: its buttons are greyed while a line runs.
 - **The standing fader's field lies across its strip,** over the top of the meter: the
   fader alone is about five characters wide.
 - **The value typed shows in the header and in the strip** until its line has run, as the
