@@ -71,6 +71,18 @@ inline bool onGrid(const TransportFollower& follower, std::uint64_t frame) {
 
 } // namespace modulator_detail
 
+// How long an LFO's cycle takes: `amount` beats or milliseconds. Declared
+// outside LfoNode, so its member defaults are there when LfoNode's own
+// declarations use them; LfoNode::Length names it.
+struct LfoLength {
+  enum class Unit : std::uint8_t { Beats, Milliseconds };
+  Unit unit = Unit::Beats;
+  double amount = 1.0;
+  static LfoLength beats(double amount) { return {Unit::Beats, amount}; }
+  static LfoLength milliseconds(double amount) { return {Unit::Milliseconds, amount}; }
+  bool operator==(const LfoLength&) const = default;
+};
+
 // A low-frequency oscillator. Its length, a setting, is how long a cycle
 // takes: a number of beats, so it follows the beat through every tempo, or a
 // number of milliseconds, so it keeps its own time. Its rate, a value input,
@@ -104,15 +116,8 @@ class LfoNode : public Node {
 public:
   enum class Wave : std::uint8_t { Sine, Triangle, Square, RisingSaw, FallingSaw };
 
-  // How long a cycle takes: `amount` beats or milliseconds.
-  struct Length {
-    enum class Unit : std::uint8_t { Beats, Milliseconds };
-    Unit unit = Unit::Beats;
-    double amount = 1.0;
-    static Length beats(double amount) { return {Unit::Beats, amount}; }
-    static Length milliseconds(double amount) { return {Unit::Milliseconds, amount}; }
-    bool operator==(const Length&) const = default;
-  };
+  // How long a cycle takes (LfoLength, above).
+  using Length = LfoLength;
 
   // The slowest and fastest rates it runs at, in cycles a length.
   static constexpr double kSlowest = 1.0 / 64.0;
