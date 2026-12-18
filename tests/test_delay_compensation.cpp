@@ -664,8 +664,8 @@ TEST_CASE("paths stay in line when the block size changes from one block to the 
                         held({{37, kFirstLevel}, {138, 0.5f}, {737, 0.75f}})) == -1);
 }
 
-TEST_CASE("a recompile that moves a delayed input onto another source starts its delay "
-          "empty") {
+TEST_CASE("a recompile that moves a delayed input onto another source starts its "
+          "delay empty") {
   constexpr std::uint64_t kSwap = 1009;
   constexpr std::uint64_t kShift = 5003; // the other source's signal, this far on
   for (const std::uint32_t block : kBlockSizes) {
@@ -696,7 +696,8 @@ TEST_CASE("a recompile that moves a delayed input onto another source starts its
   }
 }
 
-TEST_CASE("a delay that holds more in flight than its room loses nothing and keeps order") {
+TEST_CASE("a delay that holds more in flight than its room loses nothing and keeps "
+          "order") {
   for (const std::uint32_t block : kBlockSizes) {
     CAPTURE(block);
     Graph g;

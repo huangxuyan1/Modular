@@ -83,7 +83,8 @@ void EventDelay::takeOver(Delay& running) noexcept {
 
 ValueDelay::ValueDelay(const ValueSlot& source, std::uint64_t frames)
     : Delay(frames), source_(&source),
-      changes_(static_cast<std::size_t>(std::min<std::uint64_t>(frames, kMostValueRoom))) {
+      changes_(static_cast<std::size_t>(
+          std::min<std::uint64_t>(frames, kMostValueRoom))) {
   changes_.prepareSlots([](Change& change) { change.bytes.reserve(kValueBytes); });
   kept_.reserve(kValueBytes);
 }
