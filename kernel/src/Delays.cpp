@@ -84,8 +84,8 @@ void ValueDelay::run(std::uint64_t blockStart, std::uint32_t numFrames) {
   const std::uint64_t end = blockStart + numFrames;
   while (!changes_.empty() && changes_.front().due < end) {
     const Change& change = changes_.front();
-    out_.stepBytes(static_cast<std::uint32_t>(change.due - blockStart), change.bytes.data(),
-                   change.bytes.size());
+    const auto frame = static_cast<std::uint32_t>(change.due - blockStart);
+    out_.stepBytes(frame, change.bytes.data(), change.bytes.size());
     changes_.pop();
   }
 }

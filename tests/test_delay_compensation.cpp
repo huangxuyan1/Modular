@@ -5,8 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <iterator>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -90,8 +90,10 @@ struct Mark {
 // Marks as "frame:id" words, so a failure prints what was heard.
 std::string describe(const std::vector<Mark>& marks) {
   std::string text;
-  for (const Mark& m : marks)
-    text += (text.empty() ? "" : " ") + std::to_string(m.frame) + ":" + std::to_string(m.id);
+  for (const Mark& m : marks) {
+    if (!text.empty()) text += " ";
+    text += std::to_string(m.frame) + ":" + std::to_string(m.id);
+  }
   return text;
 }
 
@@ -168,8 +170,9 @@ private:
 };
 
 // Puts its audio input out `latency` frames later and reports that latency,
-// and reports a tail it is given, as a reverb would. It keeps all it has heard, by stream frame, so a latency changed while it runs
-// takes effect at its next block (a test node may allocate).
+// and reports a tail it is given, as a reverb would. It keeps all it has
+// heard, by stream frame, so a latency changed while it runs takes effect at
+// its next block (a test node may allocate).
 class Delaying : public Counted {
 public:
   Delaying(Graph& graph, std::uint32_t latency, std::uint32_t channels = 1)
@@ -249,12 +252,18 @@ private:
   std::vector<float> levels_; // [frame]
 };
 
-void render(Engine& engine, std::uint64_t frames, std::uint32_t block) {
-  for (std::uint64_t done = 0; done < frames;) {
-    const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(block, frames - done));
+// Renders `frames` in blocks of the given sizes, taken in turn.
+void render(Engine& engine, std::uint64_t frames, std::span<const std::uint32_t> sizes) {
+  for (std::uint64_t done = 0, next = 0; done < frames; ++next) {
+    const std::uint64_t size = sizes[next % sizes.size()];
+    const auto n = static_cast<std::uint32_t>(std::min(size, frames - done));
     engine.process(n);
     done += n;
   }
+}
+
+void render(Engine& engine, std::uint64_t frames, std::uint32_t block) {
+  render(engine, frames, std::span<const std::uint32_t>(&block, 1));
 }
 
 // The swap an app makes between two blocks: the next Engine is built from the
@@ -445,8 +454,8 @@ TEST_CASE("a path latency past ten seconds at the rate is refused, naming the no
     const NodeId outer = g.addNode<Supernode>();
     Graph& inner = static_cast<Supernode&>(g.node(outer)).inner();
     const auto late = place<Delaying>(inner, 480001);
-    CHECK(compileError(g) == "engine: node " + std::to_string(late.id) + " in supernode " +
-                                 std::to_string(outer) +
+    CHECK(compileError(g) == "engine: node " + std::to_string(late.id) +
+                                 " in supernode " + std::to_string(outer) +
                                  " makes a path latency of 480001 frames, past the "
                                  "480000 (10 s) allowed at this rate");
   }
@@ -505,8 +514,9 @@ TEST_CASE("a recompile after a latency changed carries every node, and only the 
     recompile(engine, g);
     render(*engine, kFrames - kSwap, block);
 
-    for (const Counted* node : std::initializer_list<const Counted*>{
-             source.node, changing.node, joinChanged.node, steady.node, joinSteady.node}) {
+    const std::initializer_list<const Counted*> everyNode = {
+        source.node, changing.node, joinChanged.node, steady.node, joinSteady.node};
+    for (const Counted* node : everyNode) {
       CHECK(node->prepared() == 1);
       CHECK(node->released() == 0);
     }
@@ -640,13 +650,7 @@ TEST_CASE("paths stay in line when the block size changes from one block to the 
   // Each block takes the next of the six sizes, so blocks begin on frames no
   // one size would cut.
   Engine engine(g, kRate, kMaxBlock);
-  std::size_t next = 0;
-  for (std::uint64_t done = 0; done < kFrames;) {
-    const std::uint32_t size = kBlockSizes[next++ % std::size(kBlockSizes)];
-    const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(size, kFrames - done));
-    engine.process(n);
-    done += n;
-  }
+  render(engine, kFrames, kBlockSizes);
 
   for (std::size_t input = 0; input < 3; ++input) {
     CAPTURE(input);

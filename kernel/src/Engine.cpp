@@ -376,7 +376,8 @@ Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
 
 Engine::Engine(Graph& graph, const PrepareInfo& info)
     : impl_(std::make_unique<Impl>()), maxBlockFrames_(info.maxBlockFrames) {
-  if (info.maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
+  if (info.maxBlockFrames == 0)
+    throw std::invalid_argument("engine: maxBlockFrames == 0");
   impl_->info = info;
   impl_->compile(graph);
 
@@ -490,10 +491,11 @@ std::uint64_t Engine::pathTail(const Node& node) const {
   // In topological order every source's sum is known before its consumers'.
   std::vector<std::uint64_t> tailInto(impl_->nodes.size(), 0);
   for (const std::size_t i : impl_->order) {
-    for (const auto& src : impl_->nodes[i].inputs)
-      if (src)
-        tailInto[i] = std::max(tailInto[i], tailInto[src->node] +
-                                                impl_->nodes[src->node].node->tailSamples());
+    for (const auto& src : impl_->nodes[i].inputs) {
+      if (!src) continue;
+      const std::uint64_t own = impl_->nodes[src->node].node->tailSamples();
+      tailInto[i] = std::max(tailInto[i], tailInto[src->node] + own);
+    }
     if (i == target) break;
   }
   return tailInto[target];
