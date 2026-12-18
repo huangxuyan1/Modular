@@ -1472,46 +1472,62 @@ TEST_CASE("an LFO in beats stays on the beat through a tempo lane, and one in "
 }
 
 TEST_CASE("an LFO in milliseconds sways at Play from a later bar, after a seek and on "
-          "every pass of a loop as the bounce sways there") {
+          "every pass of a loop as the bounce sways there, with a tempo lane and "
+          "without") {
   // 150 beats a minute, 19200 frames a beat: bar 3 starts on frame 153600 of
-  // the bounce and bar 4 on 230400. A note in each, so each is heard alone
-  // from where Play or a seek lands.
-  Song song("150", 4);
-  song.run("track mute Bass on");
-  song.run("clip new Keys 3 2 later");
-  song.run("note add Keys later 3 4 60");
-  song.run("note add Keys later 4 4 64");
-  song.run("mod add Keys pan lfo");
-  song.run("mod wave Keys pan 1 triangle");
-  song.run("set Keys pan.mod1.depth 1");
-  song.run("mod length Keys pan 1 350ms");
-  song.run("mod phase Keys pan 1 40");
-  const auto bounce = song.render();
-  song.run("seek 3");
-  song.run("play");
-  song.steps(100); // 50000 frames into bar 3
-  song.run("seek 4");
-  song.steps(100);
-  song.run("stop");
-  auto heard = *song.heard;
-  CHECK(apart(heard, 0, bounce, 153600, 50000) < 1e-6);
-  CHECK(apart(heard, 50000, bounce, 230400, 50000) < 1e-6);
-  // Bar 1 of the bounce, where the LFO is elsewhere in its wave, sways
-  // otherwise.
-  CHECK(apart(heard, 0, bounce, 0, 50000) > 0.01);
+  // the bounce and bar 4 on 230400, and a pass of a loop over bar 3 is 76800
+  // frames. Under a tempo lane held at 150 to bar 2 and at 100 from there,
+  // 28800 frames a beat, bar 3 starts on 192000 and bar 4 on 307200, and a
+  // pass is 115200. A note in each bar, so each is heard alone from where
+  // Play or a seek lands.
+  struct Case {
+    bool lane;
+    std::size_t bar3, bar4, pass;
+  };
+  for (const auto& each : {Case{false, 153600, 230400, 76800},
+                           Case{true, 192000, 307200, 115200}}) {
+    CAPTURE(each.lane);
+    Song song("150", 4);
+    song.run("track mute Bass on");
+    if (each.lane) {
+      song.run("lane add tempo");
+      song.run("point shape tempo 1 hold");
+      song.run("point add tempo 2 100 hold");
+    }
+    song.run("clip new Keys 3 2 later");
+    song.run("note add Keys later 3 4 60");
+    song.run("note add Keys later 4 4 64");
+    song.run("mod add Keys pan lfo");
+    song.run("mod wave Keys pan 1 triangle");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("mod length Keys pan 1 350ms");
+    song.run("mod phase Keys pan 1 40");
+    const auto bounce = song.render();
+    song.run("seek 3");
+    song.run("play");
+    song.steps(100); // 50000 frames into bar 3
+    song.run("seek 4");
+    song.steps(100);
+    song.run("stop");
+    auto heard = *song.heard;
+    CHECK(apart(heard, 0, bounce, each.bar3, 50000) < 1e-6);
+    CHECK(apart(heard, 50000, bounce, each.bar4, 50000) < 1e-6);
+    // Bar 1 of the bounce, where the LFO is elsewhere in its wave, sways
+    // otherwise.
+    CHECK(apart(heard, 0, bounce, 0, 50000) > 0.01);
 
-  // A loop over bar 3, 76800 frames a pass: every pass sways as the bounce
-  // does there.
-  song.heard->clear();
-  song.run("loop 3 4 on");
-  song.run("seek 3");
-  song.run("play");
-  while (song.heard->size() < 2 * 3 * 76800) song.steps(1);
-  song.run("stop");
-  heard = *song.heard;
-  for (std::size_t pass = 0; pass < 3; ++pass) {
-    CAPTURE(pass);
-    CHECK(apart(heard, pass * 76800, bounce, 153600, 76800) < 1e-6);
+    // A loop over bar 3: every pass sways as the bounce does there.
+    song.heard->clear();
+    song.run("loop 3 4 on");
+    song.run("seek 3");
+    song.run("play");
+    while (song.heard->size() < 2 * 3 * each.pass) song.steps(1);
+    song.run("stop");
+    heard = *song.heard;
+    for (std::size_t pass = 0; pass < 3; ++pass) {
+      CAPTURE(pass);
+      CHECK(apart(heard, pass * each.pass, bounce, each.bar3, each.pass) < 1e-6);
+    }
   }
 }
 

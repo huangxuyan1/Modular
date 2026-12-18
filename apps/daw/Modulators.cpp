@@ -42,17 +42,25 @@ const T& nodeAs(const Graph& graph, NodeId node) {
 const ControlKind kRate{"rate", "per length", LfoNode::kSlowest, LfoNode::kFastest,
                         1.0, false, UnitNode::None, nullptr};
 
-// A musician's lengths in beats, straight: each is also dotted and triplet.
-constexpr std::array<std::pair<double, const char*>, 8> kStraightLengths{{
-    {0.125, "1/8"}, {0.25, "1/4"}, {0.5, "1/2"}, {1.0, "1"},
-    {2.0, "2"}, {4.0, "4"}, {8.0, "8"}, {16.0, "16"}}};
-
-// The beats a straight length lasts dotted, "." after it, or as a triplet,
-// "t", or straight, nothing.
-double feltLength(double straight, char mark) {
-  if (mark == '.') return straight * 1.5;
-  if (mark == 't') return straight * 2.0 / 3.0;
-  return straight;
+// A musician's lengths in beats as `mod length` spells them: each of eight
+// straight, then dotted, half as long again, and triplet, two thirds as long.
+struct ListedLength {
+  std::string word;
+  double beats;
+};
+const std::vector<ListedLength>& listedLengths() {
+  static const std::vector<ListedLength> lengths = [] {
+    std::vector<ListedLength> made;
+    for (const auto& [beats, word] : std::array<std::pair<double, const char*>, 8>{{
+             {0.125, "1/8"}, {0.25, "1/4"}, {0.5, "1/2"}, {1.0, "1"},
+             {2.0, "2"}, {4.0, "4"}, {8.0, "8"}, {16.0, "16"}}}) {
+      made.push_back({word, beats});
+      made.push_back({std::string(word) + '.', beats * 1.5});
+      made.push_back({std::string(word) + 't', beats * 2.0 / 3.0});
+    }
+    return made;
+  }();
+  return lengths;
 }
 
 // A depth row for every units a control may have: each row of the table's
@@ -186,6 +194,26 @@ const Modulator& lfoNumbered(const Workspace& project, NodeId track,
                                 modulatorKindName(modulator.kind) + ", which has no " +
                                 what);
   return modulator;
+}
+
+// Sets one setting of the control's LFO numbered so, `what`, held in the
+// modulator's `held` and set on the node by `set`: a value change, through
+// the workspace's edit calls, and nothing when it holds the value already.
+template <class T, class Setter>
+bool setLfoSetting(Workspace& project, NodeId track, const Control& control,
+                   std::size_t number, const char* what, T Modulator::*held, T value,
+                   Setter set) {
+  const auto modulators = modulatorsOf(project, control);
+  const auto& modulator = lfoNumbered(project, track, control, modulators, number, what);
+  if (modulator.*held == value) return false;
+  const auto step = [set](T to) {
+    return [set, to](Graph& graph, NodeId node) {
+      (static_cast<LfoNode&>(graph.node(node)).*set)(to);
+    };
+  };
+  project.changeSetting(control.input.path, modulator.node, step(value),
+                        step(modulator.*held));
+  return true;
 }
 
 } // namespace
@@ -499,48 +527,26 @@ void removeModulators(Workspace& project, NodeId track, const Control& control,
 
 bool setWave(Workspace& project, NodeId track, const Control& control,
              std::size_t number, LfoNode::Wave wave) {
-  const auto modulators = modulatorsOf(project, control);
-  const auto& modulator =
-      lfoNumbered(project, track, control, modulators, number, "wave");
-  if (modulator.wave == wave) return false;
-  const auto step = [](LfoNode::Wave to) {
-    return [to](Graph& graph, NodeId node) {
-      static_cast<LfoNode&>(graph.node(node)).setWave(to);
-    };
-  };
-  project.changeSetting(control.input.path, modulator.node, step(wave),
-                        step(modulator.wave));
-  return true;
+  return setLfoSetting(project, track, control, number, "wave", &Modulator::wave, wave,
+                       &LfoNode::setWave);
 }
 
 std::optional<LfoNode::Length> lfoLengthNamed(std::string_view word) {
-  for (const auto& [beats, name] : kStraightLengths)
-    for (const char mark : {'\0', '.', 't'}) {
-      std::string spelled = name;
-      if (mark) spelled += mark;
-      if (word == spelled) return LfoNode::Length::beats(feltLength(beats, mark));
-    }
-  // Milliseconds: a plain decimal, digits first and no exponent, then "ms".
-  if (word.size() < 3 || !word.ends_with("ms") || word[0] < '0' || word[0] > '9')
-    return std::nullopt;
-  const auto number = word.substr(0, word.size() - 2);
-  double milliseconds = 0;
-  const auto end = number.data() + number.size();
-  const auto read =
-      std::from_chars(number.data(), end, milliseconds, std::chars_format::fixed);
-  const auto length = LfoNode::Length::milliseconds(milliseconds);
-  if (read.ec != std::errc{} || read.ptr != end || !LfoNode::validLength(length))
-    return std::nullopt;
+  for (const auto& listed : listedLengths())
+    if (word == listed.word) return LfoNode::Length::beats(listed.beats);
+  if (!word.ends_with("ms")) return std::nullopt;
+  const auto milliseconds = plainDecimal(word.substr(0, word.size() - 2));
+  if (!milliseconds) return std::nullopt;
+  const auto length = LfoNode::Length::milliseconds(*milliseconds);
+  if (!LfoNode::validLength(length)) return std::nullopt;
   return length;
 }
 
 std::string lfoLengthWord(const LfoNode::Length& length) {
   if (length.unit == LfoNode::Length::Unit::Milliseconds)
     return formatNumber(length.amount) + "ms";
-  for (const auto& [beats, name] : kStraightLengths)
-    for (const char mark : {'\0', '.', 't'})
-      if (feltLength(beats, mark) == length.amount)
-        return mark ? std::string(name) + mark : std::string(name);
+  for (const auto& listed : listedLengths())
+    if (listed.beats == length.amount) return listed.word;
   return formatNumber(length.amount);
 }
 
@@ -552,39 +558,19 @@ std::string lfoLengthText(const LfoNode::Length& length) {
 
 bool setLfoLength(Workspace& project, NodeId track, const Control& control,
                   std::size_t number, const LfoNode::Length& length) {
-  const auto modulators = modulatorsOf(project, control);
-  const auto& modulator =
-      lfoNumbered(project, track, control, modulators, number, "length");
   if (!LfoNode::validLength(length))
     throw std::invalid_argument("mod: " + std::string(kLfoLengths) + ": " +
                                 lfoLengthWord(length));
-  if (modulator.length == length) return false;
-  const auto step = [](LfoNode::Length to) {
-    return [to](Graph& graph, NodeId node) {
-      static_cast<LfoNode&>(graph.node(node)).setLength(to);
-    };
-  };
-  project.changeSetting(control.input.path, modulator.node, step(length),
-                        step(modulator.length));
-  return true;
+  return setLfoSetting(project, track, control, number, "length", &Modulator::length,
+                       length, &LfoNode::setLength);
 }
 
 bool setLfoPhase(Workspace& project, NodeId track, const Control& control,
                  std::size_t number, double degrees) {
-  const auto modulators = modulatorsOf(project, control);
-  const auto& modulator =
-      lfoNumbered(project, track, control, modulators, number, "phase");
   if (!LfoNode::validPhase(degrees))
     throw std::invalid_argument("mod: a phase is from 0 to 360 degrees");
-  if (modulator.phase == degrees) return false;
-  const auto step = [](double to) {
-    return [to](Graph& graph, NodeId node) {
-      static_cast<LfoNode&>(graph.node(node)).setPhase(to);
-    };
-  };
-  project.changeSetting(control.input.path, modulator.node, step(degrees),
-                        step(modulator.phase));
-  return true;
+  return setLfoSetting(project, track, control, number, "phase", &Modulator::phase,
+                       degrees, &LfoNode::setPhase);
 }
 
 const char* followerTimeName(FollowerTime time) {

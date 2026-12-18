@@ -530,7 +530,7 @@ using Length = LfoNode::Length;
 // Sine at a cycle count, for the tests below, which use a wave with no jump.
 double sineAt(double cycles) { return expectedSignal(LfoNode::Wave::Sine, cycles); }
 
-// How many seconds a cycle of 350 ms has passed in at a stream frame.
+// How many cycles of 350 ms pass in a number of seconds.
 double cyclesOf350(double seconds) { return seconds * 1000.0 / 350.0; }
 
 } // namespace

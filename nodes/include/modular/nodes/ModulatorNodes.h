@@ -149,6 +149,17 @@ public:
   double phase() const { return phase_; }
   void setPhase(double degrees) { phase_ = checkedPhase(degrees); }
 
+  // A length's unit as the codec and the DAW spell it, "beats" or "ms", and the
+  // unit a word names.
+  static const char* nameOf(Length::Unit unit) {
+    return unit == Length::Unit::Beats ? "beats" : "ms";
+  }
+  static std::optional<Length::Unit> unitNamed(std::string_view name) {
+    if (name == "beats") return Length::Unit::Beats;
+    if (name == "ms") return Length::Unit::Milliseconds;
+    return std::nullopt;
+  }
+
   // Whether it takes a length: from kShortestBeats to kLongestBeats beats, or
   // from kShortestMilliseconds to kLongestMilliseconds milliseconds.
   static bool validLength(Length length) {
@@ -235,8 +246,9 @@ public:
     const ValueView rate = ctx.valueIn(rate_);
     const ValueView depth = ctx.valueIn(depth_);
     const std::uint64_t start = ctx.blockStartFrame();
-    // The beats or the time at a frame, by a length's unit.
-    const auto counted = [&](Length::Unit unit, std::uint64_t frame) {
+    // The beats or the seconds at a frame, by a length's unit: what its speed
+    // counts cycles in.
+    const auto beatsOrSeconds = [&](Length::Unit unit, std::uint64_t frame) {
       return unit == Length::Unit::Beats ? follower_.beatAt(frame)
                                          : follower_.secondsAt(frame);
     };
@@ -248,25 +260,26 @@ public:
         const float r = rate.valueAt<float>(f);
         const float d = depth.valueAt<float>(f);
         const double speed = speedOf(length_, r);
-        const double at = counted(length_.unit, start + f);
+        const double clock = beatsOrSeconds(length_.unit, start + f);
         if (stretch.started && f == stretch.from) {
           // Started: the place is the beats or the time times the speed.
           runningSpeed_ = speed;
           runningUnit_ = length_.unit;
-          origin_ = at;
-          originPlace_ = at * runningSpeed_;
+          originClock_ = clock;
+          originPlace_ = clock * runningSpeed_;
         } else if (!onGrid(follower_, start + f) && acted_ && sameBits(r, rateRead_) &&
                    sameBits(d, depthRead_) && wave_ == waveActed_ &&
                    length_ == lengthActed_ && phase_ == phaseActed_) {
           continue; // nothing changed here, and it is no grid frame
         } else if (speed != runningSpeed_ || length_.unit != runningUnit_) {
           // The speed steps: the place reached goes on at the new speed.
-          originPlace_ += (counted(runningUnit_, start + f) - origin_) * runningSpeed_;
-          origin_ = at;
+          originPlace_ +=
+              (beatsOrSeconds(runningUnit_, start + f) - originClock_) * runningSpeed_;
+          originClock_ = clock;
           runningSpeed_ = speed;
           runningUnit_ = length_.unit;
         }
-        const double place = originPlace_ + (at - origin_) * runningSpeed_;
+        const double place = originPlace_ + (clock - originClock_) * runningSpeed_;
         written_ = output(signalAt(wave_, place, phase_), d);
         out.step(f, written_);
         rateRead_ = r;
@@ -307,7 +320,7 @@ private:
   double phaseActed_ = 0.0;
   double runningSpeed_ = 1.0;   // the speed it runs at, in its unit
   Length::Unit runningUnit_ = Length::Unit::Beats;
-  double origin_ = 0.0;         // the place at a beat or a time, from which it moves on
+  double originClock_ = 0.0; // the place at a beat or a second, from which it moves on
   double originPlace_ = 0.0;
 };
 

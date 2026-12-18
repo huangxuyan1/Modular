@@ -164,7 +164,7 @@ inline constexpr char kLfoLengths[] =
     "triplet (1/2t), or 10 to 60000 milliseconds (350ms)";
 // The word lfoLengthNamed reads for a length, "1/2." or "350ms". A length in
 // beats none of the list names, which only a file written elsewhere holds, is
-// its number of beats.
+// its number of beats to a thousandth, which lfoLengthNamed does not read.
 std::string lfoLengthWord(const nodes::LfoNode::Length& length);
 // How a reply and `controls` say a length: "1/2. beat", "2 beats", "350 ms".
 std::string lfoLengthText(const nodes::LfoNode::Length& length);

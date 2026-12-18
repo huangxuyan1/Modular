@@ -30,18 +30,6 @@ Control controlFor(const Workspace& project, NodeId track, const std::string& na
   return std::move(*control);
 }
 
-// A plain decimal and nothing else: digits first and no exponent, so no
-// "nan", "inf", "+1" or "1e3", and none too large for a double.
-std::optional<double> plainDecimal(const std::string& text) {
-  double value = 0;
-  const auto end = text.data() + text.size();
-  const auto read = std::from_chars(text.data(), end, value, std::chars_format::fixed);
-  if (text.empty() || text[0] < '0' || text[0] > '9' || read.ec != std::errc{} ||
-      read.ptr != end)
-    return std::nullopt;
-  return value;
-}
-
 // The modulator number a command names, or a refusal.
 std::size_t modulatorNumber(const std::string& word) {
   const auto number = wholeNumber<std::size_t>(word);

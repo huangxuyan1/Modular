@@ -183,8 +183,7 @@ std::vector<ModulatorView> modulatorViews(const Workspace& project,
     if (modulator.kind == ModulatorKind::Lfo) {
       shown.wave = nodes::LfoNode::nameOf(modulator.wave);
       shown.rate = name + ".rate";
-      shown.lengthUnit =
-          modulator.length.unit == nodes::LfoNode::Length::Unit::Beats ? "beats" : "ms";
+      shown.lengthUnit = nodes::LfoNode::nameOf(modulator.length.unit);
       shown.length = modulator.length.amount;
       shown.lengthWord = lfoLengthWord(modulator.length);
       shown.phase = modulator.phase;

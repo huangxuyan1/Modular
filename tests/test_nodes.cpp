@@ -2633,3 +2633,73 @@ TEST_CASE("with no tempo line a loop node passes the timer's time, and after a w
     CHECK(std::get<3>(seen[2]) == 0.5 + 12000 / 48000.0);
   }
 }
+
+TEST_CASE("a seek or a wrap far along a long tempo ramp says the time framesToBeat "
+          "gives, to the bit") {
+  // From 60 up to 200 beats a minute over 64 beats, then held: tens of
+  // thousands of the line's steps, so the walk to beat 40 is charted.
+  const std::vector<LinePoint> line{tempoAt(0.0, 60.0),
+                                    tempoAt(64.0, 200.0, LineShape::Hold)};
+  const auto at = [&](double beat) {
+    return framesToBeat(line, 120.0, beat, 48000) / 48000;
+  };
+  for (const std::uint32_t block : {64u, 509u}) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto loop = place<LoopNode>(graph, 40.0, 40.5, true);
+    loop->setTempoLine(line);
+    const auto log = place<TimeLog>(graph);
+    graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    timer->setPosition(63.75);
+    timer->play();
+    render(engine, 1000, block);
+    timer->setPosition(39.0);
+    render(engine, 200000, block);
+    std::vector<TimeRec> starts;
+    for (const auto& seen : log->seen)
+      if (std::get<1>(seen) == Kind::PlayFrom) starts.push_back(seen);
+    REQUIRE(starts.size() >= 3);
+    CHECK(std::get<2>(starts[0]) == 63.75);
+    CHECK(std::get<3>(starts[0]) == at(63.75));
+    CHECK(std::get<2>(starts[1]) == 39.0);
+    CHECK(std::get<3>(starts[1]) == at(39.0));
+    for (std::size_t i = 2; i < starts.size(); ++i) {
+      CAPTURE(i);
+      CHECK(std::get<2>(starts[i]) == 40.0);
+      CHECK(std::get<3>(starts[i]) == at(40.0));
+    }
+    CHECK(at(63.75) > 30.0);
+  }
+}
+
+TEST_CASE("a tempo line switched off goes on saying the time it counted, to the next "
+          "play-from") {
+  // At 60 to beat 2, then 120, the timer's tempo: Play at beat 4 hears the
+  // timer's tempo, but its time is 2 + 1 = 3 seconds, not the timer's 2.
+  Graph graph;
+  const auto timer = place<TimerNode>(graph, 120.0);
+  const auto loop = place<LoopNode>(graph, 0.0, 100.0, false);
+  loop->setTempoLine({tempoAt(0.0, 60.0, LineShape::Hold),
+                      tempoAt(2.0, 120.0, LineShape::Hold)});
+  const auto log = place<TimeLog>(graph);
+  graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+  graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+  Engine engine(graph, 48000, 64);
+  timer->setPosition(4.0);
+  timer->play();
+  render(engine, 6400, 64);
+  loop->setTempoLineOn(false); // the tempo heard does not change: nothing is sent
+  render(engine, 9600, 64);
+  timer->announce();
+  render(engine, 12800, 64);
+  timer->setPosition(4.0); // the timer's time again
+  render(engine, 16000, 64);
+  const auto& seen = log->seen;
+  REQUIRE(seen.size() == 3);
+  CHECK(seen[0] == TimeRec{0, Kind::PlayFrom, 4.0, 3.0});
+  CHECK(seen[1] == TimeRec{9600, Kind::Place, 4.0 + 9600 / 24000.0, 3.0 + 0.2});
+  CHECK(seen[2] == TimeRec{12800, Kind::PlayFrom, 4.0, 2.0});
+}

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "Modulators.h"
 #include "Project.h"
 
 namespace modular::daw {
@@ -114,11 +115,10 @@ std::string controlValueText(const ControlView& control) {
 
 namespace {
 
-// How `controls` says an LFO's length: "1/2. beat", "2 beats", "350 ms", as
-// lfoLengthText (Modulators.h) does.
+// How `controls` says an LFO's length, as a reply does (lfoLengthText).
 std::string lengthText(const ModulatorView& lfo) {
-  if (lfo.lengthUnit == "ms") return formatNumber(lfo.length) + " ms";
-  return lfo.lengthWord + (lfo.length > 1.0 ? " beats" : " beat");
+  const auto unit = nodes::LfoNode::unitNamed(lfo.lengthUnit);
+  return lfoLengthText({unit.value_or(nodes::LfoNode::Length::Unit::Beats), lfo.length});
 }
 
 // "modulators none", or each modulator by number with its kind and settings:

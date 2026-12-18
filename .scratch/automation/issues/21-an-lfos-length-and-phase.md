@@ -56,6 +56,51 @@ questions, and they answered "agree".
   carries a beat and a tempo and has room for more; the loop node, which plays the tempo
   lane, can work the seconds out as it does for the bounce's length (`framesToBeat`).
 
+**Decided by this ticket** (2026-12-18, with the user away; each is theirs to overturn)
+
+- **The rate stays a control, and counts cycles in each length.** `<control>.mod<n>.rate`
+  keeps its name, range (1/64 to 16) and resting value (1), and its units become `per
+  length`. The length is a setting of the LFO node, as its wave is, so choosing a length
+  does not set the rate. In beats the speed is the rate over the length in cycles per
+  beat; in time, the rate times 1000 over the milliseconds in cycles per second. A lane or
+  a modulator on the rate speeds the LFO up or slows it down by that factor, alike in both
+  units, so a lane holds across a switch between them and nothing is read again in new
+  units. *Why:* a rate in cycles per beat is exactly a rate in cycles a length of one beat,
+  so every LFO saved before opens one beat long with its own rate and bounces the same
+  bytes with no old reading kept in the node; and a factor never changes meaning between
+  beats and time, where a rate in each unit's own terms would make a lane wrong after a
+  switch. *Cost:* the rate is a second knob beside the length; `controls` shows it as
+  `1 per length`.
+- **The phase is a setting, not a control.** 0 to 360 degrees, `mod phase`; no lane. *Why:*
+  the user asked to adjust it, not move it; a phase that moves is a change of speed,
+  which the rate already gives, and ticket 22's curve stays a function of settings.
+- **A rate off the list.** An old project's LFO opens one beat long, always on the list,
+  and its old rate stays its rate, so `controls` shows `length 1 beat` and `rate 0.25 per
+  length`. A rate from a lane is a factor, never a length. A length in beats off the list
+  can only come from a file written elsewhere; it prints as its number of beats.
+- **Spelling.** `mod length <track> <control> <modulator> <length>`: in beats `1/8`,
+  `1/4`, `1/2`, `1`, `2`, `4`, `8`, `16`, then `.` for dotted (`1/2.`) or `t` for triplet
+  (`1/2t`); in time a plain decimal and `ms` (`350ms`), 10 to 60000. The unit of the
+  word switches the LFO between the beat and time. `mod phase <track> <control>
+  <modulator> <degrees>`, a plain decimal 0 to 360. Replies and `controls`: `length 1/2.
+  beat`, `length 2 beats`, `length 350 ms`, `phase 270 degrees`.
+- **The time since bar 1.** The transport anchor gains a fourth field, `seconds`, filling
+  its 32 bytes: the timeline's time at the anchor. The timer says it (beat times frames
+  per beat over the rate on a play-from, counted on by frames otherwise); the loop node
+  says it through its tempo line wherever the line plays or the node sent an anchor of its
+  own (`framesToBeat` over the rate, now allocation-free, with the wrap's time cached); a
+  follower counts on from a starting anchor by frames (`secondsAt`), so tempo anchors
+  leave it alone. Play at bar 9, a seek and every pass of a loop thus start an LFO in
+  milliseconds where the song from bar 1 has it, to within a frame and the tempo grid's
+  rounding. With a lane on the rate, Play starts the wave at the time times the rate
+  there, as an LFO in beats always has.
+- **Smaller choices.** A length change while playing keeps the place in the wave and
+  changes the speed, as a rate step does; a phase change moves the wave at once. The
+  node takes 1/16 to 64 beats and 10 to 60000 ms; the list falls inside. An LFO one beat long at
+  phase 0 saves `modular.lfo/1`, the old bytes; any other `modular.lfo/2`. The window
+  is unchanged: its rate slider reads `rate 1 per length`, and length and phase are set
+  only by typing `mod length` and `mod phase` in its console until ticket 22.
+
 **How other instruments do it.** Steinberg's Retrologue switches its LFO between a speed
 in Hz and note values, and its HALion adds dotted and triplet values. Apple's Logic
 effects free the rate or tie it to the tempo. (From summaries of their manuals, not the

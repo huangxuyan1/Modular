@@ -96,7 +96,9 @@ struct LaneView {
 //
 // An LFO's length: `lengthUnit` "beats", following the beat, or "ms", keeping
 // its own time (empty for any other), `length` in those units, and
-// `lengthWord` as `mod length` takes it, "1/2." or "350ms"; and its `phase` in
+// `lengthWord` as `mod length` takes it, "1/2." or "350ms" (a length in beats
+// none of the list names, which only a file written elsewhere holds, is its
+// number of beats, "0.3", which `mod length` does not take); and its `phase` in
 // degrees, from 0 to 360. Its rate counts cycles in each length, so at a rate
 // r its signal at the place p cycles, the beats or the seconds since beat 0
 // times its speed, is its wave's at p + phase / 360 (ModulatorNodes.h): the
