@@ -144,6 +144,17 @@ at `ab4d9b3`, with the user away; the hub session picked the ticket under their 
   added, so its link options are unchanged.
 - *By hand.* Nobody has tried it in the window; ticket 22 brings it there.
 
+**2026-12-18 — the web job.** CI's `web` job failed to compile: clang refuses a nested
+struct's member defaults in its enclosing class's own declarations, as
+`Length length = {}` in `LfoNode`'s constructor. `LfoLength` now sits beside the LFO
+and `LfoNode::Length` names it. emsdk 6.0.13's `em++`, the version CI pins, reproduced
+the error and then compiled every source this branch changes and every DAW source.
+`origin/main` was merged (PR 122). Native Debug, every target: `ctest -LE desktop` 37 of
+37. The `web` preset built every target here; its tests ran 21 of 33 passing, and every
+failure, in `authoring_tests` and the older-fixture tests as in this ticket's, is an
+open or save of a project whose linked soundfont is not found: a Windows host's paths
+under Node's raw file system, which CI's Linux host does not have.
+
 ## Review
 
 **2026-12-18, `/code-review`** over `origin/main...HEAD`, Standards and Spec in parallel
