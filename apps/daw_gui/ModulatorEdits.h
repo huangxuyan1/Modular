@@ -4,6 +4,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Arrangement.h"
@@ -90,6 +91,11 @@ std::vector<std::vector<ModulatorRow>> shownModulators(
     const modular::daw::ViewData& view, const std::set<modular::NodeId>& folded);
 // Whether the track has a modulator's row to show or fold.
 bool hasModulatorRows(const modular::daw::TrackView& track);
+// The modulator an instrument's control was built with, by its index among the
+// control's modulators: the first that follows the controller MIDI gives the
+// control, cc7 on `instrument.volume`. None for any other control, nor once that
+// modulation is removed and no other of that controller is left.
+std::optional<std::size_t> builtInModulator(const modular::daw::ControlView& control);
 
 // The track's control named so, or none.
 const modular::daw::ControlView* controlNamed(const modular::daw::TrackView& track,
@@ -193,8 +199,15 @@ std::string sliderLine(const SliderTarget& target, const std::string& word);
 // caller can send one; the value released is always sent last. Let go, it
 // still shows that value until settle(), once the project has been read after
 // its last line.
+//
+// The key is `<kind>-<track>-<n>`: "mod-7-3" for a modulator's row, whose drags
+// count from 1. Another set of sliders, such as the Device tab's, keys its drags by
+// a kind of its own, so no two of the window's drags share a key.
+inline constexpr char kModulatorDragKind[] = "mod";
 class SliderDrag {
 public:
+  explicit SliderDrag(std::string kind = kModulatorDragKind) : kind_(std::move(kind)) {}
+
   // A press on a slider showing `value`. Refused, and nothing changes, while
   // an earlier drag is busy().
   bool press(const SliderTarget& target, const SliderScale& scale, double value);
@@ -234,6 +247,7 @@ private:
   SliderScale scale_;
   double value_ = 0;
   double sent_ = 0;
+  std::string kind_;
   std::string key_;
   // Gestures started so far; each gets a key of its own.
   std::size_t gestures_ = 0;
