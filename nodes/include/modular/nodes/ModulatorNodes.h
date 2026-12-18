@@ -16,8 +16,8 @@
 #include "Payloads.h"
 #include "TransportFollower.h"
 
-// Nodes that move a value by themselves: an LFO that follows the beat, and an
-// envelope follower that hears audio. An app wires one's output into whatever
+// Nodes that move a value by themselves: an LFO that follows the beat or the
+// time, and an envelope follower that hears audio. An app wires one's output into whatever
 // value it moves, such as one input of a sum after a value source; nothing here
 // knows who reads it or why.
 //
@@ -32,8 +32,8 @@
 // Before any anchor, and while stopped, it holds what it last wrote: 0 before
 // its first.
 //
-// Execution state only (the follower, the phase, the envelope, what it last
-// wrote): nothing of it is saved. Settings are set between blocks, as every
+// Execution state only (the follower, the place in the wave, the envelope, what
+// it last wrote): nothing of it is saved. Settings are set between blocks, as every
 // setting is.
 
 namespace modular::nodes {
@@ -71,29 +71,64 @@ inline bool onGrid(const TransportFollower& follower, std::uint64_t frame) {
 
 } // namespace modulator_detail
 
-// A low-frequency oscillator that follows the beat. Its phase, in cycles, is
-// the beat times its rate: at an anchor that starts it following (Play, a
-// seek, a loop's wrap), it takes the beat it is given times the rate it reads
-// there, and from there moves on by the beats that pass times the rate it
-// reads. So a rate that steps changes the speed and not the place in the
-// wave, and a passage played from the same beat at the same rates moves alike
-// every time. A tempo anchor changes how fast beats pass, not the phase.
+// A low-frequency oscillator. Its length, a setting, is how long a cycle
+// takes: a number of beats, so it follows the beat through every tempo, or a
+// number of milliseconds, so it keeps its own time. Its rate, a value input,
+// counts the cycles in each length, so 1 is a cycle a length and 2 two; its
+// speed is the rate over the length, in cycles per beat or per second.
 //
-// Its signal runs from -1 to 1, by its wave, a setting: at the start of each
-// cycle a sine, a triangle and a square are at 0, 0 and 1 and rise or hold
-// through their first half; a rising saw runs from -1 up to 1 and a falling
-// saw from 1 down to -1 over the cycle. Its rate is in cycles per beat, held
-// from 1/64 to 16, and a non-number reads as 1. Its output is its signal times
-// its depth.
+// Its place in the wave, in cycles, is the beat, or in milliseconds the time
+// (TransportFollower::secondsAt), times that speed. At an anchor that starts
+// it following (Play, a seek, a loop's wrap) it takes the beat or the time it
+// is given times the speed it reads there, and from there moves on by the
+// beats or the time that pass times the speed it reads. So a speed that steps,
+// by its rate or by its length, changes how fast it moves and not where it is
+// in the wave, and a passage played from the same beat at the same speed moves
+// alike every time. A tempo anchor changes how fast beats pass, and so how
+// fast an LFO in beats moves; it changes neither the time nor an LFO in
+// milliseconds. The time an anchor gives is where its beat falls from beat 0
+// as the timeline plays (TransportAnchor::seconds), so in milliseconds Play,
+// a seek and every pass of a loop start the wave where it would be had the
+// timeline played from beat 0.
+//
+// Its signal runs from -1 to 1, by its wave, a setting, at its place plus its
+// phase, a setting in degrees from 0 to 360: at the start of each cycle a sine,
+// a triangle and a square are at 0, 0 and 1 and rise or hold through their
+// first half; a rising saw runs from -1 up to 1 and a falling saw from 1 down
+// to -1 over the cycle. Its rate is held from 1/64 to 16, and a non-number
+// reads as 1. Its output is its signal times its depth.
+//
+// A new LFO is one beat long at phase 0, and so moves as an LFO did before it
+// had a length: its rate was then in cycles per beat.
 class LfoNode : public Node {
 public:
   enum class Wave : std::uint8_t { Sine, Triangle, Square, RisingSaw, FallingSaw };
 
-  // The slowest and fastest rates it runs at, in cycles per beat.
+  // How long a cycle takes: `amount` beats or milliseconds.
+  struct Length {
+    enum class Unit : std::uint8_t { Beats, Milliseconds };
+    Unit unit = Unit::Beats;
+    double amount = 1.0;
+    static Length beats(double amount) { return {Unit::Beats, amount}; }
+    static Length milliseconds(double amount) { return {Unit::Milliseconds, amount}; }
+    bool operator==(const Length&) const = default;
+  };
+
+  // The slowest and fastest rates it runs at, in cycles a length.
   static constexpr double kSlowest = 1.0 / 64.0;
   static constexpr double kFastest = 16.0;
+  // The lengths it takes, in beats and in milliseconds.
+  static constexpr double kShortestBeats = 1.0 / 16.0;
+  static constexpr double kLongestBeats = 64.0;
+  static constexpr double kShortestMilliseconds = 10.0;
+  static constexpr double kLongestMilliseconds = 60000.0;
+  // A whole turn of the phase, in degrees.
+  static constexpr double kWholeTurn = 360.0;
 
-  explicit LfoNode(Graph& graph, Wave wave = Wave::Sine) : Node(graph), wave_(wave) {
+  explicit LfoNode(Graph& graph, Wave wave = Wave::Sine, Length length = {},
+                   double phase = 0.0)
+      : Node(graph), wave_(wave), length_(checkedLength(length)),
+        phase_(checkedPhase(phase)) {
     transport_ = addInput(PortType::event(subtype::Transport), "transport");
     rate_ = addInput(PortType::value(subtype::Float), "rate");
     depth_ = addInput(PortType::value(subtype::Float), "depth");
@@ -105,9 +140,27 @@ public:
   PortId depth() const { return depth_; }
   PortId out() const { return out_; }
 
+  // Between blocks, each taken from the next block's first frame. A length or
+  // a phase the LFO does not take throws, changing nothing.
   Wave wave() const { return wave_; }
-  // Between blocks: the wave is taken from the next block's first frame.
   void setWave(Wave wave) { wave_ = wave; }
+  Length length() const { return length_; }
+  void setLength(Length length) { length_ = checkedLength(length); }
+  double phase() const { return phase_; }
+  void setPhase(double degrees) { phase_ = checkedPhase(degrees); }
+
+  // Whether it takes a length: from kShortestBeats to kLongestBeats beats, or
+  // from kShortestMilliseconds to kLongestMilliseconds milliseconds.
+  static bool validLength(Length length) {
+    if (length.unit == Length::Unit::Beats)
+      return length.amount >= kShortestBeats && length.amount <= kLongestBeats;
+    return length.unit == Length::Unit::Milliseconds &&
+           length.amount >= kShortestMilliseconds && length.amount <= kLongestMilliseconds;
+  }
+  // Whether it takes a phase: from 0 to kWholeTurn degrees.
+  static bool validPhase(double degrees) {
+    return degrees >= 0.0 && degrees <= kWholeTurn;
+  }
 
   // A wave's name, "sine", "triangle", "square", "rising-saw" or
   // "falling-saw", and the wave a name names.
@@ -155,6 +208,19 @@ public:
     return std::clamp(static_cast<double>(rate), kSlowest, kFastest);
   }
 
+  // Its speed at a length for a rate read: cycles per beat, the held rate over
+  // the beats, or cycles per second, the held rate times 1000 over the
+  // milliseconds.
+  static double speedOf(Length length, float rate) {
+    if (length.unit == Length::Unit::Beats) return heldRate(rate) / length.amount;
+    return heldRate(rate) * 1000.0 / length.amount;
+  }
+
+  // The signal of a wave at a place in cycles turned on by a phase in degrees.
+  static double signalAt(Wave wave, double place, double phase) {
+    return signalOf(wave, place + phase / kWholeTurn);
+  }
+
   void prepare(const PrepareInfo& info) override {
     follower_.prepare(info.sampleRate);
     written_ = 0.0f;
@@ -168,6 +234,11 @@ public:
     const ValueView rate = ctx.valueIn(rate_);
     const ValueView depth = ctx.valueIn(depth_);
     const std::uint64_t start = ctx.blockStartFrame();
+    // The beats or the time at a frame, by a length's unit.
+    const auto counted = [&](Length::Unit unit, std::uint64_t frame) {
+      return unit == Length::Unit::Beats ? follower_.beatAt(frame)
+                                         : follower_.secondsAt(frame);
+    };
     follower_.walk(ctx.eventsIn(transport_), start, ctx.numFrames(),
                    [&](TransportFollower::Stretch stretch) {
       if (!follower_.following()) return;
@@ -175,45 +246,68 @@ public:
            f = nextCandidate(ctx, follower_, {rate_, depth_}, f, stretch.to)) {
         const float r = rate.valueAt<float>(f);
         const float d = depth.valueAt<float>(f);
-        const double beat = follower_.beatAt(start + f);
+        const double speed = speedOf(length_, r);
+        const double at = counted(length_.unit, start + f);
         if (stretch.started && f == stretch.from) {
-          // Started: the phase is the beat times the rate, from here.
-          runningRate_ = heldRate(r);
-          originBeat_ = beat;
-          originPhase_ = beat * runningRate_;
+          // Started: the place is the beats or the time times the speed.
+          runningSpeed_ = speed;
+          runningUnit_ = length_.unit;
+          origin_ = at;
+          originPlace_ = at * runningSpeed_;
         } else if (!onGrid(follower_, start + f) && acted_ && sameBits(r, rateRead_) &&
-                   sameBits(d, depthRead_) && wave_ == waveActed_) {
+                   sameBits(d, depthRead_) && wave_ == waveActed_ &&
+                   length_ == lengthActed_ && phase_ == phaseActed_) {
           continue; // nothing changed here, and it is no grid frame
-        } else if (heldRate(r) != runningRate_) {
-          // The rate steps: the phase reached goes on at the new rate.
-          originPhase_ += (beat - originBeat_) * runningRate_;
-          originBeat_ = beat;
-          runningRate_ = heldRate(r);
+        } else if (speed != runningSpeed_ || length_.unit != runningUnit_) {
+          // The speed steps: the place reached goes on at the new speed.
+          originPlace_ += (counted(runningUnit_, start + f) - origin_) * runningSpeed_;
+          origin_ = at;
+          runningSpeed_ = speed;
+          runningUnit_ = length_.unit;
         }
-        const double phase = originPhase_ + (beat - originBeat_) * runningRate_;
-        written_ = output(signalOf(wave_, phase), d);
+        const double place = originPlace_ + (at - origin_) * runningSpeed_;
+        written_ = output(signalAt(wave_, place, phase_), d);
         out.step(f, written_);
         rateRead_ = r;
         depthRead_ = d;
         waveActed_ = wave_;
+        lengthActed_ = length_;
+        phaseActed_ = phase_;
         acted_ = true;
       }
     });
   }
 
 private:
+  static Length checkedLength(Length length) {
+    if (!validLength(length))
+      throw std::invalid_argument(
+          "lfo: a length is from 1/16 to 64 beats or from 10 to 60000 ms");
+    return length;
+  }
+  static double checkedPhase(double degrees) {
+    if (!validPhase(degrees))
+      throw std::invalid_argument("lfo: a phase is from 0 to 360 degrees");
+    return degrees;
+  }
+
   PortId transport_ = kNoPort, rate_ = kNoPort, depth_ = kNoPort, out_ = kNoPort;
   Wave wave_;
+  Length length_;
+  double phase_;
   // Execution state.
   TransportFollower follower_;
   float written_ = 0.0f;           // what it last wrote
   bool acted_ = false;          // whether it has written since prepare()
   float rateRead_ = 0.0f;      // the rate and depth it last acted on, as read
   float depthRead_ = 0.0f;
-  Wave waveActed_ = Wave::Sine; // and the wave
-  double runningRate_ = 1.0;       // the rate it runs at, held
-  double originBeat_ = 0.0;     // the phase at a beat, from which it moves on
-  double originPhase_ = 0.0;
+  Wave waveActed_ = Wave::Sine; // and the settings
+  Length lengthActed_;
+  double phaseActed_ = 0.0;
+  double runningSpeed_ = 1.0;   // the speed it runs at, in its unit
+  Length::Unit runningUnit_ = Length::Unit::Beats;
+  double origin_ = 0.0;         // the place at a beat or a time, from which it moves on
+  double originPlace_ = 0.0;
 };
 
 // An envelope follower: its signal is the envelope of the largest sample

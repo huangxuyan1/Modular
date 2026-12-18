@@ -164,6 +164,7 @@ struct Rig {
                   nodeAt<StartProbe>(graph, probe).in);
   }
   PortId transportOut() { return nodeAt<LoopNode>(graph, loop).transportOut(); }
+  LoopNode& loopNode() { return nodeAt<LoopNode>(graph, loop); }
   void feed(PortId into, float start, std::vector<FloatStep> steps = {}) {
     const auto source = graph.addNode<StepSource>(start, std::move(steps));
     graph.connect(source, nodeAt<StepSource>(graph, source).out, modulator, into);
@@ -197,8 +198,8 @@ struct Rig {
 struct LfoRig : Rig {
   LfoRig(double tempo, LfoNode::Wave wave, float rate, float depth,
          std::vector<FloatStep> rateSteps = {}, std::vector<FloatStep> depthSteps = {},
-         double loopEnd = 0.0)
-      : Rig(tempo, 0.0, loopEnd > 0 ? loopEnd : 1000.0, loopEnd > 0) {
+         double loopEnd = 0.0, double loopStart = 0.0)
+      : Rig(tempo, loopStart, loopEnd > 0 ? loopEnd : 1000.0, loopEnd > 0) {
     modulator = graph.addNode<LfoNode>(wave);
     auto& lfo = nodeAt<LfoNode>(graph, modulator);
     graph.connect(loop, transportOut(), modulator, lfo.transport());
@@ -520,6 +521,294 @@ TEST_CASE("a wave set between blocks is taken from the next block's first frame,
   CHECK(std::all_of(none.begin(), none.end(), [](float value) { return value == 0.0f; }));
 }
 
+// --- the LFO's length and phase ------------------------------------------------------
+
+namespace {
+
+using Length = LfoNode::Length;
+
+// Sine at a cycle count, for the tests below, which use a wave with no jump.
+double sineAt(double cycles) { return expectedSignal(LfoNode::Wave::Sine, cycles); }
+
+// How many seconds a cycle of 350 ms has passed in at a stream frame.
+double cyclesOf350(double seconds) { return seconds * 1000.0 / 350.0; }
+
+} // namespace
+
+TEST_CASE("a new LFO is one beat long at phase 0, and writes what an LFO wrote before "
+          "it had a length") {
+  Graph graph;
+  const auto& lfo = nodeAt<LfoNode>(graph, graph.addNode<LfoNode>());
+  CHECK(lfo.length() == Length::beats(1.0));
+  CHECK(lfo.length().unit == Length::Unit::Beats);
+  CHECK(lfo.phase() == 0.0);
+  // The rate counts cycles in each length: one beat long, 0.25 is a cycle
+  // every four beats, the phase the beat times the rate, bit for bit.
+  LfoRig quarter(120.0, LfoNode::Wave::Sine, 0.25f, 1.0f);
+  LfoRig fourBeats(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  fourBeats.lfo().setLength(Length::beats(4.0));
+  const auto trace = quarter.run(64, 30011);
+  CHECK(fourBeats.run(64, 30011) == trace);
+  checkOnGrid(trace, 0, 30011,
+              [](std::uint64_t frame) { return sineAt(frame / 24000.0 * 0.25); });
+}
+
+TEST_CASE("in beats, the length is how many beats a cycle takes, and it stays on the beat "
+          "through a tempo change") {
+  // A dotted half beat, 0.75 of a beat, at 120 beats a minute and then at 90
+  // from frame 30000: 24000 frames a beat, then 32000.
+  constexpr std::uint64_t kChange = 30000, kLast = 70000;
+  const auto beatAt = [](std::uint64_t frame) {
+    if (frame < kChange) return frame / 24000.0;
+    return kChange / 24000.0 + static_cast<double>(frame - kChange) / 32000.0;
+  };
+  const std::vector<Change> slower{
+      {kChange, [](TimerNode& timer) { timer.setTempo(90.0); }}};
+  for (const float rate : {1.0f, 2.0f}) {
+    CAPTURE(rate);
+    LfoRig rig(120.0, LfoNode::Wave::Sine, rate, 1.0f);
+    rig.lfo().setLength(Length::beats(0.75));
+    const auto trace = rig.run(64, kLast, slower);
+    checkOnGrid(trace, 0, kLast, [&](std::uint64_t frame) {
+      return sineAt(beatAt(frame) / 0.75 * rate);
+    });
+    sameAtEveryBlockSize(
+        [&](std::uint32_t block) { return rig.run(block, kLast, slower); });
+  }
+  // Each length of a musician's list, straight, dotted and triplet.
+  for (const double straight : {0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0})
+    for (const double length : {straight, straight * 1.5, straight * 2.0 / 3.0}) {
+      CAPTURE(length);
+      LfoRig rig(133.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+      rig.lfo().setLength(Length::beats(length));
+      const double perBeat = kRate * 60.0 / 133.0;
+      checkOnGrid(rig.run(97, 9001), 0, 9001, [&](std::uint64_t frame) {
+        return sineAt(frame / perBeat / length);
+      });
+    }
+}
+
+TEST_CASE("in milliseconds, the length is a cycle's time, and a tempo change does not "
+          "alter it") {
+  // 350 ms is 16800 frames at 48 kHz, at 120, then 90, then 200 beats a minute.
+  constexpr std::uint64_t kSlower = 30000, kFaster = 50000, kLast = 70000;
+  const std::vector<Change> tempos{
+      {kSlower, [](TimerNode& timer) { timer.setTempo(90.0); }},
+      {kFaster, [](TimerNode& timer) { timer.setTempo(200.0); }}};
+  for (const float rate : {1.0f, 0.5f}) {
+    CAPTURE(rate);
+    LfoRig rig(120.0, LfoNode::Wave::Sine, rate, 1.0f);
+    rig.lfo().setLength(Length::milliseconds(350.0));
+    CHECK(rig.lfo().length().unit == Length::Unit::Milliseconds);
+    const auto trace = rig.run(64, kLast, tempos);
+    checkOnGrid(trace, 0, kLast,
+                [&](std::uint64_t frame) { return sineAt(frame / 16800.0 * rate); });
+    sameAtEveryBlockSize(
+        [&](std::uint32_t block) { return rig.run(block, kLast, tempos); });
+  }
+}
+
+TEST_CASE("in milliseconds, Play at a later beat and a seek start the wave where it would "
+          "be had the song played from bar 1") {
+  // 120 beats a minute: beat 32 is 16 seconds after beat 0, beat 6.5 is 3.25.
+  constexpr std::uint64_t kSeek = 20011, kLast = 40000;
+  const std::vector<Change> changes{
+      {0, [](TimerNode& timer) { timer.setPosition(32.0); }},
+      {kSeek, [](TimerNode& timer) { timer.setPosition(6.5); }}};
+  LfoRig rig(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  rig.lfo().setLength(Length::milliseconds(350.0));
+  const auto trace = rig.run(64, kLast, changes);
+  CHECK(rig.starts() == std::vector<std::uint64_t>{0, kSeek});
+  checkOnGrid(trace, 0, kSeek, [](std::uint64_t frame) {
+    return sineAt(cyclesOf350(16.0 + frame / kRate));
+  });
+  checkOnGrid(trace, kSeek, kLast, [](std::uint64_t frame) {
+    return sineAt(cyclesOf350(3.25 + (frame - kSeek) / kRate));
+  });
+  sameAtEveryBlockSize(
+      [&](std::uint32_t block) { return rig.run(block, kLast, changes); });
+
+  // And the song played from bar 1 is there when it reaches beat 6.5, frame
+  // 156000, a grid frame.
+  const auto fromBar1 = rig.run(509, 156000 + 9600);
+  const auto fromBeat = rig.run(509, 9600, {{0, [](TimerNode& timer) {
+                                               timer.setPosition(6.5);
+                                             }}});
+  for (std::uint64_t frame = 0; frame < 9600; frame += kGrid) {
+    CAPTURE(frame);
+    CHECK(fromBeat[frame] ==
+          doctest::Approx(fromBar1[156000 + frame]).epsilon(1e-6).scale(1.0));
+  }
+}
+
+TEST_CASE("in milliseconds over a tempo line, Play at a later beat starts the wave where "
+          "it would be had the song played from bar 1") {
+  // Held at 120 to beat 2, then at 60: beat 4 is 1 + 2 = 3 seconds after beat 0.
+  // The timer's own tempo, 133, is not heard.
+  const std::vector<Change> fromBeat4{
+      {0, [](TimerNode& timer) { timer.setPosition(4.0); }}};
+  LfoRig held(133.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  held.loopNode().setTempoLine({{0.0, 120.0, LineShape::Hold},
+                                {2.0, 60.0, LineShape::Hold}});
+  held.lfo().setLength(Length::milliseconds(350.0));
+  checkOnGrid(held.run(64, 30000, fromBeat4), 0, 30000, [](std::uint64_t frame) {
+    return sineAt(cyclesOf350(3.0 + frame / kRate));
+  });
+  sameAtEveryBlockSize(
+      [&](std::uint32_t block) { return held.run(block, 20011, fromBeat4); });
+  // Played from bar 1, the LFO is at each frame's time.
+  checkOnGrid(held.run(97, 200000), 0, 200000,
+              [](std::uint64_t frame) { return sineAt(cyclesOf350(frame / kRate)); });
+
+  // A straight ramp from 120 down to 60 over four beats, then held: Play at
+  // beat 4 starts where bar 1's frames put beat 4, as the loop node plays the
+  // line (framesToBeat).
+  const std::vector<LinePoint> ramp{{0.0, 120.0, LineShape::Straight},
+                                    {4.0, 60.0, LineShape::Hold}};
+  LfoRig ramped(133.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  ramped.loopNode().setTempoLine(ramp);
+  ramped.lfo().setLength(Length::milliseconds(350.0));
+  const double beat4 = framesToBeat(ramp, 133.0, 4.0, kRate) / kRate;
+  // About 4 ln 2 seconds, the ramp's time.
+  CHECK(beat4 == doctest::Approx(4.0 * std::log(2.0)).epsilon(1e-3));
+  checkOnGrid(ramped.run(64, 30000, fromBeat4), 0, 30000, [&](std::uint64_t frame) {
+    return sineAt(cyclesOf350(beat4 + frame / kRate));
+  });
+}
+
+TEST_CASE("in milliseconds, every pass of a loop starts the wave where it would be had "
+          "the song played from bar 1") {
+  // A loop from beat 2 to 3.3 at 120: each wrap plays from beat 2, one second
+  // after beat 0; a pass is 31200 frames, the first 79200.
+  LfoRig rig(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f, {}, {}, 3.3, 2.0);
+  rig.lfo().setLength(Length::milliseconds(350.0));
+  constexpr std::uint64_t kLast = 79200 + 3 * 31200 + 101;
+  const auto trace = rig.run(97, kLast);
+  const auto starts = rig.starts();
+  REQUIRE(starts == std::vector<std::uint64_t>{0, 79200, 110400, 141600, 172800});
+  checkOnGrid(trace, 0, 79200,
+              [](std::uint64_t frame) { return sineAt(cyclesOf350(frame / kRate)); });
+  for (std::size_t pass = 1; pass < starts.size(); ++pass) {
+    CAPTURE(pass);
+    const auto from = starts[pass];
+    const auto to = std::min<std::uint64_t>(from + 31200, kLast);
+    checkOnGrid(trace, from, to, [&](std::uint64_t frame) {
+      return sineAt(cyclesOf350(1.0 + (frame - from) / kRate));
+    });
+  }
+  for (std::size_t pass = 2; pass + 1 < starts.size(); ++pass)
+    CHECK(std::equal(trace.begin() + 79200, trace.begin() + 110400,
+                     trace.begin() + static_cast<std::ptrdiff_t>(starts[pass])));
+  sameAtEveryBlockSize([&](std::uint32_t block) { return rig.run(block, 120011); });
+}
+
+TEST_CASE("the phase moves the wave along its cycle, in beats and in milliseconds") {
+  const std::vector<std::pair<Length, double>> lengths{
+      {Length::beats(1.0), 24000.0},
+      {Length::beats(0.5), 12000.0},
+      {Length::milliseconds(350.0), 16800.0}};
+  for (const auto& each : lengths) {
+    const Length length = each.first;
+    const double perCycle = each.second; // frames
+    for (const double degrees : {0.0, 90.0, 180.0, 270.0, 360.0, 33.3}) {
+      CAPTURE(length.amount);
+      CAPTURE(degrees);
+      LfoRig rig(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+      rig.lfo().setLength(length);
+      rig.lfo().setPhase(degrees);
+      CHECK(rig.lfo().phase() == degrees);
+      const auto trace = rig.run(64, 20000);
+      checkOnGrid(trace, 0, 20000, [&](std::uint64_t frame) {
+        return sineAt(frame / perCycle + degrees / 360.0);
+      });
+    }
+  }
+  // A pan's sway that starts from the left: a sine a quarter turn short of a
+  // whole one starts at -1; a square half a turn on starts low.
+  LfoRig left(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  left.lfo().setPhase(270.0);
+  CHECK(left.run(64, 64)[0] == doctest::Approx(-1.0));
+  LfoRig low(120.0, LfoNode::Wave::Square, 1.0f, 1.0f);
+  low.lfo().setPhase(180.0);
+  const auto square = low.run(64, 24000);
+  CHECK(square[0] == -1.0f);
+  CHECK(square[12000] == 1.0f);
+}
+
+TEST_CASE("a length, a phase or a unit set between blocks is taken from the next block's "
+          "first frame, a length without a jump in the wave") {
+  // One beat long at 120, then half a beat at 4800, a quarter turn on at
+  // 9600, 350 ms at 14400 and a quarter beat at 19200.
+  const auto cycles = [](std::uint64_t f) {
+    const double frame = static_cast<double>(f);
+    if (f < 4800) return frame / 24000;
+    if (f < 14400) return 0.2 + (frame - 4800) / 12000;
+    if (f < 19200) return 1.0 + (frame - 14400) / 16800;
+    return 1.0 + 4800.0 / 16800 + (frame - 19200) / 6000;
+  };
+  const auto expected = [&](std::uint64_t f) {
+    return sineAt(cycles(f) + (f < 9600 ? 0.0 : 0.25));
+  };
+  LfoRig rig(120.0, LfoNode::Wave::Sine, 1.0f, 1.0f);
+  const std::vector<Change> changes{
+      {4800, [&](TimerNode&) { rig.lfo().setLength(Length::beats(0.5)); }},
+      {9600, [&](TimerNode&) { rig.lfo().setPhase(90.0); }},
+      {14400, [&](TimerNode&) { rig.lfo().setLength(Length::milliseconds(350.0)); }},
+      {19200, [&](TimerNode&) { rig.lfo().setLength(Length::beats(0.25)); }}};
+  const auto reset = [&] {
+    rig.lfo().setLength(Length::beats(1.0));
+    rig.lfo().setPhase(0.0);
+  };
+  reset();
+  const auto trace = rig.run(100, 24000, changes);
+  checkOnGrid(trace, 0, 24000, expected);
+  // A length that changes keeps the wave where it was: no jump at 4800,
+  // 14400 or 19200; the phase jumps a quarter of a cycle at 9600.
+  for (const std::uint64_t at : {4800u, 14400u, 19200u})
+    CHECK(std::abs(trace[at] - trace[at - kGrid]) < 0.06f);
+  CHECK(trace[9600] == doctest::Approx(expected(9600)));
+  sameAtEveryBlockSize([&](std::uint32_t block) {
+    reset();
+    return rig.run(block, 24000, changes);
+  });
+}
+
+TEST_CASE("the LFO refuses a length or a phase it cannot take, changing nothing") {
+  Graph graph;
+  auto& lfo = nodeAt<LfoNode>(graph, graph.addNode<LfoNode>());
+  lfo.setLength(Length::milliseconds(350.0));
+  lfo.setPhase(45.0);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const auto& bad :
+       {Length::beats(0.0), Length::beats(-1.0), Length::beats(1.0 / 32),
+        Length::beats(64.5), Length::beats(nan), Length::beats(inf),
+        Length::milliseconds(0.0), Length::milliseconds(9.99),
+        Length::milliseconds(60000.5), Length::milliseconds(nan),
+        Length::milliseconds(-350.0)}) {
+    CAPTURE(bad.amount);
+    CHECK_FALSE(LfoNode::validLength(bad));
+    CHECK_THROWS_AS(lfo.setLength(bad), std::invalid_argument);
+    CHECK(lfo.length() == Length::milliseconds(350.0));
+  }
+  for (const double bad : {-0.1, 360.1, nan, inf, -inf}) {
+    CAPTURE(bad);
+    CHECK_FALSE(LfoNode::validPhase(bad));
+    CHECK_THROWS_AS(lfo.setPhase(bad), std::invalid_argument);
+    CHECK(lfo.phase() == 45.0);
+  }
+  for (const auto& good : {Length::beats(1.0 / 16), Length::beats(64.0),
+                           Length::milliseconds(10.0), Length::milliseconds(60000.0)}) {
+    CHECK(LfoNode::validLength(good));
+    lfo.setLength(good);
+    CHECK(lfo.length() == good);
+  }
+  for (const double good : {0.0, 360.0, 0.5}) {
+    lfo.setPhase(good);
+    CHECK(lfo.phase() == good);
+  }
+}
+
 // --- the envelope follower ---------------------------------------------------------
 
 namespace {
@@ -834,6 +1123,82 @@ TEST_CASE("a reopened LFO and follower play as the authored ones") {
   CHECK(first.second != std::vector<float>(first.second.size(), 0.0f));
 }
 
+TEST_CASE("an LFO saves its length and phase as version 2, and one beat long at phase 0 "
+          "as version 1") {
+  ModulatorGraph authored;
+  auto& lfo = nodeAt<LfoNode>(authored.workspace.graph(), authored.lfo);
+  const auto record = [&](const std::string& text) {
+    const auto at = text.find("NODE " + std::to_string(authored.lfo) + " ");
+    REQUIRE(at != std::string::npos);
+    return text.substr(at, text.find("CONTENT", at) - at);
+  };
+  const auto nodeOf = [&](Workspace& workspace) -> const LfoNode& {
+    return nodeAt<LfoNode>(workspace.graph(), authored.lfo);
+  };
+  lfo.setLength(Length::milliseconds(350.0));
+  lfo.setPhase(90.0);
+  auto text = saved(authored.workspace);
+  CHECK(record(text) == "NODE " + std::to_string(authored.lfo) +
+                            " \"modular.lfo/2\"\nSETTINGS \"falling-saw ms 350 90\"\n");
+  auto reopened = reopen(text);
+  CHECK(nodeOf(reopened).wave() == LfoNode::Wave::FallingSaw);
+  CHECK(nodeOf(reopened).length() == Length::milliseconds(350.0));
+  CHECK(nodeOf(reopened).phase() == 90.0);
+  CHECK(saved(reopened) == text);
+
+  // A length and a phase saved exactly.
+  lfo.setLength(Length::beats(16.0 * 2.0 / 3.0));
+  lfo.setPhase(0.1 + 0.2);
+  text = saved(authored.workspace);
+  CHECK(record(text).find("\"modular.lfo/2\"\nSETTINGS \"falling-saw beats ") !=
+        std::string::npos);
+  reopened = reopen(text);
+  CHECK(nodeOf(reopened).length() == Length::beats(16.0 * 2.0 / 3.0));
+  CHECK(nodeOf(reopened).phase() == 0.1 + 0.2);
+  CHECK(saved(reopened) == text);
+
+  // Back to one beat at phase 0, it saves the bytes an LFO saved before.
+  lfo.setLength(Length::beats(1.0));
+  lfo.setPhase(0.0);
+  CHECK(record(saved(authored.workspace)) ==
+        "NODE " + std::to_string(authored.lfo) +
+            " \"modular.lfo/1\"\nSETTINGS \"falling-saw\"\n");
+  lfo.setPhase(45.0);
+  CHECK(record(saved(authored.workspace)).find("\"modular.lfo/2\"\nSETTINGS "
+                                                "\"falling-saw beats 1 45\"\n") !=
+        std::string::npos);
+}
+
+TEST_CASE("a reopened LFO in milliseconds at a phase plays as the authored one") {
+  const auto play = [](Workspace& workspace, NodeId timer, NodeId id) {
+    auto& graph = workspace.graph();
+    const auto depth = graph.addNode<StepSource>(0.5f);
+    const auto rate = graph.addNode<StepSource>(3.0f);
+    auto& lfo = nodeAt<LfoNode>(graph, id);
+    graph.connect(depth, nodeAt<StepSource>(graph, depth).out, id, lfo.depth());
+    graph.connect(rate, nodeAt<StepSource>(graph, rate).out, id, lfo.rate());
+    const auto trace = graph.addNode<Trace>();
+    graph.connect(id, lfo.out(), trace, nodeAt<Trace>(graph, trace).in);
+    Engine engine(graph, kRate, 97);
+    nodeAt<TimerNode>(graph, timer).setPosition(5.5);
+    nodeAt<TimerNode>(graph, timer).play();
+    runTo(engine, 97, 6001);
+    return nodeAt<Trace>(graph, trace).seen;
+  };
+  ModulatorGraph authored;
+  auto& lfo = nodeAt<LfoNode>(authored.workspace.graph(), authored.lfo);
+  lfo.setLength(Length::milliseconds(123.25));
+  lfo.setPhase(200.0);
+  auto reopened = reopen(saved(authored.workspace));
+  const auto first = play(authored.workspace, authored.timer, authored.lfo);
+  CHECK(play(reopened, authored.timer, authored.lfo) == first);
+  // At 133 beats a minute, beat 5.5 is 5.5 * 60 / 133 seconds after beat 0.
+  CHECK(first[0] == doctest::Approx(0.5 * expectedSignal(
+                                              LfoNode::Wave::FallingSaw,
+                                              5.5 * 60 / 133.0 * 3 * 1000 / 123.25 +
+                                                  200.0 / 360)));
+}
+
 TEST_CASE("the modulators' codecs refuse malformed content and change nothing") {
   ModulatorGraph authored;
   const auto text = saved(authored.workspace);
@@ -842,6 +1207,24 @@ TEST_CASE("the modulators' codecs refuse malformed content and change nothing") 
     refusesAndKeeps(withContent(text, authored.lfo, settings), [] {});
   }
   refusesAndKeeps(withContent(text, authored.lfo, "sine", "x"), [] {});
+  // Version 1 holds the wave alone.
+  refusesAndKeeps(withContent(text, authored.lfo, "sine beats 1 0"), [] {});
+  // Version 2: a wave, a unit, a length and a phase the LFO takes, and nothing
+  // more.
+  nodeAt<LfoNode>(authored.workspace.graph(), authored.lfo).setPhase(30.0);
+  const auto second = saved(authored.workspace);
+  REQUIRE(second.find("\"modular.lfo/2\"") != std::string::npos);
+  CHECK_NOTHROW(reopen(withContent(second, authored.lfo, "square ms 10 360")));
+  for (const auto& settings :
+       {"", "sine", "sine beats", "sine beats 1", "sine beats 1 0 0", "saw beats 1 0",
+        "sine bars 1 0", "sine Beats 1 0", "sine beats 0 0", "sine beats 65 0",
+        "sine beats 1/2 0", "sine ms 9 0", "sine ms 60001 0", "sine ms 350ms 0",
+        "sine beats nan 0", "sine beats inf 0", "sine beats 1 -1", "sine beats 1 361",
+        "sine beats 1 nan", "sine beats 1 x"}) {
+    CAPTURE(settings);
+    refusesAndKeeps(withContent(second, authored.lfo, settings), [] {});
+  }
+  refusesAndKeeps(withContent(second, authored.lfo, "sine beats 1 30", "x"), [] {});
   for (const auto& settings :
        {"", "3", "3 2.5", "3 2.5 1 4", "0 10 150", "3 -1 150", "3 10 10001", "3 nan 150",
         "3 10 inf", "x 10 150", "3 10ms 150", "-3 10 150"}) {

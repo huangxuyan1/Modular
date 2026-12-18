@@ -2497,3 +2497,138 @@ TEST_CASE("a tempo line switched off passes every anchor through unchanged, as n
     CHECK(log->seen == sent);
   }
 }
+
+// --- the time an anchor says --------------------------------------------------------
+
+namespace {
+
+// (stream frame, kind, beat, seconds) of each anchor in arrival order.
+using TimeRec = std::tuple<std::uint64_t, Kind, double, double>;
+
+class TimeLog : public Node {
+public:
+  explicit TimeLog(Graph& graph) : Node(graph) {
+    in = addInput(PortType::event(subtype::Transport), "transport");
+  }
+  void process(ProcessContext& ctx) override {
+    for (const Event& e : ctx.eventsIn(in)) {
+      const auto anchor = e.as<TransportAnchor>();
+      seen.push_back({ctx.blockStartFrame() + e.offset, anchor.kind, anchor.beat,
+                      anchor.seconds});
+    }
+  }
+  PortId in;
+  std::vector<TimeRec> seen;
+};
+
+// The time a beat falls at from beat 0 at a tempo, as the timer works it out.
+double secondsAtTempo(double beat, double tempo) {
+  return beat * framesPerBeat(48000, tempo) / 48000;
+}
+
+} // namespace
+
+TEST_CASE("an anchor made with three fields says no time") {
+  const TransportAnchor anchor{Kind::PlayFrom, 2.0, 120.0};
+  CHECK(std::isnan(anchor.seconds));
+  CHECK(sizeof(TransportAnchor) <= Event::kInlineBytes);
+}
+
+TEST_CASE("a timer's play-from says the time from beat 0 at its tempo, and its other "
+          "anchors that time counted on by frames") {
+  for (const std::uint32_t block : {7u, 64u, 331u}) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto log = place<TimeLog>(graph);
+    graph.connect(timer.id, timer->transport(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->setPosition(3.0);
+    timer->play();
+    render(engine, 12101, block);
+    timer->setTempo(133.0); // the time goes on: 12000 frames after 1.5 seconds
+    render(engine, 20011, block);
+    timer->announce();
+    render(engine, 30011, block);
+    timer->setPosition(8.25); // a jump: 8.25 beats at 133
+    render(engine, 40009, block);
+    timer->stop();
+    render(engine, 50000, block);
+    const double jumped = secondsAtTempo(8.25, 133.0);
+    REQUIRE(log->seen.size() == 5);
+    CHECK(log->seen[0] == TimeRec{101, Kind::PlayFrom, 3.0, 1.5});
+    CHECK(log->seen[1] == TimeRec{12101, Kind::Tempo, 3.5, 1.5 + 12000 / 48000.0});
+    CHECK(std::get<3>(log->seen[2]) == 1.5 + 19910 / 48000.0);
+    CHECK(log->seen[3] == TimeRec{30011, Kind::PlayFrom, 8.25, jumped});
+    CHECK(std::get<1>(log->seen[4]) == Kind::Stop);
+    CHECK(std::get<3>(log->seen[4]) == jumped + 9998 / 48000.0);
+  }
+}
+
+TEST_CASE("a loop node says the time through its tempo line, on every anchor it sends") {
+  // Held at 120 to beat 2, then at 60: beat 2 is one second after beat 0, and
+  // beat 4 three. The timer counts at 133, which is not heard.
+  const std::vector<LinePoint> line{tempoAt(0.0, 120.0, LineShape::Hold),
+                                    tempoAt(2.0, 60.0, LineShape::Hold)};
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 133.0);
+    const auto loop = place<LoopNode>(graph, 2.0, 3.0, false);
+    loop->setTempoLine(line);
+    const auto log = place<TimeLog>(graph);
+    graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->play();
+    // Beat 2 at 48000 frames after the play-from; then on at 60.
+    render(engine, 60101, block);
+    timer->setPosition(4.0);
+    render(engine, 70101, block);
+    timer->announce();
+    render(engine, 80101, block);
+    loop->setOn(true); // the range is behind the beat heard: no wrap
+    timer->setPosition(2.5);
+    render(engine, 90101, block); // a wrap at beat 3, 24000 frames on
+    render(engine, 130000, block);
+    timer->stop();
+    render(engine, 140000, block);
+    const auto& seen = log->seen;
+    REQUIRE(seen.size() == 7);
+    CHECK(seen[0] == TimeRec{101, Kind::PlayFrom, 0.0, 0.0});
+    CHECK(seen[1] == TimeRec{48101, Kind::Tempo, 2.0, 1.0});
+    CHECK(seen[2] == TimeRec{60101, Kind::PlayFrom, 4.0, 3.0});
+    CHECK(seen[3] == TimeRec{70101, Kind::Place, std::get<2>(seen[3]), 3.0 + 10000 / 48000.0});
+    CHECK(seen[4] == TimeRec{80101, Kind::PlayFrom, 2.5, 1.5});
+    CHECK(seen[5] == TimeRec{104101, Kind::PlayFrom, 2.0, 1.0});
+    CHECK(std::get<1>(seen[6]) == Kind::Stop);
+    CHECK(std::get<3>(seen[6]) == 1.0 + (130000 - 104101) / 48000.0);
+  }
+}
+
+TEST_CASE("with no tempo line a loop node passes the timer's time, and after a wrap says "
+          "the time from there") {
+  for (const std::uint32_t block : kBlocks) {
+    CAPTURE(block);
+    Graph graph;
+    const auto timer = place<TimerNode>(graph, 120.0);
+    const auto loop = place<LoopNode>(graph, 1.0, 2.0, true);
+    const auto log = place<TimeLog>(graph);
+    graph.connect(timer.id, timer->transport(), loop.id, loop->transportIn());
+    graph.connect(loop.id, loop->transportOut(), log.id, log->in);
+    Engine engine(graph, 48000, block);
+    render(engine, 101, block);
+    timer->play();
+    render(engine, 60101, block); // wraps at beat 2, frame 48101
+    timer->setTempo(90.0);
+    render(engine, 70000, block);
+    const auto& seen = log->seen;
+    REQUIRE(seen.size() == 3);
+    CHECK(seen[0] == TimeRec{101, Kind::PlayFrom, 0.0, 0.0});
+    CHECK(seen[1] == TimeRec{48101, Kind::PlayFrom, 1.0, 0.5});
+    CHECK(std::get<1>(seen[2]) == Kind::Tempo);
+    CHECK(std::get<3>(seen[2]) == 0.5 + 12000 / 48000.0);
+  }
+}
