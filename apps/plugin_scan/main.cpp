@@ -43,7 +43,7 @@ void neverAsk() {
 
 int wmain(int argc, wchar_t** argv) {
   neverAsk();
-  if (argc != 4) return 2;
+  if (argc != 4) return modular::nodes::kPluginScanMisused;
   // Plugins may use COM on the thread that makes them, as they may in an app.
   const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
   const auto format = std::filesystem::path(argv[1]).u8string();
@@ -56,7 +56,7 @@ int wmain(int argc, wchar_t** argv) {
 #else
 
 int main(int argc, char** argv) {
-  if (argc != 4) return 2;
+  if (argc != 4) return modular::nodes::kPluginScanMisused;
   return modular::nodes::scanPluginBundle(argv[1], argv[2], argv[3]);
 }
 

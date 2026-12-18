@@ -633,27 +633,29 @@ public:
 
   std::uint64_t dropped() const noexcept override { return dropped_; }
 
-  // VST3 says no more than this: the controls make a view of the plugin's own window
+  // VST3 tells no more than this: the controls make a view of the plugin's own window
   // to ask, which is put away unopened.
-  bool hasOwnWindow() override {
-    IPtr<Steinberg::IPlugView> view =
-        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
-    return view &&
-           view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) == kResultTrue;
-  }
+  bool hasOwnWindow() override { return ownView() != nullptr; }
 
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) override {
-    IPtr<Steinberg::IPlugView> view =
-        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
-    if (!view ||
-        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
-      return nullptr;
+    IPtr<Steinberg::IPlugView> view = ownView();
+    if (!view) return nullptr;
     auto window = std::make_unique<OwnWindow>(std::move(view), library_);
     if (!parent || !window->attach(parent)) return nullptr;
     return window;
   }
 
 private:
+  // A view of the plugin's own window that opens in a Windows window, if it has one.
+  IPtr<Steinberg::IPlugView> ownView() {
+    IPtr<Steinberg::IPlugView> view =
+        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
+    if (!view ||
+        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
+      return nullptr;
+    return view;
+  }
+
   static constexpr std::size_t kReservedQueues = 16;
 
   bool isMain(sv::BusDirection direction, int32 index) {

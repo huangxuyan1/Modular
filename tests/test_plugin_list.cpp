@@ -83,7 +83,7 @@ public:
   }
 
   // Bundles as a test names them: their paths in the plugins folder.
-  std::string named(const std::vector<fs::path>& bundles) const {
+  std::string shown(const std::vector<fs::path>& bundles) const {
     std::string text;
     for (const auto& bundle : bundles) {
       const auto name = bundle.lexically_relative(plugins()).generic_u8string();
@@ -97,6 +97,29 @@ private:
       fs::temp_directory_path() /
       ("modular-plugin-list-" +
        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+};
+
+// The two variables a test sets, unset while it runs and put back as they were after.
+class Variables {
+public:
+  Variables() {
+    for (const auto* name : kNames) {
+      const char* value = std::getenv(name);
+      kept_.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+      _putenv_s(name, "");
+    }
+  }
+  ~Variables() {
+    for (std::size_t i = 0; i < std::size(kNames); ++i)
+      _putenv_s(kNames[i], kept_[i].value_or("").c_str());
+  }
+  Variables(const Variables&) = delete;
+  Variables& operator=(const Variables&) = delete;
+
+private:
+  static constexpr const char* kNames[] = {"MODULAR_PLUGIN_FOLDERS",
+                                           "MODULAR_PLUGIN_LIST"};
+  std::vector<std::optional<std::string>> kept_;
 };
 
 PluginList listOn(const Machine& machine) {
@@ -224,7 +247,7 @@ TEST_CASE("a start scans the bundles installed or changed since the last, and fo
   machine.touch("TestSynth.vst3");
   fs::remove_all(machine.plugins() / "TestDelay.vst3");
   auto list = listOn(machine);
-  CHECK(machine.named(list.scan()) ==
+  CHECK(machine.shown(list.scan()) ==
         "TestGain.vst3 TestSynth.vst3 Vendor/TestMono.vst3");
 
   std::vector<std::string> names;
@@ -248,14 +271,14 @@ TEST_CASE("a skipped bundle stays skipped until a rescan, which scans every bund
   CHECK(list.scan().empty());
   CHECK(list.skipped() == skipped);
 
-  CHECK(machine.named(list.rescan()) ==
+  CHECK(machine.shown(list.rescan()) ==
         "CrashesOnScan.vst3 NotAPlugin.vst3 TestSynth.vst3");
   CHECK(list.skipped() == skipped);
   CHECK(list.entries().size() == 1);
 
   // A skipped bundle that changes, as when its plugin is updated, is new to a start.
   machine.touch("NotAPlugin.vst3");
-  CHECK(machine.named(listOn(machine).scan()) == "NotAPlugin.vst3");
+  CHECK(machine.shown(listOn(machine).scan()) == "NotAPlugin.vst3");
 }
 
 TEST_CASE("a file that is no list is read as an empty one, and a helper that will not "
@@ -269,7 +292,7 @@ TEST_CASE("a file that is no list is read as an empty one, and a helper that wil
   }
   auto list = listOn(machine);
   CHECK(list.entries().empty());
-  CHECK(machine.named(list.scan()) == "TestSynth.vst3");
+  CHECK(machine.shown(list.scan()) == "TestSynth.vst3");
   CHECK(listOn(machine).entries().size() == 1);
 
   machine.touch("TestSynth.vst3");
@@ -380,22 +403,9 @@ TEST_CASE("a name finds its class, a vendor or a format choosing between plugins
 
 TEST_CASE("the places are the standard folders and the local application data folder, "
           "unless the two variables name others") {
-  // The variables as the test found them, put back after.
-  struct Kept {
-    std::string name;
-    std::optional<std::string> value;
-  };
-  std::vector<Kept> kept;
-  for (const auto* name : {"MODULAR_PLUGIN_FOLDERS", "MODULAR_PLUGIN_LIST"}) {
-    const char* value = std::getenv(name);
-    kept.push_back({name, value ? std::optional<std::string>(value) : std::nullopt});
-    _putenv_s(name, "");
-  }
-  const auto restore = [&] {
-    for (const auto& variable : kept)
-      _putenv_s(variable.name.c_str(), variable.value.value_or("").c_str());
-  };
-
+  const Variables variables; // put back as they were after the case
+  REQUIRE(std::getenv("LOCALAPPDATA"));
+  REQUIRE(std::getenv("CommonProgramFiles"));
   const fs::path local = std::getenv("LOCALAPPDATA");
   const fs::path common = std::getenv("CommonProgramFiles");
   auto places = pluginPlaces();
@@ -410,7 +420,6 @@ TEST_CASE("the places are the standard folders and the local application data fo
   _putenv_s("MODULAR_PLUGIN_FOLDERS", folders.c_str());
   _putenv_s("MODULAR_PLUGIN_LIST", file.c_str());
   places = pluginPlaces();
-  restore();
   CHECK(places.folders == std::vector<fs::path>{a, b});
   CHECK(places.file == fs::path(file));
 }

@@ -14,16 +14,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <cerrno>
-#include <csignal>
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <thread>
-#include <unistd.h>
-extern char** environ;
 #endif
+
+#include "TimedRun.h"
 
 namespace modular::nodes {
 
@@ -61,8 +54,9 @@ const PluginFormat* formatNamed(std::string_view name) {
   return nullptr;
 }
 
-// Class ids compared letter for letter, either case: VST3's are hex digits, which a
-// bundle's own list may write in lower case.
+// Class ids compared letter for letter, either case: a format spells its own ids in one
+// case, and a bundle's list of the ids it replaces, or a project written by hand, may
+// use the other.
 bool sameId(std::string_view a, std::string_view b) {
   const auto lower = [](char c) {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
@@ -161,9 +155,11 @@ std::optional<std::vector<std::string>> fieldsOf(std::string_view line) {
 // class <format> <class id> <bundle> <name> <vendor> <version> <kind> <window>
 //       <replaced id>...
 std::string classLine(const PluginClass& plugin, bool ownWindow) {
-  const auto& r = plugin.reference;
-  std::vector<std::string> fields = {
-      "class", r.format, r.classId, r.bundle, r.name, r.vendor, r.version,
+  const auto& reference = plugin.reference;
+  std::vector<std::string> fields = {"class",          reference.format,
+                                     reference.classId, reference.bundle,
+                                     reference.name,    reference.vendor,
+                                     reference.version,
       plugin.kind == PluginKind::kInstrument ? "instrument" : "effect",
       ownWindow ? "window" : "no-window"};
   fields.insert(fields.end(), plugin.replaces.begin(), plugin.replaces.end());
@@ -188,153 +184,42 @@ std::optional<PluginListEntry> entryOf(std::vector<std::string> fields) {
   return entry;
 }
 
-// What one run of the helper found in a bundle: its classes, and why it or a class
-// of it was skipped.
-struct Found {
-  std::vector<PluginListEntry> classes;
-  std::vector<std::string> refusals;
-};
+// Takes a `class` or a `skipped` line into what a scan of `bundle` found; false for
+// any other line.
+bool take(std::vector<std::string> fields, const fs::path& bundle,
+          std::vector<PluginListEntry>& classes, std::vector<std::string>& skipped) {
+  if (fields.size() == 2 && fields[0] == "skipped") {
+    skipped.push_back(std::move(fields[1]));
+    return true;
+  }
+  auto entry = entryOf(std::move(fields));
+  if (!entry) return false;
+  entry->bundle = bundle;
+  classes.push_back(std::move(*entry));
+  return true;
+}
 
-// What the helper wrote, or nothing when it did not finish writing it.
-std::optional<Found> readFound(const fs::path& file) {
+// Reads what the helper wrote of `bundle`: false when it did not finish writing it.
+bool readFound(const fs::path& file, const fs::path& bundle,
+               std::vector<PluginListEntry>& classes, std::vector<std::string>& skipped) {
   std::ifstream in(file, std::ios::binary);
-  Found found;
   std::string line;
   while (std::getline(in, line)) {
     auto fields = fieldsOf(line);
-    if (!fields || fields->empty()) return std::nullopt;
-    if ((*fields)[0] == "end") return found;
-    if ((*fields)[0] == "skipped" && fields->size() == 2) {
-      found.refusals.push_back(std::move((*fields)[1]));
-      continue;
-    }
-    auto entry = entryOf(std::move(*fields));
-    if (!entry) return std::nullopt;
-    found.classes.push_back(std::move(*entry));
+    if (!fields || fields->empty()) return false;
+    if (fields->size() == 1 && (*fields)[0] == "end") return true;
+    if (!take(std::move(*fields), bundle, classes, skipped)) return false;
   }
-  return std::nullopt;
+  return false;
 }
 
-// A file of the system's temporary folder for one run of the helper to write.
-fs::path scratchFile() {
+// Sixteen random hex digits, for a file name no other run is using.
+std::string randomName() {
   std::random_device random;
-  char name[48];
-  std::snprintf(name, sizeof name, "modular-plugin-scan-%08x%08x.txt", random(),
-                random());
-  return fs::temp_directory_path() / name;
+  char name[17];
+  std::snprintf(name, sizeof name, "%08x%08x", random(), random());
+  return name;
 }
-
-// ---- Running the helper
-
-// How a run of the helper ended.
-struct Ending {
-  enum class Kind : std::uint8_t { kExited, kCrashed, kTimedOut };
-  Kind kind = Kind::kExited;
-  std::uint32_t code = 0; // the exit code, or what the crash was
-};
-
-#ifdef _WIN32
-
-// An argument as the C runtime's command line reading takes it back.
-std::wstring quoted(const std::wstring& argument) {
-  if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring::npos)
-    return argument;
-  std::wstring out = L"\"";
-  for (auto at = argument.begin();; ++at) {
-    std::size_t backslashes = 0;
-    while (at != argument.end() && *at == L'\\') {
-      ++at;
-      ++backslashes;
-    }
-    if (at == argument.end()) {
-      out.append(backslashes * 2, L'\\');
-      break;
-    }
-    out.append(*at == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
-    out += *at;
-  }
-  return out + L'"';
-}
-
-// Runs `program` with `arguments`, each as the system spells it, with no window, and
-// ends it once it runs past `limit`. Nothing when it would not start.
-std::optional<Ending> run(const fs::path& program, const std::vector<fs::path>& arguments,
-                          std::chrono::milliseconds limit) {
-  std::wstring line = quoted(program.native());
-  for (const auto& argument : arguments) line += L' ' + quoted(argument.native());
-  STARTUPINFOW startup{};
-  startup.cb = sizeof startup;
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE,
-                      CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
-    return std::nullopt;
-  CloseHandle(process.hThread);
-  Ending ending;
-  if (WaitForSingleObject(process.hProcess, static_cast<DWORD>(limit.count())) ==
-      WAIT_TIMEOUT) {
-    TerminateProcess(process.hProcess, 1);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    ending.kind = Ending::Kind::kTimedOut;
-  } else {
-    DWORD code = 0;
-    GetExitCodeProcess(process.hProcess, &code);
-    ending.code = code;
-    // An exception's status as the exit code, as Windows ends a process it crashed.
-    if ((code & 0xC0000000u) == 0xC0000000u) ending.kind = Ending::Kind::kCrashed;
-  }
-  CloseHandle(process.hProcess);
-  return ending;
-}
-
-std::string crashName(std::uint32_t code) {
-  char text[32];
-  std::snprintf(text, sizeof text, "exception 0x%08X", code);
-  return text;
-}
-
-#else
-
-// Runs `program` with `arguments`, its output going nowhere, and ends it once it runs
-// past `limit`. Nothing when it would not start.
-std::optional<Ending> run(const fs::path& program, const std::vector<fs::path>& arguments,
-                          std::chrono::milliseconds limit) {
-  posix_spawn_file_actions_t quiet;
-  posix_spawn_file_actions_init(&quiet);
-  for (int stream = 0; stream <= 2; ++stream)
-    posix_spawn_file_actions_addopen(&quiet, stream, "/dev/null",
-                                     stream == 0 ? O_RDONLY : O_WRONLY, 0);
-  std::vector<std::string> texts = {program.native()};
-  for (const auto& argument : arguments) texts.push_back(argument.native());
-  std::vector<char*> argv;
-  for (auto& text : texts) argv.push_back(text.data());
-  argv.push_back(nullptr);
-  pid_t child = 0;
-  const int started =
-      posix_spawn(&child, program.c_str(), &quiet, nullptr, argv.data(), environ);
-  posix_spawn_file_actions_destroy(&quiet);
-  if (started != 0) return std::nullopt;
-  const auto deadline = std::chrono::steady_clock::now() + limit;
-  int status = 0;
-  for (;;) {
-    const pid_t done = waitpid(child, &status, WNOHANG);
-    if (done == child) break;
-    if (done < 0 && errno != EINTR) return Ending{Ending::Kind::kCrashed, 0};
-    if (std::chrono::steady_clock::now() >= deadline) {
-      kill(child, SIGKILL);
-      while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
-      }
-      return Ending{Ending::Kind::kTimedOut, 0};
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  if (WIFSIGNALED(status))
-    return Ending{Ending::Kind::kCrashed, static_cast<std::uint32_t>(WTERMSIG(status))};
-  return Ending{Ending::Kind::kExited, static_cast<std::uint32_t>(WEXITSTATUS(status))};
-}
-
-std::string crashName(std::uint32_t signal) { return "signal " + std::to_string(signal); }
-
-#endif
 
 // Tells a plugin loaded only to be looked at nothing it would act on.
 class Unheard final : public PluginHost {
@@ -469,32 +354,29 @@ std::vector<fs::path> PluginList::scanBundles(bool all) {
 PluginList::Scanned PluginList::scanOne(std::string format, fs::path bundle,
                                         Signature signature) const {
   Scanned scanned{std::move(format), std::move(bundle), signature, {}, {}};
-  const fs::path out = scratchFile();
-  const auto ending = run(helper_, {fs::path(scanned.format), scanned.bundle, out},
-                          std::chrono::duration_cast<std::chrono::milliseconds>(
-                              kPluginScanLimit));
-  if (!ending) throw std::runtime_error("plugin list: the scan helper will not start");
-  const std::string name = utf8(scanned.bundle.filename());
-  const auto found = ending->kind == Ending::Kind::kExited && ending->code == 0
-                         ? readFound(out)
-                         : std::nullopt;
+  const fs::path out =
+      fs::temp_directory_path() / ("modular-plugin-scan-" + randomName());
+  const auto end = runTimed(helper_, {fs::path(scanned.format), scanned.bundle, out},
+                            std::chrono::duration_cast<std::chrono::milliseconds>(
+                                kPluginScanLimit));
+  if (!end) throw std::runtime_error("plugin list: the scan helper will not start");
+  const bool found = end->kind == RunEnd::Kind::kExited && end->code == 0 &&
+                     readFound(out, scanned.bundle, scanned.classes, scanned.skipped);
   std::error_code error;
   fs::remove(out, error);
-  if (found) {
-    scanned.classes = found->classes;
-    for (auto& entry : scanned.classes) entry.bundle = scanned.bundle;
-    scanned.refusals = found->refusals;
-  } else if (ending->kind == Ending::Kind::kTimedOut) {
-    scanned.refusals = {name + " took longer than " +
-                        std::to_string(kPluginScanLimit.count()) + " s to scan"};
-  } else if (ending->kind == Ending::Kind::kCrashed) {
-    scanned.refusals = {name + " crashed its scan (" + crashName(ending->code) + ")"};
-  } else if (ending->code != 0) {
-    scanned.refusals = {name + " failed its scan (exit code " +
-                        std::to_string(ending->code) + ")"};
-  } else {
-    scanned.refusals = {name + " ended its scan before it finished"};
-  }
+  if (found) return scanned;
+  scanned.classes.clear();
+  const std::string name = utf8(scanned.bundle.filename());
+  if (end->kind == RunEnd::Kind::kTimedOut)
+    scanned.skipped = {name + " took longer than " +
+                       std::to_string(kPluginScanLimit.count()) + " s to scan"};
+  else if (end->kind == RunEnd::Kind::kCrashed)
+    scanned.skipped = {name + " crashed its scan (" + crashName(end->code) + ")"};
+  else if (end->code != 0)
+    scanned.skipped = {name + " failed its scan (exit code " +
+                       std::to_string(end->code) + ")"};
+  else
+    scanned.skipped = {name + " ended its scan before it finished"};
   return scanned;
 }
 
@@ -503,8 +385,7 @@ void PluginList::flatten() {
   skipped_.clear();
   for (const auto& bundle : bundles_) {
     entries_.insert(entries_.end(), bundle.classes.begin(), bundle.classes.end());
-    for (const auto& reason : bundle.refusals)
-      skipped_.push_back({bundle.bundle, reason});
+    for (const auto& reason : bundle.skipped) skipped_.push_back({bundle.bundle, reason});
   }
 }
 
@@ -527,36 +408,33 @@ void PluginList::read() {
   while (std::getline(in, line)) {
     auto fields = fieldsOf(line);
     if (!fields || fields->empty()) return;
-    auto& f = *fields;
-    if (f[0] == "bundle" && f.size() == 5) {
-      Scanned bundle{f[1], pathOf(f[2]).make_preferred(), {}, {}, {}};
-      if (!number(f[3], bundle.signature.modified) ||
-          !number(f[4], bundle.signature.size))
+    if ((*fields)[0] == "bundle" && fields->size() == 5) {
+      Scanned bundle{(*fields)[1], pathOf((*fields)[2]).make_preferred(), {}, {}, {}};
+      if (!number((*fields)[3], bundle.signature.modified) ||
+          !number((*fields)[4], bundle.signature.size))
         return;
       bundles.push_back(std::move(bundle));
-    } else if (bundles.empty()) {
-      return;
-    } else if (f[0] == "skipped" && f.size() == 2) {
-      bundles.back().refusals.push_back(std::move(f[1]));
-    } else if (auto entry = entryOf(std::move(f))) {
-      entry->bundle = bundles.back().bundle;
-      bundles.back().classes.push_back(std::move(*entry));
-    } else {
-      return;
+      continue;
     }
+    if (bundles.empty()) return;
+    auto& last = bundles.back();
+    if (!take(std::move(*fields), last.bundle, last.classes, last.skipped)) return;
   }
   bundles_ = std::move(bundles);
   flatten();
 }
 
 void PluginList::write() const {
-  const auto failed = [&] {
-    throw std::runtime_error("plugin list: cannot write " + utf8(places_.file));
-  };
+  // Written beside the file and then put in its place, so a list is never half
+  // written; under a name of its own, as two apps may start at once.
+  const auto written = fs::path(places_.file).concat("." + randomName() + ".new");
   std::error_code error;
+  const auto failed = [&] {
+    fs::remove(written, error);
+    throw std::runtime_error("plugin list: cannot write " +
+                             utf8(places_.file.filename()));
+  };
   fs::create_directories(places_.file.parent_path(), error);
-  // Written beside it and then put in its place, so a list is never half written.
-  const auto written = fs::path(places_.file).concat(".new");
   {
     std::ofstream out(written, std::ios::binary | std::ios::trunc);
     out << kListHeader << '\n';
@@ -567,7 +445,7 @@ void PluginList::write() const {
           << '\n';
       for (const auto& entry : bundle.classes)
         out << classLine(entry.plugin, entry.ownWindow) << '\n';
-      for (const auto& reason : bundle.refusals)
+      for (const auto& reason : bundle.skipped)
         out << joined({"skipped", reason}) << '\n';
     }
     out.close();
@@ -602,20 +480,20 @@ const PluginListEntry* PluginList::named(std::string_view name, std::string_view
   std::vector<const PluginListEntry*> matches;
   std::vector<std::string> vendors;
   for (const auto& entry : entries_) {
-    const auto& r = entry.plugin.reference;
-    if (r.name != name || (!vendor.empty() && r.vendor != vendor) ||
-        (!format.empty() && r.format != format) || !formatNamed(r.format))
+    const auto& reference = entry.plugin.reference;
+    if (reference.name != name || (!vendor.empty() && reference.vendor != vendor) ||
+        (!format.empty() && reference.format != format) || !formatNamed(reference.format))
       continue;
     matches.push_back(&entry);
-    if (std::find(vendors.begin(), vendors.end(), r.vendor) == vendors.end())
-      vendors.push_back(r.vendor);
+    if (std::find(vendors.begin(), vendors.end(), reference.vendor) == vendors.end())
+      vendors.push_back(reference.vendor);
   }
   if (vendors.size() > 1) {
-    std::string named;
-    for (const auto& one : vendors) named += (named.empty() ? "" : ", ") + one;
+    std::string listed;
+    for (const auto& one : vendors) listed += (listed.empty() ? "" : ", ") + one;
     throw std::invalid_argument(
         "plugin list: plugins by more than one vendor are named " + std::string(name) +
-        " (" + named + "): name the vendor");
+        " (" + listed + "): name the vendor");
   }
   for (const auto* inOrder : pluginFormats())
     for (const auto* match : matches)
@@ -628,29 +506,36 @@ const PluginListEntry* PluginList::named(std::string_view name, std::string_view
 int scanPluginBundle(std::string_view formatName, const fs::path& bundle,
                      const fs::path& out) {
   const PluginFormat* format = formatNamed(formatName);
-  if (!format) return 2;
+  if (!format) return kPluginScanMisused;
   std::vector<std::string> lines;
-  const auto refuse = [&](const std::string& reason) {
+  const auto skip = [&](const std::string& reason) {
     lines.push_back(joined({"skipped", reason}));
   };
+  // A format's refusals are worded without a folder; anything else a plugin throws is
+  // worded here, since its own text may name one.
   try {
     for (const auto& plugin : format->classes(bundle)) {
+      const std::string& name = plugin.reference.name;
       try {
         Unheard host;
         const auto instance = format->load(bundle, plugin.reference.classId, host);
         lines.push_back(classLine(plugin, instance->hasOwnWindow()));
       } catch (const std::invalid_argument& why) {
-        refuse(plugin.reference.name + " would not load: " + why.what());
+        skip(name + " would not load: " + why.what());
+      } catch (...) {
+        skip(name + " would not load: it failed while loading");
       }
     }
   } catch (const std::invalid_argument& why) {
-    refuse(why.what());
+    skip(why.what());
+  } catch (...) {
+    skip(utf8(bundle.filename()) + " failed while its classes were listed");
   }
   std::ofstream file(out, std::ios::binary | std::ios::trunc);
   for (const auto& line : lines) file << line << '\n';
   file << "end\n";
   file.close();
-  return file ? 0 : 3;
+  return file ? 0 : kPluginScanUnwritten;
 }
 
 } // namespace modular::nodes

@@ -717,7 +717,7 @@ if(MODULAR_VST3)
   # The plugin list (docs/node-io.md#the-plugin-list) and plugin_scan, the helper it
   # runs once per bundle; the apps that keep a list ship the helper beside them. Its
   # test runs the real helper over copies of the fixtures.
-  add_library(modular_plugin_list nodes/src/PluginList.cpp)
+  add_library(modular_plugin_list nodes/src/PluginList.cpp nodes/src/TimedRun.cpp)
   target_link_libraries(modular_plugin_list PUBLIC modular_plugin)
   add_executable(plugin_scan apps/plugin_scan/main.cpp)
   target_link_libraries(plugin_scan PRIVATE modular_plugin_list)

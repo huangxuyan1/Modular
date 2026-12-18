@@ -60,8 +60,9 @@ public:
   // what it knew of the others, and drops those no longer there. Each bundle is
   // scanned by one run of the helper: one that crashes, fails or runs past
   // kPluginScanLimit leaves its bundle skipped. Writes the list's file and returns
-  // the bundles it scanned. Throws std::runtime_error when the helper will not start
-  // or the file cannot be written; the list in memory is the scan's even then.
+  // the bundles it scanned. Throws std::runtime_error when the helper will not start,
+  // leaving the list as it was, or when the file cannot be written, the list in
+  // memory then being the scan's.
   std::vector<std::filesystem::path> scan();
   // Scans every bundle in the folders again, those skipped included.
   std::vector<std::filesystem::path> rescan();
@@ -98,7 +99,7 @@ private:
     std::filesystem::path bundle;
     Signature signature;
     std::vector<PluginListEntry> classes;
-    std::vector<std::string> refusals; // why it, or a class of it, was skipped
+    std::vector<std::string> skipped; // why it, or a class of it, was skipped
   };
 
   static Signature signatureOf(const std::filesystem::path& bundle);
@@ -119,8 +120,13 @@ private:
 // The scan helper's work for one bundle, which the plugin_scan program runs: lists the
 // classes `bundle` holds in `format`, loads each to ask whether it has a window of its
 // own, and writes what it found to `out` for the list to read. Returns the program's
-// exit code: 0 once `out` is written, refusals included, else not 0.
+// exit code: 0 once `out` is written, what it skipped included, else one of these.
 int scanPluginBundle(std::string_view format, const std::filesystem::path& bundle,
                      const std::filesystem::path& out);
+// The helper's own exit codes beside 0: asked wrongly (other arguments, or a format
+// this build lacks), or unable to write what it found. Neither is 3, which the C
+// runtime's abort() exits with.
+inline constexpr int kPluginScanMisused = 64;
+inline constexpr int kPluginScanUnwritten = 65;
 
 } // namespace modular::nodes
