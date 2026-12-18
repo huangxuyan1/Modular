@@ -10,7 +10,7 @@ the same chain.
 
 **Blocked by:** none (ticket 20 has merged).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -131,6 +131,51 @@ being away)
   select the Device tab (the toolkit's set-selected flag, as the console tab is selected on
   the first frame) and scroll the chain to that link.
 
-**Checks**
+**Review** (`/code-review` on the Standards and Spec axes, pinned to this branch's own
+diff, `0397944...HEAD`: PR 122's head, merged in, is not on `main` yet and had its own
+review)
 
-To be filled in at the end of the work.
+Fixed from it:
+
+- Words the glossary avoids in the tests: the fixture `Rack`, a lambda `device` and a
+  variable `knob` became `ChainTab`, `chainRow` and `onChain`.
+- About 30 lines of the tab's slider repeated the modulators' slider. Both now call one
+  `drawSlider()` (`ModulatorsView.h`), which also doubles a `%` in a slider's text, since
+  that text is the toolkit's format. `placeChain()` places every row through one
+  function.
+- `docs/daw-gui.md`: the `NumberField` layers row, the Verification section for both test
+  files, and the **sustain** button having no band.
+- Untested: a depth's drag, the grey mark of an overridden lane and the pedal's mark. Now
+  tested.
+- Choices 1 and 4 above gave a wrong reason; reworded. Also: the tests' section stood under
+  the claim's banner, an include was out of order, the tests repeated a lane colour the
+  file names, `"mod"` had no name, and a comment and a parameter name were off.
+
+Found while testing: a test helper kept a reference into the tab's layout, which is laid
+out again every frame. The pan's place it then read was stale, and the test failed now and
+then. The helper copies the places now.
+
+Declined:
+
+- Each view keeps its own small `text()` and `trackOf()`. That is the window's existing
+  pattern, and sharing them would touch views outside this ticket.
+- "What to build" says the chain ends with the track's fader. That is the agreed text, so
+  it stays; choice 8 says why the link is titled **Mixer strip**.
+- **M**, **S** and **Sound...** go past "the soundfont and the fader" (choices 3 and 8).
+  They are kept: the strip is one glossary thing, and **Sound...** is how an older
+  soundfont gets its controls.
+- The instrument's kind is read from the view data's description text, since the view
+  data has no field for it. Adding one is a change to the DAW, not to this window
+  ticket.
+
+**Checks** (2026-12-18, Windows, Debug)
+
+- `scripts/build_windows.ps1`, the full suite with the desktop tests: 39 of 39 pass.
+  `daw_gui_core_tests` is 190 cases, its chain tests included. `daw_gui_window_tests`
+  holds eight Device-tab cases, the grown replay test and the pane test with the Device
+  tab.
+- `python scripts/check_docs.py`, `python scripts/check_line_length.py`,
+  `python scripts/check_public_content.py` and `git diff --check`: clean.
+- Not checked: nobody has seen the tab in the running window. The window tests run its
+  drawing code on the toolkit's null backend. How it looks and feels waits for the user's
+  tries, with the rest of the automation claim.
