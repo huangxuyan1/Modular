@@ -123,12 +123,14 @@ played:
   It holds node kinds, ids, settings, the clip's messages and the DAW's annotations; it
   has no paths beyond that relative name, and no personal data.
 - `script.txt` is the script that made the project and the bounce.
-- `bounce.wav`, 272,552 bytes, is what `bounce` wrote: 68,127 frames of 16-bit stereo at
-  48,000 frames a second.
+- `bounce.wav`, 272,552 bytes, is what `bounce` wrote of that project: the tone font's
+  sine playing its three made-up notes under its LFOs, 68,127 frames of 16-bit stereo at
+  48,000 frames a second. It holds no recorded or third-party audio.
 
 `daw_cli --script script.txt`, built at commit `ab4d9b3`, before ticket 21's branch
 changed any source, ran in a folder holding `tone.sf2`, copied from `before-automation/`.
 Running it again wrote the same bytes. Every file is committed exactly as it was written,
-and `.gitattributes` exempts the folder from line-ending conversion.
+`.gitattributes` exempts the folder from line-ending conversion, and `.gitignore` lets
+the bounce in beside the ignored `*.wav`.
 `daw_modulators_tests` checks that the project opens here, shows each LFO's length,
 bounces the same bytes and saves them again; every later DAW must still open it.
