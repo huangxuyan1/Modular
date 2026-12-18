@@ -689,22 +689,45 @@ add_test(NAME soundfont_portable_maths
          COMMAND "${CMAKE_COMMAND}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_soundfont_maths.cmake")
 
-# Plugin hosting (docs/node-io.md#pluginnode): Steinberg's VST 3 SDK, fetched at configure
-# time, the plugin node with its VST3 format, and the fixture plugins its tests load.
-# Windows only and never under Emscripten; the windows preset turns it on, and with it
-# off nothing is fetched or built.
+# Plugin hosting (docs/node-io.md#pluginnode). The plugin node, its format seam and its
+# saved form are portable and build everywhere, the web build included, where a build
+# with no format opens every plugin as missing (docs/graph-persistence.md). Steinberg's
+# VST 3 SDK, fetched at configure time, the VST3 format and the fixture plugins its tests
+# load join them with MODULAR_VST3: Windows only and never under Emscripten; the windows
+# preset turns it on, and with it off nothing is fetched or built.
 if(WIN32 AND NOT EMSCRIPTEN)
   option(MODULAR_VST3 "Build VST3 plugin hosting (fetches the plugin SDK)" OFF)
 endif()
+add_library(modular_plugin nodes/src/PluginNode.cpp nodes/src/PluginFormat.cpp)
+target_link_libraries(modular_plugin PUBLIC modular_nodes)
+add_library(modular_plugin_persistence nodes/src/PluginPersistence.cpp)
+target_link_libraries(modular_plugin_persistence PUBLIC modular_plugin modular_workspace)
+
+add_executable(plugin_persistence_tests tests/test_plugin_persistence.cpp)
+target_include_directories(plugin_persistence_tests PRIVATE third_party/doctest)
+target_link_libraries(plugin_persistence_tests PRIVATE modular_plugin_persistence)
+target_compile_definitions(plugin_persistence_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME plugin_persistence_tests COMMAND plugin_persistence_tests)
+if(EMSCRIPTEN)
+  # It reads a project saved with a fixture plugin from the fixtures.
+  target_link_options(plugin_persistence_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
+                      -sNODERAWFS=1)
+endif()
+
 if(MODULAR_VST3)
   include(cmake/PluginSdk.cmake)
   add_subdirectory(tests/fixtures/plugins)
 
-  # The node and its format seam are portable; only the VST3 format reads the SDK.
-  add_library(modular_plugin nodes/src/PluginNode.cpp nodes/src/PluginFormat.cpp
-    nodes/src/Vst3Format.cpp)
-  target_link_libraries(modular_plugin PUBLIC modular_nodes PRIVATE modular_plugin_host)
+  # Only the VST3 format reads the SDK.
+  target_sources(modular_plugin PRIVATE nodes/src/Vst3Format.cpp)
+  target_link_libraries(modular_plugin PRIVATE modular_plugin_host)
   target_compile_definitions(modular_plugin PRIVATE MODULAR_VST3)
+
+  # The saved form's cases on the fixture plugins, beside those with no format.
+  target_compile_definitions(plugin_persistence_tests PRIVATE MODULAR_VST3
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(plugin_persistence_tests modular_plugin_fixtures)
 
   add_executable(plugin_node_tests tests/test_plugin_node.cpp)
   target_include_directories(plugin_node_tests PRIVATE third_party/doctest)

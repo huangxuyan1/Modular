@@ -147,7 +147,10 @@ PluginNode::PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup
                    setup.paramInputs[i]) > 1)
       throw std::invalid_argument("plugin: a param has one value input at most");
   load(resolver, setup);
-  if (!instance_) keptState_ = std::move(setup.state);
+  if (!instance_) {
+    keptState_ = std::move(setup.state);
+    keptSheet_ = std::move(setup.sheet);
+  }
 
   controls_.fill(kNoPort);
   if (kind_ == PluginKind::kInstrument) {
@@ -339,6 +342,18 @@ void PluginNode::setState(std::span<const std::uint8_t> state) {
     throw std::invalid_argument("plugin: cannot set the state of " +
                                 describe(reference_) + ": " + error.what());
   }
+}
+
+PluginSheet PluginNode::sheet() const {
+  if (!instance_) return keptSheet_;
+  PluginSheet sheet;
+  for (const auto& param : params()) {
+    const double value = instance_->paramValue(param.id);
+    if (value != param.defaultValue)
+      sheet.moved.push_back(
+          {param.id, param.name, value, instance_->paramText(param.id, value)});
+  }
+  return sheet;
 }
 
 void PluginNode::onEdit(std::function<void(const PluginEdit&)> handler) {

@@ -19,6 +19,23 @@
 
 namespace modular::nodes {
 
+// What a person can read of a plugin's sound (CONTEXT.md, "Sound sheet"): its preset's
+// name when the plugin reports one, and each listed param moved from its default, with
+// its value and the plugin's own text for it. Saved beside the state, which only the
+// plugin can read, so someone without the plugin can rebuild the sound by hand.
+struct PluginSheet {
+  struct Param {
+    PluginParamId id = 0;
+    std::string name;
+    double value = 0; // 0 to 1
+    std::string text; // the plugin's own words for the value, "1.2 kHz"
+    bool operator==(const Param&) const = default;
+  };
+  std::string preset;       // empty when the plugin reports none
+  std::vector<Param> moved; // in the plugin's order
+  bool operator==(const PluginSheet&) const = default;
+};
+
 // What a plugin node is made from: what a project keeps about it.
 struct PluginSetup {
   PluginReference reference;
@@ -29,6 +46,9 @@ struct PluginSetup {
   std::vector<std::uint8_t> state;
   // The params with a value input, in the order of their ports.
   std::vector<PluginParamId> paramInputs;
+  // The sound sheet a missing node keeps, as it was saved; a loaded one works out its
+  // own.
+  PluginSheet sheet;
 };
 
 // A plugin of any format, hosted in process (docs/node-io.md#pluginnode). It names its
@@ -132,6 +152,9 @@ public:
   std::vector<std::uint8_t> state() const;
   // Edit-only. Throws for bytes that are not this plugin's state, and while missing.
   void setState(std::span<const std::uint8_t> state);
+  // The sound sheet: worked out from the plugin as it is now once loaded; while
+  // missing, the one it was given, as it was given.
+  PluginSheet sheet() const;
 
   // What the plugin last said it lags by, which it may change at a restart.
   std::uint32_t latencySamples() const override { return latency_.load(); }
@@ -194,6 +217,7 @@ private:
   std::vector<PortId> paramIns_; // the live ones, in port order
 
   std::vector<std::uint8_t> keptState_; // a missing node's, as it was given
+  PluginSheet keptSheet_;                // likewise
   std::string trouble_;                  // why it is missing, or an older version
   std::map<PluginParamId, double> setValues_;
   std::function<void(const PluginEdit&)> editHandler_;
