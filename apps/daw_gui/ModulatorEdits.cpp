@@ -1,17 +1,15 @@
 #include "ModulatorEdits.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <limits>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
 #include "ControllerLane.h"
 #include "Faders.h"
+#include "Numbers.h"
 
 namespace daw_gui {
 
@@ -57,28 +55,6 @@ double stepOf(double span) {
   return std::max(0.001, std::pow(10.0, std::floor(std::log10(span / 200.0))));
 }
 
-// A value with `decimals` decimals, without trailing zeros and never "-0".
-std::string decimalText(double value, int decimals) {
-  char text[64];
-  std::snprintf(text, sizeof text, "%.*f", std::max(decimals, 0), value + 0.0);
-  std::string word = text;
-  if (word.find('.') != std::string::npos) {
-    while (word.back() == '0') word.pop_back();
-    if (word.back() == '.') word.pop_back();
-  }
-  if (word == "-0") word = "0";
-  return word;
-}
-
-// A value in its shortest exact form, written out in full: "0.015625".
-std::string exactText(double value) {
-  char text[400];
-  const auto result =
-      std::to_chars(text, text + sizeof text, value + 0.0, std::chars_format::fixed);
-  if (result.ec != std::errc{}) return decimalText(value, 3);
-  return std::string(text, result.ptr);
-}
-
 // The controller MIDI gives an instrument's control, which a soundfont track is
 // built to hear on it; none for any other control. The window's own copy of the
 // pairs, since the DAW's table is out of its reach (the build check), and the
@@ -115,14 +91,6 @@ int restingValue(const std::string& controller) {
   if (controller == "cc10") return 64;
   if (controller == "cc11") return 127;
   return 0;
-}
-
-// The decimals that give a value `figures` significant figures, `most` at the
-// most. A negative count rounds to tens, hundreds and so on.
-int decimalsFor(double value, int figures, int most) {
-  if (value == 0 || !std::isfinite(value)) return 0;
-  const int magnitude = static_cast<int>(std::floor(std::log10(std::abs(value))));
-  return std::min(figures - 1 - magnitude, most);
 }
 
 // The decimals a slider's value is sent with: on a straight scale its step's, on
@@ -380,10 +348,6 @@ std::string sliderWord(const SliderScale& scale, double value) {
   // The ends exactly, however they round.
   if (held == scale.low || held == scale.high) return exactText(held);
   return decimalText(held, decimalsOf(scale, held));
-}
-
-std::string projectWord(double value) {
-  return decimalText(value, decimalsFor(value, 6, 6));
 }
 
 std::string sliderText(const std::string& what, const std::string& word,

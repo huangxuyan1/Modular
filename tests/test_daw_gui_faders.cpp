@@ -8,6 +8,7 @@
 
 #include "Arrangement.h"
 #include "Faders.h"
+#include "Numbers.h"
 #include "Session.h"
 
 // The mixer's controls as plain C++: their lines, a fader's drag as one gesture,
@@ -99,6 +100,89 @@ TEST_CASE("the controls show volume in decibels and pan by side") {
   CHECK(daw_gui::panText(-0.5) == "L50");
   CHECK(daw_gui::panText(0.25) == "R25");
   CHECK(daw_gui::panText(-1) == "L100");
+}
+
+TEST_CASE("a fader opens for typing with the value the project holds, as it reads it") {
+  using daw_gui::Fader;
+  using daw_gui::openedText;
+  // Off the steps a drag sends, below the fader's floor, and silence.
+  CHECK(openedText(Fader::Volume, -6) == "-6");
+  CHECK(openedText(Fader::Volume, -6.04f) == "-6.04");
+  CHECK(openedText(Fader::Volume, 0) == "0");
+  CHECK(openedText(Fader::Volume, -75) == "-75");
+  CHECK(openedText(Fader::Volume, kSilence) == "-inf");
+  CHECK(openedText(Fader::Pan, -0.5) == "L50");
+  CHECK(openedText(Fader::Pan, -0.333f) == "L33.3");
+  CHECK(openedText(Fader::Pan, 0.25) == "R25");
+  CHECK(openedText(Fader::Pan, 0.004f) == "R0.4");
+  CHECK(openedText(Fader::Pan, 1) == "R100");
+  CHECK(openedText(Fader::Pan, 0) == "C");
+  CHECK(openedText(Fader::Pan, -1e-12) == "C");
+}
+
+TEST_CASE("what is typed into a fader goes out as typed, a pan as it reads, as a "
+          "number") {
+  using daw_gui::Fader;
+  using daw_gui::typedWord;
+  for (const char* words : {"-6.04", "0", "6", "7", "0,5", "loud", "inf", "-6 dB"})
+    CHECK(typedWord(Fader::Volume, words) == words);
+  CHECK(typedWord(Fader::Volume, "-inf") == "-inf");
+  CHECK(typedWord(Fader::Volume, "-Inf") == "-inf");
+
+  CHECK(typedWord(Fader::Pan, "L50") == "-0.5");
+  CHECK(typedWord(Fader::Pan, "r25") == "0.25");
+  CHECK(typedWord(Fader::Pan, "L 33.3") == "-0.333");
+  CHECK(typedWord(Fader::Pan, "R0.4") == "0.004");
+  CHECK(typedWord(Fader::Pan, "L0") == "0");
+  CHECK(typedWord(Fader::Pan, "C") == "0");
+  CHECK(typedWord(Fader::Pan, "c") == "0");
+  // Past the side's end, the number it says, for the session to refuse.
+  CHECK(typedWord(Fader::Pan, "L150") == "-1.5");
+  // The command's own numbers, and what reads as neither.
+  for (const char* words : {"-0.25", "0.333", "1", "50", "L", "R", "L-5", "Left", "L5e1",
+                            "Linf", "C5", "L%s", "5L", "L1 2"})
+    CHECK(typedWord(Fader::Pan, words) == words);
+
+  // Every pan a drag sends, opened and entered as it reads, is that pan again.
+  for (int step = -100; step <= 100; ++step) {
+    const auto pan = static_cast<float>(step / 100.0);
+    const auto word = typedWord(Fader::Pan, daw_gui::openedText(Fader::Pan, pan));
+    const auto number = daw_gui::numberIn(word);
+    REQUIRE_MESSAGE(number, word);
+    CHECK_MESSAGE(static_cast<float>(*number) == pan, word);
+  }
+}
+
+TEST_CASE("a word typed is a number when the whole of it is one") {
+  CHECK(daw_gui::trimmed("  -6.5 ") == "-6.5");
+  CHECK(daw_gui::trimmed("   ").empty());
+  CHECK(daw_gui::numberIn("-6.5") == -6.5);
+  CHECK(daw_gui::numberIn("-inf") == kSilence);
+  for (const char* words : {"", "inf", "nan", "0,5", "5 dB", "%s%s"})
+    CHECK_FALSE(daw_gui::numberIn(words));
+}
+
+TEST_CASE("a pressed fader shows its drag's value only once it moves to one to send") {
+  daw_gui::FaderDrag drag;
+  const auto shows = [&] { return drag.shows(7, daw_gui::Fader::Volume); };
+  // Off the steps a drag sends, so its value is not the one the project holds.
+  REQUIRE(drag.press(7, daw_gui::Fader::Volume, -6.04));
+  CHECK(drag.value() == -6);
+  CHECK_FALSE(shows());
+  drag.move(-6.5);
+  CHECK(shows());
+  CHECK_FALSE(drag.shows(7, daw_gui::Fader::Pan));
+  // Moved back before anything was sent, the project's again.
+  drag.move(-6.02);
+  CHECK_FALSE(shows());
+  drag.move(-7);
+  CHECK(takeAll(drag) == Lines{"gesture volume-7-1 track volume #7 -7"});
+  CHECK(shows());
+  // Let go, until the project has been read after its line.
+  drag.release();
+  CHECK(shows());
+  drag.settle();
+  CHECK_FALSE(shows());
 }
 
 TEST_CASE("a fader drag sends lines under one key and ends at the value let go") {
@@ -243,6 +327,11 @@ TEST_CASE("a header's controls lie along the foot of its row, inside the header"
     CHECK(apart(controls.solo, controls.volume));
     CHECK(apart(controls.volume, controls.pan));
     CHECK(controls.volume.width > controls.pan.width);
+    // The volume is typed in its fader's place.
+    CHECK(controls.volumeField.x == controls.volume.x);
+    CHECK(controls.volumeField.y == controls.volume.y);
+    CHECK(controls.volumeField.width == controls.volume.width);
+    CHECK(controls.volumeField.height == controls.volume.height);
     CHECK(controls.pan.width > 20);
   }
   // Scrolled, they move with their row.
@@ -276,6 +365,11 @@ TEST_CASE("channel strips stand side by side, the volume fader beside the meter"
   CHECK(first.readout.y >= controls.volume.y + controls.volume.height);
   CHECK(first.readout.y + first.readout.height == doctest::Approx(350));
   CHECK(controls.volume.height > 100);
+  // The volume is typed across the strip, over its fader's head.
+  CHECK(inside(controls.volumeField, column));
+  CHECK(controls.volumeField.y == controls.volume.y);
+  CHECK(controls.volumeField.width == controls.pan.width);
+  CHECK(controls.volumeField.height == 20);
   // A pane too short for a fader gives it no negative height.
   const auto squeezed = daw_gui::stripAt(0, 0, 30, 0, 20);
   CHECK(squeezed.controls.volume.height == 0);

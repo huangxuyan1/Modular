@@ -233,6 +233,8 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ModulatorEdits.cpp)
+# The numbers the sliders and the faders show and are typed.
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Numbers.cpp)
 # The tempo lane under the signature lane.
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/TempoEdits.cpp)
 # The Device tab's chain.
@@ -251,6 +253,8 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ModulatorsView.cpp)
+  # The field a fader or a slider is typed into.
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/NumberField.cpp)
   # The window's font, made from the system's font files.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/Fonts.cpp)
   target_link_libraries(modular_daw_gui_window PUBLIC modular_daw_gui_core modular_imgui
