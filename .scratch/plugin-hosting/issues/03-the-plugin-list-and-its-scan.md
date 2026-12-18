@@ -92,7 +92,8 @@ the real helper, `plugin_scan`, over it: no test scans or writes the user's fold
   code of an earlier case already passed ("a start scans the bundles installed or
   changed…", "a skipped bundle stays skipped…" and "a file that is no list…"). For the
   first two, a mutation that kept every known bundle, changed or not, turned both red,
-  and was reverted.
+  and was reverted. The test's update of a plugin puts its library back with an
+  older time, which the first full suite showed the signature then missed.
 - **Not a plugin, Crashes on scan, Hangs on scan:** `NotAPlugin.vst3` is ticket 01's;
   `CrashesOnScan.vst3` and `HangsOnScan.vst3` are new, each documented in its source.
 
@@ -128,10 +129,13 @@ The ticket's open policy, decided for the user's review, each with its reason:
   it only saves scanning.
 - **The variables:** `MODULAR_PLUGIN_FOLDERS`, separated as `PATH` is, and
   `MODULAR_PLUGIN_LIST`; set to nothing, each counts as unset.
-- **What changed:** the latest modified time of the bundle and every file and folder in
-  it, and their sizes together, each read from the file itself, since Windows' folder
-  listing lagged until a scan opened the library (a second start rescanned two bundles
-  until this was found).
+- **What changed:** a digest of each file's modified time and place in the bundle, and
+  the files' sizes together, each read from the file itself. Not the latest time alone:
+  the first full suite found that a library put back with an older time than the
+  bundle's folders went unseen, as an installer may put one back ("a start scans the
+  bundles installed or changed…" now does that, red on the old signature). Read from the
+  file, since Windows' folder listing lagged until a scan opened the library (a second
+  start rescanned two bundles until this was found).
 - **A skipped bundle that changes is scanned at the next start.** The ticket says
   skipped "until a rescan"; its spec also says a start scans "new or changed bundles",
   and a crashing plugin the user updates should not need a rescan. An unchanged skipped

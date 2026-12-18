@@ -89,8 +89,8 @@ public:
 private:
   // What a bundle's files were when it was last scanned.
   struct Signature {
-    std::int64_t modified = 0; // the latest modified time of it and its files
-    std::uint64_t size = 0;    // the sizes of its files together
+    std::uint64_t modified = 0; // each file's modified time and place, digested
+    std::uint64_t size = 0;     // the sizes of its files together
     bool operator==(const Signature&) const = default;
   };
   // A bundle as its last scan found it.

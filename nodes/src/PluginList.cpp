@@ -213,6 +213,21 @@ bool readFound(const fs::path& file, const fs::path& bundle,
   return false;
 }
 
+// FNV-1a: a text's 64-bit digest.
+std::uint64_t textDigest(std::string_view text) {
+  std::uint64_t digest = 0xcbf29ce484222325u;
+  for (const char c : text)
+    digest = (digest ^ static_cast<unsigned char>(c)) * 0x100000001b3u;
+  return digest;
+}
+
+// SplitMix64's finalizer: every bit of the result depends on every bit of `x`.
+std::uint64_t mixed(std::uint64_t x) {
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebu;
+  return x ^ (x >> 31);
+}
+
 // Sixteen random hex digits, for a file name no other run is using.
 std::string randomName() {
   std::random_device random;
@@ -268,23 +283,26 @@ std::vector<fs::path> PluginList::scan() { return scanBundles(false); }
 
 std::vector<fs::path> PluginList::rescan() { return scanBundles(true); }
 
-// A bundle is a file or a folder of files; a file added, removed, replaced or written
-// changes its sizes or the latest of its modified times, which a folder's own time
-// keeps for its entries. Each is asked of the file itself: what a folder's listing
-// says of its files (std::filesystem::directory_entry's cache) can lag on Windows
-// until a file is next opened, as a scan opens a plugin's library.
+// A bundle is a file or a folder of files. Each file's modified time and its place in
+// the bundle go into a digest, and the sizes into a sum, so a file added, removed,
+// renamed or written changes one or the other, whichever way its time moves: an
+// installer may put back a file with a time older than the one it replaces. Each is
+// asked of the file itself, since what a folder's listing says of its files
+// (std::filesystem::directory_entry's cache) can lag on Windows until a file is next
+// opened, as a scan opens a plugin's library.
 PluginList::Signature PluginList::signatureOf(const fs::path& bundle) {
   Signature signature;
   const auto note = [&](const fs::path& path) {
     std::error_code error;
-    if (fs::is_regular_file(path, error)) {
-      const auto size = fs::file_size(path, error);
-      if (!error) signature.size += size;
-    }
+    if (!fs::is_regular_file(path, error)) return;
+    const auto size = fs::file_size(path, error);
+    if (!error) signature.size += size;
     const auto modified = fs::last_write_time(path, error);
-    if (!error)
-      signature.modified =
-          std::max<std::int64_t>(signature.modified, modified.time_since_epoch().count());
+    if (error) return;
+    // A sum of each file's share, so the order a folder lists them in does not count.
+    const auto place = textDigest(genericUtf8(path.lexically_relative(bundle)));
+    const auto time = static_cast<std::uint64_t>(modified.time_since_epoch().count());
+    signature.modified += mixed(place ^ mixed(time));
   };
   note(bundle);
   std::error_code error;

@@ -1424,11 +1424,13 @@ factory`). A class that will not load is skipped by itself (`Synth would not loa
 would not initialize`) and the bundle's others are listed. A helper that will not start
 throws and changes nothing; a file that cannot be written throws after the scan.
 
-**What changed.** A bundle's signature is the latest modified time of it and its files,
-and their sizes together, each read from the file itself: Windows' folder listings can
-lag until a file is next opened, as a scan opens a plugin's library. A start scans a
-bundle whose signature differs from its last scan's, so a plugin installed, updated or
-replaced is scanned, and a skipped bundle stays skipped until it changes or a rescan.
+**What changed.** A bundle's signature is a digest of each of its files' modified time
+and place in it, and their sizes together, each read from the file itself: Windows'
+folder listings can lag until a file is next opened, as a scan opens a plugin's library.
+A file put back with an older time counts as a change, as an installer may put one. A
+start scans a bundle whose signature differs from its last scan's, so a plugin
+installed, updated or replaced is scanned, and a skipped bundle stays skipped until it
+changes or a rescan.
 
 **Its file.** Text, a header line and then each bundle's line followed by what its scan
 found, fields separated by tabs, with a tab, a line end or a backslash in a field

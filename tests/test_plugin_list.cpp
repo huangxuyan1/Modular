@@ -75,11 +75,12 @@ public:
     return to;
   }
 
-  // Writes to a bundle's library, as an update of the plugin does.
+  // Puts back a bundle's library as an update of the plugin may: a file of the same
+  // size, with a time older than the one it replaces and than the bundle's folders.
   void touch(std::string_view bundle) const {
     const auto name = fs::path(bundle).filename();
     const auto library = plugins() / bundle / "Contents" / "x86_64-win" / name;
-    fs::last_write_time(library, fs::last_write_time(library) + std::chrono::hours(1));
+    fs::last_write_time(library, fs::last_write_time(library) - std::chrono::hours(24));
   }
 
   // Bundles as a test names them: their paths in the plugins folder.
