@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -583,4 +584,75 @@ TEST_CASE("a run is offline only when its client says so, and a recompile keeps 
   const auto node = place<Source>(g);
   Engine engine(g, kRate, kMaxBlock);
   CHECK_FALSE(node->told().offline);
+}
+
+TEST_CASE("a delaying node inside a supernode lines up the paths around it") {
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    const auto join = place<Probe>(g, 2);
+    const NodeId outer = g.addNode<Supernode>();
+    auto& super = static_cast<Supernode&>(g.node(outer));
+    Graph& inner = super.inner();
+    const auto in = place<BoundaryNode>(inner, BoundaryDirection::Input,
+                                        PortType::audio(1), "in");
+    const auto late = place<Delaying>(inner, 37);
+    const auto out = place<BoundaryNode>(inner, BoundaryDirection::Output,
+                                         PortType::audio(1), "out");
+    inner.connect(in.id, in->port(), late.id, late->in());
+    inner.connect(late.id, late->out(), out.id, out->port());
+    g.connect(source.id, source->audio(), outer, in->port());
+    g.connect(outer, out->port(), join.id, join->audio(0));
+    g.connect(source.id, source->audio(), join.id, join->audio(1));
+
+    Engine engine(g, kRate, kMaxBlock);
+    render(engine, kFrames, block);
+
+    CHECK(firstDifference(join->heard(0), signalLate(37)) == -1);
+    CHECK(firstDifference(join->heard(1), signalLate(37)) == -1);
+    CHECK(engine.pathLatency(*late.node) == 0);
+    CHECK(engine.pathLatency(*join.node) == 37);
+    // A supernode is erased at compile, so it has no path latency of its own.
+    CHECK_THROWS_AS(engine.pathLatency(super), std::invalid_argument);
+  }
+}
+
+TEST_CASE("paths stay in line when the block size changes from one block to the next") {
+  Graph g;
+  const auto source = place<Source>(g);
+  const auto longest = place<Delaying>(g, 37);
+  const auto shorter = place<Delaying>(g, 11);
+  const auto join = place<Probe>(g, 3);
+  g.connect(source.id, source->audio(), longest.id, longest->in());
+  g.connect(source.id, source->audio(), shorter.id, shorter->in());
+  g.connect(longest.id, longest->out(), join.id, join->audio(0));
+  g.connect(shorter.id, shorter->out(), join.id, join->audio(1));
+  g.connect(source.id, source->audio(), join.id, join->audio(2));
+  g.connect(source.id, source->marks(), join.id, join->marks());
+  g.connect(source.id, source->level(), join.id, join->level());
+  source->mark(101, 1);
+  source->mark(102, 2);
+  source->mark(1500, 3);
+  source->change(101, 0.5f);
+  source->change(700, 0.75f);
+
+  // Each block takes the next of the six sizes, so blocks begin on frames no
+  // one size would cut.
+  Engine engine(g, kRate, kMaxBlock);
+  std::size_t next = 0;
+  for (std::uint64_t done = 0; done < kFrames;) {
+    const std::uint32_t size = kBlockSizes[next++ % std::size(kBlockSizes)];
+    const auto n = static_cast<std::uint32_t>(std::min<std::uint64_t>(size, kFrames - done));
+    engine.process(n);
+    done += n;
+  }
+
+  for (std::size_t input = 0; input < 3; ++input) {
+    CAPTURE(input);
+    CHECK(firstDifference(join->heard(input), signalLate(37)) == -1);
+  }
+  CHECK(describe(join->marksHeard()) == "138:1 139:2 1537:3");
+  CHECK(firstDifference(join->levels(),
+                        held({{37, kFirstLevel}, {138, 0.5f}, {737, 0.75f}})) == -1);
 }

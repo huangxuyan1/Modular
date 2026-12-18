@@ -69,6 +69,26 @@ not settled by the feature spec.
   and compensation are the same mechanism. Compilation is necessary because the
   executed graph differs from the authored graph. Latency is structural rather than
   signal-dependent; runtime switching chooses between statically aligned paths.
+  Compensation is built; cycle breaking is not, and a cycle is still refused.
+  - **Delays.** At compile the `Engine` reads every primitive's `latencySamples()`,
+    takes a path's latency as the sum along it, and puts a delay on each input whose
+    path is shorter than its node's longest, so every node hears its inputs lined up.
+    Audio is delayed per channel; an event moves forward to its frame, across blocks,
+    in its order; a value is delayed with its steps (ADR-0012). The delays are the
+    `Engine`'s own storage, allocated at compile on the thread that compiles, never
+    nodes and never saved. `Engine::pathLatency(node)` says how late a node hears its
+    inputs, so a client knows what the node it hears lags behind the stream. A path
+    latency past ten seconds at the rate is a compile error naming the node, by its id
+    and the supernodes around it. A latency is read at compile only: a node whose
+    latency changes asks its client for a recompile, where a delay whose length
+    changed starts empty and one that did not goes on.
+  - **Tails.** `Node::tailSamples()`, 0 by default, is how long a node sounds after its
+    input falls silent. `Engine::pathTail(node)` reports the longest sum of tails along
+    a path into a node, reading them when asked, between blocks.
+  - **Offline.** `PrepareInfo::offline` says the blocks run as fast as they are
+    computed rather than in time with a device, as a render to a file does, so a node
+    may take its best quality. It is false unless the client builds the `Engine` with
+    it, and a recompile passes it on.
 - A recompile carries running nodes over (ADR-0011). A node is prepared once when it
   starts running and released once when it stops: its running life. To edit a graph
   while it runs, whoever runs the block loop edits it between two blocks and builds
@@ -76,12 +96,14 @@ not settled by the feature spec.
   carried over: not prepared again, not released, its state kept. A node only in the
   edited graph is prepared once before its first block. A node only in the running
   Engine is released once, and lives until then even though the graph has dropped it.
-  The stream clock goes on counting, and the sample rate and largest block stay as
-  they were. A carried node whose own ports changed gets `Node::portsChanged()` before
-  its next block. A recompile that throws leaves the running Engine holding its nodes.
-  Storage an Engine owns (wire buffers, held values, events) starts empty in the next
-  one, so a node driving a value wire writes it every block. An Engine built with no
-  running Engine prepares every node and starts the clock at zero. Still open:
+  The stream clock goes on counting, and the sample rate, largest block and offline
+  field stay as they were. A carried node whose own ports changed gets
+  `Node::portsChanged()` before its next block. A recompile that throws leaves the
+  running Engine holding its nodes. Storage an Engine owns (wire buffers, held values,
+  events) starts empty in the next one, so a node driving a value wire writes it every
+  block; a compensation delay on the same input of a carried node, with the same type
+  and length, goes on with what it holds. An Engine built with no running Engine
+  prepares every node and starts the clock at zero. Still open:
   allocations on a new Engine's first blocks, the quadratic cost of flattening, and a
   swap made under a device callback.
 - A graph runs at one global sample rate: every node is prepared with it and processes
@@ -226,8 +248,9 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
 - Authoring/compile errors throw `std::invalid_argument` with short lowercase
   `"context: what went wrong"` messages. Processing asserts instead of throwing;
   the kernel block loop does not allocate (the documented v1 `EventBuffer::push`
-  exception remains). Comments explain why and state invariants rather than
-  restating code.
+  exception remains, with a value's writes and an event or value delay that holds
+  more in flight than the room its compile made). Comments explain why and state
+  invariants rather than restating code.
 - Test observable invariants with doctest, one layer per test file; name tests as
   sentences stating those invariants. Use odd or prime frame offsets that cannot
   accidentally align with blocks. Keep helper nodes in test files. Build fresh

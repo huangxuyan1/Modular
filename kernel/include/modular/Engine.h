@@ -9,8 +9,11 @@
 namespace modular {
 
 // v1 engine: single-threaded, compiles the graph in the constructor
-// (topological order + buffer allocation), then processes block by block.
-// No delay compensation yet, therefore no cycles: a cyclic graph throws
+// (topological order, delay compensation, buffer allocation), then processes
+// block by block. Every node hears its inputs lined up: an input whose paths
+// are shorter than the longest into its node, as the nodes on them report
+// latencySamples(), reads through a delay of the difference, in any domain.
+// Cycles are not broken by a delay yet, so a cyclic graph throws
 // std::invalid_argument at compile time.
 //
 // The engine's only clock is stream time: a monotonic count of frames
