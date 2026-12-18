@@ -124,7 +124,7 @@ TEST_CASE("what is typed into a fader goes out as typed, a pan as it reads, as a
           "number") {
   using daw_gui::Fader;
   using daw_gui::typedWord;
-  for (const char* words : {"-6.04", "0", "6", "7", "0,5", "loud", "inf", "-6 dB"})
+  for (const char* words : {"-6.04", "0", "6", "7", "0,5", "loud", "inf", "dB", "-6 d"})
     CHECK(typedWord(Fader::Volume, words) == words);
   CHECK(typedWord(Fader::Volume, "-inf") == "-inf");
   CHECK(typedWord(Fader::Volume, "-Inf") == "-inf");
@@ -151,6 +151,24 @@ TEST_CASE("what is typed into a fader goes out as typed, a pan as it reads, as a
     REQUIRE_MESSAGE(number, word);
     CHECK_MESSAGE(static_cast<float>(*number) == pan, word);
   }
+}
+
+TEST_CASE("a volume typed with its unit, as a header reads it, goes out as its number") {
+  using daw_gui::Fader;
+  using daw_gui::typedWord;
+  CHECK(typedWord(Fader::Volume, "-3 dB") == "-3");
+  CHECK(typedWord(Fader::Volume, "-3dB") == "-3");
+  CHECK(typedWord(Fader::Volume, "-3   db") == "-3");
+  CHECK(typedWord(Fader::Volume, "2.5 DB") == "2.5");
+  CHECK(typedWord(Fader::Volume, "-6.04 Db") == "-6.04");
+  CHECK(typedWord(Fader::Volume, "-inf dB") == "-inf");
+  CHECK(typedWord(Fader::Volume, "-INFdb") == "-inf");
+  // What is left is the session's, as it would be typed alone; a unit alone is too.
+  CHECK(typedWord(Fader::Volume, "loud dB") == "loud");
+  CHECK(typedWord(Fader::Volume, "0,5 dB") == "0,5");
+  CHECK(typedWord(Fader::Volume, "dB") == "dB");
+  // A pan has no unit.
+  CHECK(typedWord(Fader::Pan, "0.5 dB") == "0.5 dB");
 }
 
 TEST_CASE("a word typed is a number when the whole of it is one") {

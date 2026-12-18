@@ -54,8 +54,9 @@ std::string openedText(Fader fader, double value);
 // The value's word in the fader's line for what was typed into it, with no space
 // around it. A pan is taken as a fader reads it, its side and a share of the way
 // there, or "C", in letters of either case, and written as the number its command
-// takes, "-0.5" for "L50"; silence is "-inf" in either case. Anything else is the
-// session's to take or refuse, as it was typed.
+// takes, "-0.5" for "L50". A volume may end with its unit, "-3 dB" or "-3db", which
+// goes; silence is "-inf" in either case. Anything else is the session's to take or
+// refuse, as it was typed.
 std::string typedWord(Fader fader, const std::string& typed);
 
 // A meter: a track's level while playing, from the view data's transport

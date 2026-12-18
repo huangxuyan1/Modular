@@ -942,10 +942,12 @@ wheel or a sideways wheel.
   volume in decibels, `-6.04`, or `-inf` for silence, and a pan as the fader reads it,
   `L50.4`, `C` or `R25`. Enter, or a click elsewhere, sends what was typed in one line,
   without the spaces around it, so one `undo` takes it back. A volume goes out as it was
-  typed. So does a pan typed as a number from -1 to 1; typed as it reads, by its side,
-  `L50` or `l 33.3`, or as `C`, it goes out as the number its command takes, `-0.5`,
-  `-0.333` or `0`, so the line is one any client can run. What is out of range, or no
-  value, such as `0,5` or a pan of `50`, is the session's `error:` and changes nothing.
+  typed, and so does a pan typed as a number from -1 to 1. A volume typed with its unit,
+  as a header reads it, `-3 dB`, `-3db` or `-inf dB`, goes out without it, `-3` or
+  `-inf`; a pan typed as it reads, by its side, `L50` or `l 33.3`, or as `C`, goes out
+  as the number its command takes, `-0.5`, `-0.333` or `0`. So the line is one any client
+  can run. What is out of range, or no value, such as `0,5` or a pan of `50`, is the
+  session's `error:` and changes nothing.
   Escape, a field left as it opened and an empty one send nothing, as does a fader that
   leaves the view while it is open. Until its line has run the fader reads the value
   typed, in the header and in the strip. Typed over a lane that plays, it overrides the
@@ -1309,9 +1311,10 @@ in CTest beside the purity check, on every platform.
   holding its value until it settles, or ending at once when it sent nothing; a pressed
   fader showing the project's value until it has one to send; what a fader opens for
   typing with, off its steps and at silence, and the word its line takes for what was
-  typed, each side of a pan, its centre and each hundredth back again; a meter's level,
-  fill and readout while playing and at rest; which tracks are heard under mute and
-  solo; and where the controls lie in a header and a strip, and where a volume is typed.
+  typed, a volume with its unit, each side of a pan, its centre and each hundredth back
+  again; a meter's level, fill and readout while playing and at rest; which tracks are
+  heard under mute and solo; and where the controls lie in a header and a strip, and
+  where a volume is typed.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
   takes them, a range keeping the switch; the loop shown, a bare timer's included;
   the band and handles in the loop strip at several scrolls and zooms; a press and
@@ -1483,9 +1486,10 @@ in CTest beside the purity check, on every platform.
   pointer is dragged; a double click on each opening it for typing with the project's
   value and sending nothing itself, what is typed sent in one line, on Enter and on a
   click elsewhere, one step of undo, read in both places while its line waits, and
-  overriding a lane; silence typed, read and left alone, and a pan typed by its side and
-  at its centre; Escape, an empty field and one left as it opened sending nothing, and
-  what is no value or out of range refused and changing nothing; a track removed, or a
+  overriding a lane; silence typed, read and left alone, a volume typed with its unit,
+  and a pan typed by its side and at its centre; Escape, an empty field and one left as
+  it opened sending nothing, and what is no value or out of range refused and changing
+  nothing; a track removed, or a
   strip scrolled out of sight, while its fader is open taking the field with it; a press
   from any of two tracks' faders or a depth being typed into onto any other sending what
   was typed and moving nothing, or, with nothing typed, dragging as ever, and a click on

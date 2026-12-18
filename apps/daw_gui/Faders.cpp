@@ -107,7 +107,13 @@ std::string openedText(Fader fader, double value) {
 
 std::string typedWord(Fader fader, const std::string& typed) {
   const std::string word = lowerCase(typed);
-  if (fader == Fader::Volume) return word == "-inf" ? word : typed;
+  if (fader == Fader::Volume) {
+    // Its unit, as a header reads it, is dropped, with the spaces before it.
+    const std::string number =
+        word.ends_with("db") ? trimmed(typed.substr(0, typed.size() - 2)) : typed;
+    if (number.empty()) return typed;
+    return lowerCase(number) == "-inf" ? "-inf" : number;
+  }
   if (word == "c") return "0";
   if (word.empty() || (word[0] != 'l' && word[0] != 'r')) return typed;
   const std::string share = trimmed(word.substr(1));
