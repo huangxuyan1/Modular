@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "modular/Engine.h"
+#include "modular/Supernode.h"
 #include "modular/GraphPersistence.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/BasicNodes.h"
@@ -364,6 +365,103 @@ TEST_CASE("a project saved with Test Synth opens where it is not, saved back unc
   CHECK(save(received, nowhere) == saved);
 }
 
+namespace {
+
+// A saved file with one piece of it replaced, which it must hold once.
+std::string with(const std::string& file, const std::string& from,
+                 const std::string& to) {
+  const auto at = file.find(from);
+  REQUIRE(at != std::string::npos);
+  REQUIRE(file.find(from, at + 1) == std::string::npos);
+  return file.substr(0, at) + to + file.substr(at + from.size());
+}
+
+} // namespace
+
+TEST_CASE("Open refuses a malformed plugin record, and the caller keeps its graph") {
+  const Nowhere nowhere;
+  const auto good = fixture("plugin-project.modular");
+  const std::string badId = "open: a VST3 class id is 32 hex digits";
+  const std::string badSize = "open: a plugin's state is not the size its record gives";
+  const std::string badValue = "open: a plugin param's value is from 0 to 1";
+  const std::string malformed = "open: invalid plugin settings";
+  const std::string badPorts =
+      "open: a plugin node's ports are not an instrument's or an effect's";
+  // The settings' quotes are escaped inside the container's quotes.
+  const std::string id = R"(\"6D6F6475546573740000000100000001\")";
+  struct Case {
+    std::string from, to, error;
+  };
+  const std::vector<Case> cases = {
+      // A bad id.
+      {id, R"(\"6D6F64755465737400000001\")", badId},
+      {id, R"(\"6D6F647554657374000000010000000G\")", badId},
+      // A short state, and one longer than its record gives.
+      {"0800000000000000\"", "08000000000000\"", badSize},
+      {"state 192", "state 191", badSize},
+      // An unknown format.
+      {R"(\"VST3\")", R"(\"CLAP\")", "open: unknown plugin format CLAP"},
+      // A param given two inputs or two values, or named twice on the sheet.
+      {"inputs 1 1", "inputs 2 1 1", "open: a plugin param has one value input at most"},
+      {"values 1 1 0.25", "values 2 1 0.25 1 0.5",
+       "open: a plugin param has one value set at most"},
+      {"moved 1\nparam 1 ", "moved 2\nparam 1 \\\"Level\\\" 0.5 \\\"\\\"\nparam 1 ",
+       "open: a plugin's sound sheet names a param twice"},
+      // A value outside 0 to 1, set or on the sheet.
+      {"values 1 1 0.25", "values 1 1 1.5", badValue},
+      {"values 1 1 0.25", "values 1 1 nan", badValue},
+      {R"(0.25 \"0.2500\")", R"(-0.25 \"0.2500\")", badValue},
+      // Malformed, missing or trailing settings.
+      {"state 192\n", "", malformed},
+      {"inputs 1 1", "inputs 1 one", malformed},
+      {R"(\"Test Synth\")", "Test Synth", malformed},
+      {"moved 1\n", "moved 2\n", malformed},
+      {"\\\"0.2500\\\"\n", "\\\"0.2500\\\"\nmore\n", malformed},
+      // Ports that are neither an instrument's nor an effect's: an input more than the
+      // record gives, and a sound out three channels wide.
+      {"inputs 1 1", "inputs 0", badPorts},
+      {"PORT 9 0 0 2", "PORT 9 0 0 3", badPorts},
+  };
+  auto caller = open(good, nowhere);
+  for (const auto& c : cases) {
+    CAPTURE(c.from);
+    CAPTURE(c.to);
+    CHECK_THROWS_WITH_AS(caller = open(with(good, c.from, c.to), nowhere),
+                         c.error.c_str(), std::invalid_argument);
+    CHECK(save(caller, nowhere) == good);
+  }
+}
+
+TEST_CASE("Save refuses a plugin node whose ports or reference it cannot write") {
+  const Nowhere nowhere;
+  Workspace workspace;
+  PluginSetup setup;
+  setup.reference = kSynth;
+  setup.kind = PluginKind::kInstrument;
+  const NodeId id = workspace.graph().addNode<PluginNode>(nowhere, setup);
+  // A control input taken off by the graph, not by the node.
+  workspace.graph().removePort(
+      id, pluginAt(workspace, id).controlIn(InstrumentControl::kSustain));
+  CHECK_THROWS_WITH_AS(save(workspace, nowhere),
+                       "save: a plugin node's ports are not its own",
+                       std::invalid_argument);
+
+  struct Case {
+    PluginReference reference;
+    std::string error;
+  };
+  const std::vector<Case> cases = {
+      {{"CLAP", "com.example.synth", "", "Synth", "", ""},
+       "save: unknown plugin format CLAP"},
+      {{"VST3", "5A1F", "", "Synth", "", ""}, "save: a VST3 class id is 32 hex digits"}};
+  for (const auto& c : cases) {
+    Workspace other;
+    setup.reference = c.reference;
+    other.graph().addNode<PluginNode>(nowhere, setup);
+    CHECK_THROWS_WITH_AS(save(other, nowhere), c.error.c_str(), std::invalid_argument);
+  }
+}
+
 #ifndef MODULAR_VST3
 TEST_CASE("a build with no format has none") { CHECK(pluginFormats().empty()); }
 #endif
@@ -554,6 +652,39 @@ TEST_CASE("a project whose synth is not installed plays the rest, saved back unc
     CHECK(heard(back, idOf(back, isCapture(2))) ==
           synthLeft([](std::uint64_t) { return 0.25; }));
   }
+}
+
+TEST_CASE("Save past the 256 MiB limit names the largest node and its size") {
+  // 30 MiB of state at the top and 100 MiB inside a supernode: 130 MiB, twice that as
+  // hex, so the file would pass 256 MiB. The node inside is the largest.
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const NodeId small =
+      graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Big State"));
+  pluginAt(workspace, small).setParam(kSize, 30.0 / 255);
+  const NodeId outer = graph.addNode<Supernode>();
+  auto& inner = static_cast<Supernode&>(graph.node(outer)).inner();
+  const NodeId big =
+      inner.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Big State"));
+  auto& bigNode = static_cast<PluginNode&>(inner.node(big));
+  bigNode.setParam(kSize, 100.0 / 255);
+  CHECK(bigNode.paramText(kSize, 100.0 / 255) == "100 MiB");
+  const auto error = "save: graph exceeds 256 MiB format limit; its largest node is "
+                     "node " + std::to_string(big) + " in supernode " +
+                     std::to_string(outer) + ", at 200.0 MiB";
+  CHECK_THROWS_WITH_AS(save(workspace, fixtures), error.c_str(), std::invalid_argument);
+
+  // At 3 MiB in all, it saves and reopens with its state.
+  pluginAt(workspace, small).setParam(kSize, 1.0 / 255);
+  bigNode.setParam(kSize, 2.0 / 255);
+  const auto saved = save(workspace, fixtures);
+  auto reopened = open(saved, fixtures);
+  auto& again = static_cast<PluginNode&>(
+      static_cast<Supernode&>(reopened.graph().node(outer)).inner().node(big));
+  CHECK(again.loaded());
+  CHECK(again.paramValue(kSize) == 2.0 / 255);
+  CHECK(again.state() == bigNode.state());
 }
 
 TEST_CASE("the sound sheet lists each param moved from its default in its own words") {
