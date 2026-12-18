@@ -304,7 +304,8 @@ target_include_directories(delay_compensation_tests PRIVATE third_party/doctest)
 target_link_libraries(delay_compensation_tests PRIVATE modular_kernel)
 add_test(NAME delay_compensation_tests COMMAND delay_compensation_tests)
 if(EMSCRIPTEN)
-  # Under Node its longest delays outgrow the default memory.
+  # Under Node its longest delays outgrow the default memory; it links Node's raw
+  # file system as the other newer test targets do.
   target_link_options(delay_compensation_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
                       -sNODERAWFS=1)
 endif()

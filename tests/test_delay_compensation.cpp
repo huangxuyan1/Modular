@@ -120,12 +120,14 @@ private:
 // The level a source holds before its first change.
 constexpr float kFirstLevel = 0.25f;
 
-// Writes signalAt() on every channel of its audio output, the marks it was
-// given on their frames, and a level from kFirstLevel through the changes it
-// was given, each a step on its frame. Marks and changes come in frame order.
+// Writes signalAt() on every channel of its audio output, `shift` frames on, the
+// marks it was given on their frames, and a level from kFirstLevel through the
+// changes it was given, each a step on its frame. Marks and changes come in
+// frame order.
 class Source : public Counted {
 public:
-  explicit Source(Graph& graph, std::uint32_t channels = 1) : Counted(graph) {
+  explicit Source(Graph& graph, std::uint32_t channels = 1, std::uint64_t shift = 0)
+      : Counted(graph), shift_(shift) {
     audio_ = addOutput(PortType::audio(channels), "audio");
     marks_ = addOutput(PortType::event(kMark), "marks");
     level_ = addOutput(PortType::value(kLevel), "level");
@@ -144,7 +146,7 @@ public:
     const AudioView out = ctx.audioOut(audio_);
     for (std::uint32_t c = 0; c < channels_; ++c)
       for (std::uint32_t f = 0; f < ctx.numFrames(); ++f)
-        out.channels[c][f] = signalAt(start + f, c);
+        out.channels[c][f] = signalAt(start + f + shift_, c);
 
     EventBuffer& marks = ctx.eventsOut(marks_);
     for (const Mark& m : toMark_)
@@ -165,6 +167,7 @@ public:
 private:
   PortId audio_ = kNoPort, marks_ = kNoPort, level_ = kNoPort;
   std::uint32_t channels_ = 1;
+  std::uint64_t shift_;
   std::vector<Mark> toMark_;
   std::vector<std::pair<std::uint64_t, float>> changes_;
 };
@@ -659,4 +662,79 @@ TEST_CASE("paths stay in line when the block size changes from one block to the 
   CHECK(describe(join->marksHeard()) == "138:1 139:2 1537:3");
   CHECK(firstDifference(join->levels(),
                         held({{37, kFirstLevel}, {138, 0.5f}, {737, 0.75f}})) == -1);
+}
+
+TEST_CASE("a recompile that moves a delayed input onto another source starts its delay "
+          "empty") {
+  constexpr std::uint64_t kSwap = 1009;
+  constexpr std::uint64_t kShift = 5003; // the other source's signal, this far on
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    const auto other = place<Source>(g, 1, kShift);
+    const auto late = place<Delaying>(g, 37);
+    const auto join = place<Probe>(g, 2);
+    g.connect(source.id, source->audio(), late.id, late->in());
+    g.connect(late.id, late->out(), join.id, join->audio(0));
+    g.connect(source.id, source->audio(), join.id, join->audio(1));
+
+    auto engine = std::make_unique<Engine>(g, kRate, kMaxBlock);
+    render(*engine, kSwap, block);
+    g.disconnect(join.id, join->audio(1));
+    g.connect(other.id, other->audio(), join.id, join->audio(1));
+    recompile(engine, g);
+    render(*engine, kFrames - kSwap, block);
+
+    // The delay is as long as before, but what was in flight came from a
+    // source the input no longer hears: it starts empty, as a wire does.
+    std::vector<float> moved = signalLate(37);
+    for (std::uint64_t t = kSwap; t < kFrames; ++t)
+      moved[t] = t < kSwap + 37 ? 0.0f : signalAt(t - 37 + kShift, 0);
+    CHECK(firstDifference(join->heard(0), signalLate(37)) == -1);
+    CHECK(firstDifference(join->heard(1), moved) == -1);
+  }
+}
+
+TEST_CASE("a delay that holds more in flight than its room loses nothing and keeps order") {
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    // Marks wait 401 frames: one a frame, then three a frame once the first
+    // are coming out, so the ring grows while it goes round.
+    const auto late = place<Delaying>(g, 401);
+    const auto join = place<Probe>(g, 1);
+    g.connect(source.id, source->audio(), late.id, late->in());
+    g.connect(late.id, late->out(), join.id, join->audio(0));
+    g.connect(source.id, source->marks(), join.id, join->marks());
+    // A level that steps on every frame waits 1201 frames, more changes than
+    // the room a value delay is given.
+    const auto longer = place<Delaying>(g, 1201);
+    const auto joinLonger = place<Probe>(g, 1);
+    g.connect(source.id, source->audio(), longer.id, longer->in());
+    g.connect(longer.id, longer->out(), joinLonger.id, joinLonger->audio(0));
+    g.connect(source.id, source->level(), joinLonger.id, joinLonger->level());
+
+    std::string expected;
+    std::int32_t id = 0;
+    for (std::uint64_t frame = 0; frame < 900; ++frame)
+      for (int i = 0; i < (frame < 400 ? 1 : 3); ++i, ++id) {
+        source->mark(frame, id);
+        expected += (expected.empty() ? "" : " ") + std::to_string(frame + 401) + ":" +
+                    std::to_string(id);
+      }
+    for (std::uint64_t frame = 1; frame < 1500; ++frame)
+      source->change(frame, static_cast<float>(frame));
+
+    Engine engine(g, kRate, kMaxBlock);
+    render(engine, kFrames, block);
+
+    CHECK(describe(join->marksHeard()) == expected);
+    std::vector<float> levels(kFrames, 0.0f);
+    for (std::uint64_t t = 1201; t < kFrames; ++t)
+      levels[t] = t == 1201 ? kFirstLevel : static_cast<float>(std::min<std::uint64_t>(
+                                                t - 1201, 1499));
+    CHECK(firstDifference(joinLonger->levels(), levels) == -1);
+  }
 }

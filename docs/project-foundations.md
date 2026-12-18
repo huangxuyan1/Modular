@@ -80,8 +80,8 @@ not settled by the feature spec.
     inputs, so a client knows what the node it hears lags behind the stream. A path
     latency past ten seconds at the rate is a compile error naming the node, by its id
     and the supernodes around it. A latency is read at compile only: a node whose
-    latency changes asks its client for a recompile, where a delay whose length
-    changed starts empty and one that did not goes on.
+    latency changes asks its client for a recompile, where a delay whose length or
+    source changed starts empty and one whose did not goes on (ADR-0011).
   - **Tails.** `Node::tailSamples()`, 0 by default, is how long a node sounds after its
     input falls silent. `Engine::pathTail(node)` reports the longest sum of tails along
     a path into a node, reading them when asked, between blocks.
@@ -101,8 +101,9 @@ not settled by the feature spec.
   `Node::portsChanged()` before its next block. A recompile that throws leaves the
   running Engine holding its nodes. Storage an Engine owns (wire buffers, held values,
   events) starts empty in the next one, so a node driving a value wire writes it every
-  block; a compensation delay on the same input of a carried node, with the same type
-  and length, goes on with what it holds. An Engine built with no running Engine
+  block; a compensation delay on the same input of a carried node, fed by the same
+  output, with the same type and length, goes on with what it holds. An Engine built
+  with no running Engine
   prepares every node and starts the clock at zero. Still open:
   allocations on a new Engine's first blocks, the quadratic cost of flattening, and a
   swap made under a device callback.
@@ -249,8 +250,8 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
   `"context: what went wrong"` messages. Processing asserts instead of throwing;
   the kernel block loop does not allocate (the documented v1 `EventBuffer::push`
   exception remains, with a value's writes and an event or value delay that holds
-  more in flight than the room its compile made). Comments explain why and state
-  invariants rather than restating code.
+  more in flight, or a bigger value, than its compile made room for). Comments explain
+  why and state invariants rather than restating code.
 - Test observable invariants with doctest, one layer per test file; name tests as
   sentences stating those invariants. Use odd or prime frame offsets that cannot
   accidentally align with blocks. Keep helper nodes in test files. Build fresh

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -71,14 +70,15 @@ struct PortKey {
 // The longest path latency a compile accepts, in seconds at the rate. Every
 // delay is at most this long, so it bounds what one delayed input allocates:
 // about 1.9 MB a channel at 48 kHz.
-constexpr double kMaxPathLatencySeconds = 10.0;
+constexpr std::uint32_t kMaxPathLatencySeconds = 10;
 
 std::uint64_t maxPathLatency(double sampleRate) {
   if (!(sampleRate > 0.0)) return 0;
+  // Every whole number of frames below 2^53 is exact in a double. No device
+  // rate comes near it, and it keeps the conversion defined at any rate.
+  constexpr double kExactFrames = 9007199254740992.0;
   const double frames = std::ceil(kMaxPathLatencySeconds * sampleRate);
-  // No one node reports more, whatever the rate.
-  constexpr double kMost = std::numeric_limits<std::uint32_t>::max();
-  return static_cast<std::uint64_t>(std::min(frames, kMost));
+  return static_cast<std::uint64_t>(std::min(frames, kExactFrames));
 }
 
 // How a compile error names a node: by its id in its own graph, then by each
@@ -139,8 +139,12 @@ struct ProcessContext::Wiring {
   // The delays on this node's inputs, run just before it. A delayed input
   // reads its delay's output instead of the storage that feeds the delay.
   struct DelayedInput {
-    PortId port = kNoPort; // with the type, what a recompile matches it by
+    // What a recompile matches a delay by, with its length: the input, and the
+    // output that feeds it.
+    PortId port = kNoPort;
     PortType type;
+    const Node* source = nullptr;
+    PortId sourcePort = kNoPort;
     std::unique_ptr<Delay> delay;
   };
   std::vector<DelayedInput> delays;
@@ -222,8 +226,9 @@ struct Engine::Impl {
   ValueSlot zeroValue;       // zeroed blob
 };
 
-// Builds the executed graph: flatten, order, wiring. It calls no node hook, so
-// a throw from here has changed nothing outside this Impl.
+// Builds the executed graph: flatten, order, delay compensation, wiring. It
+// calls no node hook but latencySamples(), so a throw from here has changed
+// nothing outside this Impl.
 void Engine::Impl::compile(Graph& authored) {
   graph = &authored;
   const std::uint32_t maxBlockFrames = info.maxBlockFrames;
@@ -255,7 +260,7 @@ void Engine::Impl::compile(Graph& authored) {
   }
   if (order.size() != n)
     throw std::invalid_argument(
-        "engine: graph has a cycle (cycles need delay compensation; not in v1)");
+        "engine: graph has a cycle (breaking one with a delay is not built)");
 
   // --- delay compensation ---
   // A path's latency is the sum of what the primitives on it report, read once
@@ -274,7 +279,7 @@ void Engine::Impl::compile(Graph& authored) {
       throw std::invalid_argument(
           "engine: " + nameOf(authored, *nodes[i].node) + " makes a path latency of " +
           std::to_string(latencyOut[i]) + " frames, past the " + std::to_string(bound) +
-          " (10 s) allowed at this rate");
+          " (" + std::to_string(kMaxPathLatencySeconds) + " s) allowed at this rate");
   }
 
   // --- allocate wiring ---
@@ -336,9 +341,11 @@ void Engine::Impl::compile(Graph& authored) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
       const std::uint64_t late = src ? pathLatency[i] - latencyOut[src->node] : 0;
       // The node keeps the delay; the input reads what comes out of it.
-      const auto delayed = [&w, &port = ins[p]](auto delay) {
+      const auto delayed = [&](auto delay) {
+        const Node& from = *nodes[src->node].node;
+        const PortId fromPort = from.outputs()[src->port].id;
         const auto* out = &delay->out();
-        w.delays.push_back({port.id, port.type, std::move(delay)});
+        w.delays.push_back({ins[p].id, ins[p].type, &from, fromPort, std::move(delay)});
         return out;
       };
       switch (ins[p].type.domain) {
@@ -423,10 +430,11 @@ Engine::Engine(Graph& graph, Engine&& running)
   impl_->running.reserve(n);
 
   // A delay is the same in both Engines when it is on the same input of a
-  // carried node, with the same type and length; its content is taken over at
-  // the handover. One whose length changed starts empty. The running Engine's
-  // wiring is parallel to its `running`, so a carried node's position there
-  // is where its old delays are.
+  // carried node, fed by the same output, with the same type and length; its
+  // content is taken over at the handover. One whose length or source changed
+  // starts empty, as a wire does. The running Engine's wiring is parallel to
+  // its `running`, so a carried node's position there is where its old delays
+  // are.
   std::vector<std::pair<Delay*, Delay*>> sameDelays; // (this Engine's, running's)
   for (std::size_t i = 0; i < n; ++i) {
     const auto at = was.find(impl_->nodes[i].node.get());
@@ -434,6 +442,7 @@ Engine::Engine(Graph& graph, Engine&& running)
     for (const auto& fresh : impl_->wiring[i].delays)
       for (const auto& running : old.wiring[at->second].delays)
         if (running.port == fresh.port && running.type == fresh.type &&
+            running.source == fresh.source && running.sourcePort == fresh.sourcePort &&
             running.delay->frames() == fresh.delay->frames())
           sameDelays.emplace_back(fresh.delay.get(), running.delay.get());
   }

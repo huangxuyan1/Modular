@@ -10,7 +10,8 @@
 
 // Kernel-internal (deliberately not under include/modular): the delays a compile
 // adds are the Engine's own storage. No node names one, no graph holds one and
-// nothing saves one.
+// nothing saves one. The audio storage behind an output is here too, since a
+// delay reads one and owns another.
 
 namespace modular {
 
@@ -29,8 +30,8 @@ struct AudioStorage {
 // A first-in, first-out queue on a ring of slots the compile allocates. A slot
 // is reused with whatever storage its last item left in it, so a block
 // allocates nothing while no more is in flight than the compile made room
-// for. Past that the ring doubles: the one allocation a delay can make on the
-// block loop, as EventBuffer::push() and a value's write already can.
+// for. Past that the ring doubles on the block loop, an allocation the kernel
+// documents beside EventBuffer::push()'s and a value's writes.
 template <class T>
 class Fifo {
 public:
@@ -90,13 +91,18 @@ public:
 
   std::uint64_t frames() const { return frames_; }
 
-  // Brings the output up to this block. Allocates nothing.
+  // Brings the output up to this block. An audio delay allocates nothing. An
+  // event or value delay writes its output as any wire is written, which may
+  // allocate as EventBuffer::push() and a value's writes may, and allocates
+  // otherwise only to hold more in flight than the room its compile made, or a
+  // value bigger than each change reserved.
   virtual void run(std::uint64_t blockStart, std::uint32_t numFrames) = 0;
 
   // Takes what a running Engine's delay holds in flight, and leaves it this
-  // one's empty start: a recompile does so for a delay on the same input, of
-  // the same type and length, so that an edit which changed no latency on the
-  // way to an input interrupts nothing on it (ADR-0011). Never throws.
+  // one's empty start: a recompile does so for a delay on the same input, fed
+  // by the same output, of the same type and length, so that an edit which
+  // changed nothing on the way to an input interrupts nothing on it
+  // (ADR-0011). Never throws.
   virtual void takeOver(Delay& running) noexcept = 0;
 
 protected:
@@ -144,8 +150,9 @@ private:
 
 // Values: the value in force at each block's first frame, and every step after
 // it, waits as a change with the stream frame it is due on, and comes out as a
-// step on the delayed wire (ADR-0012). A change to the bytes already kept is
-// not kept again, so a writer that sets one value every block fills no room.
+// step on the delayed wire (ADR-0012). A change to the bytes kept last is no
+// change, so a writer that sets one value every block fills no room, and the
+// changes waiting are on different frames: no more than the delay's length.
 class ValueDelay final : public Delay {
 public:
   ValueDelay(const ValueSlot& source, std::uint64_t frames);
@@ -159,7 +166,6 @@ private:
     std::uint64_t due = 0; // the stream frame it comes out on
     std::vector<std::byte> bytes;
   };
-  void keep(std::uint64_t due, std::span<const std::byte> bytes);
 
   const ValueSlot* source_;
   Fifo<Change> changes_;        // due frames ascending

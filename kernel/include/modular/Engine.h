@@ -50,10 +50,11 @@ public:
   // largest block or whether the run is offline means stopping and building
   // afresh. Storage an Engine owns (wire buffers, held values, events) starts
   // empty here, so a node driving a value wire writes it every block. The
-  // delays are the exception: one on the same input of a carried node, with
-  // the same type and length, goes on with what it holds, so an edit that
-  // changed no latency interrupts no path; one whose length changed, with
-  // the latency of a node before it, starts empty.
+  // delays are the exception: one on the same input of a carried node, fed by
+  // the same output, with the same type and length, goes on with what it
+  // holds, so an edit that changed no latency interrupts no path. One whose
+  // length changed, with the latency of a node before it, or whose input is
+  // fed from elsewhere, starts empty.
   //
   // New nodes are prepared before removed ones are released, so that a
   // failure can still leave `running` whole; a new node cannot count on a
