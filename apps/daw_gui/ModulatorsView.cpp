@@ -267,7 +267,8 @@ LfoLength ModulatorsView::lengthShown(const Shown& row) const {
   if (lengthSent_ && lengthSent_->modulator == key)
     if (const auto length = lengthNamed(lengthSent_->word)) return *length;
   // A length typed, in either unit, until it is read back.
-  const SliderTarget typed{SliderTarget::Kind::Length, key.track, key.control, key.number};
+  const SliderTarget typed{SliderTarget::Kind::Length, key.track, key.control,
+                           key.number};
   if (const auto* sent = numbers_.sent(sliderLine(typed, "")))
     if (const auto length = lengthNamed(sent->word)) return *length;
   return lengthOf(*row.modulator);
