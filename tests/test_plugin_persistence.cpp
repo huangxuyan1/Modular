@@ -655,28 +655,31 @@ TEST_CASE("a project whose synth is not installed plays the rest, saved back unc
 }
 
 TEST_CASE("Save past the 256 MiB limit names the largest node and its size") {
-  // 30 MiB of state at the top and 100 MiB inside a supernode: 130 MiB, twice that as
-  // hex, so the file would pass 256 MiB. The node inside is the largest.
+  // 10 MiB of state at the top, then 120 MiB inside a supernode, then 1 MiB at the top
+  // again: 131 MiB, twice that as hex, so the file would pass 256 MiB. The node inside
+  // is the largest, neither the first nor the last.
   const FixtureResolver fixtures;
   Workspace workspace;
   auto& graph = workspace.graph();
-  const NodeId small =
-      graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Big State"));
-  pluginAt(workspace, small).setParam(kSize, 30.0 / 255);
+  const auto bigState = [&](Graph& in, double mebibytes) {
+    const NodeId id =
+        in.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Big State"));
+    static_cast<PluginNode&>(in.node(id)).setParam(kSize, mebibytes / 255);
+    return id;
+  };
+  bigState(graph, 10);
   const NodeId outer = graph.addNode<Supernode>();
   auto& inner = static_cast<Supernode&>(graph.node(outer)).inner();
-  const NodeId big =
-      inner.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Big State"));
+  const NodeId big = bigState(inner, 120);
+  bigState(graph, 1);
   auto& bigNode = static_cast<PluginNode&>(inner.node(big));
-  bigNode.setParam(kSize, 100.0 / 255);
-  CHECK(bigNode.paramText(kSize, 100.0 / 255) == "100 MiB");
+  CHECK(bigNode.paramText(kSize, 120.0 / 255) == "120 MiB");
   const auto error = "save: graph exceeds 256 MiB format limit; its largest node is "
                      "node " + std::to_string(big) + " in supernode " +
-                     std::to_string(outer) + ", at 200.0 MiB";
+                     std::to_string(outer) + ", at 240.0 MiB";
   CHECK_THROWS_WITH_AS(save(workspace, fixtures), error.c_str(), std::invalid_argument);
 
-  // At 3 MiB in all, it saves and reopens with its state.
-  pluginAt(workspace, small).setParam(kSize, 1.0 / 255);
+  // At 2 MiB inside, it saves and reopens with its state.
   bigNode.setParam(kSize, 2.0 / 255);
   const auto saved = save(workspace, fixtures);
   auto reopened = open(saved, fixtures);

@@ -22,7 +22,8 @@ claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
-(`plugin_node_tests`, see [VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
+(`plugin_node_tests`, see [VST3 plugin hosting](#vst3-plugin-hosting)) and its saved
+form (`plugin_persistence_tests`), plus the CLI
 smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
@@ -84,9 +85,12 @@ so non-ASCII comments work regardless of the Windows display language.
 
 ## VST3 plugin hosting
 
-The CMake option `MODULAR_VST3` builds the [plugin node](node-io.md#pluginnode), its VST3
-format, the fixture plugins its tests load and `plugin_node_tests`. The `windows` preset
-turns it on, so the script, the individual commands above and CI all build it. It
+The [plugin node](node-io.md#pluginnode), its format seam and its saved form build
+in every configuration, as `modular_plugin` and `modular_plugin_persistence`, with
+`plugin_persistence_tests`. The CMake option `MODULAR_VST3` adds the VST3 format, the
+fixture plugins the tests load, the cases on them and `plugin_node_tests`. The
+`windows` preset turns it on, so the script, the individual commands above and CI all
+build it. It
 exists only on Windows and never under Emscripten: the `web` presets fetch and build
 nothing of it.
 
@@ -100,11 +104,12 @@ The build adds:
 - `modular_plugin_sdk` and `modular_plugin_host`: the SDK files a host compiles, with
   `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
   as public usage requirements;
-- `modular_plugin`: the plugin node and its VST3 format (`cmake/PluginSdk.cmake`);
+- the VST3 format, compiled into `modular_plugin` (`cmake/PluginSdk.cmake`);
 - the fixture plugins, as bundle folders under
   `build/windows/tests/fixtures/plugins/<config>/`, with no install, symlink or admin
   rights (`tests/fixtures/plugins/`);
-- `plugin_node_tests`, a headless doctest suite in the CTest run.
+- `plugin_node_tests`, a headless doctest suite in the CTest run, and the fixture cases
+  of `plugin_persistence_tests`.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:
@@ -121,8 +126,9 @@ MSBuild), each build in a fresh folder:
 CI caches nothing: each Windows job fetches the SDK again, which a cache keyed on the
 tag could save later.
 
-To build without it, as before the option existed, configure with it off into another
-folder:
+To build without it, configure with it off into another folder. The node and its saved
+form still build, with no format, so every plugin is missing there, as in the `web`
+build, and `plugin_persistence_tests` runs its cases that need none:
 
 ```powershell
 cmake -S . -B build/no-plugins -G "Visual Studio 17 2022" -A x64 -DMODULAR_VST3=OFF

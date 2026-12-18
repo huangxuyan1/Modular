@@ -1257,16 +1257,17 @@ control's modulation through a [product](#value-nodes) with a depth
 
 ## PluginNode
 
-Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
-node") for the end state: later tickets add the plugin list a project's plugins are
-found in, the saved form, a plugin's own window, the tail and offline mode.
+Status: plugin-hosting tickets 01 and 04. See `.scratch/plugin-hosting/spec.md` ("The
+plugin node") for the end state: later tickets add the plugin list a project's plugins
+are found in, a plugin's own window, the tail and offline mode.
 
-Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
-with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
-plugin of any format in process: VST3 plugin hosting is the only format built, behind
-a format seam (`modular/nodes/PluginFormat.h`) that a later format or a sandbox fills
-the same way. The node names no format's type; only `nodes/src/Vst3Format.cpp` reads
-the SDK.
+Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which every build has.
+The node hosts a plugin of any format in process: VST3 plugin hosting is the only
+format built, behind a format seam (`modular/nodes/PluginFormat.h`) that a later format
+or a sandbox fills the same way, and only with `MODULAR_VST3` on
+([windows.md](windows.md#vst3-plugin-hosting)). A build without it, the `web` build
+among them, has no format, so every plugin node there is missing. The node names no
+format's type; only `nodes/src/Vst3Format.cpp` reads the SDK.
 
 **Words.** A *plugin* is a class a *bundle* holds: VST3 lays a bundle out as a folder,
 `Synth.vst3/Contents/x86_64-win/Synth.vst3`. A *reference* names the class by what it
@@ -1279,7 +1280,7 @@ or load.
 
 | Surface | Behavior |
 | --- | --- |
-| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults) and its param inputs. Throws for another width, a param named twice, or a missing plugin with no kind |
+| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults), its param inputs and the sound sheet a missing node keeps. Throws for another width, a param named twice, or a missing plugin with no kind |
 | `reference()` | What a project saves: the installed class's own once loaded, the given one byte for byte while missing |
 | `kind()` / `channels()` / `loaded()` | Instrument or effect, the audio ports' width, and whether the plugin loaded |
 | `midiIn()`, `controlIn(control)` inputs | An instrument's: `midi`, `event<midi>`, then seven `value<float>` inputs, `sustain`, `mod-wheel`, `volume`, `pan`, `expression`, `pitch-bend`, `pressure`; `kNoPort` on an effect |
@@ -1292,6 +1293,7 @@ or load.
 | `lastTouched()` / `bypassParam()` | The param the plugin's own window touched last, and the plugin's bypass param |
 | `onEdit(handler)` | Each edit the plugin's own window makes: a param's begin, values and end, and "changed" for a change that is no param |
 | `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
+| `sheet()` | The sound sheet: the preset the plugin says it is on, and each listed param moved from its default, with its value and text; a missing node's as it was given. See Saving |
 | `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
 | `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
 | `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
@@ -1357,6 +1359,15 @@ than the reference's loads with a warning naming both (`Synth is version 1.1 her
 older than the 1.2 it was saved with`); a newer one loads silently, and so does a
 class that replaces the saved one.
 
+**Saving.** The codec `modular.plugin/1`, from `pluginCodecs(resolver)` in
+`modular_plugin_persistence`, saves the reference, the state, the param inputs, the
+values `setParam` gave and the sound sheet, and opens a plugin the resolver cannot find
+as a missing node that saves all of it back byte for byte; see
+[graph-persistence.md](graph-persistence.md#plugin-representation). The sheet is worked
+out from the plugin at every Save: the preset's name, which a VST3 plugin reports
+through its root unit's program list (`IUnitInfo`), and every param `params()` lists
+whose value is not its default, in the plugin's order, with `paramText`.
+
 **Threads.** Every call that reaches the plugin but `process()` is made on the thread
 that made the node: an Engine is built and released there, as the DAW's `Playback`
 does. A node prepared on another thread is silent with a warning. That thread also
@@ -1373,10 +1384,12 @@ Expression Synth is not.
 folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
 Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
 the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
-a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
+a bypass and a side-chain; Test Mono, with mono buses only; Test Big State, whose state
+is as big as a test chooses and which names its preset; and Not a plugin. Fixture.h
 gives each bundle hooks a test calls in place of a person at the plugin's own window.
-`plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
-64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
+`plugin_node_tests` drives them through the node, and `plugin_persistence_tests`
+through Save and Open, every sound case at block sizes 1, 7, 64, 97, 509 and 512. The
+SDK's own example plugins were run through the node by hand: see the ticket,
 `.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
 
 ## MainOutputNode
