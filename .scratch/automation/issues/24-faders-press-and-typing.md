@@ -76,7 +76,11 @@ Points the brief left open. The user has not seen them.
 - **What a fader reads is unchanged,** a tenth of a decibel and a hundredth of a pan, so
   one at -6.04 reads `-6.0 dB` and opens with `-6.04`. One below its floor, such as -75,
   reads `-inf dB` as before and opens with `-75`.
-- **No unit is typed.** `-3 dB` is the session's refusal, as it is in a depth's slider.
+- **A volume may be typed with its unit** (asked for by the user, below): `-3 dB`, `-3dB`
+  or `-inf dB`, in either case, with spaces before the unit or none. The line holds the
+  number alone, `track volume #7 -3`. What is left is sent as it would be typed alone,
+  and a unit alone is sent as typed, for the session to refuse. A depth's slider still
+  refuses `-6 dB`: the user was asked about the faders only.
 - **A press that ends the typing moves nothing, between any two.** Ticket 19 had this by
   drawing the sliders before the headers, which cannot hold both ways nor reach the
   strips. Now a press outside the field ends the typing before anything in the
@@ -115,7 +119,7 @@ were checked by tests and not reviewed again.
   lost, in a modulator's slider too, where it had worked, since the typing ended before
   the transport bar was drawn; a depth typed as `-inf` read so until it was refused.
   Nothing else missing or wrong. For the user to judge: a header reads `-6.0 dB`, and that
-  typed back with its unit is refused.
+  typed back with its unit is refused. The user's answer is below.
 - **Standards.** Fixed: two lines of 91 columns; comments that gave a drag's rounding as
   every line's, and one that described nothing the class does; a test's reach overstated
   in the docs; `control` for a toolkit item's id, which is no Control; `command` for a
@@ -124,3 +128,21 @@ were checked by tests and not reviewed again.
   class for `FaderDrag` and `SliderDrag`, which were two before this ticket and differ in
   how they round and what they write, and so one copy of the five lines that hand a press
   to either; a type for a line's head, which is also what tells one fader from another.
+
+## The unit, typed (2026-12-18)
+
+Asked by the session that runs the automation hand-over, "Should I have `-3 dB` accepted
+and then merge PR 122 once it's up to date and green, or do you want to try it first?",
+the user answered "Yes". A volume typed with its unit now goes out as its number; every
+value the field took before means what it did, and a pan is as it was.
+
+- Tests seen failing first: in `tests/test_daw_gui_faders.cpp`, "a volume typed with its
+  unit, as a header reads it, goes out as its number" (9 checks failed); in
+  `tests/test_daw_gui_window.cpp`, "a double click on a fader opens it for typing...",
+  where `-4.5 dB`, `-INF db` and `-3dB` were each the session's `error:`.
+- `typedWord()` (`apps/daw_gui/Faders.h`) drops the unit; `docs/daw-gui.md`'s "A value
+  typed" and its test lists say so.
+- Full suite, `scripts/build_windows.ps1` (Debug, built on the last one): 39 of 39 pass.
+  `daw_gui_core_tests`: 181 cases, 6598 assertions. `check_docs.py`,
+  `check_line_length.py`, `check_public_content.py` and `git diff --check` pass. Not
+  reviewed again, and not tried in the running program.

@@ -5950,8 +5950,16 @@ TEST_CASE("a double click on a fader opens it for typing: the value typed goes o
   toolkit.key(window, ImGuiKey_Enter);
   mix.finish();
   CHECK(mix.sent().size() == before);
-  open(volume);
-  CHECK(type("-3") == volumeIs + "-3");
+  // With its unit, as a header reads it, a volume goes out as its number.
+  const std::pair<std::string, std::string> withUnit[] = {
+      {"-4.5 dB", "-4.5"}, {"-INF db", "-inf"}, {"-3dB", "-3"}};
+  for (const auto& [typed, word] : withUnit) {
+    CAPTURE(typed);
+    open(volume);
+    CHECK(type(typed) == volumeIs + word);
+    CHECK_FALSE(refused());
+  }
+  CHECK(mix.track(0).volume == doctest::Approx(-3));
 
   // A pan takes back what it reads, a side and how far, and the centre; the line
   // holds the number the command takes.
