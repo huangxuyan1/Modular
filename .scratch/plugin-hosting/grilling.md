@@ -481,11 +481,15 @@ audio tracks, R5 Q20).
 **Known limits:** a plugin that crashes takes the app with it; a plugin's sound may differ
 with the block cut or its own randomness; plugin windows freeze during slow commands.
 
-## To write when the spec is planned
+## Written into the accepted records
 
-- `docs/project-foundations.md`: the second block-size exception (R2 Q1), and
-  `docs/roadmap.md`: this claim after automation, milestone (b)'s new wording (R1 Q11), and
-  the R1 Q4 note in the recording entry, and R5 Q20's claim after audio tracks. Automation
-  ticket 16, which also edits both files, merged on 2026-12-16 (PR 118), so these can be
-  written when the user asks.
-- `.scratch/plugin-hosting/research.md` on PR 57's branch comes over with the port.
+On the user's word of 2026-12-18, once automation ticket 16 had merged (PR 118), this
+planning branch writes:
+
+- `docs/project-foundations.md`: the second block-size exception (R2 Q1).
+- `docs/roadmap.md`: this claim after automation, milestone (b)'s new wording (R1 Q11),
+  the R1 Q4 notes for recording, and R5 Q20's claim after audio tracks. The roadmap has no
+  recording entry of its own, so the notes sit in the tail, where recording waits.
+
+Still to come: `.scratch/plugin-hosting/research.md` on PR 57's branch comes over with
+the port.

@@ -7,7 +7,7 @@ resolves.
 ## First-users milestone
 
 > A recognizable DAW runs on Modular while (a) the purity grep still returns nothing, and
-> (b) the DAW stores nothing that isn't derivable from the authored graph.
+> (b) the DAW stores nothing outside the authored graph, and every view is derived from it.
 >
 > **Falsified by:** any DAW feature that forced a media concept into the kernel or the
 > workspace, or that needed out-of-band storage.
@@ -45,7 +45,9 @@ language plus its compiler, runtime, standard library and workspace. The purity 
 covers the workspace too, since a media word there would foreclose non-music tools. And
 **"derivable" needs splitting**: ticket 01 found that a plugin's opaque state is storable in
 the graph but not derivable from it, so the claim must distinguish *authored* data from
-*derived* data or hosting a plugin falsifies it by definition. That wording is still open.
+*derived* data or hosting a plugin falsifies it by definition. The plugin-hosting grilling
+settled the wording on 2026-12-14: half (b) reads as quoted above, a plugin's state is
+authored data stored in its node, and the plugin itself is named, never linked (ADR-0013).
 
 ## How to read this
 
@@ -443,6 +445,59 @@ modulation in the same mechanism, and with tempo changes inside a song and time
 signatures, which the walking skeleton left for later. What stays in the tail from the
 milestone's task: plugin hosting, audio tracks and recording, sends and buses, and the
 callback-driven backend that the milestone's latency bar needs.
+
+**Plugin hosting follows automation.** The user chose it on 2026-12-14 as the claim after
+automation, ahead of sends and buses, and grilled it until 2026-12-18. The answers are
+`.scratch/plugin-hosting/grilling.md`, with a survey of seven DAWs beside it
+(`daw-survey.md`) and ADR-0013. It heads the next-claim slot when automation closes. Its
+spec waits for `/to-spec`, which follows the user's try of one or two real plugins on
+draft PR 62. As grilled:
+
+> **Claim.** Modular hosts VST3 instruments and effects as nodes: a DAW user plays,
+> automates, saves, reopens and bounces them, and the kernel learns nothing about plugins.
+>
+> **Demo.** A test song with Modular's own fixture plugins: an instrument with a lane on
+> one param, a delaying effect on another track and an effect on the whole song. It lines
+> up exactly despite the delay; bounces the same twice, and after Save and Open; plays its
+> other tracks with a plugin missing and saves that plugin's state back unchanged; and its
+> window session replays from the log through `daw_cli --script` to the same project and
+> bounce. The same node plays in the graph editor. Then the user tries real plugins by
+> hand in both apps, and the claim closes on their word.
+
+- **Tracks.** A plugin can be a track's instrument. Each track has an ordered effect chain
+  before its fader, and the song has one before the main output. Every automatable param
+  can take a lane, a modulator or `set`.
+- **Windows.** Each plugin's own interface opens in a floating window; a plugin without
+  one, or any plugin on request, gets a generic window of sliders. In `daw_gui` a track's
+  or the song's chain is drawn in the Device tab.
+  The graph editor hosts the same node.
+- **Sound.** Delay compensation lines up every path. The engine keeps running while
+  stopped, so keys and tails sound. A bounce renders offline, the whole song or a range,
+  with tails.
+- **Projects.** A plugin is named, never linked by path (ADR-0013). A missing one plays
+  silence and keeps its state, and Save writes a readable description of each sound.
+- **Kernel.** Three media-free changes: delays added at compile, a tail length beside the
+  latency, and an "offline" field in `PrepareInfo`. So this claim takes the tail's tail
+  length, PDC (not cycles) and plugin-host node design. Its class is the spec's to set.
+- **Out.** CLAP and Audio Unit, a Mac build, plugins in a separate process, side-chains,
+  extra outputs, MIDI from plugins and MIDI-effect plugins.
+
+**Recording, when it is cut, takes two notes from the plugin grilling.** Low-latency
+monitoring, which drops delay compensation for a track being played live, waits for
+recording. A plugin that changes its latency while playing is realigned at the next
+recompile, with the brief interruption VST3 allows.
+
+**Surviving missing plugins is a claim of its own, after audio tracks.** The user chose it
+on 2026-12-16: "a project opened without its plugins still plays as its maker heard it, and
+can be edited in another format of the same plugin". A command writes a shared copy of the
+project with each plugin track's audio beside it, which a missing plugin plays instead of
+silence, so it needs the audio tracks' file player. It brings CLAP as the second format,
+since CLAP runs on Windows and Mac and has an interface for converting a plugin's state
+between formats; Audio Unit joins with the Mac version.
+
+What stays in the tail from the milestone's task, after automation: plugin hosting, then
+audio tracks and recording, sends and buses, and the callback-driven backend that the
+milestone's latency bar needs. Surviving missing plugins follows audio tracks.
 
 ## Out of scope
 
