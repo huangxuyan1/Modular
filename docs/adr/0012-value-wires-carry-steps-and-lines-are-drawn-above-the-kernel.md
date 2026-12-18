@@ -78,7 +78,9 @@ Q7), so after the first wrap it would read them at its own count, not at the bea
 - A saved project holds the points drawn, never the steps, which are generated signals.
 - The grid's phase comes from stream time. A play and a bounce from the same start step
   alike. Plays from different starts may differ inside a ramp by less than one grid step.
-- A hosted plugin receives a step as a CLAP parameter event, or as two VST3 points at one
-  offset (the old value, then the new), since a single VST3 point would read as a ramp.
+- A hosted plugin receives a step as a CLAP parameter event, or as two VST3 points, the old
+  value one frame before and the new value on the frame, since a single VST3 point would
+  read as a ramp. (Amended 2026-12-16: this said two points at one offset, but VST3 keeps
+  one point per offset.)
 - The kernel learns no media word. Writes may still allocate, which is the realtime
   probe's open finding.

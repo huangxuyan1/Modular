@@ -183,6 +183,12 @@ Nodes in both are carried over, new ones are prepared, removed ones are released
 stream time goes on (ADR-0011). Building an Engine with no running Engine is a compile.
 _Avoid_: rebuild, restart, hot swap
 
+**Delay compensation**:
+The delays a compile adds so that every path into a join arrives together, whatever
+latency a node on one of them reports. Nobody sets it; a latency that changes is lined up
+again at the next recompile.
+_Avoid_: PDC, latency compensation
+
 **Running life**:
 The stretch from a node's `prepare` to its `release`. It spans every recompile that
 carries the node over, so a node is prepared once and released once however often the
@@ -210,6 +216,26 @@ would dangle. Its high-water mark is part of a saved project: reusing an id afte
 would resurrect a wire onto the wrong port. The journal's undo sets it back with the rest
 of the graph, so a project is the same bytes before a command and after its undo.
 _Avoid_: allocator, registry, id pool
+
+**Plugin**:
+Installed software in a plugin format, VST3 today, that a node hosts to make or change
+sound. A project names a plugin by what it is, never by where it is installed, and keeps
+its state as stored node content (ADR-0013). A plugin that cannot be found plays silence,
+says so, and keeps its state.
+_Avoid_: VST (one format's name, and a trademark), device (Modular's word for the sound
+card), linked file (a plugin is named, not linked)
+
+**Sound sheet**:
+What a person can read of a plugin's sound, written beside its state at every Save: the
+preset's name when the plugin reports it, and every param moved from its default, with
+its value in the plugin's own words. A missing plugin keeps its sheet as it was loaded,
+so someone without the plugin can rebuild the sound by hand.
+_Avoid_: preset (a plugin's own saved state), patch notes
+
+**Plugin window** (GUI app):
+A plugin's own interface, opened by an app in a floating window of its own, one per
+plugin. Whether it is open is where the user is looking, not part of the project.
+_Avoid_: editor (VST3's word for the interface), plugin GUI
 
 **Param**:
 A knob *inside* a hosted plugin, in that plugin's own vocabulary. Not a port. Which params a
@@ -285,6 +311,16 @@ _Avoid_: master, audio device, speaker node
 The DAW role of a supernode that turns MIDI events into audio. A track holds one between its
 clips and its output.
 _Avoid_: synth, sound source, plugin (each is one kind of instrument)
+
+**Effect** (DAW):
+The DAW role of a supernode that takes audio and gives back audio, such as a reverb or a
+limiter. Effects sit in effect chains.
+_Avoid_: insert (a slot, not what fills it), FX, processor, plugin (one kind of effect)
+
+**Effect chain** (DAW):
+Effects in order, each feeding the next. A track holds one between its instrument and its
+mixer strip; the song holds one between the mix of all tracks and the main output.
+_Avoid_: inserts, insert chain, FX chain, rack (a rack holds chains side by side), bus
 
 **Clip window**:
 The part of a clip's content that the clip plays: from its content offset, for its
