@@ -166,8 +166,8 @@ private:
   std::vector<std::pair<std::uint64_t, float>> changes_;
 };
 
-// Puts its audio input out `latency` frames later and reports that latency. It
-// keeps all it has heard, by stream frame, so a latency changed while it runs
+// Puts its audio input out `latency` frames later and reports that latency,
+// and reports a tail it is given, as a reverb would. It keeps all it has heard, by stream frame, so a latency changed while it runs
 // takes effect at its next block (a test node may allocate).
 class Delaying : public Counted {
 public:
@@ -180,6 +180,8 @@ public:
   PortId out() const { return out_; }
   std::uint32_t latencySamples() const override { return latency_; }
   void setLatency(std::uint32_t latency) { latency_ = latency; }
+  std::uint32_t tailSamples() const override { return tail_; }
+  void setTail(std::uint32_t tail) { tail_ = tail; }
 
   void process(ProcessContext& ctx) override {
     const ConstAudioView in = ctx.audioIn(in_);
@@ -199,6 +201,7 @@ public:
 private:
   PortId in_ = kNoPort, out_ = kNoPort;
   std::uint32_t latency_;
+  std::uint32_t tail_ = 0;
   std::vector<std::vector<float>> history_; // [channel][stream frame]
 };
 
@@ -526,4 +529,58 @@ TEST_CASE("a recompile after a latency changed carries every node, and only the 
     CHECK(firstDifference(joinSteady->levels(),
                           held({{29, kFirstLevel}, {1019, 0.5f}, {1100, 0.75f}})) == -1);
   }
+}
+
+TEST_CASE("the Engine reports the longest sum of tails along a path into a node") {
+  Graph g;
+  const auto source = place<Source>(g);
+  const auto reverb = place<Delaying>(g, 37);
+  const auto echo = place<Delaying>(g, 0);
+  const auto shorter = place<Delaying>(g, 0);
+  const auto join = place<Probe>(g, 2);
+  reverb->setTail(480);
+  echo->setTail(1000);
+  shorter->setTail(7);
+  g.connect(source.id, source->audio(), reverb.id, reverb->in());
+  g.connect(reverb.id, reverb->out(), echo.id, echo->in());
+  g.connect(echo.id, echo->out(), join.id, join->audio(0));
+  g.connect(source.id, source->audio(), shorter.id, shorter->in());
+  g.connect(shorter.id, shorter->out(), join.id, join->audio(1));
+  Engine engine(g, kRate, kMaxBlock);
+
+  // An echo after a reverb rings for both; a node's own tail is not into it,
+  // and a latency is no tail.
+  CHECK(engine.pathTail(*join.node) == 1480);
+  CHECK(engine.pathTail(*echo.node) == 480);
+  CHECK(engine.pathTail(*reverb.node) == 0);
+  CHECK(engine.pathTail(*source.node) == 0);
+
+  // A tail is read when it is asked for, so a tail that grew since the
+  // compile is counted, here past the longer path.
+  shorter->setTail(2000);
+  CHECK(engine.pathTail(*join.node) == 2000);
+}
+
+TEST_CASE("a run is offline only when its client says so, and a recompile keeps that") {
+  for (const bool offline : {false, true}) {
+    CAPTURE(offline);
+    Graph g;
+    const auto first = place<Source>(g);
+    auto engine = std::make_unique<Engine>(g, PrepareInfo{kRate, kMaxBlock, offline});
+    CHECK(first->told().sampleRate == kRate);
+    CHECK(first->told().maxBlockFrames == kMaxBlock);
+    CHECK(first->told().offline == offline);
+    engine->process(61);
+
+    // A node the edit adds is told what the running Engine was.
+    const auto added = place<Source>(g);
+    recompile(engine, g);
+    CHECK(added->told().offline == offline);
+  }
+
+  // Built from a rate and a largest block, a run is not offline.
+  Graph g;
+  const auto node = place<Source>(g);
+  Engine engine(g, kRate, kMaxBlock);
+  CHECK_FALSE(node->told().offline);
 }

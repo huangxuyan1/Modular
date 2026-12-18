@@ -372,9 +372,12 @@ void Engine::Impl::compile(Graph& authored) {
 }
 
 Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
-    : impl_(std::make_unique<Impl>()), maxBlockFrames_(maxBlockFrames) {
-  if (maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
-  impl_->info = PrepareInfo{sampleRate, maxBlockFrames};
+    : Engine(graph, PrepareInfo{sampleRate, maxBlockFrames}) {}
+
+Engine::Engine(Graph& graph, const PrepareInfo& info)
+    : impl_(std::make_unique<Impl>()), maxBlockFrames_(info.maxBlockFrames) {
+  if (info.maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
+  impl_->info = info;
   impl_->compile(graph);
 
   // A node joins `running` before its prepare is attempted, so a prepare that
@@ -480,6 +483,20 @@ std::size_t Engine::Impl::positionOf(const Node& node) const {
 
 std::uint64_t Engine::pathLatency(const Node& node) const {
   return impl_->pathLatency[impl_->positionOf(node)];
+}
+
+std::uint64_t Engine::pathTail(const Node& node) const {
+  const std::size_t target = impl_->positionOf(node);
+  // In topological order every source's sum is known before its consumers'.
+  std::vector<std::uint64_t> tailInto(impl_->nodes.size(), 0);
+  for (const std::size_t i : impl_->order) {
+    for (const auto& src : impl_->nodes[i].inputs)
+      if (src)
+        tailInto[i] = std::max(tailInto[i], tailInto[src->node] +
+                                                impl_->nodes[src->node].node->tailSamples());
+    if (i == target) break;
+  }
+  return tailInto[target];
 }
 
 std::string Engine::errorMessage() const {

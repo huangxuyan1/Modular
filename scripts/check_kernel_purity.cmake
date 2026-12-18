@@ -17,7 +17,10 @@ foreach(layer kernel workspace)
   endif()
   list(APPEND sources ${layer_sources})
 endforeach()
+# Plugin hosting adds a plugin's words and its formats' and SDK's: vst covers
+# vst3, since a digit splits a word.
 set(words "midi|sysex|velocity|tempo|note|clip|track|synth|chord|pitch|transcript")
+string(APPEND words "|plugin|vst|clap|steinberg")
 set(hits "")
 foreach(source IN LISTS sources)
   file(READ "${source}" remaining)
