@@ -25,11 +25,6 @@ constexpr ImU32 kFullScaleColour = IM_COL32(235, 75, 65, 255);
 // A track that is not heard has its faders drawn this faint.
 constexpr float kSilencedAlpha = 0.45f;
 
-// A fader takes no typed value and keeps the value it is dragged to as it is,
-// since its text is not a number format.
-constexpr ImGuiSliderFlags kFaderFlags =
-    ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat;
-
 ImVec2 topLeft(const Area& area) { return {area.x, area.y}; }
 ImVec2 bottomRight(const Area& area) {
   return {area.x + area.width, area.y + area.height};
@@ -91,34 +86,59 @@ void MixerView::button(const char* label, bool on, unsigned colour, const Area& 
 }
 
 void MixerView::fader(const TrackView& track, Fader which, const Area& at,
-                      bool standing) {
+                      const Area& field, bool standing) {
   const bool volume = which == Fader::Volume;
-  // Where its control shows: the lane's value at the playhead while its lane
-  // plays, else the hand-set value.
+  const char* id = volume ? "##volume" : "##pan";
+  const ImGuiID item = ImGui::GetID(id);
+  if (numbers_.openOn(item)) {
+    if (standing) {
+      // Its frame stays, and the field lies over its head and the meter's.
+      ImDrawList* draw = ImGui::GetWindowDrawList();
+      draw->AddRectFilled(topLeft(at), bottomRight(at),
+                          ImGui::GetColorU32(ImGuiCol_FrameBg));
+      draw->AddRectFilled(topLeft(field), bottomRight(field),
+                          ImGui::GetColorU32(ImGuiCol_WindowBg));
+    }
+    numbers_.draw(field);
+    return;
+  }
+  // Where its control shows: dragged, the value it sends; typed, the value sent
+  // until it is read back; else the lane's at the playhead while its lane plays, or
+  // the hand-set one.
   const ControlView* control = controlNamed(track, volume ? "volume" : "pan");
-  const double hand = volume ? track.volume : track.pan;
-  const double shown =
-      drag_.holds(track.id, which)
-          ? drag_.value()
-          : (control ? shownValue(*control, playhead_) : std::nullopt).value_or(hand);
+  const std::string head = faderLine(track.id, which, "");
+  double shown = volume ? track.volume : track.pan;
+  if (drag_.shows(track.id, which)) shown = drag_.value();
+  else if (const auto* sent = numbers_.sent(head)) shown = sent->value;
+  else if (control) shown = shownValue(*control, playhead_).value_or(shown);
   float value = static_cast<float>(volume ? std::max(shown, kFaderFloorDecibels) : shown);
   const float low = volume ? static_cast<float>(kFaderFloorDecibels) : -1.0f;
   const float high = volume ? static_cast<float>(kFaderTopDecibels) : 1.0f;
   const std::string words = volume ? (standing ? decibelsText(shown) : volumeText(shown))
                                    : panText(shown);
-  const char* id = volume ? "##volume" : "##pan";
+  const bool dragging = drag_.holds(track.id, which) && pointerDragged();
   ImGui::SetCursorScreenPos(topLeft(at));
   if (standing) {
     ImGui::VSliderFloat(id, ImVec2(at.width, at.height), &value, low, high, words.c_str(),
-                        kFaderFlags);
+                        sliderFlags(dragging));
   } else {
     ImGui::SetNextItemWidth(at.width);
-    ImGui::SliderFloat(id, &value, low, high, words.c_str(), kFaderFlags);
+    ImGui::SliderFloat(id, &value, low, high, words.c_str(), sliderFlags(dragging));
   }
-  // A drag starts only when its lines could be sent, as the arrangement's do.
-  if (ImGui::IsItemActivated() && !console_.busy()) drag_.press(track.id, which, shown);
-  if (ImGui::IsItemActive() && drag_.holds(track.id, which)) drag_.move(value);
+  // A double click opens the fader for typing. A drag starts only when its lines
+  // could be sent, as the arrangement's do.
+  if (ImGui::IsItemActivated()) {
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+      numbers_.open(item, openedText(which, shown),
+                    {head, [which](const std::string& typed) {
+                       return typedWord(which, typed);
+                     }});
+    else if (!console_.busy())
+      drag_.press(track.id, which, shown);
+  }
+  if (ImGui::IsItemActive() && dragging) drag_.move(value);
   if (ImGui::IsItemDeactivated() && drag_.holds(track.id, which)) drag_.release();
+  askMenu(track.id, volume ? "volume" : "pan");
   // The range its modulators move it through, around where it shows.
   if (control)
     if (const auto range = modulationRange(track, *control, playhead_))
@@ -139,10 +159,8 @@ void MixerView::controls(const ViewData& view, const TrackView& track,
   // A track silenced by its mute or by another's solo has faint faders.
   const bool faint = !heard(view, track);
   if (faint) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, kSilencedAlpha);
-  fader(track, Fader::Volume, at.volume, standing);
-  askMenu(track.id, "volume");
-  fader(track, Fader::Pan, at.pan, false);
-  askMenu(track.id, "pan");
+  fader(track, Fader::Volume, at.volume, at.volumeField, standing);
+  fader(track, Fader::Pan, at.pan, at.pan, false);
   if (faint) ImGui::PopStyleVar();
   ImGui::PopID();
 }
@@ -181,9 +199,10 @@ void MixerView::drawPane(std::optional<double> playhead) {
       const TrackView& track = view.tracks[i];
       const StripAreas strip = stripAt(origin.x, origin.y, height, i, line);
       text(strip.name, track.name, heard(view, track) ? plain : faint);
-      controls(view, track, strip.controls, true);
       const auto level = trackLevel(view, track.id);
+      // Before the controls, whose field, while a volume is typed, lies over it.
       meter(strip.meter, level);
+      controls(view, track, strip.controls, true);
       text(strip.readout, levelText(level), faint);
     }
     // The song's meter, beside the strips.

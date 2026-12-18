@@ -13,18 +13,19 @@ skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the m
 18 (the loop) and 19 (the claim's automated proof), and automation tickets 10 (lanes
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
 the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window), 16
-(the replay of them all) and 20 (points by a double click, no rows for an instrument's
-own controllers). The window opens, plays, seeks, loops, sets the tempo, saves, opens
-and bounces, adds, renames, reorders, resounds and removes tracks, makes, imports,
-moves, trims, splits, copies, renames and removes clips by mouse, writes and edits notes
-in the piano roll and a clip's pedal and other controllers in the lane under it, undoes
-and redoes, sets each track's volume, pan, mute and solo with meters to watch, draws a
-lane for any of a track's controls, adds, shapes and removes its modulators, its faders
-moving with their lanes as the song plays, sets, moves and removes time signatures under
-the ruler, its bars following them everywhere, and draws the tempo in a lane below them.
-The spec's claim, that the window drives the DAW system through command text alone and
-holds nothing the graph does not, is [checked by tests](#the-claim) that run on every
-build, and closed in the [roadmap](roadmap.md) on the user's tries.
+(the replay of them all), 19 and 24 (a value typed into a modulator's slider or a
+fader) and 20 (points by a double click, no rows for an instrument's own controllers).
+The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
+renames, reorders, resounds and removes tracks, makes, imports, moves, trims, splits,
+copies, renames and removes clips by mouse, writes and edits notes in the piano roll and
+a clip's pedal and other controllers in the lane under it, undoes and redoes, sets each
+track's volume, pan, mute and solo with meters to watch, draws a lane for any of a
+track's controls, adds, shapes and removes its modulators, its faders moving with their
+lanes as the song plays, sets, moves and removes time signatures under the ruler, its
+bars following them everywhere, and draws the tempo in a lane below them. The spec's
+claim, that the window drives the DAW system through command text alone and holds
+nothing the graph does not, is [checked by tests](#the-claim) that run on every build,
+and closed in the [roadmap](roadmap.md) on the user's tries.
 
 ## Starting it
 
@@ -266,7 +267,7 @@ the finished gesture's line reaches the session.
   on, and the sound goes there with it, since the seek drops what the device had
   queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
   the same way, and so do the controls that show the view data: the **Loop** box, a
-  tempo or a velocity typed and ended, a number typed into a
+  tempo or a velocity typed and ended, a value typed into a fader or a
   [modulator's slider](#modulators) and a name renamed in place show what they sent
   until the project has been read after their line, never their old value for a
   frame. While a note move waits, the velocity field reads the notes moved.
@@ -557,22 +558,20 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
   the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
-  let go sent last, so one `undo` takes the whole drag back. A press alone moves nothing
-  and sends nothing, unlike a fader's: once the pointer has moved 6 pixels with the
-  button held, as far as a double click's two clicks may lie apart, the slider goes to
-  it, or, pressed by its grab, moves with it. Let go, a slider shows the value let go
-  until the project has been read after its line, and a wave chosen shows that wave
-  meanwhile.
+  let go sent last, so one `undo` takes the whole drag back. As with a fader, a press
+  alone moves nothing and sends nothing until the pointer has moved 6 pixels. Let go, a
+  slider shows the value let go until the project has been read after its line, and a
+  wave chosen shows that wave meanwhile.
 - **A number typed.** A double click on a slider, a depth, a rate, an attack or a
-  release, opens it for typing with the number it reads selected, and changes nothing by
-  itself. Enter, or a click elsewhere, sends what was typed as it was typed, without the
-  spaces around it, in one line, so a pitch bend's depth goes back to exactly `8192`; a
-  number out of range, or what is no number, such as `0,5`, is the session's `error:` and
-  changes nothing. Escape, a field left as it opened and an empty one send nothing, as
-  does a slider that leaves the view while it is open. Until its line has run the slider
-  reads the number typed. Typed over a lane that plays, it overrides the lane, as any
-  hand does. A fader pressed to end the typing stays where it is, since its press falls
-  while that line runs ([Slow commands](#slow-commands)).
+  release, opens it for typing, as it does [a fader](#the-mixer), with the number it
+  reads selected, and changes nothing by itself. Enter, or a click elsewhere, sends what
+  was typed as it was typed, without the spaces around it, in one line, so a pitch
+  bend's depth goes back to exactly `8192`; a number out of range, or what is no number,
+  such as `0,5`, is the session's `error:` and changes nothing. Escape, a field left as
+  it opened and an empty one send nothing, as does a slider that leaves the view while
+  it is open. Until its line has run the slider reads the number typed. Typed over a
+  lane that plays, it overrides the lane, as any hand does. A fader or another slider
+  pressed to end the typing stays where it is, as [there](#the-mixer).
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
@@ -850,24 +849,48 @@ wheel or a sideways wheel.
 | **M** or **S** clicked | `track mute #<track> on` or `off`, `track solo #<track> on` or `off`: the opposite of what the button shows |
 | A volume fader pressed, dragged and let go | `gesture volume-<track>-<n> track volume #<track> <dB>`, each time it moves |
 | A pan fader pressed, dragged and let go | `gesture pan-<track>-<n> track pan #<track> <pan>`, each time it moves |
+| A volume fader double-clicked and a value typed | `track volume #<track> <dB>` |
+| A pan fader double-clicked and a value typed | `track pan #<track> <pan>` |
 
-- **A fader drag is one gesture.** It sends a line each time the value it shows
-  changes, so the song is heard as the fader moves, and every line of one drag
-  carries the same [gesture key](daw.md#gestures), so one `undo` takes the whole
-  drag back. The key names the fader, the track (`7` for `#7`) and a count of the
-  window's drags, `volume-7-3`, so two drags never share one. A line is sent only
-  when the one before it has run; the moves between are not sent, and the value let
-  go is always sent last, so the drag ends exactly where it was let go. A press jumps
-  the fader to the pointer, as a move does; pressed and let go where it already
-  stands, it sends nothing. While a line runs, a drag does not start. Let go, the
-  fader shows the value let go at until its last line has run and the project has
-  been read after it, never the value before it.
+- **A fader drag is one gesture.** It sends a line each time the value it shows changes,
+  so the song is heard as the fader moves, and every line of one drag carries the same
+  [gesture key](daw.md#gestures), so one `undo` takes the whole drag back. The key names
+  the fader, the track (`7` for `#7`) and a count of the window's drags, `volume-7-3`,
+  so two drags never share one. A line is sent only when the one before it has run; the
+  moves between are not sent, and the value let go is always sent last, so the drag ends
+  exactly where it was let go. A press alone moves nothing and sends nothing: once the
+  pointer has moved 6 pixels with the button held, as far as a double click's two clicks
+  may lie apart, the fader goes to it, or, pressed by its grab, moves with it. While a
+  line runs, a drag does not start. Let go, the fader shows the value let go at until
+  its last line has run and the project has been read after it, never the value before
+  it.
+- **A value typed.** A double click on a fader, in a header or in a strip, opens it for
+  typing, and changes nothing by itself. Its field holds, selected, the value the project
+  holds, its lane's at the playhead while the lane plays, to six significant figures: a
+  volume in decibels, `-6.04`, or `-inf` for silence, and a pan as the fader reads it,
+  `L50.4`, `C` or `R25`. Enter, or a click elsewhere, sends what was typed in one line,
+  without the spaces around it, so one `undo` takes it back. A volume goes out as it was
+  typed, and so does a pan typed as a number from -1 to 1. A volume typed with its unit,
+  as a header reads it, `-3 dB`, `-3db` or `-inf dB`, goes out without it, `-3` or
+  `-inf`; a pan typed as it reads, by its side, `L50` or `l 33.3`, or as `C`, goes out
+  as the number its command takes, `-0.5`, `-0.333` or `0`. So the line is one any client
+  can run. What is out of range, or no value, such as `0,5` or a pan of `50`, is the
+  session's `error:` and changes nothing.
+  Escape, a field left as it opened and an empty one send nothing, as does a fader that
+  leaves the view while it is open. Until its line has run the fader reads the value
+  typed, in the header and in the strip. Typed over a lane that plays, it overrides the
+  lane. Another fader or a modulator's slider pressed to end the typing stays where it
+  is, since its press falls while that line runs ([Slow commands](#slow-commands)); with
+  nothing typed, the press is its own. A button clicked to end it, such as **Play**, acts
+  on the release, after that line.
 - **Values.** The volume fader runs from -60 dB, which it sends as `-inf`, silence,
   to +6 dB, and sends to a tenth of a decibel; the pan fader from -1, full left, to
   1, and sends to a hundredth. A header shows them as `-6.0 dB` and `L50`, `C` or
-  `R25`; a strip's standing fader shows the decibels alone. A fader takes no typed
-  value. At 0 dB a soundfont track plays at its instrument's level, which the window
-  never shows ([the instrument's level](daw.md#the-instruments-level)).
+  `R25`; a strip's standing fader shows the decibels alone. Those steps are the drag's
+  and the reading's: a value typed between them reaches the project as it is, and a
+  volume of -6.04 reads `-6.0 dB`. At 0 dB a soundfont track plays at its instrument's
+  level, which the window never shows
+  ([the instrument's level](daw.md#the-instruments-level)).
 - **Marks.** A lit **M** (amber) marks a muted track and a lit **S** (green) a soloed
   one. A track that is not heard, because it is muted or because another track is
   soloed and it is not, has its faders and its strip's name drawn faint.
@@ -1060,11 +1083,13 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the lanes' rows, scale, points and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `LaneEdits`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
 | The modulators' rows, menus, lines and sliders, where a control shows while its lane plays, and its modulation range | `ModulatorEdits` (`modular_daw_gui_core`) | none | every platform |
+| The numbers a slider and a fader show and are typed | `Numbers` (`modular_daw_gui_core`) | none | every platform |
 | The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
 | The tempo lane's key, menu, scale and place, and the tempo the Tempo field shows | `TempoEdits` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
 | The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| When a press on a slider or a fader is a drag, and the field one is typed into | `NumberField` (`modular_daw_gui_window`), used by `MixerView` and `ModulatorsView` | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -1074,8 +1099,9 @@ drop, the clip and header drags with their previews and every other arrangement 
 in `Selection` the selected track or clips, the box that selects clips and the one
 line removing what is selected, in `ClipEdits` the new clip, the trim and copy drags with their previews, the edges under
 the pointer and the split and copy lines, in `Faders` the mixer's lines, a fader's
-drag as one gesture, the meters' scale and where the controls lie in a header and a
-strip, in `LoopRegion` the loop's band and handles in the loop strip, the ruler's press
+drag as one gesture, what a fader opens for typing with and what its line says for what
+was typed, the meters' scale and where the controls lie in a header and a strip, in
+`LoopRegion` the loop's band and handles in the loop strip, the ruler's press
 taking the playhead or a handle, and the `seek` and `loop` lines, in `Layout` the
 bottom pane's height, fold and splitter, and in `PianoRoll` keys and beats to pixels
 and back, the zoom buttons, the octaves' names, the snap,
@@ -1201,9 +1227,13 @@ in CTest beside the purity check, on every platform.
   moves made while a line runs as one line, the value let go sent last, a new key for
   the next drag, nothing for a press let go where it stood, a press refused while
   the last drag still has a line to send or has not settled, and a drag let go
-  holding its value until it settles, or ending at once when it sent nothing; a meter's level, fill and readout while
-  playing and at rest; which tracks are heard under mute and solo; and where the
-  controls lie in a header and a strip.
+  holding its value until it settles, or ending at once when it sent nothing; a pressed
+  fader showing the project's value until it has one to send; what a fader opens for
+  typing with, off its steps and at silence, and the word its line takes for what was
+  typed, a volume with its unit, each side of a pan, its centre and each hundredth back
+  again; a meter's level, fill and readout while playing and at rest; which tracks are
+  heard under mute and solo; and where the controls lie in a header and a strip, and
+  where a volume is typed.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
   takes them, a range keeping the switch; the loop shown, a bare timer's included;
   the band and handles in the loop strip at several scrolls and zooms; a press and
@@ -1360,12 +1390,23 @@ in CTest beside the purity check, on every platform.
   mixer: each header and strip showing its track's volume and pan from the view data,
   and the song's strip; a header's volume fader dragged giving several lines under one
   key, ending at the value the view data then holds, and one `undo` giving back 0 dB; a
-  strip's pan and volume faders dragged as a step of undo each, down to silence; the
-  mute and solo buttons of headers and strips sending their lines, solo leaving mute
-  alone; and, with a session stepped by hand, the meters' readouts following the levels
-  while playing, a strip's fader dragged while playing taking every line, and the
-  meters resting once stopped; and Ctrl+Z taking back a whole fader drag in one step
-  and Ctrl+Y bringing it back.
+  strip's pan and volume faders dragged as a step of undo each, down to silence; in a
+  header and in a strip, a press away from a fader's grab moving nothing until the
+  pointer is dragged; a double click on each opening it for typing with the project's
+  value and sending nothing itself, what is typed sent in one line, on Enter and on a
+  click elsewhere, one step of undo, read in both places while its line waits, and
+  overriding a lane; silence typed, read and left alone, a volume typed with its unit,
+  and a pan typed by its side and at its centre; Escape, an empty field and one left as
+  it opened sending nothing, and what is no value or out of range refused and changing
+  nothing; a track removed, or a
+  strip scrolled out of sight, while its fader is open taking the field with it; a press
+  from any of two tracks' faders or a depth being typed into onto any other sending what
+  was typed and moving nothing, or, with nothing typed, dragging as ever, and a click on
+  **Play** that ends the typing playing after the line; the mute and solo buttons of
+  headers and strips sending their lines, solo leaving mute alone; and, with a session
+  stepped by hand, the meters' readouts following the levels while playing, a strip's
+  fader dragged while playing taking every line, and the meters resting once stopped;
+  and Ctrl+Z taking back a whole fader drag in one step and Ctrl+Y bringing it back.
   The ruler and the loop: a drag across the ruler moving the playhead drawn with
   nothing sent until one `seek` on release, the loop untouched; the same in the loop
   strip away from the handles, a click and Escape; a new project's end handle and then
@@ -1446,7 +1487,7 @@ in CTest beside the purity check, on every platform.
   the rows change; a note moved onto another of its key, drawn moved while the line
   waits and back where it was once the session refuses it; a note moved, and that
   refusal, again while the song plays; a header's volume
-  fader clicked and dragged, showing the value let go at while its last line waits,
+  fader dragged, showing the value let go at while its last line waits,
   also when that line is sent only after the release; and, stopped and again while
   playing, **Loop** switched on, a tempo and a velocity typed and ended with Enter, a
   note moved with the velocity field reading its velocity, and a clip renamed in place,
