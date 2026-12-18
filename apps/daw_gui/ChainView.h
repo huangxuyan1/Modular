@@ -62,7 +62,7 @@ public:
 private:
   // A control's row on an instrument's link: its value, then its built-in
   // modulation's depth.
-  void row(const modular::daw::TrackView& track, const ChainControl& control,
+  void row(const modular::daw::TrackView& track, const ChainControl& shown,
            const ChainRow& at);
   // A slider for the control on `scale`, at `at`, named `what`: it shows where the
   // control shows, or, dragged or typed into, the value it sends.

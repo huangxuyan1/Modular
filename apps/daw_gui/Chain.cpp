@@ -153,41 +153,40 @@ ChainAreas placeChain(const std::vector<ChainLink>& chain, float x, float y, flo
     }
     LinkAreas at;
     const float inner = left + padding;
+    // Where the `row`th of a link's rows lies, in columns `width` wide, and how wide
+    // `rows` of them reach.
+    const auto cell = [&](std::size_t row, float width) {
+      return Area{inner + static_cast<float>(row / perColumn) * (width + columnGap),
+                  rowsTop + static_cast<float>(row % perColumn) * (line + gap), width,
+                  line};
+    };
+    const auto across = [&](std::size_t rows, float width) {
+      const auto columns = static_cast<float>(columnsFor(rows, perColumn));
+      return columns * width + (columns - 1) * columnGap;
+    };
     float content = 0;
     if (link.kind == ChainLink::Kind::Strip) {
       // Its rows: mute and solo, volume, pan.
       const float width = line * kStripLines;
-      const std::size_t columns = columnsFor(3, perColumn);
-      const auto place = [&](std::size_t row) {
-        const std::size_t column = row / perColumn;
-        return Area{inner + static_cast<float>(column) * (width + columnGap),
-                    rowsTop + static_cast<float>(row % perColumn) * (line + gap), width,
-                    line};
-      };
-      const Area buttons = place(0);
+      const Area buttons = cell(0, width);
       at.strip.mute = {buttons.x, buttons.y, line, line};
       at.strip.solo = {buttons.x + line + gap, buttons.y, line, line};
-      at.strip.volume = place(1);
+      at.strip.volume = cell(1, width);
       at.strip.volumeField = at.strip.volume;
-      at.strip.pan = place(2);
-      content = static_cast<float>(columns) * width +
-                static_cast<float>(columns - 1) * columnGap;
+      at.strip.pan = cell(2, width);
+      content = across(3, width);
     } else if (!link.controls.empty()) {
       const bool depths = std::any_of(link.controls.begin(), link.controls.end(),
                                       [](const ChainControl& c) { return c.builtIn; });
       const float value = line * kValueLines;
       const float depth = depths ? line * kDepthLines : 0;
       const float width = depths ? value + gap + depth : value;
-      const std::size_t columns = columnsFor(link.controls.size(), perColumn);
       for (std::size_t row = 0; row < link.controls.size(); ++row) {
-        const float rowX =
-            inner + static_cast<float>(row / perColumn) * (width + columnGap);
-        const float rowY = rowsTop + static_cast<float>(row % perColumn) * (line + gap);
-        at.rows.push_back({{rowX, rowY, value, line},
-                           {rowX + value + gap, rowY, depth, line}});
+        const Area place = cell(row, width);
+        at.rows.push_back({{place.x, place.y, value, line},
+                           {place.x + value + gap, place.y, depth, line}});
       }
-      content = static_cast<float>(columns) * width +
-                static_cast<float>(columns - 1) * columnGap;
+      content = across(link.controls.size(), width);
     } else if (!link.note.empty()) {
       content = line * kNoteLines;
     }

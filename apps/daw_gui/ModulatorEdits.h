@@ -203,9 +203,10 @@ std::string sliderLine(const SliderTarget& target, const std::string& word);
 // The key is `<kind>-<track>-<n>`: "mod-7-3" for a modulator's row, whose drags
 // count from 1. Another set of sliders, such as the Device tab's, keys its drags by
 // a kind of its own, so no two of the window's drags share a key.
+inline constexpr char kModulatorDragKind[] = "mod";
 class SliderDrag {
 public:
-  explicit SliderDrag(std::string kind = "mod") : kind_(std::move(kind)) {}
+  explicit SliderDrag(std::string kind = kModulatorDragKind) : kind_(std::move(kind)) {}
 
   // A press on a slider showing `value`. Refused, and nothing changes, while
   // an earlier drag is busy().

@@ -58,8 +58,9 @@ being away)
    shows is **chain** (`CONTEXT.md`, *Chain* (GUI app)), with *device*, *device chain* and
    *rack* to avoid, since Modular's device is the sound card. *Chain* already names a
    control's select and sum in the code, so the entry says to write *a track's chain* where
-   both could be meant. The tab sits between **Piano roll** and **Mixer**: both of its
-   neighbours are about the track selected.
+   both could be meant. The tab sits between **Piano roll** and **Mixer**: beside the
+   piano roll, which also follows the selection, and before the mixer, whose strip it
+   ends with.
 2. **Which track.** The track selected by its header or one of its clips. A press on a lane
    or on empty space leaves nothing selected, and the tab keeps the track it showed; else
    drawing a control's lane in the arrangement would empty the tab that holds the control.
@@ -76,9 +77,10 @@ being away)
    `instrument.` with hyphens as spaces; the pedal, a flag, is a **sustain** button lit
    blue while on, as **M** is a button. The sliders share PR 122's rules with every other
    slider in the window: a press moves nothing until dragged 6 pixels, a double click
-   types a number (`NumberField`), a drag is one gesture. A drag sends whole numbers for a
-   span a hundred or more wide (0 to 127), and otherwise the lane's steps, so a pitch bend
-   moves in tens as its lane does.
+   types a number (`NumberField`), a drag is one gesture; the drawing is one function the
+   modulators' rows share (`drawSlider()`). A drag moves in the lane's steps, but no
+   finer than whole numbers for a span a hundred or more wide: whole numbers for 0 to
+   127, and tens for a pitch bend, whose lane takes tens.
 5. **The built-in controller's depth** stands beside its control, a slider reading
    `cc7 depth 127` (`pitch-bend depth 8192`), with the depth's own menu on its right
    button. It has no row in the timeline (ticket 20), so this is where it is seen and moved
@@ -91,13 +93,16 @@ being away)
    flat. A modulator on it shows
    as the band of its range across the slider, as on a fader; the controller modulation it
    was built with is left out of the band (`addedRange()`), since it covers the control's
-   whole range on every soundfont.
+   whole range on every soundfont. The **sustain** button has no band, as **M** has none;
+   a modulator on the pedal shows in its row in the timeline.
 7. **A soundfont set before instruments had controls** has a note in its box saying it does
    not hear its clips' pedal or controllers, and that its **Sound...** sets it again with
    them, which `track sound` does (docs/daw.md).
 8. **The mixer strip** is drawn by the mixer's own code (`MixerView::drawControls()`): **M**,
    **S**, volume and pan, lying as in a header, with the same lines, typing and menus.
-   **S** is no control, but it is part of the strip.
+   **S** is no control, but it is part of the strip. "What to build" calls this link the
+   track's fader; the glossary's word for it is *mixer strip*, a fader being one control
+   of it, so the tab titles it **Mixer strip**.
 9. **Layout.** A link's rows run down a column as far as the pane is tall and on into the
    next, so a short pane makes the link wider rather than cut; the chain scrolls sideways,
    as the mixer's strips do.

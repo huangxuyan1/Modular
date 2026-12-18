@@ -24,8 +24,8 @@
 #include <vector>
 
 #include "Arrangement.h"
-#include "Chain.h"
 #include "Bounce.h"
+#include "Chain.h"
 #include "Console.h"
 #include "ControllerLane.h"
 #include "Faders.h"
@@ -6771,14 +6771,12 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
         "opened " + studio.project + '\n' + withoutPlayhead(view, "0"));
 }
 
-// --- the claim: one session of gestures of every kind -------------------------------
-
 // --- the Device tab: the selected track's chain ----------------------------------------
 
 namespace {
 
 // The window on the song songFile() saves, Bass then Keys, its Device tab open.
-struct Rack {
+struct ChainTab {
   Folder folder;
   std::string file = songFile(folder);
   Toolkit toolkit;
@@ -6787,7 +6785,7 @@ struct Rack {
   Choosers choosers;
   daw_gui::Window window{console, choosers.make()};
 
-  Rack() {
+  ChainTab() {
     console.open(file);
     console.finish();
     toolkit.settle(window);
@@ -6841,8 +6839,9 @@ struct Rack {
     FAIL("no control " << label);
     return {};
   }
-  // The mixer strip's controls, as last drawn.
-  const daw_gui::MixerControls& strip() const { return areas().links.at(1).strip; }
+  // The mixer strip's controls, as last drawn: a copy, since every frame lays the
+  // tab out again.
+  daw_gui::MixerControls strip() const { return areas().links.at(1).strip; }
 
   // Presses at the first point, moves through the others and lets go at the last,
   // letting each line the drag sends run before the next move.
@@ -6856,19 +6855,19 @@ struct Rack {
     toolkit.release(window);
     finish();
   }
-  void click(const daw_gui::Area& at) {
+  void click(daw_gui::Area at) {
     toolkit.click(window, centre(at), middle(at));
     finish();
   }
   // The right button on a control, then an item of the menu it opens.
-  void menu(const daw_gui::Area& at, const char* item) {
+  void menu(daw_gui::Area at, const char* item) {
     toolkit.rightClick(window, centre(at), middle(at));
     toolkit.clickMenuItem(window, "##arrangement", "##control menu", item);
     finish();
   }
   // Double-clicks a slider away from its grab, then types over what it holds
   // and presses Enter: one line.
-  std::string type(const daw_gui::Area& slider, const std::string& number) {
+  std::string type(daw_gui::Area slider, const std::string& number) {
     const std::size_t before = sent().size();
     pause(toolkit, window);
     toolkit.doubleClick(window, across(slider, 0.1f).x, middle(slider));
@@ -6891,9 +6890,9 @@ daw_gui::SliderScale chainScaleOf(const Console& console, std::size_t row,
 
 TEST_CASE("the Device tab asks for a track until one is selected, then keeps showing the "
           "one selected last") {
-  Rack rack;
-  auto& toolkit = rack.toolkit;
-  auto& window = rack.window;
+  ChainTab tab;
+  auto& toolkit = tab.toolkit;
+  auto& window = tab.window;
   std::string drawn = toolkit.frame(window);
   CHECK(contains(drawn, "Select a track in the arrangement to see its chain."));
   CHECK(window.chain().track() == modular::kNoNode);
@@ -6901,7 +6900,7 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
 
   // Keys's header: its soundfont, with its seven controls and their built-in
   // depths, then its mixer strip.
-  rack.select(1);
+  tab.select(1);
   drawn = toolkit.frame(window);
   CHECK_FALSE(contains(drawn, "Select a track"));
   CHECK(contains(drawn, "Soundfont"));
@@ -6913,14 +6912,14 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
         "pressure 0", "cc64 depth 1", "cc1 depth 127", "cc7 depth 127", "cc10 depth 127",
         "cc11 depth 127", "pitch-bend depth 8192", "pressure depth 127"})
     CHECK_MESSAGE(inBraces(drawn, reads) == 1, reads);
-  REQUIRE(rack.areas().links.size() == 2);
-  CHECK(rack.areas().links[0].rows.size() == 7);
-  REQUIRE(rack.areas().arrows.size() == 1);
+  REQUIRE(tab.areas().links.size() == 2);
+  CHECK(tab.areas().links[0].rows.size() == 7);
+  REQUIRE(tab.areas().arrows.size() == 1);
   // Left to right, inside the bottom pane.
   const auto& pane = window.layout().bottom;
-  CHECK(rack.areas().links[0].box.x < rack.areas().links[1].box.x);
-  CHECK(rack.areas().name.y > pane.y);
-  CHECK(rack.areas().links[0].box.y + rack.areas().links[0].box.height <=
+  CHECK(tab.areas().links[0].box.x < tab.areas().links[1].box.x);
+  CHECK(tab.areas().name.y > pane.y);
+  CHECK(tab.areas().links[0].box.y + tab.areas().links[0].box.height <=
         pane.y + pane.height + 1);
 
   // A clip of Bass shows Bass's chain; a press on an empty lane leaves nothing
@@ -6928,33 +6927,33 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
   const auto& arrangement = window.arrangement();
   const float bassRow = middle(daw_gui::rowArea(arrangement, 0));
   toolkit.click(window, arrangement.timeline.x(2), bassRow);
-  rack.finish();
-  CHECK(window.selection().clip == rack.track(0).clips.at(0).id);
-  CHECK(window.chain().track() == rack.track(0).id);
+  tab.finish();
+  CHECK(window.selection().clip == tab.track(0).clips.at(0).id);
+  CHECK(window.chain().track() == tab.track(0).id);
   pause(toolkit, window);
   toolkit.click(window, arrangement.timeline.x(24), bassRow);
-  rack.finish();
+  tab.finish();
   CHECK(window.selection().track == modular::kNoNode);
-  CHECK(window.chain().track() == rack.track(0).id);
+  CHECK(window.chain().track() == tab.track(0).id);
   CHECK_FALSE(window.chain().areas().links.empty());
   // Nothing of it reaches the project.
-  CHECK(rack.sent().empty());
+  CHECK(tab.sent().empty());
 
   // Selected while another tab shows, a track is the one the tab opens on, though a
   // press since has left nothing selected.
   clickTab(toolkit, window, "Console");
-  rack.select(1);
+  tab.select(1);
   pause(toolkit, window);
   toolkit.click(window, arrangement.timeline.x(24), bassRow);
-  rack.finish();
+  tab.finish();
   REQUIRE(window.selection().track == modular::kNoNode);
   clickTab(toolkit, window, "Device");
-  CHECK(window.chain().track() == rack.track(1).id);
+  CHECK(window.chain().track() == tab.track(1).id);
   CHECK_FALSE(window.chain().areas().links.empty());
-  CHECK(rack.sent().empty());
+  CHECK(tab.sent().empty());
 
   // The track shown removed, the tab asks again.
-  rack.run("track remove " + rack.id(1));
+  tab.run("track remove " + tab.id(1));
   drawn = toolkit.frame(window);
   CHECK(window.chain().track() == modular::kNoNode);
   CHECK(contains(drawn, "Select a track in the arrangement to see its chain."));
@@ -6962,171 +6961,199 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
 
 TEST_CASE("a control in the Device tab dragged sends set lines under one key, undone as "
           "one; a press alone sends nothing") {
-  Rack rack;
-  auto& toolkit = rack.toolkit;
-  auto& window = rack.window;
-  rack.select(0);
+  ChainTab tab;
+  auto& toolkit = tab.toolkit;
+  auto& window = tab.window;
+  tab.select(0);
   const std::string expression = "instrument.expression";
-  const auto at = rack.row("expression").value;
-  const auto scale = chainScaleOf(rack.console, 0, expression);
+  const auto at = tab.row("expression").value;
+  const auto scale = chainScaleOf(tab.console, 0, expression);
   const auto place = [&](double value) { return grabX(at, scale, value); };
 
   // Pressed away from its grab and let go: it stays, and sends nothing.
   toolkit.press(window, place(30), middle(at));
-  rack.finish();
+  tab.finish();
   toolkit.move(window, place(30) + 4, middle(at));
-  rack.finish();
+  tab.finish();
   toolkit.release(window);
-  rack.finish();
-  CHECK(rack.sent().empty());
-  CHECK(*controlOf(rack.console, 0, expression).value == 127);
+  tab.finish();
+  CHECK(tab.sent().empty());
+  CHECK(*controlOf(tab.console, 0, expression).value == 127);
 
   // Dragged: a line each time it moves, each under one key, the value let go last.
   pause(toolkit, window);
-  rack.drag({{place(100), middle(at)}, {place(80), middle(at)}, {place(60), middle(at)}});
-  const Lines lines = rack.sent();
+  tab.drag({{place(100), middle(at)}, {place(80), middle(at)}, {place(60), middle(at)}});
+  const Lines lines = tab.sent();
   REQUIRE(lines.size() >= 2);
-  const std::string key = "gesture chain-" + rack.number(0) + '-';
+  const std::string key = "gesture chain-" + tab.number(0) + '-';
   const auto keyOf = [](const std::string& line) {
     return line.substr(0, line.find(" set "));
   };
   for (const std::string& line : lines) {
     CHECK(startsWith(line, key));
-    CHECK(contains(line, " set " + rack.id(0) + ' ' + expression + ' '));
+    CHECK(contains(line, " set " + tab.id(0) + ' ' + expression + ' '));
     CHECK(keyOf(line) == keyOf(lines.front()));
   }
   const double let = lastNumber(lines.back());
   CHECK(let == std::round(let));
   CHECK(std::abs(let - 60) <= 1);
-  CHECK(*controlOf(rack.console, 0, expression).value == let);
+  CHECK(*controlOf(tab.console, 0, expression).value == let);
   CHECK(inBraces(toolkit.frame(window), "expression " + daw_gui::numberText(let)) == 1);
   // One step of undo takes the drag back.
-  rack.run("undo");
-  CHECK(*controlOf(rack.console, 0, expression).value == 127);
+  tab.run("undo");
+  CHECK(*controlOf(tab.console, 0, expression).value == 127);
+
+  // The depth beside it drags the same way, setting the depth of the controller the
+  // expression was built with.
+  const std::string depthName = expression + ".mod1.depth";
+  const auto depth = tab.row("expression").depth;
+  const auto depthScale = daw_gui::depthScale(controlOf(tab.console, 0, expression),
+                                              controlOf(tab.console, 0, depthName));
+  const auto onDepth = [&](double value) {
+    return ImVec2(grabX(depth, depthScale, value), middle(depth));
+  };
+  const std::size_t before = tab.sent().size();
+  pause(toolkit, window);
+  tab.drag({onDepth(0), onDepth(60), onDepth(40)});
+  const Lines all = tab.sent();
+  const Lines dragged(all.begin() + static_cast<std::ptrdiff_t>(before), all.end());
+  REQUIRE_FALSE(dragged.empty());
+  for (const std::string& line : dragged) {
+    CHECK(startsWith(line, key));
+    CHECK(contains(line, " set " + tab.id(0) + ' ' + depthName + ' '));
+  }
+  CHECK(std::abs(*controlOf(tab.console, 0, depthName).value - 40) <= 1);
 }
 
 TEST_CASE("a double click on a control or its depth in the Device tab opens it for "
           "typing: the number goes out in one set line") {
-  Rack rack;
-  rack.select(0);
-  const auto bass = rack.id(0);
-  CHECK(rack.type(rack.row("volume").value, "90") ==
+  ChainTab tab;
+  tab.select(0);
+  const auto bass = tab.id(0);
+  CHECK(tab.type(tab.row("volume").value, "90") ==
         "set " + bass + " instrument.volume 90");
-  CHECK(*controlOf(rack.console, 0, "instrument.volume").value == 90);
-  CHECK(rack.type(rack.row("pitch bend").depth, "4096.5") ==
+  CHECK(*controlOf(tab.console, 0, "instrument.volume").value == 90);
+  CHECK(tab.type(tab.row("pitch bend").depth, "4096.5") ==
         "set " + bass + " instrument.pitch-bend.mod1.depth 4096.5");
-  CHECK(*controlOf(rack.console, 0, "instrument.pitch-bend.mod1.depth").value == 4096.5);
-  CHECK(inBraces(rack.toolkit.frame(rack.window), "pitch-bend depth 4096.5") == 1);
+  CHECK(*controlOf(tab.console, 0, "instrument.pitch-bend.mod1.depth").value == 4096.5);
+  CHECK(inBraces(tab.toolkit.frame(tab.window), "pitch-bend depth 4096.5") == 1);
   // A number out of range is the session's error, and changes nothing.
-  rack.type(rack.row("pan").value, "200");
-  CHECK(rack.console.entries().back().failed);
-  CHECK(*controlOf(rack.console, 0, "instrument.pan").value == 64);
+  tab.type(tab.row("pan").value, "200");
+  CHECK(tab.console.entries().back().failed);
+  CHECK(*controlOf(tab.console, 0, "instrument.pan").value == 64);
 }
 
 TEST_CASE("the sustain button in the Device tab switches the pedal on and off") {
-  Rack rack;
-  rack.select(1);
-  const auto keys = rack.id(1);
-  const auto pedal = rack.row("sustain").value;
-  rack.click(pedal);
-  CHECK(rack.last() == "set " + keys + " instrument.sustain on");
-  CHECK(*controlOf(rack.console, 1, "instrument.sustain").value == 1);
+  ChainTab tab;
+  tab.select(1);
+  const auto keys = tab.id(1);
+  const auto pedal = tab.row("sustain").value;
+  tab.click(pedal);
+  CHECK(tab.last() == "set " + keys + " instrument.sustain on");
+  CHECK(*controlOf(tab.console, 1, "instrument.sustain").value == 1);
   // Lit while on.
-  rack.toolkit.frame(rack.window);
+  tab.toolkit.frame(tab.window);
   const auto lit = filledIn(drawnBy("##bottom/##chain"), IM_COL32(70, 140, 200, 255));
   CHECK(lit.size() == 1);
-  rack.click(pedal);
-  CHECK(rack.last() == "set " + keys + " instrument.sustain off");
-  CHECK(*controlOf(rack.console, 1, "instrument.sustain").value == 0);
+  tab.click(pedal);
+  CHECK(tab.last() == "set " + keys + " instrument.sustain off");
+  CHECK(*controlOf(tab.console, 1, "instrument.sustain").value == 0);
 }
 
 TEST_CASE("a right-click on a control in the Device tab opens the control's menu, which "
           "adds its lane; the control then moves with its lane") {
-  Rack rack;
-  auto& toolkit = rack.toolkit;
-  auto& window = rack.window;
-  rack.select(0);
-  const auto bass = rack.id(0);
-  rack.menu(rack.row("volume").value, "Add lane");
-  CHECK(rack.last() == "lane add " + bass + " instrument.volume");
-  REQUIRE(controlOf(rack.console, 0, "instrument.volume").lane);
+  ChainTab tab;
+  auto& toolkit = tab.toolkit;
+  auto& window = tab.window;
+  tab.select(0);
+  const auto bass = tab.id(0);
+  tab.menu(tab.row("volume").value, "Add lane");
+  CHECK(tab.last() == "lane add " + bass + " instrument.volume");
+  REQUIRE(controlOf(tab.console, 0, "instrument.volume").lane);
   // The lane's row under the track.
   toolkit.frame(window);
   CHECK(window.arrangement().laneRows.at(0).size() == 1);
   // The depth and the pedal have the menu of their own control.
-  rack.menu(rack.row("volume").depth, "Add lane");
-  CHECK(rack.last() == "lane add " + bass + " instrument.volume.mod1.depth");
-  rack.menu(rack.row("sustain").value, "Add lane");
-  CHECK(rack.last() == "lane add " + bass + " instrument.sustain");
+  tab.menu(tab.row("volume").depth, "Add lane");
+  CHECK(tab.last() == "lane add " + bass + " instrument.volume.mod1.depth");
+  tab.menu(tab.row("sustain").value, "Add lane");
+  CHECK(tab.last() == "lane add " + bass + " instrument.sustain");
   toolkit.frame(window);
   CHECK(window.arrangement().laneRows.at(0).size() == 3);
 
   // With a point at 40 on bar 2, the slider reads the lane's value where the
   // playhead stands, and its lane is marked in its corner.
-  rack.run("point add " + bass + " instrument.volume 2:1 40");
-  rack.run("seek 2:1");
+  tab.run("point add " + bass + " instrument.volume 2:1 40");
+  tab.run("seek 2:1");
   std::string drawn = toolkit.frame(window);
   CHECK(inBraces(drawn, "volume 40") == 1);
-  const auto marks = [] {
+  // Each mark is a triangle of three corners in its colour: one on each control and
+  // depth with a lane, the sustain button's included.
+  const auto marks = [&](ImU32 colour) {
+    toolkit.frame(window);
     std::size_t count = 0;
     for (const ImDrawVert& vertex : drawnBy("##bottom/##chain").VtxBuffer)
-      if (vertex.col == IM_COL32(235, 115, 90, 255)) ++count;
-    return count;
+      if (vertex.col == colour) ++count;
+    return count / 3;
   };
-  CHECK(marks() > 0);
+  const ImU32 overriddenMark = IM_COL32(150, 150, 150, 200);
+  CHECK(marks(kLanePointColour) == 3);
+  CHECK(marks(overriddenMark) == 0);
   // Moved by hand there, it overrides the lane, as a fader does.
-  CHECK(rack.type(rack.row("volume").value, "70") ==
+  CHECK(tab.type(tab.row("volume").value, "70") ==
         "set " + bass + " instrument.volume 70");
-  CHECK(controlOf(rack.console, 0, "instrument.volume").lane->overridden);
+  CHECK(controlOf(tab.console, 0, "instrument.volume").lane->overridden);
   CHECK(inBraces(toolkit.frame(window), "volume 70") == 1);
+  // Its mark turns grey.
+  CHECK(marks(kLanePointColour) == 2);
+  CHECK(marks(overriddenMark) == 1);
   // And its menu enables the lane again.
-  rack.menu(rack.row("volume").value, "Re-enable lane");
-  CHECK(rack.last() == "lane enable " + bass + " instrument.volume");
+  tab.menu(tab.row("volume").value, "Re-enable lane");
+  CHECK(tab.last() == "lane enable " + bass + " instrument.volume");
   CHECK(inBraces(toolkit.frame(window), "volume 40") == 1);
 }
 
 TEST_CASE("a modulator added from a control's menu in the Device tab shows its band "
           "there; the one a soundfont is built with shows none") {
-  Rack rack;
-  rack.select(0);
-  const auto bass = rack.id(0);
+  ChainTab tab;
+  tab.select(0);
+  const auto bass = tab.id(0);
   const auto bands = [&] {
-    rack.toolkit.frame(rack.window);
+    tab.toolkit.frame(tab.window);
     return filledIn(drawnBy("##bottom/##chain"), kRangeColour);
   };
   CHECK(bands().empty());
-  rack.menu(rack.row("pan").value, "Add LFO");
-  CHECK(rack.last() == "mod add " + bass + " instrument.pan lfo");
+  tab.menu(tab.row("pan").value, "Add LFO");
+  CHECK(tab.last() == "mod add " + bass + " instrument.pan lfo");
   // Its row under the track, as any modulator added.
-  rack.toolkit.frame(rack.window);
-  CHECK(rack.window.arrangement().modulatorRows.at(0).size() == 1);
-  rack.run("set " + bass + " instrument.pan.mod2.depth 20");
+  tab.toolkit.frame(tab.window);
+  CHECK(tab.window.arrangement().modulatorRows.at(0).size() == 1);
+  tab.run("set " + bass + " instrument.pan.mod2.depth 20");
   const auto drawn = bands();
   REQUIRE(drawn.size() == 1);
   // From 44 to 84 across the pan's slider.
-  const auto at = rack.row("pan").value;
-  const auto scale = chainScaleOf(rack.console, 0, "instrument.pan");
+  const auto at = tab.row("pan").value;
+  const auto scale = chainScaleOf(tab.console, 0, "instrument.pan");
   CHECK(std::abs(drawn[0][0] - grabX(at, scale, 44)) <= 1.5f);
   CHECK(std::abs(drawn[0][2] - grabX(at, scale, 84)) <= 1.5f);
 }
 
 TEST_CASE("the Device tab's mixer strip is the mixer's: its faders and buttons send the "
           "mixer's lines") {
-  Rack rack;
-  rack.select(1);
-  const auto keys = rack.id(1);
-  const auto& strip = rack.strip();
-  const auto volume = strip.volume;
-  rack.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
-  CHECK(startsWith(rack.last(), "gesture volume-" + rack.number(1) + '-'));
-  CHECK(contains(rack.last(), " track volume " + keys + ' '));
-  rack.click(rack.strip().mute);
-  CHECK(rack.last() == "track mute " + keys + " on");
-  rack.click(rack.strip().solo);
-  CHECK(rack.last() == "track solo " + keys + " on");
-  rack.menu(rack.strip().pan, "Add lane");
-  CHECK(rack.last() == "lane add " + keys + " pan");
-  CHECK(rack.type(rack.strip().pan, "L25") == "track pan " + keys + " -0.25");
+  ChainTab tab;
+  tab.select(1);
+  const auto keys = tab.id(1);
+  const auto volume = tab.strip().volume;
+  tab.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
+  CHECK(startsWith(tab.last(), "gesture volume-" + tab.number(1) + '-'));
+  CHECK(contains(tab.last(), " track volume " + keys + ' '));
+  tab.click(tab.strip().mute);
+  CHECK(tab.last() == "track mute " + keys + " on");
+  tab.click(tab.strip().solo);
+  CHECK(tab.last() == "track solo " + keys + " on");
+  tab.menu(tab.strip().pan, "Add lane");
+  CHECK(tab.last() == "lane add " + keys + " pan");
+  CHECK(tab.type(tab.strip().pan, "L25") == "track pan " + keys + " -0.25");
 }
 
 TEST_CASE("a soundfont track saved before instruments had controls says so in the Device "
@@ -7178,6 +7205,8 @@ TEST_CASE("a soundfont track saved before instruments had controls says so in th
   CHECK(window.chain().areas().links.at(0).rows.size() == 7);
   CHECK_FALSE(contains(toolkit.frame(window), "Set before instruments had controls"));
 }
+
+// --- the claim: one session of gestures of every kind -------------------------------
 
 TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
           "the same project file and bounce") {
@@ -7494,7 +7523,7 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.click(toneName.x, toneName.y);
   studio.openTab("Device");
   REQUIRE(window.chain().track() == studio.track(0).id);
-  const auto device = [&](const std::string& label) -> daw_gui::ChainRow {
+  const auto chainRow = [&](const std::string& label) -> daw_gui::ChainRow {
     const auto chain = daw_gui::chainOf(studio.track(0));
     for (std::size_t i = 0; i < chain.at(0).controls.size(); ++i)
       if (chain[0].controls[i].label == label)
@@ -7502,20 +7531,20 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
     FAIL("no control " << label);
     return {};
   };
-  auto knob = device("expression").value;
-  studio.drag({across(knob, 0.5f), across(knob, 0.7f), across(knob, 0.6f)});
+  auto onChain = chainRow("expression").value;
+  studio.drag({across(onChain, 0.5f), across(onChain, 0.7f), across(onChain, 0.6f)});
   CHECK(startsWith(studio.last(), "gesture chain-" + tone.substr(1) + '-'));
   CHECK(contains(studio.last(), " set " + tone + " instrument.expression "));
-  knob = device("sustain").value;
-  studio.click(centre(knob), middle(knob));
+  onChain = chainRow("sustain").value;
+  studio.click(centre(onChain), middle(onChain));
   CHECK(studio.last() == "set " + tone + " instrument.sustain on");
-  knob = device("pitch bend").depth;
+  onChain = chainRow("pitch bend").depth;
   pause(toolkit, window);
-  toolkit.doubleClick(window, across(knob, 0.1f).x, middle(knob));
+  toolkit.doubleClick(window, across(onChain, 0.1f).x, middle(onChain));
   toolkit.retype(window, "4096");
   studio.finish();
   CHECK(studio.last() == "set " + tone + " instrument.pitch-bend.mod1.depth 4096");
-  controlMenu(device("volume").value, "Add lane");
+  controlMenu(chainRow("volume").value, "Add lane");
   CHECK(studio.last() == "lane add " + tone + " instrument.volume");
   studio.openTab("Mixer");
   REQUIRE(window.mixer().pane().height > 0);

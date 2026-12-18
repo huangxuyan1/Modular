@@ -1,11 +1,9 @@
 #include "ChainView.h"
 
 #include <algorithm>
-#include <cmath>
 #include <string>
 
 #include "ModulatorsView.h"
-#include "Numbers.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -18,9 +16,10 @@ using modular::daw::ModulatorView;
 using modular::daw::TrackView;
 using modular::daw::ViewData;
 
-// A link's ground and edge, the arrow between two links, a flag's button lit, and
-// the mark of a control's lane in the corner of its slider: in the lanes' colour
-// while the lane plays, grey while a hand overrides it.
+// The arrow between two links, a flag's button lit, and the mark of a control's
+// lane in the corner of its slider: in the lanes' colour while the lane plays, grey
+// while a hand overrides it. A link's ground is the frames' colour, this faint, and
+// its corners are rounded so far.
 constexpr ImU32 kArrowColour = IM_COL32(150, 160, 175, 200);
 constexpr ImU32 kFlagColour = IM_COL32(70, 140, 200, 255);
 constexpr ImU32 kLaneMarkColour = IM_COL32(235, 115, 90, 255);
@@ -80,17 +79,6 @@ void arrow(const Area& at) {
                                                 {x - half, y + half}, kArrowColour);
 }
 
-// A slider's text as the toolkit's format takes it: a per cent sign doubled, so a
-// label holding one is shown as it is.
-std::string formatOf(const std::string& words) {
-  std::string format;
-  for (const char c : words) {
-    format += c;
-    if (c == '%') format += '%';
-  }
-  return format;
-}
-
 const TrackView* trackOf(const ViewData& view, modular::NodeId id) {
   for (const TrackView& track : view.tracks)
     if (track.id == id) return &track;
@@ -112,11 +100,6 @@ void ChainView::pump() {
 void ChainView::slider(const char* id, const std::string& what, const TrackView& track,
                        const ControlView& control, const SliderScale& scale,
                        const Area& at) {
-  const ImGuiID item = ImGui::GetID(id);
-  if (numbers_.openOn(item)) {
-    numbers_.draw(at);
-    return;
-  }
   const auto value = shownValue(control, playhead_);
   if (!value) {
     // A control the DAW cannot read is shown, and cannot be moved.
@@ -124,39 +107,9 @@ void ChainView::slider(const char* id, const std::string& what, const TrackView&
     return;
   }
   const SliderTarget target{SliderTarget::Kind::Control, track.id, control.name};
-  const std::string head = sliderLine(target, "");
-  // Dragged, the value it sends, in the slider's steps; typed, the number sent
-  // until it is read back; else where the control shows, as it stands.
-  double showing = *value;
-  std::string word;
-  if (drag_.shows(target)) {
-    showing = drag_.value();
-    word = sliderWord(scale, showing);
-  } else if (const auto* typed = numbers_.sent(head);
-             typed && std::isfinite(typed->value)) {
-    showing = typed->value;
-    word = typed->word;
-  } else {
-    word = projectWord(*value);
-  }
-  float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = formatOf(sliderText(what, word, control.units));
-  const bool dragging = drag_.holds(target) && pointerDragged();
-  ImGui::SetCursorScreenPos(topLeft(at));
-  ImGui::SetNextItemWidth(at.width);
-  ImGui::SliderFloat(id, &position, static_cast<float>(scale.low),
-                     static_cast<float>(scale.high), words.c_str(),
-                     sliderFlags(dragging));
-  // A double click opens the slider for typing. A drag starts only when its lines
-  // could be sent, as a fader's does.
-  if (ImGui::IsItemActivated()) {
-    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-      numbers_.open(item, word, {head, nullptr});
-    else if (!console_.busy())
-      drag_.press(target, scale, showing);
-  }
-  if (ImGui::IsItemActive() && dragging) drag_.move(position);
-  if (ImGui::IsItemDeactivated() && drag_.holds(target)) drag_.release();
+  if (!drawSlider(console_, numbers_, drag_, id, what, target, scale, *value,
+                  control.units, at))
+    return;
   laneMark(control);
   // The range the modulators a hand added move it through, around where it shows.
   if (const auto range = addedRange(track, control, playhead_))

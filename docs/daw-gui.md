@@ -901,7 +901,8 @@ sound goes:
   Across a control a hand gave modulators lies the band of the range they move it
   through; the modulation it was built with is left out of the band, since it follows
   the clips' MIDI over the control's whole range and would band every control of every
-  soundfont.
+  soundfont. The **sustain** button draws no band, as the **M** draws none: a modulator
+  on the pedal shows in its row in the timeline.
 - **Undo** takes back one gesture at a time: a drag, a number typed, a click.
 
 ### The mixer
@@ -1163,7 +1164,7 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The Device tab's chain: its links, the controls on them, their sliders' scales and bands, and where it all lies | `Chain` (`modular_daw_gui_core`) | none | every platform |
 | The Device tab's drawing | `ChainView` (`modular_daw_gui_window`), drawing a strip's controls through `MixerView` | Dear ImGui | Windows |
-| When a press on a slider or a fader is a drag, and the field one is typed into | `NumberField` (`modular_daw_gui_window`), used by `MixerView` and `ModulatorsView` | Dear ImGui | Windows |
+| When a press on a slider or a fader is a drag, and the field one is typed into | `NumberField` (`modular_daw_gui_window`), used by `MixerView`, `ModulatorsView` and `ChainView` | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
 All are in `apps/daw_gui/`. The plain C++ part holds the window's geometry (beats to
@@ -1395,6 +1396,16 @@ in CTest beside the purity check, on every platform.
   or the hand-set one; and in a real session a tempo point added by a double click,
   dragged, its curve bent and removed, each one line on `tempo` the session takes, a
   typed tempo overriding the lane and its re-enable.
+  The Device tab's chain (`tests/test_daw_gui_chain.cpp`): a soundfont track's chain,
+  its soundfont with its seven controls by their labels, each with the controller
+  modulation it was built with, then its mixer strip; a modulator's own controls left
+  off the rows, and the built-in modulation found again by its controller once taken
+  off and added back; an older soundfont's note, and an unknown instrument and none
+  named; the labels; a control's slider's span and steps; the band leaving the built-in
+  modulation out; the tab's drags keyed apart from a modulator row's; its lines taken
+  by the session; and the links side by side with an arrow between, every control
+  inside its link, the rows running on into columns in a short pane, and a note under
+  the title.
   The controller lane (`tests/test_daw_gui_controller_lane.cpp`): the list and the
   controller a clip shows first; the lane at the roll's foot, open and folded, and in
   small areas; values to pixels and back; the pedal's blocks, a press never let go, a
@@ -1625,8 +1636,22 @@ in CTest beside the purity check, on every platform.
   lane, which is drawn dimmed and `overridden`, re-enabled by its **Re-enable**, by
   **Re-enable all** and by the tempo's menu, and undone; and a session of tempo gestures
   on a new project whose console log, run by the real `daw_cli --script`, saves and
-  bounces the window's bytes and prints its view data again from the saved file. It runs
-  in hosted CI.
+  bounces the window's bytes and prints its view data again from the saved file. The
+  Device tab, each checked by the console's lines and the view data: the tab asking for
+  a track, then showing the one selected by its header or a clip, with its seven
+  controls and their depths, and keeping it through a press that selects nothing, also
+  when selected while another tab showed, until the track is removed, all sending
+  nothing; a control and a depth dragged, each drag's lines under one `chain-` key,
+  nothing sent by a press alone, and the drag undone in one step; a control and a depth
+  typed, and a pan out of range refused; the **sustain** button on and off, lit while
+  on; **Add lane** from a control's, a depth's and the pedal's menus, the control then
+  reading its lane at the playhead, its mark in the lanes' colour, grey once a typed
+  value overrides it, and **Re-enable lane**; an LFO from a control's menu, its row in
+  the timeline and its band across the control, with none for the built-in modulation;
+  the strip's faders, buttons, menu and typing sending the mixer's lines; and a
+  soundfont track saved before instruments had controls, from the older-project
+  fixture, showing its note until its **Sound...** sets it again with seven controls.
+  It runs in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII
@@ -1645,8 +1670,8 @@ close or `quit`. Those were checked by starting the program: it opened titled
 `Untitled - daw_gui`, used no processor time while left alone and ended with status 0
 when told to close; started with a saved project, its title named the file. How the
 window looks is not checked by a test: the user tried it by hand, in four rounds for
-[the claim](#the-claim), and the automation's lanes, modulators, controllers and tempo
-wait for the same tries (automation ticket 16 holds their script). Nor is a Windows
+[the claim](#the-claim), and the automation's lanes, modulators, controllers, tempo and
+Device tab wait for the same tries (automation ticket 16 holds their script). Nor is a Windows
 input method: the tests type characters into Dear ImGui's queue as the Win32 backend
 would, so where the input method's windows open waits for a check by hand.
 
