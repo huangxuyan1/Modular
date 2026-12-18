@@ -126,7 +126,8 @@ block sizes 1, 7, 64, 97, 509 and 512, at odd or prime frames.
   the bypass in the params case; "a restart a plugin posts to itself arrives once its
   thread pumps messages" (Test Delay's controller asks from a Windows timer, so the
   request arrives only through `pumpPluginMessages()`), "a restart while running sets the
-  plugin up again with its new latency".
+  plugin up again with its new latency", "a value set before a restart reaches the plugin
+  after it".
 - **Missing and failing:** "a plugin not installed makes a missing instrument that keeps
   what it was given", "a missing effect passes its input through", "a missing plugin
   cannot be laid out without its kind", "a plugin that refuses its saved state is
@@ -312,6 +313,10 @@ Fixed:
 - **The own window.** That Test Gain has none is now checked; the attach path waits for
   05's fixture.
 - **Recorded:** the test header, the archive fetch and the reference rewrite.
+
+*After the review*, a reread found that `restart()` rebuilt the table of values waiting
+for the processor, losing one set just before. The table now carries them over: "a value
+set before a restart reaches the plugin after it", seen failing first.
 
 Explained, not changed:
 - **Port names.** A missing node's ports keep their saved names through `restoreNode`;

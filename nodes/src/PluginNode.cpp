@@ -209,9 +209,13 @@ void PluginNode::load(const PluginResolver& resolver, const PluginSetup& setup) 
   latency_ = instance_->latency();
 }
 
+// Between blocks only. A value not yet handed over is kept for the next block.
 void PluginNode::readParams() {
   params_ = instance_->params();
-  pending_ = std::make_unique<Pending>(params_);
+  auto pending = std::make_unique<Pending>(params_);
+  if (pending_)
+    pending_->take([&](PluginParamId id, double value) { pending->put(id, value); });
+  pending_ = std::move(pending);
 }
 
 const PluginParam* PluginNode::findParam(PluginParamId id) const {

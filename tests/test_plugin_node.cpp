@@ -901,6 +901,23 @@ TEST_CASE("a restart while running sets the plugin up again with its new latency
   }
 }
 
+TEST_CASE("a value set before a restart reaches the plugin after it") {
+  const FixtureResolver fixtures;
+  const std::vector<Played> note = {{3, 900, 69, 127}};
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    rig.node().setParam(kLevel, 0.5);
+    rig.node().restart(); // before any block has handed the value over
+    CHECK(rig.run(1000, block).left == synth(note, 1000, [](std::uint64_t) {
+            Knobs k;
+            k.level = 0.5;
+            return k;
+          }).left);
+  }
+}
+
 TEST_CASE("a mono plugin on a stereo node hears the average and is heard on both sides") {
   const FixtureResolver fixtures;
   for (const auto block : kBlockSizes) {
