@@ -762,9 +762,11 @@ param 1 "Level" 0.25 "0.2500"
 - `state`: how many bytes the state is; CONTENT holds exactly that many.
 - `inputs`: how many params have a value input, then each one's id, in the order of
   their ports. Each port's name and id are in the saved port list.
-- `values`: how many values were set by hand (`setParam`), then each one's id and value,
+- `values`: how many params were set by hand (`setParam`), then each one's id and value,
   in id order. They are saved beside the state because a plugin's state holds a value
-  set while no Engine runs only once a block has run.
+  set while no Engine runs only once a block has run. Each is the value the plugin
+  holds for the param at Save, so a knob turned in its own window or a state set after
+  the value is what reopens; a missing node writes what it was given.
 - `preset` and `moved`: the [sound sheet](../CONTEXT.md), what a person can read of the
   sound without the plugin: the preset's name the plugin reports, empty for none, then
   how many params are moved from their defaults, and a `param` line for each, with its
@@ -1002,11 +1004,13 @@ checks a missing node's exact record and its byte-for-byte round trip, opens
 `tests/fixtures/plugin-project.modular`, a project a build with Test Synth saved, where
 the synth is not installed: the synth is missing, silent and says so, keeps its inputs,
 values and sheet, the sibling plays on at six block sizes, and Save writes the file's
-bytes again. Every Open refusal above is checked by its message with the caller's graph
-kept, and so are Save's. With the VST3 format, on Modular's fixture plugins, it checks
+bytes again. A missing effect reopens as an effect and passes its input through. Every
+Open refusal above is checked by its message, before the resolver is asked for the
+plugin, and so are Save's. With the VST3 format, on Modular's fixture plugins, it checks
 that this Save writes that fixture's bytes; that Test Synth with a value set and an
 input, and another fed by a value's steps, and Test Delay with its delay set, reopen and
-play their documented output at six block sizes; that the received project saves back
+play their documented output at six block sizes; that Test Gain set by hand, then moved
+by a knob in its own window or by a state, reopens at the later value; that the received project saves back
 unchanged and, opened again where Test Synth is installed, sounds as before; the sound
 sheet of Test Gain after a value set and after a knob turned in its own window, and Test
 Big State's preset; and the size limit with Test Big State, 10 MiB at the top, 120 MiB

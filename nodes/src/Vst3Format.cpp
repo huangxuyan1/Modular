@@ -4,7 +4,6 @@
 #include <array>
 #include <atomic>
 #include <cctype>
-#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -496,19 +495,26 @@ public:
       if (units->getUnitInfo(i, unit) == kResultOk && unit.id == sv::kRootUnitId)
         list = unit.programListId;
     }
-    if (list == sv::kNoProgramListId) return {};
+    int32 programs = 0;
+    for (int32 i = 0; i < units->getProgramListCount(); ++i) {
+      sv::ProgramListInfo info{};
+      if (units->getProgramListInfo(i, info) == kResultOk && info.id == list)
+        programs = info.programCount;
+    }
+    if (list == sv::kNoProgramListId || programs < 1) return {};
     for (int32 i = 0; i < controller_->getParameterCount(); ++i) {
       sv::ParameterInfo info{};
       if (controller_->getParameterInfo(i, info) != kResultOk ||
           !(info.flags & sv::ParameterInfo::kIsProgramChange) ||
           info.unitId != sv::kRootUnitId)
         continue;
-      const double program = controller_->normalizedParamToPlain(
-          info.id, controller_->getParamNormalized(info.id));
+      // A discrete param's step from its value, as VST3 reads one: its steps, or one
+      // per program where it gives none.
+      const int32 steps = info.stepCount > 0 ? info.stepCount : programs - 1;
+      const double value = controller_->getParamNormalized(info.id);
+      const auto program = std::min(steps, static_cast<int32>(value * (steps + 1)));
       sv::String128 name{};
-      if (units->getProgramName(list, static_cast<int32>(std::lround(program)), name) !=
-          kResultOk)
-        return {};
+      if (units->getProgramName(list, program, name) != kResultOk) return {};
       return utf8(name);
     }
     return {};

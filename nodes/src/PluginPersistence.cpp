@@ -2,14 +2,12 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
 #include <iterator>
 #include <limits>
 #include <locale>
-#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -25,12 +23,18 @@ namespace modular::nodes {
 namespace {
 
 // What a node's settings hold, read or about to be written.
-struct Saved {
+struct Record {
   PluginReference reference;
   std::uint64_t stateBytes = 0;
   std::vector<PluginParamId> inputs;
   std::vector<std::pair<PluginParamId, double>> values;
-  PluginSheet sheet;
+  SoundSheet sheet;
+};
+
+// A node's kind and the width of its audio ports.
+struct Layout {
+  PluginKind kind = PluginKind::kInstrument;
+  std::uint32_t channels = 2;
 };
 
 // A reference the saved form can name: a format it knows, with a class id of that
@@ -46,46 +50,46 @@ void checkReference(const PluginReference& reference, const std::string& context
     throw std::invalid_argument(context + ": a VST3 class id is 32 hex digits");
 }
 
-bool isValue(double value) { return value >= 0 && value <= 1; } // false for NaN
+// A param's value, 0 to 1; false for NaN.
+bool isNormalized(double value) { return value >= 0 && value <= 1; }
 
-// The ports a plugin node of this kind and width has with `params` param inputs: an
+// The ports a plugin node of this layout has with `params` param inputs: an
 // instrument's notes and seven controls, or an effect's sound in, then its param
 // inputs, and its sound out.
 bool hasOwnPorts(std::span<const PortSpec> inputs, std::span<const PortSpec> outputs,
-                 PluginKind kind, std::uint32_t channels, std::size_t params) {
+                 Layout layout, std::size_t params) {
   const auto value = PortType::value(subtype::Float);
   std::vector<PortType> wanted;
-  if (kind == PluginKind::kInstrument) {
+  if (layout.kind == PluginKind::kInstrument) {
     wanted.push_back(PortType::event(subtype::Midi));
     wanted.insert(wanted.end(), kInstrumentControlCount, value);
   } else {
-    wanted.push_back(PortType::audio(channels));
+    wanted.push_back(PortType::audio(layout.channels));
   }
   wanted.insert(wanted.end(), params, value);
   const auto same = [](const PortSpec& port, PortType type) { return port.type == type; };
   return inputs.size() == wanted.size() &&
          std::equal(inputs.begin(), inputs.end(), wanted.begin(), same) &&
-         outputs.size() == 1 && outputs[0].type == PortType::audio(channels);
+         outputs.size() == 1 && outputs[0].type == PortType::audio(layout.channels);
 }
 
-// The kind and width saved ports have: an instrument's if they start with notes, an
-// effect's if with sound, its width its sound out's.
-std::pair<PluginKind, std::uint32_t> layoutOf(const NodePorts& ports,
-                                              std::size_t params) {
+// The layout saved ports have: an instrument's if they start with notes, an effect's if
+// with sound, as wide as its sound out.
+Layout layoutOf(const NodePorts& ports, std::size_t params) {
   const auto refuse = [] {
     return std::invalid_argument(
         "open: a plugin node's ports are not an instrument's or an effect's");
   };
   if (ports.inputs.empty() || ports.outputs.size() != 1) throw refuse();
-  const std::uint32_t channels = ports.outputs[0].type.channels;
-  if (channels != 1 && channels != 2) throw refuse();
-  const auto kind = ports.inputs[0].type.domain == Domain::Event ? PluginKind::kInstrument
-                                                                 : PluginKind::kEffect;
-  if (!hasOwnPorts(ports.inputs, ports.outputs, kind, channels, params)) throw refuse();
-  return {kind, channels};
+  Layout layout;
+  layout.channels = ports.outputs[0].type.channels;
+  if (layout.channels != 1 && layout.channels != 2) throw refuse();
+  if (ports.inputs[0].type.domain != Domain::Event) layout.kind = PluginKind::kEffect;
+  if (!hasOwnPorts(ports.inputs, ports.outputs, layout, params)) throw refuse();
+  return layout;
 }
 
-std::string settingsOf(const Saved& saved) {
+std::string settingsOf(const Record& saved) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<double>::max_digits10);
@@ -153,14 +157,14 @@ private:
 
 double valueOf(SettingsReader& input) {
   const auto value = input.number<double>();
-  if (!isValue(value))
+  if (!isNormalized(value))
     throw std::invalid_argument("open: a plugin param's value is from 0 to 1");
   return value;
 }
 
-Saved readSettings(const std::string& text) {
+Record readSettings(const std::string& text) {
   SettingsReader input(text);
-  Saved saved;
+  Record saved;
   auto& r = saved.reference;
   input.tag("plugin");
   r.format = input.quoted();
@@ -197,23 +201,24 @@ Saved readSettings(const std::string& text) {
 
 // Whether a list names one param twice.
 template <class T, class Id>
-bool twice(const std::vector<T>& list, Id id) {
+bool namesTwice(const std::vector<T>& list, Id id) {
   std::vector<PluginParamId> ids;
   std::transform(list.begin(), list.end(), std::back_inserter(ids), id);
   std::sort(ids.begin(), ids.end());
   return std::adjacent_find(ids.begin(), ids.end()) != ids.end();
 }
 
-void checkSaved(const Saved& saved, const NodeContent& content) {
+void checkRecord(const Record& saved, const NodeContent& content) {
   checkReference(saved.reference, "open");
   if (content.stored.size() != saved.stateBytes)
     throw std::invalid_argument(
         "open: a plugin's state is not the size its record gives");
-  if (twice(saved.inputs, [](PluginParamId id) { return id; }))
+  if (namesTwice(saved.inputs, [](PluginParamId id) { return id; }))
     throw std::invalid_argument("open: a plugin param has one value input at most");
-  if (twice(saved.values, [](const auto& value) { return value.first; }))
+  if (namesTwice(saved.values, [](const auto& value) { return value.first; }))
     throw std::invalid_argument("open: a plugin param has one value set at most");
-  if (twice(saved.sheet.moved, [](const PluginSheet::Param& param) { return param.id; }))
+  if (namesTwice(saved.sheet.moved,
+                 [](const SoundSheet::Param& param) { return param.id; }))
     throw std::invalid_argument("open: a plugin's sound sheet names a param twice");
 }
 
@@ -221,12 +226,16 @@ NodeContent savePlugin(const Node& n) {
   const auto& node = static_cast<const PluginNode&>(n);
   checkReference(node.reference(), "save");
   const auto inputs = node.paramInputs();
-  if (!hasOwnPorts(node.inputs(), node.outputs(), node.kind(), node.channels(),
+  if (!hasOwnPorts(node.inputs(), node.outputs(), {node.kind(), node.channels()},
                    inputs.size()))
     throw std::invalid_argument("save: a plugin node's ports are not its own");
   const auto state = node.state();
-  Saved saved{node.reference(), state.size(), inputs, {}, node.sheet()};
-  saved.values.assign(node.setValues().begin(), node.setValues().end());
+  Record saved{node.reference(), state.size(), inputs, {}, node.sheet()};
+  // Each param set by hand, at the value the plugin holds for it now: a knob turned in
+  // its own window or a state set since then moved it past what was set. A missing
+  // node holds what it was given.
+  for (const auto& [param, value] : node.setValues())
+    saved.values.emplace_back(param, node.paramValue(param).value_or(value));
   NodeContent content{settingsOf(saved), {}};
   content.stored.reserve(state.size());
   for (const auto byte : state) content.stored.push_back(static_cast<std::byte>(byte));
@@ -236,9 +245,9 @@ NodeContent savePlugin(const Node& n) {
 NodeId restorePlugin(Graph& g, NodeId id, const NodePorts& ports,
                      const NodeContent& content, const PluginResolver& resolver) {
   auto saved = readSettings(content.settings);
-  checkSaved(saved, content);
-  const auto [kind, channels] = layoutOf(ports, saved.inputs.size());
-  PluginSetup setup{std::move(saved.reference), kind, channels, {},
+  checkRecord(saved, content);
+  const auto layout = layoutOf(ports, saved.inputs.size());
+  PluginSetup setup{std::move(saved.reference), layout.kind, layout.channels, {},
                     std::move(saved.inputs), std::move(saved.sheet)};
   setup.state.reserve(content.stored.size());
   for (const auto byte : content.stored)

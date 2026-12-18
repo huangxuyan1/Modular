@@ -344,9 +344,9 @@ void PluginNode::setState(std::span<const std::uint8_t> state) {
   }
 }
 
-PluginSheet PluginNode::sheet() const {
+SoundSheet PluginNode::sheet() const {
   if (!instance_) return keptSheet_;
-  PluginSheet sheet{instance_->presetName(), {}};
+  SoundSheet sheet{instance_->presetName(), {}};
   for (const auto& param : params()) {
     const double value = instance_->paramValue(param.id);
     if (value != param.defaultValue)

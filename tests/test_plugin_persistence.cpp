@@ -38,11 +38,14 @@ const std::vector<std::uint32_t> kBlockSizes = {1, 7, 64, 97, 509, 512};
 constexpr std::uint64_t kFrames = 3000;
 
 // A machine with no plugin installed, as every machine is to a build with no format.
+// It counts the plugins it was asked for.
 class Nowhere : public PluginResolver {
 public:
   std::optional<InstalledPlugin> find(const PluginReference&) const override {
+    ++asked;
     return std::nullopt;
   }
+  mutable int asked = 0;
 };
 
 // Test Synth as a project names it (tests/fixtures/plugins/TestSynth.cpp).
@@ -274,7 +277,7 @@ void checkReceived(Workspace& received) {
   CHECK(synth.paramInputs() == std::vector<PluginParamId>{kLevel});
   CHECK(synth.inputs().back().name == "Level");
   CHECK(synth.paramValue(kLevel) == 0.25);
-  CHECK(synth.sheet() == PluginSheet{"", {{kLevel, "Level", 0.25, kLevelText}}});
+  CHECK(synth.sheet() == SoundSheet{"", {{kLevel, "Level", 0.25, kLevelText}}});
   for (const auto block : kBlockSizes) {
     CAPTURE(block);
     run(received, block);
@@ -378,7 +381,7 @@ std::string with(const std::string& file, const std::string& from,
 
 } // namespace
 
-TEST_CASE("Open refuses a malformed plugin record, and the caller keeps its graph") {
+TEST_CASE("Open refuses a malformed plugin record before it asks for the plugin") {
   const Nowhere nowhere;
   const auto good = fixture("plugin-project.modular");
   const std::string badId = "open: a VST3 class id is 32 hex digits";
@@ -422,14 +425,16 @@ TEST_CASE("Open refuses a malformed plugin record, and the caller keeps its grap
       {"inputs 1 1", "inputs 0", badPorts},
       {"PORT 9 0 0 2", "PORT 9 0 0 3", badPorts},
   };
-  auto caller = open(good, nowhere);
   for (const auto& c : cases) {
     CAPTURE(c.from);
     CAPTURE(c.to);
-    CHECK_THROWS_WITH_AS(caller = open(with(good, c.from, c.to), nowhere),
-                         c.error.c_str(), std::invalid_argument);
-    CHECK(save(caller, nowhere) == good);
+    nowhere.asked = 0;
+    CHECK_THROWS_WITH_AS(open(with(good, c.from, c.to), nowhere), c.error.c_str(),
+                         std::invalid_argument);
+    CHECK(nowhere.asked == 0); // nothing was loaded for a record it refused
   }
+  open(good, nowhere);
+  CHECK(nowhere.asked == 1);
 }
 
 TEST_CASE("Save refuses a plugin node whose ports or reference it cannot write") {
@@ -462,6 +467,44 @@ TEST_CASE("Save refuses a plugin node whose ports or reference it cannot write")
   }
 }
 
+TEST_CASE("a missing effect reopens as an effect and passes its input through") {
+  const Nowhere nowhere;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  PluginSetup setup;
+  setup.reference = {"VST3", "0123456789ABCDEF0123456789ABCDEF", "Reverb.vst3", "Reverb",
+                     "Vendor", "1.2"};
+  setup.kind = PluginKind::kEffect;
+  setup.state = kKeptState;
+  setup.paramInputs = {7};
+  const NodeId effect = graph.addNode<PluginNode>(nowhere, setup);
+  const NodeId source = graph.addNode<Signal>();
+  graph.connect(source, nodeAt<Signal>(workspace, source).out, effect,
+                pluginAt(workspace, effect).audioIn());
+  const NodeId capture = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(effect, pluginAt(workspace, effect).out(), capture,
+                nodeAt<CaptureSinkNode>(workspace, capture).in());
+
+  const auto saved = save(workspace, nowhere);
+  auto reopened = open(saved, nowhere);
+  auto& node = pluginAt(reopened, effect);
+  CHECK(node.kind() == PluginKind::kEffect);
+  CHECK(node.warnings() == std::vector<std::string>{"cannot find Reverb (Vendor 1.2)"});
+  CHECK(node.paramInputs() == std::vector<PluginParamId>{7});
+  CHECK(save(reopened, nowhere) == saved);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    run(reopened, block);
+    for (std::uint32_t c = 0; c < 2; ++c) {
+      const auto got = heard(reopened, capture, c);
+      for (std::uint64_t i = 0; i < kFrames; ++i) {
+        CAPTURE(i);
+        REQUIRE(got[i] == signal(c, i));
+      }
+    }
+  }
+}
+
 #ifndef MODULAR_VST3
 TEST_CASE("a build with no format has none") { CHECK(pluginFormats().empty()); }
 #endif
@@ -481,7 +524,7 @@ using modular::test::FixtureResolver;
 
 namespace {
 
-constexpr PluginParamId kGain = 1, kBypass = 2;   // Test Gain's
+constexpr PluginParamId kGain = 1;               // Test Gain's
 constexpr PluginParamId kLong = 1;                // Test Delay's
 constexpr PluginParamId kSize = 1, kPresets = 2;  // Test Big State's
 
@@ -690,23 +733,74 @@ TEST_CASE("Save past the 256 MiB limit names the largest node and its size") {
   CHECK(again.state() == bigNode.state());
 }
 
+TEST_CASE("a value set by hand reopens as the plugin holds it, after a knob or a state") {
+  // Test Gain's Gain set by hand, then moved again: by a knob turned in the plugin's own
+  // window, or by a whole state set after it. What reopens is the later value, as the
+  // plugin held it, never the one set first.
+  const FixtureResolver fixtures;
+  std::vector<std::uint8_t> threeQuarters;
+  {
+    Workspace other;
+    const NodeId id =
+        other.graph().addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Gain"));
+    pluginAt(other, id).setParam(kGain, 0.75);
+    run(other, 64); // its processor hears it, so its state holds it
+    threeQuarters = pluginAt(other, id).state();
+  }
+  for (const bool byKnob : {true, false}) {
+    CAPTURE(byKnob);
+    Workspace workspace;
+    auto& graph = workspace.graph();
+    const NodeId gain =
+        graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Gain"));
+    auto& node = pluginAt(workspace, gain);
+    const NodeId source = graph.addNode<Signal>();
+    graph.connect(source, nodeAt<Signal>(workspace, source).out, gain, node.audioIn());
+    const NodeId capture = graph.addNode<CaptureSinkNode>(2);
+    graph.connect(gain, node.out(), capture,
+                  nodeAt<CaptureSinkNode>(workspace, capture).in());
+    node.setParam(kGain, 0.25);
+    run(workspace, 64);
+    if (byKnob)
+      hook(fixtures, "TestGain.vst3", "ModularFixtureTouch", 1u, 0.125);
+    else
+      node.setState(threeQuarters);
+    const double want = byKnob ? 0.125 : 0.75;
+
+    auto reopened = open(save(workspace, fixtures), fixtures);
+    CHECK(pluginAt(reopened, gain).paramValue(kGain) == want);
+    for (const auto block : kBlockSizes) {
+      CAPTURE(block);
+      run(reopened, block);
+      // Test Gain's documented output with its side-chain silent: 2 * Gain * in.
+      for (std::uint32_t c = 0; c < 2; ++c) {
+        const auto got = heard(reopened, capture, c);
+        for (std::uint64_t i = 0; i < kFrames; ++i) {
+          CAPTURE(i);
+          REQUIRE(got[i] == static_cast<float>(2 * want * signal(c, i)));
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("the sound sheet lists each param moved from its default in its own words") {
   const FixtureResolver fixtures;
   Workspace workspace;
   const NodeId id =
       workspace.graph().addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Gain"));
   auto& gain = pluginAt(workspace, id);
-  CHECK(gain.sheet() == PluginSheet{}); // as its maker set it
+  CHECK(gain.sheet() == SoundSheet{}); // as its maker set it
 
   gain.setParam(kGain, 0.25);
   CHECK(gain.sheet() ==
-        PluginSheet{"", {{kGain, "Gain", 0.25, "-6.0 dB"}}}); // Bypass is at its default
+        SoundSheet{"", {{kGain, "Gain", 0.25, "-6.0 dB"}}}); // Bypass is at its default
   CHECK(settingsIn(save(workspace, fixtures), id).ends_with(
       "preset \"\"\nmoved 1\nparam 1 \"Gain\" 0.25 \"-6.0 dB\"\n"));
 
   // A knob a person turns in the plugin's own window, which no value set says.
   hook(fixtures, "TestGain.vst3", "ModularFixtureTouch", 1u, 0.125);
-  CHECK(gain.sheet() == PluginSheet{"", {{kGain, "Gain", 0.125, "-12.0 dB"}}});
+  CHECK(gain.sheet() == SoundSheet{"", {{kGain, "Gain", 0.125, "-12.0 dB"}}});
   CHECK(settingsIn(save(workspace, fixtures), id).ends_with(
       "moved 1\nparam 1 \"Gain\" 0.125 \"-12.0 dB\"\n"));
 }
@@ -717,9 +811,9 @@ TEST_CASE("the sound sheet names the preset when the plugin reports one") {
   const NodeId id = workspace.graph().addNode<PluginNode>(
       fixtures, setupOf(fixtures, "Test Big State"));
   auto& node = pluginAt(workspace, id);
-  CHECK(node.sheet() == PluginSheet{"Init", {}});
+  CHECK(node.sheet() == SoundSheet{"Init", {}});
   node.setParam(kPresets, 1.0); // its second preset, as its own browser would choose it
-  CHECK(node.sheet() == PluginSheet{"Bright", {{kPresets, "Presets", 1.0, "Bright"}}});
+  CHECK(node.sheet() == SoundSheet{"Bright", {{kPresets, "Presets", 1.0, "Bright"}}});
   CHECK(settingsIn(save(workspace, fixtures), id).ends_with(
       "preset \"Bright\"\nmoved 1\nparam 2 \"Presets\" 1 \"Bright\"\n"));
 }

@@ -4,9 +4,10 @@
 // preset are tested on (docs/graph-persistence.md).
 //
 // Params:
-//   1 Size     automatable, 256 steps, default 0: how big its controls' state is, a
-//              whole number of MiB from 0 to 255, min(255, floor(value * 256)); its
-//              text is that size, "130 MiB".
+//   1 Size     automatable, 255 steps, default 0: how big its controls' state is, a
+//              whole number of MiB from 0 to 255, read from a value as VST3 reads a
+//              param of 255 steps, min(255, floor(value * 256)), and given as one as
+//              size / 255; its text is that size, "130 MiB".
 //   2 Presets  the program change of its one program list, "Presets": program 0 is
 //              "Init", the default, and 1 is "Bright". Its text is the program's name.
 // The root unit names that list, so a host reads the preset's name the way VST3 has a

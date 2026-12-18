@@ -251,12 +251,16 @@ void writePorts(std::ostream& output, const char* direction,
 // the node that takes the most of it. Once the file would pass the limit,
 // records are only counted, never written, so such a graph is not encoded whole.
 struct SaveContext {
+  // Where a node's record is, and how many bytes of the file it takes.
+  struct Record {
+    GraphPath path;
+    NodeId node = kNoNode;
+    std::uint64_t bytes = 0;
+  };
   std::span<const NodeCodec> codecs;
   GraphPath path;            // the supernodes leading to the graph being written
   std::uint64_t skipped = 0; // the bytes of records counted but not written
-  GraphPath largestPath;
-  NodeId largest = kNoNode;
-  std::uint64_t largestBytes = 0;
+  Record largest;
 };
 
 // Save's refusal of a graph past the limit: its largest node, by graph path
@@ -265,12 +269,13 @@ std::string tooLarge(const SaveContext& context) {
   std::ostringstream message;
   message.imbue(std::locale::classic());
   message << "save: graph exceeds 256 MiB format limit";
-  if (context.largest == kNoNode) return message.str();
-  message << "; its largest node is node " << context.largest;
-  for (auto at = context.largestPath.rbegin(); at != context.largestPath.rend(); ++at)
+  const auto& largest = context.largest;
+  if (largest.node == kNoNode) return message.str();
+  message << "; its largest node is node " << largest.node;
+  for (auto at = largest.path.rbegin(); at != largest.path.rend(); ++at)
     message << " in supernode " << *at;
   message << ", at " << std::fixed << std::setprecision(1)
-          << static_cast<double>(context.largestBytes) / (1024 * 1024) << " MiB";
+          << static_cast<double>(largest.bytes) / (1024 * 1024) << " MiB";
   return message.str();
 }
 
@@ -289,11 +294,7 @@ void writeNode(std::ostream& text, NodeId id, const Node& node, SaveContext& con
   writePorts(tail, "OUTPUTS", node.outputs());
   const auto first = head.str(), last = tail.str();
   const std::uint64_t bytes = first.size() + 2 * content.stored.size() + last.size();
-  if (bytes > context.largestBytes) {
-    context.largestPath = context.path;
-    context.largest = id;
-    context.largestBytes = bytes;
-  }
+  if (bytes > context.largest.bytes) context.largest = {context.path, id, bytes};
   const auto written = static_cast<std::uint64_t>(text.tellp());
   if (context.skipped > 0 || written + bytes > kMaxFileBytes) {
     context.skipped += bytes;
