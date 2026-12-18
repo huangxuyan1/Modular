@@ -9,8 +9,11 @@
 namespace modular {
 
 // v1 engine: single-threaded, compiles the graph in the constructor
-// (topological order + buffer allocation), then processes block by block.
-// No delay compensation yet, therefore no cycles: a cyclic graph throws
+// (topological order, delay compensation, buffer allocation), then processes
+// block by block. Every node hears its inputs lined up: an input whose paths
+// are shorter than the longest into its node, as the nodes on them report
+// latencySamples(), reads through a delay of the difference, in any domain.
+// Cycles are not broken by a delay yet, so a cyclic graph throws
 // std::invalid_argument at compile time.
 //
 // The engine's only clock is stream time: a monotonic count of frames
@@ -23,9 +26,13 @@ namespace modular {
 // handed to the next Engine or destroyed.
 class Engine {
 public:
-  // Compiles the graph with no running Engine: prepares every node, and the
-  // stream clock starts at zero. The graph must outlive the engine. Teardown
-  // releases every node this Engine still runs.
+  // Compiles the graph with no running Engine: prepares every node with
+  // `info`, and the stream clock starts at zero. The graph must outlive the
+  // engine. Teardown releases every node this Engine still runs. A path whose
+  // latency passes ten seconds at the rate is refused: this throws
+  // std::invalid_argument naming the node that takes it there.
+  Engine(Graph& graph, const PrepareInfo& info);
+  // The same, for a run that is not offline.
   Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames);
 
   // Recompiles: compiles the edited graph and takes over from `running`,
@@ -38,11 +45,16 @@ public:
   //   the stream clock  goes on from running.streamTime()
   //
   // A carried node whose own ports changed gets Node::portsChanged(). The
-  // sample rate and the largest block are the running Engine's: a node is
-  // told them once per running life, so changing either means stopping and
-  // building afresh. Storage an Engine owns (wire buffers, held values,
-  // events) starts empty here, so a node driving a value wire writes it
-  // every block.
+  // whole PrepareInfo is the running Engine's, offline as its client set it:
+  // a node is told it once per running life, so changing the rate, the
+  // largest block or whether the run is offline means stopping and building
+  // afresh. Storage an Engine owns (wire buffers, held values, events) starts
+  // empty here, so a node driving a value wire writes it every block. The
+  // delays are the exception: one on the same input of a carried node, fed by
+  // the same output, with the same type and length, goes on with what it
+  // holds, so an edit that changed no latency interrupts no path. One whose
+  // length changed, with the latency of a node before it, or whose input is
+  // fed from elsewhere, starts empty.
   //
   // New nodes are prepared before removed ones are released, so that a
   // failure can still leave `running` whole; a new node cannot count on a
@@ -66,6 +78,19 @@ public:
 
   std::uint64_t streamTime() const { return streamTime_; }
   std::string errorMessage() const; // same thread as process(), between blocks
+
+  // The latency of the longest path into this node, in frames: the sum of what
+  // the nodes on it reported at compile, so how far every input of the node
+  // lags behind its sources. A client asks it of the node it hears, to know
+  // what that lags behind the stream. Throws std::invalid_argument for a node
+  // this Engine does not run, a supernode or boundary node among them.
+  std::uint64_t pathLatency(const Node& node) const;
+
+  // The longest sum of tails along a path into this node, in frames: how long
+  // what it hears can go on after its sources fall silent. A node's own tail
+  // is not into it. Tails are read now, so asked between blocks on the thread
+  // that runs them, as errorMessage() is. Throws as pathLatency() does.
+  std::uint64_t pathTail(const Node& node) const;
 
 private:
   struct Impl;
