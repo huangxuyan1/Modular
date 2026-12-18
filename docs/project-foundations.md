@@ -217,7 +217,12 @@ RESTRICT; do not treat the older index-based fragility as an open constraint.
   implements `process()`. Node-owned changes to ports are allowed while authoring;
   constructors are not the only declaration opportunity. Nodes write all outputs
   each block and never keep views after the call. Block size is dispatch granularity,
-  not behavior: timing and output must not change with block size.
+  not behavior: timing and output must not change with block size. Two kinds of node
+  fall outside this: one that reads only `valueAt(0)` (above, ADR-0012), and a hosted
+  plugin, whose sound may depend on where the blocks are cut and on its own randomness,
+  as in every host. The nodes around a plugin keep the rule, and a bounce always cuts
+  the same blocks, so a plugin with no randomness of its own bounces alike on any
+  machine (`.scratch/plugin-hosting/grilling.md`, R2 Q1).
 - Authoring/compile errors throw `std::invalid_argument` with short lowercase
   `"context: what went wrong"` messages. Processing asserts instead of throwing;
   the kernel block loop does not allocate (the documented v1 `EventBuffer::push`
