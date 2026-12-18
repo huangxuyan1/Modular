@@ -3,14 +3,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "modular/Graph.h"
 #include "modular/nodes/PluginList.h"
+#include "modular/nodes/PluginNode.h"
 
 // The plugin list, tested through the real scan helper (MODULAR_PLUGIN_SCAN) over
 // folders of Modular's own fixture plugins, copied from the build into a folder of the
@@ -18,6 +22,7 @@
 // fixtures' own (tests/fixtures/plugins/Fixture.h: "moduTest", the fixture's number and
 // 1 for its processor), as VST3 prints them.
 
+using namespace modular;
 using namespace modular::nodes;
 namespace fs = std::filesystem;
 
@@ -250,4 +255,159 @@ TEST_CASE("a skipped bundle stays skipped until a rescan, which scans every bund
   // A skipped bundle that changes, as when its plugin is updated, is new to a start.
   machine.touch("NotAPlugin.vst3");
   CHECK(machine.named(listOn(machine).scan()) == "NotAPlugin.vst3");
+}
+
+TEST_CASE("a file that is no list is read as an empty one, and a helper that will not "
+          "start changes nothing") {
+  Machine machine;
+  machine.install("TestSynth.vst3");
+  fs::create_directories(machine.places().file.parent_path());
+  {
+    std::ofstream file(machine.places().file, std::ios::binary);
+    file << "modular.plugin-list/1\nbundle\tVST3\n";
+  }
+  auto list = listOn(machine);
+  CHECK(list.entries().empty());
+  CHECK(machine.named(list.scan()) == "TestSynth.vst3");
+  CHECK(listOn(machine).entries().size() == 1);
+
+  machine.touch("TestSynth.vst3");
+  PluginList helperless(machine.places(), machine.plugins() / "no-such-helper.exe");
+  CHECK_THROWS_WITH_AS(helperless.scan(), "plugin list: the scan helper will not start",
+                       std::runtime_error);
+  CHECK(helperless.entries().size() == 1);
+  CHECK(listOn(machine).entries().size() == 1);
+}
+
+TEST_CASE("the list finds a saved class by its id or by an id it replaces, and a node "
+          "loads what it finds") {
+  Machine machine;
+  machine.install("TestGain.vst3");
+  machine.install("TestSynth.vst3");
+  auto list = listOn(machine);
+  list.scan();
+
+  const PluginReference synth = {"VST3",       std::string(kTestSynthId), "TestSynth.vst3",
+                                 "Test Synth", "Modular Tests",           "1.0.0"};
+  auto found = list.find(synth);
+  REQUIRE(found);
+  CHECK(found->format == pluginFormats().front());
+  CHECK(found->bundle == machine.plugins() / "TestSynth.vst3");
+  CHECK(found->classId == kTestSynthId);
+
+  // Test Gain's moduleinfo.json says it replaces the id an older Test Gain had.
+  CHECK(entryNamed(list, "Test Gain").plugin.replaces ==
+        std::vector<std::string>{"6D6F6475546573740000000300000009"});
+  CHECK(entryNamed(list, "Test Synth").plugin.replaces.empty());
+  const PluginReference olderGain = {"VST3",      "6d6f6475546573740000000300000009",
+                                     "Gain.vst3", "Test Gain (old)",
+                                     "Modular Tests", "0.9"};
+  found = list.find(olderGain);
+  REQUIRE(found);
+  CHECK(found->bundle == machine.plugins() / "TestGain.vst3");
+  CHECK(found->classId == kTestGainId);
+
+  CHECK_FALSE(list.find({"VST3", "6D6F6475546573740000000900000001", "", "", "", ""}));
+  CHECK_FALSE(list.find({"CLAP", std::string(kTestSynthId), "", "", "", ""}));
+
+  // The list is the resolver a plugin node asks.
+  Graph graph;
+  auto& node = static_cast<PluginNode&>(
+      graph.node(graph.addNode<PluginNode>(list, PluginSetup{olderGain})));
+  CHECK(node.loaded());
+  CHECK(node.reference().classId == kTestGainId);
+  CHECK(node.reference().name == "Test Gain");
+}
+
+TEST_CASE("a name finds its class, a vendor or a format choosing between plugins of "
+          "one name") {
+  Machine machine;
+  // A list an earlier start kept, of made-up plugins this machine does not have.
+  const auto at = [&](std::string_view bundle) {
+    const auto path = (machine.plugins() / bundle).generic_u8string();
+    return std::string(path.begin(), path.end());
+  };
+  fs::create_directories(machine.places().file.parent_path());
+  {
+    std::ofstream file(machine.places().file, std::ios::binary);
+    file << "modular.plugin-list/1\n"
+         << "bundle\tVST3\t" << at("Echo.vst3") << "\t1\t2\n"
+         << "class\tVST3\tAC0E0000000000000000000000000001\tEcho.vst3\tEcho\tAcme\t2.0"
+            "\teffect\tno-window\n"
+         << "bundle\tVST3\t" << at("Beta/Echo.vst3") << "\t1\t2\n"
+         << "class\tVST3\tBE7A0000000000000000000000000001\tEcho.vst3\tEcho\tBeta\t1.1"
+            "\teffect\twindow\n"
+         << "bundle\tCLAP\t" << at("Pad.clap") << "\t1\t2\n"
+         << "class\tCLAP\tcom.acme.pad\tPad.clap\tPad\tAcme\t1.0\tinstrument\twindow\n"
+         << "bundle\tVST3\t" << at("Pad.vst3") << "\t1\t2\n"
+         << "class\tVST3\tAC0E0000000000000000000000000002\tPad.vst3\tPad\tAcme\t1.0"
+            "\tinstrument\twindow\n"
+         << "bundle\tVST3\t" << at("Shared/Pad.vst3") << "\t1\t2\n"
+         << "class\tVST3\tAC0E0000000000000000000000000002\tPad.vst3\tPad\tAcme\t0.9"
+            "\tinstrument\twindow\n";
+  }
+  const auto list = listOn(machine);
+  REQUIRE(list.entries().size() == 5);
+
+  CHECK_THROWS_WITH_AS(list.named("Echo"),
+                       "plugin list: plugins by more than one vendor are named Echo "
+                       "(Acme, Beta): name the vendor",
+                       std::invalid_argument);
+  const auto* echo = list.named("Echo", "Beta");
+  REQUIRE(echo);
+  CHECK(echo->plugin.reference.classId == "BE7A0000000000000000000000000001");
+  CHECK(echo->ownWindow);
+  CHECK(list.named("Echo", "Acme")->plugin.reference.version == "2.0");
+  CHECK_FALSE(list.named("Echo", "Gamma"));
+  CHECK_FALSE(list.named("Reverb"));
+
+  // Pad is listed in a format this build does not have before VST3: VST3 is meant,
+  // and of the two bundles holding its class, the first listed.
+  const auto* pad = list.named("Pad");
+  REQUIRE(pad);
+  CHECK(pad->plugin.reference.format == "VST3");
+  CHECK(pad->bundle == machine.plugins() / "Pad.vst3");
+  CHECK(list.named("Pad", "Acme", "VST3") == pad);
+  CHECK_FALSE(list.named("Pad", "", "CLAP"));
+
+  const auto found = list.find({"VST3", "ac0e0000000000000000000000000002", "", "", "", ""});
+  REQUIRE(found);
+  CHECK(found->bundle == machine.plugins() / "Pad.vst3");
+}
+
+TEST_CASE("the places are the standard folders and the local application data folder, "
+          "unless the two variables name others") {
+  // The variables as the test found them, put back after.
+  struct Kept {
+    std::string name;
+    std::optional<std::string> value;
+  };
+  std::vector<Kept> kept;
+  for (const auto* name : {"MODULAR_PLUGIN_FOLDERS", "MODULAR_PLUGIN_LIST"}) {
+    const char* value = std::getenv(name);
+    kept.push_back({name, value ? std::optional<std::string>(value) : std::nullopt});
+    _putenv_s(name, "");
+  }
+  const auto restore = [&] {
+    for (const auto& variable : kept)
+      _putenv_s(variable.name.c_str(), variable.value.value_or("").c_str());
+  };
+
+  const fs::path local = std::getenv("LOCALAPPDATA");
+  const fs::path common = std::getenv("CommonProgramFiles");
+  auto places = pluginPlaces();
+  CHECK(places.folders ==
+        std::vector<fs::path>{local / "Programs" / "Common" / "VST3", common / "VST3"});
+  CHECK(places.file == local / "Modular" / "plugin-list.txt");
+
+  Machine machine;
+  const auto a = machine.plugins() / "a", b = machine.plugins() / "b";
+  const auto folders = a.string() + ";" + b.string();
+  const auto file = (machine.plugins() / "list.txt").string();
+  _putenv_s("MODULAR_PLUGIN_FOLDERS", folders.c_str());
+  _putenv_s("MODULAR_PLUGIN_LIST", file.c_str());
+  places = pluginPlaces();
+  restore();
+  CHECK(places.folders == std::vector<fs::path>{a, b});
+  CHECK(places.file == fs::path(file));
 }

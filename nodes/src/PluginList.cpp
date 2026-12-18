@@ -61,6 +61,46 @@ const PluginFormat* formatNamed(std::string_view name) {
   return nullptr;
 }
 
+// Class ids compared letter for letter, either case: VST3's are hex digits, which a
+// bundle's own list may write in lower case.
+bool sameId(std::string_view a, std::string_view b) {
+  const auto lower = [](char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+  };
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(),
+                    [&](char x, char y) { return lower(x) == lower(y); });
+}
+
+// A variable of the environment, or nothing when it is unset or empty.
+std::optional<fs::path> environment(const char* name) {
+#ifdef _WIN32
+  const std::wstring wide(name, name + std::char_traits<char>::length(name));
+  const DWORD size = GetEnvironmentVariableW(wide.c_str(), nullptr, 0);
+  if (size <= 1) return std::nullopt;
+  std::wstring value(size, L'\0');
+  value.resize(GetEnvironmentVariableW(wide.c_str(), value.data(), size));
+  return fs::path(value);
+#else
+  const char* value = std::getenv(name);
+  if (!value || !*value) return std::nullopt;
+  return fs::path(value);
+#endif
+}
+
+// Where the system keeps an app's own data for this user on this machine.
+fs::path localApplicationData() {
+#if defined(_WIN32)
+  if (auto folder = environment("LOCALAPPDATA")) return *folder;
+#elif defined(__APPLE__)
+  if (auto home = environment("HOME")) return *home / "Library" / "Application Support";
+#else
+  if (auto data = environment("XDG_DATA_HOME")) return *data;
+  if (auto home = environment("HOME")) return *home / ".local" / "share";
+#endif
+  throw std::runtime_error("plugin list: no local application data folder to keep it in");
+}
+
 // ---- The lines the helper writes and the list keeps: fields split by tabs, with
 // tabs, line ends and backslashes escaped within a field.
 
@@ -307,7 +347,32 @@ public:
 
 // ---- The list
 
-PluginPlaces pluginPlaces() { return {}; }
+PluginPlaces pluginPlaces() {
+  PluginPlaces places;
+  if (const auto folders = environment("MODULAR_PLUGIN_FOLDERS")) {
+#ifdef _WIN32
+    constexpr fs::path::value_type kSeparator = L';';
+#else
+    constexpr fs::path::value_type kSeparator = ':';
+#endif
+    const auto& text = folders->native();
+    for (std::size_t from = 0; from <= text.size();) {
+      auto to = text.find(kSeparator, from);
+      if (to == fs::path::string_type::npos) to = text.size();
+      if (to > from) places.folders.emplace_back(text.substr(from, to - from));
+      from = to + 1;
+    }
+  } else {
+    for (const auto* format : pluginFormats())
+      for (auto& folder : format->folders())
+        if (std::find(places.folders.begin(), places.folders.end(), folder) ==
+            places.folders.end())
+          places.folders.push_back(std::move(folder));
+  }
+  const auto file = environment("MODULAR_PLUGIN_LIST");
+  places.file = file ? *file : localApplicationData() / "Modular" / "plugin-list.txt";
+  return places;
+}
 
 PluginList::PluginList(PluginPlaces places, fs::path helper)
     : places_(std::move(places)), helper_(std::move(helper)) {
@@ -509,12 +574,48 @@ void PluginList::write() const {
   if (error) failed();
 }
 
-std::optional<InstalledPlugin> PluginList::find(const PluginReference&) const {
+std::optional<InstalledPlugin> PluginList::find(const PluginReference& wanted) const {
+  const PluginFormat* format = formatNamed(wanted.format);
+  if (!format) return std::nullopt;
+  const auto inFormat = [&](const PluginListEntry& entry) {
+    return entry.plugin.reference.format == wanted.format;
+  };
+  const auto installed = [&](const PluginListEntry& entry) {
+    return InstalledPlugin{format, entry.bundle, entry.plugin.reference.classId};
+  };
+  for (const auto& entry : entries_)
+    if (inFormat(entry) && sameId(entry.plugin.reference.classId, wanted.classId))
+      return installed(entry);
+  for (const auto& entry : entries_)
+    if (inFormat(entry) &&
+        std::any_of(entry.plugin.replaces.begin(), entry.plugin.replaces.end(),
+                    [&](const std::string& id) { return sameId(id, wanted.classId); }))
+      return installed(entry);
   return std::nullopt;
 }
 
-const PluginListEntry* PluginList::named(std::string_view, std::string_view,
-                                         std::string_view) const {
+const PluginListEntry* PluginList::named(std::string_view name, std::string_view vendor,
+                                         std::string_view format) const {
+  std::vector<const PluginListEntry*> matches;
+  std::vector<std::string> vendors;
+  for (const auto& entry : entries_) {
+    const auto& r = entry.plugin.reference;
+    if (r.name != name || (!vendor.empty() && r.vendor != vendor) ||
+        (!format.empty() && r.format != format) || !formatNamed(r.format))
+      continue;
+    matches.push_back(&entry);
+    if (std::find(vendors.begin(), vendors.end(), r.vendor) == vendors.end())
+      vendors.push_back(r.vendor);
+  }
+  if (vendors.size() > 1) {
+    std::string named;
+    for (const auto& one : vendors) named += (named.empty() ? "" : ", ") + one;
+    throw std::invalid_argument("plugin list: plugins by more than one vendor are named " +
+                                std::string(name) + " (" + named + "): name the vendor");
+  }
+  for (const auto* inOrder : pluginFormats())
+    for (const auto* match : matches)
+      if (match->plugin.reference.format == inOrder->name()) return match;
   return nullptr;
 }
 

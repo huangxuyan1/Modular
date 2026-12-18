@@ -6,6 +6,8 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -36,6 +38,7 @@
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "public.sdk/source/vst/vstpresetfile.h"
 
@@ -161,9 +164,24 @@ bool hasWord(std::string_view list, std::string_view word) {
   return false;
 }
 
+// What the bundle's moduleinfo.json, where VST3 lists a bundle's classes, says each
+// class replaces; nothing when it has no such file, or one that will not parse.
+Steinberg::ModuleInfo::CompatibilityList compatibilityOf(
+    const std::filesystem::path& bundle) {
+  std::error_code ec;
+  const auto file = bundle / "Contents" / "Resources" / "moduleinfo.json";
+  if (!std::filesystem::is_regular_file(file, ec)) return {};
+  std::ifstream in(file, std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(in), {}};
+  const auto info = Steinberg::ModuleInfoLib::parseJson(text, nullptr);
+  return info ? info->compatibility : Steinberg::ModuleInfo::CompatibilityList{};
+}
+
 // Every audio processor class the factory lists, as this format describes a class.
 std::vector<std::pair<Steinberg::PClassInfo2, PluginClass>> classesOf(
-    Steinberg::IPluginFactory& factory, const std::string& bundle) {
+    Steinberg::IPluginFactory& factory, const std::filesystem::path& path) {
+  const std::string bundle = utf8(path.filename());
+  const auto compatibility = compatibilityOf(path);
   Steinberg::PFactoryInfo info{};
   factory.getFactoryInfo(&info);
   const std::string factoryVendor = info.vendor;
@@ -190,6 +208,10 @@ std::vector<std::pair<Steinberg::PClassInfo2, PluginClass>> classesOf(
                            entry.version};
     described.kind = hasWord(entry.subCategories, "Instrument") ? PluginKind::kInstrument
                                                                 : PluginKind::kEffect;
+    for (const auto& replacing : compatibility)
+      if (sameId(replacing.newCID, described.reference.classId))
+        described.replaces.insert(described.replaces.end(), replacing.oldCID.begin(),
+                                  replacing.oldCID.end());
     found.emplace_back(entry, std::move(described));
   }
   return found;
@@ -400,7 +422,7 @@ public:
         handler_(Steinberg::owned(new Handler(host))) {
     const std::string bundle = utf8(bundlePath(given).filename());
     bool found = false;
-    for (auto& [entry, described] : classesOf(library_->factory(), bundle))
+    for (auto& [entry, described] : classesOf(library_->factory(), bundlePath(given)))
       if (sameId(described.reference.classId, classId)) {
         std::memcpy(cid_, entry.cid, sizeof cid_);
         class_ = std::move(described);
@@ -826,8 +848,7 @@ public:
   std::vector<PluginClass> classes(const std::filesystem::path& bundle) const override {
     Library library(bundle);
     std::vector<PluginClass> found;
-    for (auto& [entry, described] :
-         classesOf(library.factory(), utf8(bundlePath(bundle).filename())))
+    for (auto& [entry, described] : classesOf(library.factory(), bundlePath(bundle)))
       found.push_back(std::move(described));
     return found;
   }
