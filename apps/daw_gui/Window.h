@@ -14,6 +14,7 @@
 #include "LoopRegion.h"
 #include "MixerView.h"
 #include "ModulatorsView.h"
+#include "NumberField.h"
 #include "PianoRollView.h"
 #include "Selection.h"
 #include "SignatureLane.h"
@@ -162,6 +163,8 @@ private:
     bool focus = true;
   };
   std::optional<SignatureForm> signatureForm_;
+  // The field a fader or a slider is typed into.
+  NumberField numbers_;
   MixerView mixer_;
   PianoRollView piano_;
   LanesView lanes_;

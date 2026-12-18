@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <limits>
 
+#include "Numbers.h"
+
 namespace daw_gui {
 
 namespace {
@@ -34,6 +36,12 @@ std::string oneDecimal(double value) {
   return text;
 }
 
+std::string lowerCase(std::string word) {
+  for (char& letter : word)
+    if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
+  return word;
+}
+
 // A value as a line writes it: "-inf" for silence, or its shortest form.
 std::string valueWord(double value) {
   return std::isinf(value) ? "-inf" : numberText(value);
@@ -51,12 +59,17 @@ double panValue(double pan) {
   return std::clamp(std::round(pan * 100.0) / 100.0, -1.0, 1.0) + 0.0;
 }
 
+std::string faderLine(NodeId track, Fader fader, const std::string& word) {
+  return (fader == Fader::Volume ? "track volume " : "track pan ") + idText(track) +
+         ' ' + word;
+}
+
 std::string volumeLine(NodeId track, double decibels) {
-  return "track volume " + idText(track) + ' ' + valueWord(volumeValue(decibels));
+  return faderLine(track, Fader::Volume, valueWord(volumeValue(decibels)));
 }
 
 std::string panLine(NodeId track, double pan) {
-  return "track pan " + idText(track) + ' ' + valueWord(panValue(pan));
+  return faderLine(track, Fader::Pan, valueWord(panValue(pan)));
 }
 
 std::string muteLine(NodeId track, bool on) {
@@ -83,6 +96,31 @@ std::string panText(double pan) {
   const long percent = std::lround(std::abs(value) * 100.0);
   if (percent == 0) return "C";
   return (value < 0 ? "L" : "R") + std::to_string(percent);
+}
+
+std::string openedText(Fader fader, double value) {
+  if (fader == Fader::Volume) return std::isinf(value) ? "-inf" : projectWord(value);
+  const std::string share = projectWord(std::abs(value) * 100.0);
+  if (share == "0") return "C";
+  return (value < 0 ? "L" : "R") + share;
+}
+
+std::string typedWord(Fader fader, const std::string& typed) {
+  const std::string word = lowerCase(typed);
+  if (fader == Fader::Volume) {
+    // Its unit, as a header reads it, is dropped, with the spaces before it.
+    const std::string number =
+        word.ends_with("db") ? trimmed(typed.substr(0, typed.size() - 2)) : typed;
+    if (number.empty()) return typed;
+    return lowerCase(number) == "-inf" ? "-inf" : number;
+  }
+  if (word == "c") return "0";
+  if (word.empty() || (word[0] != 'l' && word[0] != 'r')) return typed;
+  const std::string share = trimmed(word.substr(1));
+  // The hundredths as one number, so 33.3 of them are 0.333 exactly.
+  const auto pan = share.starts_with('-') ? std::nullopt : numberIn(share + "e-2");
+  if (!pan) return typed;
+  return exactText(word[0] == 'l' ? -*pan : *pan);
 }
 
 std::optional<double> trackLevel(const ViewData& view, NodeId track) {
@@ -138,9 +176,7 @@ std::optional<std::string> FaderDrag::take() {
   if (!busy() || value_ == sent_) return std::nullopt;
   sent_ = value_;
   sentAny_ = true;
-  return gestureLine(
-      key_,
-      fader_ == Fader::Volume ? volumeLine(track_, value_) : panLine(track_, value_));
+  return gestureLine(key_, faderLine(track_, fader_, valueWord(value_)));
 }
 
 void FaderDrag::settle() {
@@ -163,6 +199,7 @@ MixerControls headerControls(const ArrangementView& view, std::size_t row, float
   const float faders = std::max(0.0f, headers.x + headers.width - gap - left - gap);
   const float volume = faders * kHeaderVolumeShare;
   controls.volume = {left, y, volume, line};
+  controls.volumeField = controls.volume;
   controls.pan = {left + volume + gap, y, faders - volume, line};
   return controls;
 }
@@ -188,6 +225,7 @@ StripAreas stripAt(float originX, float originY, float height, std::size_t index
   const float tall = std::max(0.0f, strip.readout.y - gap - y);
   const float fader = (width - gap) * kFaderShare;
   strip.controls.volume = {x, y, fader, tall};
+  strip.controls.volumeField = {x, y, width, line};
   strip.meter = {x + fader + gap, y, width - fader - gap, tall};
   return strip;
 }

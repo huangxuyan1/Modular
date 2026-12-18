@@ -17,6 +17,7 @@
 #include "Gestures.h"
 #include "LaneEdits.h"
 #include "ModulatorEdits.h"
+#include "Numbers.h"
 #include "Session.h"
 
 #include "SoundFontTestFiles.h"

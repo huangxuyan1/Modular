@@ -341,10 +341,11 @@ Window::Window(Console& console, FileChoosers choosers)
     : console_(console),
       chooseSoundFont_(choosers.soundFont),
       files_(console, std::move(choosers)),
-      mixer_(console),
+      numbers_(console),
+      mixer_(console, numbers_),
       piano_(console),
       lanes_(console),
-      modulators_(console) {}
+      modulators_(console, numbers_) {}
 
 void Window::draw() {
   console_.update();
@@ -355,6 +356,7 @@ void Window::draw() {
     signatureDrag_.settle();
     drag_.settle();
     edit_.settle();
+    numbers_.settle();
     mixer_.settle();
     piano_.settle();
     lanes_.settle();
@@ -368,6 +370,9 @@ void Window::draw() {
                         ImGui::GetFrameHeight(), pane_);
   keys();
   area("##transport", layout_.transport, [this] { drawTransport(); });
+  // After the transport bar, whose buttons are greyed while a line runs and would not
+  // hear a press that ends the typing; they act on the release.
+  numbers_.begin();
   area("##arrangement", layout_.middle, [this] { drawArrangement(); },
        ImGuiWindowFlags_NoScrollWithMouse);
   area("##bottom", layout_.bottom, [this] { drawBottomPane(); },
@@ -379,6 +384,7 @@ void Window::draw() {
   area("##status", layout_.status, [this] { drawStatus(); });
   drawQuestion();
   drawTrackForm();
+  numbers_.end();
   firstFrame_ = false;
 }
 
@@ -557,10 +563,8 @@ void Window::drawArrangement() {
   draw->ChannelsSetCurrent(1);
   drawRename(view);
   drawSignatureForm(view);
-  // The modulators' first: a press on a fader ends the typing in a slider, whose
-  // line must go out before the fader's.
-  modulators_.drawControls(arrangement_, playhead());
   mixer_.drawHeaders(arrangement_, playhead());
+  modulators_.drawControls(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
