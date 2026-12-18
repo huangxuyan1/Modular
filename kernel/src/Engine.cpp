@@ -7,23 +7,12 @@
 #include <unordered_map>
 #include <utility>
 
+#include "Delays.h"
 #include "Flatten.h"
 
 namespace modular {
 
 namespace {
-
-// Engine-owned storage backing one audio output port.
-struct AudioStorage {
-  std::vector<std::vector<float>> data; // [channel][frame]
-  std::vector<float*> ptrs;             // rebuilt after allocation
-
-  void allocate(std::uint32_t channels, std::uint32_t maxFrames) {
-    data.assign(channels, std::vector<float>(maxFrames, 0.0f));
-    ptrs.resize(channels);
-    for (std::uint32_t c = 0; c < channels; ++c) ptrs[c] = data[c].data();
-  }
-};
 
 // Port id -> position in one node's port list: the compaction the compile
 // does. Sorted by id rather than indexed by it, because ids are sparse — a
@@ -115,6 +104,10 @@ struct ProcessContext::Wiring {
   std::vector<std::unique_ptr<AudioStorage>> audioOuts;
   std::vector<std::unique_ptr<EventBuffer>> eventOuts;
   std::vector<std::unique_ptr<ValueSlot>> valueOuts;
+
+  // The delays on this node's inputs, run just before it. A delayed input
+  // reads its delay's output instead of the storage that feeds the delay.
+  std::vector<std::unique_ptr<Delay>> delays;
 };
 
 ConstAudioView ProcessContext::audioIn(PortId port) const {
@@ -165,6 +158,8 @@ struct Engine::Impl {
     }
   }
   void compile(Graph& authored);
+  // Where a node sits in `nodes`; throws for one this Engine does not run.
+  std::size_t positionOf(const Node& node) const;
 
   PrepareInfo info;
   const Graph* graph = nullptr; // identity only: which graph this was compiled from
@@ -181,6 +176,9 @@ struct Engine::Impl {
   std::vector<ResolvedNode> nodes;
   std::vector<std::size_t> order; // topological
   std::vector<ProcessContext::Wiring> wiring;
+  // The latency of the longest path into each node: the sum of what the nodes
+  // on it reported at compile. Every input of the node is heard this late.
+  std::vector<std::uint64_t> pathLatency;
 
   // defaults for unconnected inputs
   AudioStorage silence;      // zeros, never written; ptrs repeat one channel
@@ -222,6 +220,18 @@ void Engine::Impl::compile(Graph& authored) {
   if (order.size() != n)
     throw std::invalid_argument(
         "engine: graph has a cycle (cycles need delay compensation; not in v1)");
+
+  // --- delay compensation ---
+  // A path's latency is the sum of what the primitives on it report, read once
+  // here. A node hears every input as late as its longest path: an input whose
+  // source comes out earlier is delayed by the difference below.
+  std::vector<std::uint64_t> latencyOut(n, 0); // into the node, plus its own
+  pathLatency.assign(n, 0);
+  for (const std::size_t i : order) {
+    for (const auto& src : nodes[i].inputs)
+      if (src) pathLatency[i] = std::max(pathLatency[i], latencyOut[src->node]);
+    latencyOut[i] = pathLatency[i] + nodes[i].node->latencySamples();
+  }
 
   // --- allocate wiring ---
   // Silence buffer: one zeroed channel, pointer repeated up to the widest
@@ -272,17 +282,29 @@ void Engine::Impl::compile(Graph& authored) {
   // default when nothing does. Every output's storage exists by now.
   // The input port's own type decides the domain: resolution preserves type
   // equality end to end, since every hop it traced was itself type-checked.
+  // An input whose source comes out earlier than the node's longest path
+  // reads a delay of the difference instead; an unfed input needs none, since
+  // a default delayed is the same default.
   for (std::size_t i = 0; i < n; ++i) {
     auto& w = wiring[i];
     const auto ins = nodes[i].node->inputs();
     for (std::size_t p = 0; p < ins.size(); ++p) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
+      const std::uint64_t late = src ? pathLatency[i] - latencyOut[src->node] : 0;
       switch (ins[p].type.domain) {
-        case Domain::Audio:
-          w.audioIns[p] = src ? wiring[src->node].audioOuts[src->port].get()
-                              : &silence;
+        case Domain::Audio: {
+          const AudioStorage* fed =
+              src ? wiring[src->node].audioOuts[src->port].get() : &silence;
+          if (late > 0) {
+            auto delay = std::make_unique<AudioDelay>(*fed, ins[p].type.channels, late,
+                                                      maxBlockFrames);
+            fed = &delay->out();
+            w.delays.push_back(std::move(delay));
+          }
+          w.audioIns[p] = fed;
           w.audioInChannels[p] = ins[p].type.channels;
           break;
+        }
         case Domain::Event:
           w.eventIns[p] = src ? wiring[src->node].eventOuts[src->port].get()
                               : &noEvents;
@@ -380,6 +402,16 @@ Engine::Engine(Graph& graph, Engine&& running)
 
 Engine::~Engine() = default;
 
+std::size_t Engine::Impl::positionOf(const Node& node) const {
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i].node.get() == &node) return i;
+  throw std::invalid_argument("engine: that node does not run in this engine");
+}
+
+std::uint64_t Engine::pathLatency(const Node& node) const {
+  return impl_->pathLatency[impl_->positionOf(node)];
+}
+
 std::string Engine::errorMessage() const {
   for (const auto& resolved : impl_->nodes) {
     auto error = resolved.node->errorMessage();
@@ -400,6 +432,8 @@ void Engine::process(std::uint32_t numFrames) {
   }
 
   for (std::size_t id : impl_->order) {
+    // Every source of this node has run, so its delays can take this block.
+    for (const auto& delay : impl_->wiring[id].delays) delay->run(streamTime_, numFrames);
     ProcessContext ctx;
     ctx.wiring_ = &impl_->wiring[id];
     ctx.numFrames_ = numFrames;

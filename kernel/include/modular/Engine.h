@@ -67,6 +67,13 @@ public:
   std::uint64_t streamTime() const { return streamTime_; }
   std::string errorMessage() const; // same thread as process(), between blocks
 
+  // The latency of the longest path into this node, in frames: the sum of what
+  // the nodes on it reported at compile, so how far every input of the node
+  // lags behind its sources. A client asks it of the node it hears, to know
+  // what that lags behind the stream. Throws std::invalid_argument for a node
+  // this Engine does not run, a supernode or boundary node among them.
+  std::uint64_t pathLatency(const Node& node) const;
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
