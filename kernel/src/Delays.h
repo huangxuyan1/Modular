@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "modular/Buffers.h"
@@ -55,6 +56,12 @@ public:
     return slot;
   }
 
+  void swap(Fifo& other) noexcept {
+    slots_.swap(other.slots_);
+    std::swap(head_, other.head_);
+    std::swap(size_, other.size_);
+  }
+
 private:
   void grow() {
     std::vector<T> wider(slots_.size() * 2);
@@ -86,6 +93,12 @@ public:
   // Brings the output up to this block. Allocates nothing.
   virtual void run(std::uint64_t blockStart, std::uint32_t numFrames) = 0;
 
+  // Takes what a running Engine's delay holds in flight, and leaves it this
+  // one's empty start: a recompile does so for a delay on the same input, of
+  // the same type and length, so that an edit which changed no latency on the
+  // way to an input interrupts nothing on it (ADR-0011). Never throws.
+  virtual void takeOver(Delay& running) noexcept = 0;
+
 protected:
   const std::uint64_t frames_;
 };
@@ -99,6 +112,7 @@ public:
 
   const AudioStorage& out() const { return out_; }
   void run(std::uint64_t blockStart, std::uint32_t numFrames) override;
+  void takeOver(Delay& running) noexcept override;
 
 private:
   const AudioStorage* source_;
@@ -116,6 +130,7 @@ public:
 
   const EventBuffer& out() const { return out_; }
   void run(std::uint64_t blockStart, std::uint32_t numFrames) override;
+  void takeOver(Delay& running) noexcept override;
 
 private:
   struct Waiting {
@@ -137,6 +152,7 @@ public:
 
   const ValueSlot& out() const { return out_; }
   void run(std::uint64_t blockStart, std::uint32_t numFrames) override;
+  void takeOver(Delay& running) noexcept override;
 
 private:
   struct Change {

@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "modular/Engine.h"
 #include "modular/Graph.h"
+#include "modular/Supernode.h"
 
 // Delay compensation at the Engine's public seam: plain test nodes, no media and
 // no plugin. A path's latency is what the nodes on it report; the Engine lines up
@@ -92,15 +94,35 @@ std::string describe(const std::vector<Mark>& marks) {
   return text;
 }
 
+// Every test node counts the running lives the Engine gives it and keeps what
+// it was told at its prepare.
+class Counted : public Node {
+public:
+  using Node::Node;
+  void prepare(const PrepareInfo& info) override {
+    ++prepared_;
+    told_ = info;
+  }
+  void release() noexcept override { ++released_; }
+  int prepared() const { return prepared_; }
+  int released() const { return released_; }
+  const PrepareInfo& told() const { return told_; }
+
+private:
+  int prepared_ = 0;
+  int released_ = 0;
+  PrepareInfo told_;
+};
+
 // The level a source holds before its first change.
 constexpr float kFirstLevel = 0.25f;
 
 // Writes signalAt() on every channel of its audio output, the marks it was
 // given on their frames, and a level from kFirstLevel through the changes it
 // was given, each a step on its frame. Marks and changes come in frame order.
-class Source : public Node {
+class Source : public Counted {
 public:
-  explicit Source(Graph& graph, std::uint32_t channels = 1) : Node(graph) {
+  explicit Source(Graph& graph, std::uint32_t channels = 1) : Counted(graph) {
     audio_ = addOutput(PortType::audio(channels), "audio");
     marks_ = addOutput(PortType::event(kMark), "marks");
     level_ = addOutput(PortType::value(kLevel), "level");
@@ -147,16 +169,17 @@ private:
 // Puts its audio input out `latency` frames later and reports that latency. It
 // keeps all it has heard, by stream frame, so a latency changed while it runs
 // takes effect at its next block (a test node may allocate).
-class Delaying : public Node {
+class Delaying : public Counted {
 public:
   Delaying(Graph& graph, std::uint32_t latency, std::uint32_t channels = 1)
-      : Node(graph), latency_(latency), history_(channels) {
+      : Counted(graph), latency_(latency), history_(channels) {
     in_ = addInput(PortType::audio(channels), "in");
     out_ = addOutput(PortType::audio(channels), "out");
   }
   PortId in() const { return in_; }
   PortId out() const { return out_; }
   std::uint32_t latencySamples() const override { return latency_; }
+  void setLatency(std::uint32_t latency) { latency_ = latency; }
 
   void process(ProcessContext& ctx) override {
     const ConstAudioView in = ctx.audioIn(in_);
@@ -181,10 +204,10 @@ private:
 
 // Records what reaches each of its inputs, by stream frame: the samples of
 // each audio input, the marks, and the level in force at every frame.
-class Probe : public Node {
+class Probe : public Counted {
 public:
   Probe(Graph& graph, std::size_t audioInputs, std::uint32_t channels = 1)
-      : Node(graph), heard_(audioInputs, std::vector<std::vector<float>>(channels)) {
+      : Counted(graph), heard_(audioInputs, std::vector<std::vector<float>>(channels)) {
     for (std::size_t i = 0; i < audioInputs; ++i)
       audio_.push_back(addInput(PortType::audio(channels), "in" + std::to_string(i)));
     marks_ = addInput(PortType::event(kMark), "marks");
@@ -228,6 +251,23 @@ void render(Engine& engine, std::uint64_t frames, std::uint32_t block) {
     engine.process(n);
     done += n;
   }
+}
+
+// The swap an app makes between two blocks: the next Engine is built from the
+// edited graph and the running one (ADR-0011).
+void recompile(std::unique_ptr<Engine>& engine, Graph& graph) {
+  auto next = std::make_unique<Engine>(graph, std::move(*engine));
+  engine = std::move(next);
+}
+
+// What compiling the graph throws, or nothing when it compiles.
+std::string compileError(Graph& g) {
+  try {
+    Engine engine(g, kRate, kMaxBlock);
+  } catch (const std::invalid_argument& error) {
+    return error.what();
+  }
+  return {};
 }
 
 } // namespace
@@ -362,5 +402,128 @@ TEST_CASE("a level's steps on a shorter path arrive on the frame the audio does"
                                                 {138, 0.5f},
                                                 {139, 0.75f},
                                                 {177, 1.0f}})) == -1);
+  }
+}
+
+TEST_CASE("a path latency past ten seconds at the rate is refused, naming the node") {
+  // Ten seconds at 48 kHz is 480000 frames, and a path may delay that much.
+  {
+    Graph g;
+    const auto source = place<Source>(g);
+    const auto late = place<Delaying>(g, 480000);
+    const auto join = place<Probe>(g, 2);
+    g.connect(source.id, source->audio(), late.id, late->in());
+    g.connect(late.id, late->out(), join.id, join->audio(0));
+    g.connect(source.id, source->audio(), join.id, join->audio(1));
+    CHECK(compileError(g).empty());
+  }
+  {
+    Graph g;
+    const auto late = place<Delaying>(g, 480001);
+    CHECK(compileError(g) == "engine: node " + std::to_string(late.id) +
+                                 " makes a path latency of 480001 frames, past the "
+                                 "480000 (10 s) allowed at this rate");
+  }
+  // Two nodes within the bound whose sum is past it: the second is named.
+  {
+    Graph g;
+    const auto first = place<Delaying>(g, 240000);
+    const auto second = place<Delaying>(g, 240001);
+    g.connect(first.id, first->out(), second.id, second->in());
+    CHECK(compileError(g) == "engine: node " + std::to_string(second.id) +
+                                 " makes a path latency of 480001 frames, past the "
+                                 "480000 (10 s) allowed at this rate");
+  }
+  // A node inside a supernode is named in its own graph, then by the
+  // supernode that holds it.
+  {
+    Graph g;
+    const NodeId outer = g.addNode<Supernode>();
+    Graph& inner = static_cast<Supernode&>(g.node(outer)).inner();
+    const auto late = place<Delaying>(inner, 480001);
+    CHECK(compileError(g) == "engine: node " + std::to_string(late.id) + " in supernode " +
+                                 std::to_string(outer) +
+                                 " makes a path latency of 480001 frames, past the "
+                                 "480000 (10 s) allowed at this rate");
+  }
+}
+
+TEST_CASE("a recompile refused for a path latency leaves the running Engine as it was") {
+  Graph g;
+  const auto source = place<Source>(g);
+  const auto late = place<Delaying>(g, 37);
+  const auto join = place<Probe>(g, 2);
+  g.connect(source.id, source->audio(), late.id, late->in());
+  g.connect(late.id, late->out(), join.id, join->audio(0));
+  g.connect(source.id, source->audio(), join.id, join->audio(1));
+  auto engine = std::make_unique<Engine>(g, kRate, kMaxBlock);
+  render(*engine, 1009, 97);
+
+  place<Delaying>(g, 480001);
+  CHECK_THROWS_AS(Engine(g, std::move(*engine)), std::invalid_argument);
+  render(*engine, kFrames - 1009, 97);
+
+  CHECK(firstDifference(join->heard(0), signalLate(37)) == -1);
+  CHECK(firstDifference(join->heard(1), signalLate(37)) == -1);
+}
+
+TEST_CASE("a recompile after a latency changed carries every node, and only the "
+          "changed delay starts empty") {
+  constexpr std::uint64_t kSwap = 1009; // the stream frame the recompile comes at
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    // One join is behind a node whose latency changes, the other behind one
+    // whose latency stays; the second also hears marks and a level.
+    const auto changing = place<Delaying>(g, 37);
+    const auto joinChanged = place<Probe>(g, 2);
+    g.connect(source.id, source->audio(), changing.id, changing->in());
+    g.connect(changing.id, changing->out(), joinChanged.id, joinChanged->audio(0));
+    g.connect(source.id, source->audio(), joinChanged.id, joinChanged->audio(1));
+    const auto steady = place<Delaying>(g, 29);
+    const auto joinSteady = place<Probe>(g, 2);
+    g.connect(source.id, source->audio(), steady.id, steady->in());
+    g.connect(steady.id, steady->out(), joinSteady.id, joinSteady->audio(0));
+    g.connect(source.id, source->audio(), joinSteady.id, joinSteady->audio(1));
+    g.connect(source.id, source->marks(), joinSteady.id, joinSteady->marks());
+    g.connect(source.id, source->level(), joinSteady.id, joinSteady->level());
+    // Sent before the swap and due after it, so in flight across it.
+    source->mark(1000, 1);
+    source->change(990, 0.5f);
+    // Sent after it.
+    source->mark(1137, 2);
+    source->change(1071, 0.75f);
+
+    auto engine = std::make_unique<Engine>(g, kRate, kMaxBlock);
+    render(*engine, kSwap, block);
+    changing->setLatency(53);
+    recompile(engine, g);
+    render(*engine, kFrames - kSwap, block);
+
+    for (const Counted* node : std::initializer_list<const Counted*>{
+             source.node, changing.node, joinChanged.node, steady.node, joinSteady.node}) {
+      CHECK(node->prepared() == 1);
+      CHECK(node->released() == 0);
+    }
+    CHECK(engine->pathLatency(*joinChanged.node) == 53);
+    CHECK(engine->pathLatency(*joinSteady.node) == 29);
+
+    // The delay that changed starts empty: silence for its new length, then
+    // the source from the swap on, 53 frames late, in line with the node.
+    std::vector<float> direct = signalLate(37);
+    for (std::uint64_t t = kSwap; t < kFrames; ++t)
+      direct[t] = t < kSwap + 53 ? 0.0f : signalAt(t - 53, 0);
+    std::vector<float> through = signalLate(37);
+    for (std::uint64_t t = kSwap; t < kFrames; ++t) through[t] = signalAt(t - 53, 0);
+    CHECK(firstDifference(joinChanged->heard(0), through) == -1);
+    CHECK(firstDifference(joinChanged->heard(1), direct) == -1);
+
+    // The delays that did not change go on as if there had been no swap.
+    CHECK(firstDifference(joinSteady->heard(0), signalLate(29)) == -1);
+    CHECK(firstDifference(joinSteady->heard(1), signalLate(29)) == -1);
+    CHECK(describe(joinSteady->marksHeard()) == "1029:1 1166:2");
+    CHECK(firstDifference(joinSteady->levels(),
+                          held({{29, kFirstLevel}, {1019, 0.5f}, {1100, 0.75f}})) == -1);
   }
 }

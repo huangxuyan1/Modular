@@ -1,6 +1,7 @@
 #include "Delays.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace modular {
 
@@ -39,6 +40,12 @@ void AudioDelay::run(std::uint64_t, std::uint32_t numFrames) {
   }
 }
 
+void AudioDelay::takeOver(Delay& running) noexcept {
+  auto& from = static_cast<AudioDelay&>(running);
+  line_.swap(from.line_);
+  std::swap(at_, from.at_);
+}
+
 EventDelay::EventDelay(const EventBuffer& source, std::uint64_t frames)
     : Delay(frames), source_(&source), waiting_(kEventRoom) {}
 
@@ -59,6 +66,10 @@ void EventDelay::run(std::uint64_t blockStart, std::uint32_t numFrames) {
   }
 }
 
+void EventDelay::takeOver(Delay& running) noexcept {
+  waiting_.swap(static_cast<EventDelay&>(running).waiting_);
+}
+
 ValueDelay::ValueDelay(const ValueSlot& source, std::uint64_t frames)
     : Delay(frames), source_(&source), changes_(kValueRoom) {
   changes_.prepareSlots([](Change& change) { change.bytes.reserve(kValueBytes); });
@@ -77,6 +88,14 @@ void ValueDelay::run(std::uint64_t blockStart, std::uint32_t numFrames) {
                    change.bytes.size());
     changes_.pop();
   }
+}
+
+void ValueDelay::takeOver(Delay& running) noexcept {
+  auto& from = static_cast<ValueDelay&>(running);
+  changes_.swap(from.changes_);
+  kept_.swap(from.kept_);
+  // The delayed wire holds what last came out, which this one goes on from.
+  std::swap(out_, from.out_);
 }
 
 void ValueDelay::keep(std::uint64_t due, std::span<const std::byte> bytes) {

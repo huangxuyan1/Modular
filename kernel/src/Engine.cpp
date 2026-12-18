@@ -2,13 +2,17 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <limits>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
 #include "Delays.h"
 #include "Flatten.h"
+#include "modular/Supernode.h"
 
 namespace modular {
 
@@ -64,6 +68,33 @@ struct PortKey {
   }
 };
 
+// The longest path latency a compile accepts, in seconds at the rate. Every
+// delay is at most this long, so it bounds what one delayed input allocates:
+// about 1.9 MB a channel at 48 kHz.
+constexpr double kMaxPathLatencySeconds = 10.0;
+
+std::uint64_t maxPathLatency(double sampleRate) {
+  if (!(sampleRate > 0.0)) return 0;
+  const double frames = std::ceil(kMaxPathLatencySeconds * sampleRate);
+  // No one node reports more, whatever the rate.
+  constexpr double kMost = std::numeric_limits<std::uint32_t>::max();
+  return static_cast<std::uint64_t>(std::min(frames, kMost));
+}
+
+// How a compile error names a node: by its id in its own graph, then by each
+// supernode around it, innermost first. Empty if the graph holds no such node.
+std::string nameOf(Graph& graph, const Node& node) {
+  for (const NodeId id : graph.nodeIds()) {
+    Node& candidate = graph.node(id);
+    if (&candidate == &node) return "node " + std::to_string(id);
+    if (auto* super = dynamic_cast<Supernode*>(&candidate)) {
+      const std::string inside = nameOf(super->inner(), node);
+      if (!inside.empty()) return inside + " in supernode " + std::to_string(id);
+    }
+  }
+  return {};
+}
+
 // A node's inputs, an empty key, then its outputs, in declared order.
 std::vector<PortKey> portsOf(const Node& node) {
   std::vector<PortKey> ports;
@@ -107,7 +138,12 @@ struct ProcessContext::Wiring {
 
   // The delays on this node's inputs, run just before it. A delayed input
   // reads its delay's output instead of the storage that feeds the delay.
-  std::vector<std::unique_ptr<Delay>> delays;
+  struct DelayedInput {
+    PortId port = kNoPort; // with the type, what a recompile matches it by
+    PortType type;
+    std::unique_ptr<Delay> delay;
+  };
+  std::vector<DelayedInput> delays;
 };
 
 ConstAudioView ProcessContext::audioIn(PortId port) const {
@@ -225,12 +261,20 @@ void Engine::Impl::compile(Graph& authored) {
   // A path's latency is the sum of what the primitives on it report, read once
   // here. A node hears every input as late as its longest path: an input whose
   // source comes out earlier is delayed by the difference below.
+  // A path past the bound is refused at the node whose own latency takes it
+  // there, before any delay is allocated.
   std::vector<std::uint64_t> latencyOut(n, 0); // into the node, plus its own
   pathLatency.assign(n, 0);
+  const std::uint64_t bound = maxPathLatency(info.sampleRate);
   for (const std::size_t i : order) {
     for (const auto& src : nodes[i].inputs)
       if (src) pathLatency[i] = std::max(pathLatency[i], latencyOut[src->node]);
     latencyOut[i] = pathLatency[i] + nodes[i].node->latencySamples();
+    if (latencyOut[i] > bound)
+      throw std::invalid_argument(
+          "engine: " + nameOf(authored, *nodes[i].node) + " makes a path latency of " +
+          std::to_string(latencyOut[i]) + " frames, past the " + std::to_string(bound) +
+          " (10 s) allowed at this rate");
   }
 
   // --- allocate wiring ---
@@ -292,9 +336,9 @@ void Engine::Impl::compile(Graph& authored) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
       const std::uint64_t late = src ? pathLatency[i] - latencyOut[src->node] : 0;
       // The node keeps the delay; the input reads what comes out of it.
-      const auto delayed = [&w](auto delay) {
+      const auto delayed = [&w, &port = ins[p]](auto delay) {
         const auto* out = &delay->out();
-        w.delays.push_back(std::move(delay));
+        w.delays.push_back({port.id, port.type, std::move(delay)});
         return out;
       };
       switch (ins[p].type.domain) {
@@ -374,6 +418,22 @@ Engine::Engine(Graph& graph, Engine&& running)
   std::vector<char> carried(old.running.size(), 0);
   impl_->running.reserve(n);
 
+  // A delay is the same in both Engines when it is on the same input of a
+  // carried node, with the same type and length; its content is taken over at
+  // the handover. One whose length changed starts empty. The running Engine's
+  // wiring is parallel to its `running`, so a carried node's position there
+  // is where its old delays are.
+  std::vector<std::pair<Delay*, Delay*>> sameDelays; // (this Engine's, running's)
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto at = was.find(impl_->nodes[i].node.get());
+    if (at == was.end()) continue;
+    for (const auto& fresh : impl_->wiring[i].delays)
+      for (const auto& running : old.wiring[at->second].delays)
+        if (running.port == fresh.port && running.type == fresh.type &&
+            running.delay->frames() == fresh.delay->frames())
+          sameDelays.emplace_back(fresh.delay.get(), running.delay.get());
+  }
+
   // New nodes first. Until the handover this Engine owes a release only to
   // these, so a throw below releases them and leaves `running` as it was.
   for (const ResolvedNode& r : impl_->nodes) {
@@ -401,6 +461,7 @@ Engine::Engine(Graph& graph, Engine&& running)
   // or release. Dropping its share is what finally destroys a removed node.
   for (std::size_t i = old.running.size(); i-- > 0;)
     if (!carried[i]) old.running[i].node->release();
+  for (const auto& [fresh, running] : sameDelays) fresh->takeOver(*running);
   old.running.clear();
   old.wiring.clear();
   old.order.clear();
@@ -442,7 +503,8 @@ void Engine::process(std::uint32_t numFrames) {
 
   for (std::size_t id : impl_->order) {
     // Every source of this node has run, so its delays can take this block.
-    for (const auto& delay : impl_->wiring[id].delays) delay->run(streamTime_, numFrames);
+    for (const auto& input : impl_->wiring[id].delays)
+      input.delay->run(streamTime_, numFrames);
     ProcessContext ctx;
     ctx.wiring_ = &impl_->wiring[id];
     ctx.numFrames_ = numFrames;
