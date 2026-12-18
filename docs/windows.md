@@ -121,6 +121,7 @@ MSBuild), each build in a fresh folder:
 | the plugin parts after the kernel (SDK, fixtures, node, tests), Debug | 16.6 s |
 | the same, Release | 18.3 s |
 | `plugin_node_tests` | 1.2 s Debug, 0.6 s Release |
+| `plugin_persistence_tests` | 8.3 s Debug, 1.5 s Release, most of it the size limit's 131 MiB of Test Big State |
 | disk, `_deps/vst3sdk/` | 21 MB, most of it the SDK's examples, which are not compiled |
 
 CI caches nothing: each Windows job fetches the SDK again, which a cache keyed on the

@@ -87,6 +87,11 @@ odd or prime frames.
   unchanged" opens `tests/fixtures/plugin-project.modular`, which this Save wrote with
   Test Synth, and "a build with no format has none" checks `pluginFormats()` is empty.
   Run here in a `-DMODULAR_VST3=OFF` build (MSVC), and by the `web` job in CI.
+- **Checks** at `9015fe9`, after the review: `scripts/build_windows.ps1`, Debug with
+  the `desktop` tests, 41 of 41; Release with `-ExcludeDesktop`, 39 of 39;
+  `plugin_persistence_tests` 12 cases (180,207 assertions) with the VST3 format and 6
+  (36,120) in a `-DMODULAR_VST3=OFF` build. On PR 130's CI run the `web` job (34 of 34,
+  `plugin_persistence_tests` among them), both Windows jobs and the gate passed.
 - **Red first.** The codec landed whole in the first slice, so its later cases went
   green at once; mutations stood in, each reverted: values not restored (6 cases red), a
   missing node's sheet not kept (3), any format accepted (2), every listed param on the
