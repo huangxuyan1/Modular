@@ -253,6 +253,7 @@ if(WIN32 AND NOT EMSCRIPTEN)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/LanesView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ControllerLaneView.cpp)
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ModulatorsView.cpp)
+  target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/ChainView.cpp)
   # The field a fader or a slider is typed into.
   target_sources(modular_daw_gui_window PRIVATE apps/daw_gui/NumberField.cpp)
   # The window's font, made from the system's font files.
@@ -560,7 +561,8 @@ if(WIN32 AND NOT EMSCRIPTEN)
     modular_imgui_null)
   # The claim's replay test runs the real daw_cli on the window's console log.
   target_compile_definitions(daw_gui_window_tests PRIVATE
-    "DAW_CLI=\"$<TARGET_FILE:daw_cli>\"")
+    "DAW_CLI=\"$<TARGET_FILE:daw_cli>\""
+    MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   add_dependencies(daw_gui_window_tests daw_cli)
   add_test(NAME daw_gui_window_tests COMMAND daw_gui_window_tests)
 endif()

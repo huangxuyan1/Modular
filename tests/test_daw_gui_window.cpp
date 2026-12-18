@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "Arrangement.h"
+#include "Chain.h"
 #include "Bounce.h"
 #include "Console.h"
 #include "ControllerLane.h"
@@ -3351,6 +3352,9 @@ TEST_CASE("every turn of the wheel over the arrangement moves the arrangement al
 TEST_CASE("the bottom pane holds no more than it shows, on every tab and folded") {
   Phrase phrase;
   auto& toolkit = phrase.toolkit;
+  CHECK(unseen("##bottom") == "");
+  clickTab(toolkit, phrase.window, "Device");
+  REQUIRE_FALSE(phrase.window.chain().areas().links.empty());
   CHECK(unseen("##bottom") == "");
   clickTab(toolkit, phrase.window, "Mixer");
   CHECK(unseen("##bottom") == "");
@@ -6769,6 +6773,394 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
 
 // --- the claim: one session of gestures of every kind -------------------------------
 
+// --- the Device tab: the selected track's chain -----------------------------------------
+
+namespace {
+
+// The window on the song songFile() saves, Bass then Keys, its Device tab open.
+struct Rack {
+  Folder folder;
+  std::string file = songFile(folder);
+  Toolkit toolkit;
+  modular::daw::Session session{steppedSession()};
+  Console console{session, Console::Running::OnWorker};
+  Choosers choosers;
+  daw_gui::Window window{console, choosers.make()};
+
+  Rack() {
+    console.open(file);
+    console.finish();
+    toolkit.settle(window);
+    clickTab(toolkit, window, "Device");
+  }
+
+  const modular::daw::TrackView& track(std::size_t row) const {
+    return console.view().tracks.at(row);
+  }
+  std::string id(std::size_t row) const { return modular::daw::idText(track(row).id); }
+  // A track's id without its `#`, as a gesture's key names it.
+  std::string number(std::size_t row) const { return id(row).substr(1); }
+  // The lines sent since the song was opened.
+  Lines sent() const {
+    const Lines all = linesOf(console);
+    return Lines(all.begin() + 1, all.end());
+  }
+  void finish() {
+    console.finish();
+    toolkit.settle(window);
+  }
+  std::string run(const std::string& line) {
+    console.send(line);
+    finish();
+    return console.entries().back().reply;
+  }
+  // The last line sent, which must have run.
+  std::string last() const {
+    REQUIRE_FALSE(console.entries().empty());
+    const auto& entry = console.entries().back();
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    return entry.line;
+  }
+
+  // Selects the track alone by a click on its header's name.
+  void select(std::size_t row) {
+    const ImVec2 at = headerName(window, row);
+    toolkit.click(window, at.x, at.y);
+    finish();
+    REQUIRE(window.chain().track() == track(row).id);
+  }
+  const daw_gui::ChainAreas& areas() const { return window.chain().areas(); }
+  // Where the soundfont's control shown so lies, as last drawn.
+  daw_gui::ChainRow row(const std::string& label) const {
+    const auto* shown = &console.view().tracks.front();
+    for (const auto& each : console.view().tracks)
+      if (each.id == window.chain().track()) shown = &each;
+    const auto chain = daw_gui::chainOf(*shown);
+    for (std::size_t i = 0; i < chain.at(0).controls.size(); ++i)
+      if (chain[0].controls[i].label == label) return areas().links.at(0).rows.at(i);
+    FAIL("no control " << label);
+    return {};
+  }
+  // The mixer strip's controls, as last drawn.
+  const daw_gui::MixerControls& strip() const { return areas().links.at(1).strip; }
+
+  // Presses at the first point, moves through the others and lets go at the last,
+  // letting each line the drag sends run before the next move.
+  void drag(const std::vector<ImVec2>& points) {
+    toolkit.press(window, points.front().x, points.front().y);
+    finish();
+    for (std::size_t i = 1; i < points.size(); ++i) {
+      toolkit.move(window, points[i].x, points[i].y);
+      finish();
+    }
+    toolkit.release(window);
+    finish();
+  }
+  void click(const daw_gui::Area& at) {
+    toolkit.click(window, centre(at), middle(at));
+    finish();
+  }
+  // The right button on a control, then an item of the menu it opens.
+  void menu(const daw_gui::Area& at, const char* item) {
+    toolkit.rightClick(window, centre(at), middle(at));
+    toolkit.clickMenuItem(window, "##arrangement", "##control menu", item);
+    finish();
+  }
+  // Double-clicks a slider away from its grab, then types over what it holds
+  // and presses Enter: one line.
+  std::string type(const daw_gui::Area& slider, const std::string& number) {
+    const std::size_t before = sent().size();
+    pause(toolkit, window);
+    toolkit.doubleClick(window, across(slider, 0.1f).x, middle(slider));
+    finish();
+    CHECK(sent().size() == before);
+    toolkit.retype(window, number);
+    finish();
+    REQUIRE(sent().size() == before + 1);
+    return sent().back();
+  }
+};
+
+// What the tab's slider of the control reads, and where a value lies across it.
+daw_gui::SliderScale chainScaleOf(const Console& console, std::size_t row,
+                                  const std::string& name) {
+  return daw_gui::chainScale(controlOf(console, row, name));
+}
+
+} // namespace
+
+TEST_CASE("the Device tab asks for a track until one is selected, then keeps showing the "
+          "one selected last") {
+  Rack rack;
+  auto& toolkit = rack.toolkit;
+  auto& window = rack.window;
+  std::string drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "Select a track in the arrangement to see its chain."));
+  CHECK(window.chain().track() == modular::kNoNode);
+  CHECK(window.chain().areas().links.empty());
+
+  // Keys's header: its soundfont, with its seven controls and their built-in
+  // depths, then its mixer strip.
+  rack.select(1);
+  drawn = toolkit.frame(window);
+  CHECK_FALSE(contains(drawn, "Select a track"));
+  CHECK(contains(drawn, "Soundfont"));
+  CHECK(contains(drawn, "Mixer strip"));
+  CHECK(contains(drawn, "Sound..."));
+  CHECK(contains(drawn, "sustain"));
+  for (const char* reads :
+       {"mod wheel 0", "volume 100", "pan 64", "expression 127", "pitch bend 0",
+        "pressure 0", "cc64 depth 1", "cc1 depth 127", "cc7 depth 127", "cc10 depth 127",
+        "cc11 depth 127", "pitch-bend depth 8192", "pressure depth 127"})
+    CHECK_MESSAGE(inBraces(drawn, reads) == 1, reads);
+  REQUIRE(rack.areas().links.size() == 2);
+  CHECK(rack.areas().links[0].rows.size() == 7);
+  REQUIRE(rack.areas().arrows.size() == 1);
+  // Left to right, inside the bottom pane.
+  const auto& pane = window.layout().bottom;
+  CHECK(rack.areas().links[0].box.x < rack.areas().links[1].box.x);
+  CHECK(rack.areas().name.y > pane.y);
+  CHECK(rack.areas().links[0].box.y + rack.areas().links[0].box.height <=
+        pane.y + pane.height + 1);
+
+  // A clip of Bass shows Bass's chain; a press on an empty lane leaves nothing
+  // selected and the tab where it was.
+  const auto& arrangement = window.arrangement();
+  toolkit.click(window, arrangement.timeline.x(2), middle(daw_gui::rowArea(arrangement, 0)));
+  rack.finish();
+  CHECK(window.selection().clip == rack.track(0).clips.at(0).id);
+  CHECK(window.chain().track() == rack.track(0).id);
+  pause(toolkit, window);
+  toolkit.click(window, arrangement.timeline.x(24), middle(daw_gui::rowArea(arrangement, 0)));
+  rack.finish();
+  CHECK(window.selection().track == modular::kNoNode);
+  CHECK(window.chain().track() == rack.track(0).id);
+  CHECK_FALSE(window.chain().areas().links.empty());
+  // Nothing of it reaches the project.
+  CHECK(rack.sent().empty());
+
+  // The track shown removed, the tab asks again.
+  rack.run("track remove " + rack.id(0));
+  drawn = toolkit.frame(window);
+  CHECK(window.chain().track() == modular::kNoNode);
+  CHECK(contains(drawn, "Select a track in the arrangement to see its chain."));
+}
+
+TEST_CASE("a control in the Device tab dragged sends set lines under one key, undone as "
+          "one; a press alone sends nothing") {
+  Rack rack;
+  auto& toolkit = rack.toolkit;
+  auto& window = rack.window;
+  rack.select(0);
+  const std::string expression = "instrument.expression";
+  const auto at = rack.row("expression").value;
+  const auto scale = chainScaleOf(rack.console, 0, expression);
+  const auto place = [&](double value) { return grabX(at, scale, value); };
+
+  // Pressed away from its grab and let go: it stays, and sends nothing.
+  toolkit.press(window, place(30), middle(at));
+  rack.finish();
+  toolkit.move(window, place(30) + 4, middle(at));
+  rack.finish();
+  toolkit.release(window);
+  rack.finish();
+  CHECK(rack.sent().empty());
+  CHECK(*controlOf(rack.console, 0, expression).value == 127);
+
+  // Dragged: a line each time it moves, each under one key, the value let go last.
+  pause(toolkit, window);
+  rack.drag({{place(100), middle(at)}, {place(80), middle(at)}, {place(60), middle(at)}});
+  const Lines lines = rack.sent();
+  REQUIRE(lines.size() >= 2);
+  const std::string key = "gesture chain-" + rack.number(0) + '-';
+  const auto keyOf = [](const std::string& line) { return line.substr(0, line.find(" set ")); };
+  for (const std::string& line : lines) {
+    CHECK(startsWith(line, key));
+    CHECK(contains(line, " set " + rack.id(0) + ' ' + expression + ' '));
+    CHECK(keyOf(line) == keyOf(lines.front()));
+  }
+  const double let = lastNumber(lines.back());
+  CHECK(let == std::round(let));
+  CHECK(std::abs(let - 60) <= 1);
+  CHECK(*controlOf(rack.console, 0, expression).value == let);
+  CHECK(inBraces(toolkit.frame(window), "expression " + daw_gui::numberText(let)) == 1);
+  // One step of undo takes the drag back.
+  rack.run("undo");
+  CHECK(*controlOf(rack.console, 0, expression).value == 127);
+}
+
+TEST_CASE("a double click on a control or its depth in the Device tab opens it for "
+          "typing: the number goes out in one set line") {
+  Rack rack;
+  rack.select(0);
+  const auto bass = rack.id(0);
+  CHECK(rack.type(rack.row("volume").value, "90") == "set " + bass + " instrument.volume 90");
+  CHECK(*controlOf(rack.console, 0, "instrument.volume").value == 90);
+  CHECK(rack.type(rack.row("pitch bend").depth, "4096.5") ==
+        "set " + bass + " instrument.pitch-bend.mod1.depth 4096.5");
+  CHECK(*controlOf(rack.console, 0, "instrument.pitch-bend.mod1.depth").value == 4096.5);
+  CHECK(inBraces(rack.toolkit.frame(rack.window), "pitch-bend depth 4096.5") == 1);
+  // A number out of range is the session's error, and changes nothing.
+  rack.type(rack.row("pan").value, "200");
+  CHECK(rack.console.entries().back().failed);
+  CHECK(*controlOf(rack.console, 0, "instrument.pan").value == 64);
+}
+
+TEST_CASE("the sustain button in the Device tab switches the pedal on and off") {
+  Rack rack;
+  rack.select(1);
+  const auto keys = rack.id(1);
+  const auto pedal = rack.row("sustain").value;
+  rack.click(pedal);
+  CHECK(rack.last() == "set " + keys + " instrument.sustain on");
+  CHECK(*controlOf(rack.console, 1, "instrument.sustain").value == 1);
+  // Lit while on.
+  rack.toolkit.frame(rack.window);
+  const auto lit = filledIn(drawnBy("##bottom/##chain"), IM_COL32(70, 140, 200, 255));
+  CHECK(lit.size() == 1);
+  rack.click(pedal);
+  CHECK(rack.last() == "set " + keys + " instrument.sustain off");
+  CHECK(*controlOf(rack.console, 1, "instrument.sustain").value == 0);
+}
+
+TEST_CASE("a right-click on a control in the Device tab opens the control's menu, which "
+          "adds its lane; the control then moves with its lane") {
+  Rack rack;
+  auto& toolkit = rack.toolkit;
+  auto& window = rack.window;
+  rack.select(0);
+  const auto bass = rack.id(0);
+  rack.menu(rack.row("volume").value, "Add lane");
+  CHECK(rack.last() == "lane add " + bass + " instrument.volume");
+  REQUIRE(controlOf(rack.console, 0, "instrument.volume").lane);
+  // The lane's row under the track.
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0).size() == 1);
+  // The depth and the pedal have the menu of their own control.
+  rack.menu(rack.row("volume").depth, "Add lane");
+  CHECK(rack.last() == "lane add " + bass + " instrument.volume.mod1.depth");
+  rack.menu(rack.row("sustain").value, "Add lane");
+  CHECK(rack.last() == "lane add " + bass + " instrument.sustain");
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0).size() == 3);
+
+  // With a point at 40 on bar 2, the slider reads the lane's value where the
+  // playhead stands, and its lane is marked in its corner.
+  rack.run("point add " + bass + " instrument.volume 2:1 40");
+  rack.run("seek 2:1");
+  std::string drawn = toolkit.frame(window);
+  CHECK(inBraces(drawn, "volume 40") == 1);
+  const auto marks = [] {
+    std::size_t count = 0;
+    for (const ImDrawVert& vertex : drawnBy("##bottom/##chain").VtxBuffer)
+      if (vertex.col == IM_COL32(235, 115, 90, 255)) ++count;
+    return count;
+  };
+  CHECK(marks() > 0);
+  // Moved by hand there, it overrides the lane, as a fader does.
+  CHECK(rack.type(rack.row("volume").value, "70") == "set " + bass + " instrument.volume 70");
+  CHECK(controlOf(rack.console, 0, "instrument.volume").lane->overridden);
+  CHECK(inBraces(toolkit.frame(window), "volume 70") == 1);
+  // And its menu enables the lane again.
+  rack.menu(rack.row("volume").value, "Re-enable lane");
+  CHECK(rack.last() == "lane enable " + bass + " instrument.volume");
+  CHECK(inBraces(toolkit.frame(window), "volume 40") == 1);
+}
+
+TEST_CASE("a modulator added from a control's menu in the Device tab shows its band there; "
+          "the one a soundfont is built with shows none") {
+  Rack rack;
+  rack.select(0);
+  const auto bass = rack.id(0);
+  const auto bands = [&] {
+    rack.toolkit.frame(rack.window);
+    return filledIn(drawnBy("##bottom/##chain"), kRangeColour);
+  };
+  CHECK(bands().empty());
+  rack.menu(rack.row("pan").value, "Add LFO");
+  CHECK(rack.last() == "mod add " + bass + " instrument.pan lfo");
+  // Its row under the track, as any modulator added.
+  rack.toolkit.frame(rack.window);
+  CHECK(rack.window.arrangement().modulatorRows.at(0).size() == 1);
+  rack.run("set " + bass + " instrument.pan.mod2.depth 20");
+  const auto drawn = bands();
+  REQUIRE(drawn.size() == 1);
+  // From 44 to 84 across the pan's slider.
+  const auto at = rack.row("pan").value;
+  const auto scale = chainScaleOf(rack.console, 0, "instrument.pan");
+  CHECK(std::abs(drawn[0][0] - grabX(at, scale, 44)) <= 1.5f);
+  CHECK(std::abs(drawn[0][2] - grabX(at, scale, 84)) <= 1.5f);
+}
+
+TEST_CASE("the Device tab's mixer strip is the mixer's: its faders and buttons send the "
+          "mixer's lines") {
+  Rack rack;
+  rack.select(1);
+  const auto keys = rack.id(1);
+  const auto& strip = rack.strip();
+  const auto volume = strip.volume;
+  rack.drag({across(volume, 0.5f), across(volume, 0.6f), across(volume, 0.7f)});
+  CHECK(startsWith(rack.last(), "gesture volume-" + rack.number(1) + '-'));
+  CHECK(contains(rack.last(), " track volume " + keys + ' '));
+  rack.click(rack.strip().mute);
+  CHECK(rack.last() == "track mute " + keys + " on");
+  rack.click(rack.strip().solo);
+  CHECK(rack.last() == "track solo " + keys + " on");
+  rack.menu(rack.strip().pan, "Add lane");
+  CHECK(rack.last() == "lane add " + keys + " pan");
+  CHECK(rack.type(rack.strip().pan, "L25") == "track pan " + keys + " -0.25");
+}
+
+TEST_CASE("a soundfont track saved before instruments had controls says so in the Device "
+          "tab, and its Sound... sets it again with them") {
+  Folder folder;
+  for (const char* name : {"project.modular", "tone.sf2"}) {
+    std::ifstream in(std::filesystem::path(MODULAR_TEST_FIXTURES) / "before-automation" /
+                         name,
+                     std::ios::binary);
+    REQUIRE(in);
+    folder.write(name, std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in),
+                                                 std::istreambuf_iterator<char>()));
+  }
+  Toolkit toolkit;
+  modular::daw::Session session{quietSession()};
+  Console console{session, Console::Running::OnWorker};
+  Choosers choosers;
+  choosers.soundFont = folder.file("tone.sf2");
+  daw_gui::Window window{console, choosers.make()};
+  console.open(folder.file("project.modular"));
+  console.finish();
+  toolkit.settle(window);
+  clickTab(toolkit, window, "Device");
+  const ImVec2 header = headerName(window, 0);
+  toolkit.click(window, header.x, header.y);
+  console.finish();
+  toolkit.settle(window);
+
+  const auto& areas = window.chain().areas();
+  REQUIRE(areas.links.size() == 2);
+  CHECK(areas.links[0].rows.empty());
+  const std::string drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "Set before instruments had controls"));
+  // Its Sound... asks for the sound as the track's own does.
+  const auto button = areas.links[0].button;
+  toolkit.click(window, centre(button), middle(button));
+  console.finish();
+  toolkit.settle(window);
+  CHECK(choosers.shown == 1);
+  toolkit.clickItem(window, "Track sound", "OK");
+  console.finish();
+  toolkit.settle(window);
+  const auto& entry = console.entries().back();
+  CHECK_MESSAGE(!entry.failed, entry.reply);
+  CHECK(entry.line == "track sound " +
+                          modular::daw::idText(console.view().tracks.at(0).id) + ' ' +
+                          quoted(folder.file("tone.sf2")));
+  toolkit.frame(window);
+  CHECK(window.chain().areas().links.at(0).rows.size() == 7);
+  CHECK_FALSE(contains(toolkit.frame(window), "Set before instruments had controls"));
+}
+
 TEST_CASE("a session of gestures, replayed from the console by daw_cli --script, gives "
           "the same project file and bounce") {
   Studio studio;
@@ -7077,6 +7469,39 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   studio.finish();
   CHECK(studio.last() == "mod remove " + tone + " pan 2");
 
+  // The Device tab on tone, chosen by its header: the expression dragged, the pedal
+  // switched on, the depth of the pitch bend's controller typed, and a lane added to
+  // the instrument's volume from its menu there.
+  const auto toneName = headerName(window, 0);
+  studio.click(toneName.x, toneName.y);
+  studio.openTab("Device");
+  REQUIRE(window.chain().track() == studio.track(0).id);
+  const auto device = [&](const std::string& label) -> daw_gui::ChainRow {
+    const auto chain = daw_gui::chainOf(studio.track(0));
+    for (std::size_t i = 0; i < chain.at(0).controls.size(); ++i)
+      if (chain[0].controls[i].label == label)
+        return window.chain().areas().links.at(0).rows.at(i);
+    FAIL("no control " << label);
+    return {};
+  };
+  auto knob = device("expression").value;
+  studio.drag({across(knob, 0.5f), across(knob, 0.7f), across(knob, 0.6f)});
+  CHECK(startsWith(studio.last(), "gesture chain-" + tone.substr(1) + '-'));
+  CHECK(contains(studio.last(), " set " + tone + " instrument.expression "));
+  knob = device("sustain").value;
+  studio.click(centre(knob), middle(knob));
+  CHECK(studio.last() == "set " + tone + " instrument.sustain on");
+  knob = device("pitch bend").depth;
+  pause(toolkit, window);
+  toolkit.doubleClick(window, across(knob, 0.1f).x, middle(knob));
+  toolkit.retype(window, "4096");
+  studio.finish();
+  CHECK(studio.last() == "set " + tone + " instrument.pitch-bend.mod1.depth 4096");
+  controlMenu(device("volume").value, "Add lane");
+  CHECK(studio.last() == "lane add " + tone + " instrument.volume");
+  studio.openTab("Mixer");
+  REQUIRE(window.mixer().pane().height > 0);
+
   // The tempo lane from the Tempo field's menu, removed from its name's and
   // brought back by Ctrl+Z: points clicked in, one dragged, and the slowing
   // between them made a curve and bent.
@@ -7180,7 +7605,9 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
        {"signature bar 11 beat 40 numerator 3 denominator 4", "tempo-lane state on",
         "lane state on", "lane state overridden", "shape curve tension ",
         "kind lfo wave triangle", "kind follower attack ",
-        "controller name cc64 number 2", "controller name pitch-bend number 1"})
+        "controller name cc64 number 2", "controller name pitch-bend number 1",
+        "control name \"instrument.sustain\" units \"flag\" value on",
+        "control name \"instrument.pitch-bend.mod1.depth\" units \"\" value 4096"})
     CHECK_MESSAGE(contains(view, part), part);
   const auto savedBytes = bytesOf(studio.project);
   const auto bouncedBytes = bytesOf(studio.wav);
