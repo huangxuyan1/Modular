@@ -35,7 +35,10 @@ another machine finds the same plugin installed in that machine's folder.
 **What a missing plugin does.** As ADR-0007 decided for a missing file: the project opens,
 the other tracks play, the node plays silence and raises a node warning naming the plugin,
 such as `cannot find Synth (Vendor 1.2)`, and Save writes its reference and state back byte
-for byte. Installing the plugin repairs the project. REAPER keeps missing effects listed in
+for byte. Installing the plugin repairs the project. *Amended 2026-12-18 by the
+plugin-hosting spec:* a missing instrument plays silence, and a missing effect passes its
+input through unchanged, since silence there would mute its track, or on the song's
+chain the whole song. REAPER keeps missing effects listed in
 their chain, and Bitwig marks plugins that are missing, or older than the saved version, in
 its project panel.
 

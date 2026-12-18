@@ -450,8 +450,9 @@ callback-driven backend that the milestone's latency bar needs.
 automation, ahead of sends and buses, and grilled it until 2026-12-18. The answers are
 `.scratch/plugin-hosting/grilling.md`, with a survey of seven DAWs beside it
 (`daw-survey.md`) and ADR-0013. It heads the next-claim slot when automation closes. Its
-spec waits for `/to-spec`, which follows the user's try of one or two real plugins on
-draft PR 62. As grilled:
+spec is `.scratch/plugin-hosting/spec.md` (2026-12-18), with sixteen tickets beside it,
+written on the user's word without waiting for their try of real plugins, which now
+closes the claim. As grilled:
 
 > **Claim.** Modular hosts VST3 instruments and effects as nodes: a DAW user plays,
 > automates, saves, reopens and bounces them, and the kernel learns nothing about plugins.

@@ -2,8 +2,9 @@
 
 Status: done. Every question is answered, and the user confirmed the shared understanding
 below on 2026-12-16 ("Yes, that's it"). Round 6 (2026-12-18) placed plugins in the Device
-tab the user agreed to in the automation session. Next: the user's try of a real plugin
-(PR 62's `try-it.md`), then `/to-spec` when the user asks for it.
+tab the user agreed to in the automation session. The spec is [spec.md](spec.md)
+(2026-12-18), written on the user's word without waiting for their try of a real
+plugin, with sixteen tickets under `issues/`.
 
 The decision tree for hosting VST3 plugins as nodes and for what a DAW user gets from
 them. Answers, recommendations, prerequisites and open facts are kept apart. The

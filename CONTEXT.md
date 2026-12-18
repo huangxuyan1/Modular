@@ -225,6 +225,13 @@ says so, and keeps its state.
 _Avoid_: VST (one format's name, and a trademark), device (Modular's word for the sound
 card), linked file (a plugin is named, not linked)
 
+**Sound sheet**:
+What a person can read of a plugin's sound, written beside its state at every Save: the
+preset's name when the plugin reports it, and every param moved from its default, with
+its value in the plugin's own words. A missing plugin keeps its sheet as it was loaded,
+so someone without the plugin can rebuild the sound by hand.
+_Avoid_: preset (a plugin's own saved state), patch notes
+
 **Plugin window** (GUI app):
 A plugin's own interface, opened by an app in a floating window of its own, one per
 plugin. Whether it is open is where the user is looking, not part of the project.
