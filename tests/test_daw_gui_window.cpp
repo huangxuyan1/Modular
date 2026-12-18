@@ -5323,7 +5323,7 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   CHECK(mix.sent() == Lines{"mod add " + bass + " pan lfo"});
   REQUIRE(controlOf(mix.console, 0, "pan").modulators.size() == 1);
   drawn = toolkit.frame(window);
-  for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per beat", "Sine"})
+  for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per length", "Sine"})
     CHECK_MESSAGE(contains(drawn, part), part);
   CHECK(window.arrangement().modulatorRows.at(0).size() == 1);
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop + step));

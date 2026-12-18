@@ -93,6 +93,16 @@ struct LaneView {
 // Its own controls by their names, each listed among the track's controls:
 // `depth`, "pan.mod1.depth", and an LFO's `rate`, "pan.mod1.rate" (empty for
 // any other).
+//
+// An LFO's length: `lengthUnit` "beats", following the beat, or "ms", keeping
+// its own time (empty for any other), `length` in those units, and
+// `lengthWord` as `mod length` takes it, "1/2." or "350ms" (a length in beats
+// none of the list names, which only a file written elsewhere holds, is its
+// number of beats, "0.3", which `mod length` does not take); and its `phase` in
+// degrees, from 0 to 360. Its rate counts cycles in each length, so at a rate
+// r its signal at the place p cycles, the beats or the seconds since beat 0
+// times its speed, is its wave's at p + phase / 360 (ModulatorNodes.h): the
+// speed is r / length cycles a beat, or r * 1000 / length cycles a second.
 struct ModulatorView {
   std::size_t number = 0;
   std::string kind;
@@ -102,12 +112,16 @@ struct ModulatorView {
   std::string depth;
   std::string rate;
   std::string controller;
+  std::string lengthUnit;
+  double length = 0.0;
+  std::string lengthWord;
+  double phase = 0.0;
 };
 
 // A control of a track (Controls.h), in the order the table lists them, each
 // followed by its modulators' controls: its name in commands ("volume",
 // "pan.mod1.depth"), its units as a value is printed after its number ("dB",
-// "per beat", or empty; "flag" for a flag), and its hand-set value in those
+// "per length", or empty; "flag" for a flag), and its hand-set value in those
 // units: 1 or 0 for a flag, minus infinity for silence, none for a control the
 // DAW cannot read. `lane` is its lane, if it has one, and `modulators` are its
 // modulators by number. `low` and `high` are the values a hand may set it to,
@@ -267,12 +281,12 @@ ViewData readView(const Workspace& project, bool playing,
 //     control name "volume" units "dB" value -6 low -inf high 6
 //     control name "pan" units "" value 0 low -1 high 1
 //       modulator number 1 kind lfo wave sine depth "pan.mod1.depth"
-//         rate "pan.mod1.rate"
+//         rate "pan.mod1.rate" length "1/2." unit beats amount 0.75 phase 0
 //       modulator number 2 kind follower attack 10 release 150
 //         depth "pan.mod2.depth"
 //     control name "pan.mod1.depth" units "" value 0.5
 //       low -3.4028234663852886e+38 high 3.4028234663852886e+38
-//     control name "pan.mod1.rate" units "per beat" value 1 low 0.015625 high 16
+//     control name "pan.mod1.rate" units "per length" value 1 low 0.015625 high 16
 //     control name "pan.mod2.depth" units "" value 0
 //       low -3.4028234663852886e+38 high 3.4028234663852886e+38
 //     control name "mute" units "flag" value off low off high on

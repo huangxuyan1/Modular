@@ -98,8 +98,18 @@ contract and the file's own tempo.
 ### The transport message
 
 A transport wire is `event<transport>` (`subtype::Transport` in `Payloads.h`) and carries
-one payload, `TransportAnchor`: a kind, a beat and a tempo, 24 of the event's 32 bytes.
-An anchor says "at this event's frame the timeline is at beat B and moves at tempo T".
+one payload, `TransportAnchor`: a kind, a beat, a tempo and a time, all 32 of the event's
+bytes. An anchor says "at this event's frame the timeline is at beat B and moves at
+tempo T".
+
+Its time, `seconds` (automation ticket 21), is the timeline's time at the anchor: on a
+`PlayFrom`, where B falls had the timeline played from beat 0 at the tempos it plays
+now, so through a tempo line too; on any other anchor, that time counted on by the
+frames since the anchor that last jumped. The timer and the loop node say it on every
+anchor they send. An anchor made with three fields says none, a not-a-number, and a
+follower then counts B at T from beat 0. A follower that starts from an anchor counts
+its time on from it by frames, so a tempo changes how fast beats pass and never how
+fast time does; an LFO in milliseconds keeps its time so.
 
 | Kind | Meaning for a follower |
 | --- | --- |
@@ -131,6 +141,10 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `setPosition(beat)` / `position()` | The timeline position in beats; safe beside `process()` |
 | `setTempo(tempo)` / `tempo()` | Beats per minute; safe beside `process()` |
 | `announce()` | Asks for a `Place` anchor at the next block; safe beside `process()` |
+
+Each anchor it sends says the time: a `PlayFrom` the time from beat 0 to its beat at the
+tempo, the beat times frames per beat over the sample rate, and every other anchor that
+time counted on by the frames since the last `PlayFrom`.
 
 - **When a call takes effect.** At the first frame of the next block, as
   `ManualTriggerNode::press()` does. The calls set what is wanted; the block compares
@@ -326,6 +340,14 @@ the timer, so there is no cycle and the kernel is unchanged.
 - **Off.** With no tempo line, or its line switched off, every anchor passes through
   unchanged, so a graph with the loop off renders the same bytes as the same graph
   without it.
+- **The time it says.** Every anchor it sends of its own, and every anchor it sends while
+  its tempo line plays, says the time as the line plays it: a `PlayFrom`, the timer's or
+  a wrap, says where its beat falls from beat 0, `framesToBeat` over the sample rate, and
+  any other anchor that time counted on by the frames since the last `PlayFrom` out. An
+  anchor passed on unchanged keeps the timer's. So Play at bar 9, a seek and each wrap
+  start an LFO in milliseconds where the song played from bar 1 would have it. A wrap's
+  time is worked out again only when the range's start, the line, its switch or the
+  timer's tempo changed.
 - **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
   the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
   frame on which a clip would send a note at the end's beat. Each pass starts from the
@@ -370,7 +392,9 @@ the timer, so there is no cycle and the kernel is unchanged.
   it sends the timer's `Tempo`, `Stop` and `Place` anchors at the beat heard, at its own
   tempo for `Stop` and `Place`, as after a wrap. `framesToBeats(line, tempo, beats,
   sampleRate)` and `framesToBeat` walk the same steps from beat 0 on frame 0, for an
-  app's seconds and a song's length, once for beats in ascending order, no further
+  app's seconds, a song's length and the time a `PlayFrom` says, once for beats in
+  ascending order; `framesToBeat` allocates nothing, so a node may ask it while it
+  runs, no further
   than 2^30 frames, over six hours at 48 kHz, and not past a step that does not move
   the beat, so the walk ends whatever tempos a file holds.
 - **Edits.** The range, the switch, the tempo line and its switch are authored and set
@@ -1072,6 +1096,11 @@ that start together step on the same frames.
   do; stopped, it is the beat it stopped at. `frameOf(beat)` is the frame a clip would
   send a message at that beat: the anchor's frame plus the beats after it in frames,
   rounded.
+- **The time.** `secondsAt(frame)` is the time the anchor that last started the
+  follower says ([the transport message](#the-transport-message)), or its beat at its
+  tempo from beat 0 where it says none, plus the frames since over the sample rate. A
+  tempo anchor does not change it; stopped, it is the time it stopped at, and 0 before
+  any anchor.
 - **The grid.** Every millisecond's worth of frames, the sample rate's frames in a
   millisecond rounded (48 at 48 kHz, 44 at 44.1 kHz), counted from `startFrame()`, the
   frame of the last anchor that started the follower, or frame 0 before any.
@@ -1147,17 +1176,19 @@ automation are the DAW's, and the node knows nothing of what it feeds.
 
 ## Modulator nodes
 
-Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`);
+an LFO's length and phase, ticket 21 (`.scratch/automation/issues/21-an-lfos-length-and-phase.md`).
 
 Nodes that move a value by themselves, in `modular/nodes/ModulatorNodes.h`, both
-header-only: an LFO that follows the beat and an envelope follower that hears audio. An
+header-only: an LFO that follows the beat or keeps its own time, and an envelope
+follower that hears audio. An
 app wires one's output into whatever value it moves, such as an input of a sum after a
 value source; the DAW makes them a control's modulators
 ([daw.md](daw.md#modulators)). They know no DAW word.
 
 | Node | Ports | Behavior |
 | --- | --- | --- |
-| `LfoNode(graph, wave)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beat times the rate, times the depth |
+| `LfoNode(graph, wave, length, phase)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beats, or the time, times the rate over the length, turned by the phase, times the depth |
 | `EnvelopeFollowerNode(graph, channels, attack, release)` | `transport` event, `in` audio, `depth` in; `out` | The envelope of the input's largest magnitude, times the depth |
 
 - **Following the transport.** Each keeps a [transport follower](#the-transport-follower)
@@ -1170,13 +1201,34 @@ value source; the DAW makes them a control's modulators
   writes 0, and while stopped it holds what it last wrote. Its output is its signal
   times its depth, written without the sign of a zero, so a modulator at depth 0 writes
   +0 alone and a sum it feeds passes its other inputs bit for bit.
-- **The LFO's phase**, in cycles, is the beat times its rate. At an anchor that starts
-  it following (Play, a seek, a loop's wrap) it takes the beat the anchor gives times
-  the rate it reads there; from there it moves on by the beats that pass times the rate
-  it reads, so a rate that steps changes the speed from its frame, not the place in the
-  wave. A passage played from the same beat at the same rates moves alike every time,
-  and with a rate that never steps the phase is the beat times the rate exactly. A
-  tempo anchor changes how fast beats pass, not the phase.
+- **The LFO's length**, a setting, is how long a cycle takes: `LfoNode::Length::beats(n)`,
+  from 1/16 to 64 beats, follows the beat; `Length::milliseconds(n)`, from 10 to 60000,
+  keeps its own time. One beat is the default. Its rate counts the cycles in each
+  length, so its **speed** is the rate over the length, cycles per beat, or the rate
+  times 1000 over the milliseconds, cycles per second: `LfoNode::speedOf(length, rate)`.
+- **The LFO's place**, in cycles, is the beats, or in milliseconds the time
+  ([the transport follower](#the-transport-follower)), times its speed. At an anchor
+  that starts it following (Play, a seek, a loop's wrap) it takes the beat, or the time,
+  the anchor gives times the speed it reads there; from there it moves on by the beats,
+  or the time, that pass times the speed it reads, so a rate or a length that changes
+  changes the speed from its frame, not the place in the wave, and a length switched
+  between beats and milliseconds goes on from the place reached. A passage played from
+  the same beat at the same speed moves alike every time, and with a speed that never
+  changes the place is the beat, or the time, times the speed exactly. A tempo anchor
+  changes how fast beats pass, and so how fast an LFO in beats moves; it changes neither
+  the time nor an LFO in milliseconds. Since an anchor's time is where its beat falls
+  from beat 0 as the timeline plays, Play, a seek and every pass of a loop start an LFO
+  in milliseconds where the timeline played from beat 0 would have it, through a tempo
+  line too.
+- **The LFO's phase**, a setting in degrees from 0 to 360, 0 by default, turns the wave
+  along its cycle: the signal at a place `x` is the wave's at `x + phase / 360`
+  (`LfoNode::signalAt`). A phase that changes moves the wave from the next block's
+  first frame. `setLength` and `setPhase` refuse what the LFO does not take, changing
+  nothing (`validLength`, `validPhase`). A window drawing the curve ahead works the
+  same: for an LFO at rate r, length L and phase φ, the signal at beat b is the wave's
+  at b · r / L + φ / 360 in beats, and at t · r · 1000 / L + φ / 360 in milliseconds,
+  where t is the time the timeline reaches b from beat 0, `framesToBeat` over the
+  sample rate.
 - **The LFO's waves**, at a phase `p` in the cycle (its fraction), from -1 to 1:
   `sine` is sin(2πp); `triangle` rises from 0 to 1 at a quarter, falls to -1 at three
   quarters and back to 0; `square` is 1 for the first half and -1 for the second;
@@ -1184,8 +1236,9 @@ value source; the DAW makes them a control's modulators
   a triangle and a square are at 0, 0 and 1, and the saws jump there. Sine is the
   default; the wave is a setting, `setWave` between blocks. `LfoNode::nameOf` and
   `waveNamed` spell the waves as the codec and the DAW do.
-- **The LFO's rate** is in cycles per beat, held from 1/64 to 16 (`LfoNode::kSlowest`
-  and `kFastest`); a non-number reads as 1.
+- **The LFO's rate** is in cycles a length, held from 1/64 to 16 (`LfoNode::kSlowest`
+  and `kFastest`); a non-number reads as 1. One beat long, as every LFO was before it
+  had a length, it is in cycles per beat, and the LFO moves to the bit as it did.
 - **The follower's envelope** follows the largest sample magnitude across the channels
   of `in`, a louder sample than 1 counting as 1 and a non-number as silence, so the
   signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
@@ -1199,8 +1252,9 @@ value source; the DAW makes them a control's modulators
   hears nor moves.
 - **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
   the soundfont codec's reason; see
-  [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
-  the envelope and what they write are execution state and never saved.
+  [graph-persistence.md](graph-persistence.md#modulator-representation). The LFO's
+  wave, length and phase are saved; its place in the wave, the envelope and what they
+  write are execution state and never saved.
 
 ## Controller node
 

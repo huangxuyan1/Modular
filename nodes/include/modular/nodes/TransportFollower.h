@@ -31,6 +31,11 @@
 // the follower, so where it falls never depends on how frames are cut into
 // blocks, and a passage played from the same anchor steps alike every time.
 //
+// The time at a frame, in seconds, is the time the anchor that last started
+// the follower says (its `seconds`, Payloads.h, or its beat at its tempo from
+// beat 0 where it says none), counted on by the frames since at the sample
+// rate. A tempo anchor changes how fast beats pass, never how fast time does.
+//
 // Execution state only: nothing here is saved.
 namespace modular::nodes {
 
@@ -54,6 +59,7 @@ public:
     anchor_frame_ = 0;
     anchor_beat_ = 0.0;
     frames_per_beat_ = 0.0;
+    start_seconds_ = 0.0;
   }
 
   // Takes one anchor arriving on the stream frame. Returns whether it started
@@ -78,8 +84,10 @@ public:
       return false;
     case TransportAnchor::Kind::Stop:
       // At the beat it names, or the beat reached when it names none.
-      if (following_)
+      if (following_) {
+        start_seconds_ = secondsAt(frame);
         anchor_beat_ = std::isfinite(anchor.beat) ? anchor.beat : beatAt(frame);
+      }
       following_ = false;
       return false;
     }
@@ -118,6 +126,15 @@ public:
     return anchor_beat_ + after / frames_per_beat_;
   }
 
+  // The time at a stream frame, in seconds: from the anchor that last started
+  // the follower, counted on by frames while following; the time it stopped
+  // at, or 0, otherwise.
+  double secondsAt(std::uint64_t frame) const {
+    if (!following_) return start_seconds_;
+    const double after = static_cast<double>(frame) - static_cast<double>(start_frame_);
+    return start_seconds_ + after / sample_rate_;
+  }
+
   // The stream frame a beat falls on while following, as a clip rounds it:
   // the anchor's frame plus the beats after it in frames, rounded. Before the
   // anchor's frame for a beat before its beat.
@@ -148,6 +165,9 @@ private:
     anchor_frame_ = frame;
     anchor_beat_ = anchor.beat;
     frames_per_beat_ = framesPerBeat(sample_rate_, anchor.tempo);
+    start_seconds_ = std::isfinite(anchor.seconds)
+                         ? anchor.seconds
+                         : anchor.beat * frames_per_beat_ / sample_rate_;
   }
 
   double sample_rate_ = 48000.0;
@@ -157,6 +177,7 @@ private:
   std::uint64_t anchor_frame_ = 0;
   double anchor_beat_ = 0.0;
   double frames_per_beat_ = 0.0;
+  double start_seconds_ = 0.0; // the time at start_frame_
 };
 
 } // namespace modular::nodes
