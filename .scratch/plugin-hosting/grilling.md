@@ -1,8 +1,9 @@
 # Grilling: hosting VST3 plugins as nodes
 
 Status: done. Every question is answered, and the user confirmed the shared understanding
-below on 2026-12-16 ("Yes, that's it"). Next: the user's try of a real plugin (PR 62's
-`try-it.md`), then `/to-spec` when the user asks for it.
+below on 2026-12-16 ("Yes, that's it"). Round 6 (2026-12-18) placed plugins in the Device
+tab the user agreed to in the automation session. Next: the user's try of a real plugin
+(PR 62's `try-it.md`), then `/to-spec` when the user asks for it.
 
 The decision tree for hosting VST3 plugins as nodes and for what a DAW user gets from
 them. Answers, recommendations, prerequisites and open facts are kept apart. The
@@ -414,13 +415,39 @@ https://www.ableton.com/en/manual/managing-files-and-sets/ (read through a summa
 
 - **N25.** A bounce drops the delay that compensation adds, so bar 1 is at the file's first
   frame whatever the plugins report; a bounced range starts on its first beat likewise.
-- **N26.** In `daw_gui`, a track's mixer strip lists its effects in order, and the song's
-  strip lists the song's: an on/off, a click to open the plugin's window, a drag to reorder,
-  a menu to remove. The track's header opens its instrument's window. Each gesture is the
-  command of R2 Q5 or R4 Q16. Survey: an instrument slot and an insert chain per track
-  [LG8] [CU16] [AB1].
+- **N26 (superseded by R6 Q21).** In `daw_gui`, a track's mixer strip lists its effects in
+  order, and the song's strip lists the song's: an on/off, a click to open the plugin's
+  window, a drag to reorder, a menu to remove. The track's header opens its instrument's
+  window. Each gesture is the command of R2 Q5 or R4 Q16. Survey: an instrument slot and an
+  insert chain per track [LG8] [CU16] [AB1].
 
-## Shared understanding (confirmed 2026-12-16)
+## Round 6 (asked and answered 2026-12-18)
+
+In the automation session the user agreed to a **Device tab** in `daw_gui`'s bottom pane:
+the selected track's chain drawn left to right, where a right-click on a control adds its
+lane, with plugin instruments and effects joining the same chain (automation's draft
+ticket 23, not yet on `main`). That replaces N26, so where plugins live in the window was
+asked again. **Accepted** ("Yes to both").
+
+21. [GUI app] Where a track's plugins live: in the Device tab, which draws the chain as
+    instrument, effects in order, then fader. Adding from the plugin list, on/off, a drag to
+    reorder and removing all happen there, each gesture the command of R2 Q5 or R4 Q16. The
+    mixer strip keeps only a short list of its effects' names, so every track's effects can
+    be seen while mixing; a click on a name opens the Device tab at that effect. The song's
+    effects work the same way from the song's strip. Survey: Ableton draws the chain at the
+    bottom and its mixer pages describe no list on the strips; Bitwig draws the same kind
+    of chain and also lists each track's devices in its mixer (survey section N).
+22. [GUI app] What a plugin shows in the Device tab, since it may have 1,800 params: its
+    name, on/off and a button that opens its plugin window; the params the project already
+    uses (a lane, a modulator or a set value) and the last one touched, each with a
+    right-click to add a lane; and a button for the generic window of every param (R3 Q14),
+    which stays because the graph editor has no Device tab.
+
+*Naming, for ticket 23:* the glossary's **Plugin** entry avoids *device* because it is
+Modular's word for the sound card. The tab's name is the user's choice from the
+automation session and is kept here; ticket 23 settles the word.
+
+## Shared understanding (confirmed 2026-12-16, round 6 added 2026-12-18)
 
 **The claim.** Modular hosts VST3 instruments and effects as nodes; a DAW user plays,
 automates, saves, reopens and bounces them; and the kernel learns nothing about plugins.
@@ -432,6 +459,9 @@ It follows automation and comes before sends and buses. Windows only.
   fader, and one for the song (R1 Q1, Q2; R2 Q4).
 - *Windows:* each plugin's own interface in a floating window, or a generic window of
   sliders; a knob drag there is one undo step (R1 Q3; R2 Q9; R3 Q14).
+- *Device tab:* in `daw_gui`, a track's or the song's chain left to right, where plugins
+  are added, switched, reordered and removed; a plugin there shows the params the project
+  uses and the last one touched; the mixer strip lists its effects' names (R6 Q21, Q22).
 - *Params:* every automatable param can take a lane, a modulator or `set` (R2 Q3).
 - *Sound:* every path lined up whatever a plugin delays; a running engine while stopped, so
   keys and tails sound; bounces of the song or a range, offline, with tails (R1 Q4, Q7, Q13;
@@ -455,6 +485,7 @@ with the block cut or its own randomness; plugin windows freeze during slow comm
 
 - `docs/project-foundations.md`: the second block-size exception (R2 Q1), and
   `docs/roadmap.md`: this claim after automation, milestone (b)'s new wording (R1 Q11), and
-  the R1 Q4 note in the recording entry, and R5 Q20's claim after audio tracks. Both files
-  are being edited by automation ticket 16, so they wait until it has merged.
+  the R1 Q4 note in the recording entry, and R5 Q20's claim after audio tracks. Automation
+  ticket 16, which also edits both files, merged on 2026-12-16 (PR 118), so these can be
+  written when the user asks.
 - `.scratch/plugin-hosting/research.md` on PR 57's branch comes over with the port.

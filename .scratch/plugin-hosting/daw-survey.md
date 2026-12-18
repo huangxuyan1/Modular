@@ -132,6 +132,18 @@ new name). "Unsourced" marks what no vendor page settled.
 - Scanning in a separate process: stated only by Cubase's "does not crash Cubase"
   [CB-SENT]; unsourced for the rest.
 
+## N. Device views (third pass, 2026-12-18)
+
+- Ableton's Device View sits at the bottom of Live's window and draws a track's devices
+  left to right; a drag reorders them and an activator switches one off [AB2]. Its mixing
+  page describes no list of devices on the mixer's strips [ABL-MIX].
+- Bitwig's Device Panel draws a track's chain left to right, each device with an enable
+  button and its params [BW-DEV]. Its Mix View has a Devices Section listing each track's
+  top-level devices: a double-click shows the device in the Device Panel, a drag moves
+  it, and a plus button adds one [BW-MIX].
+- How each reaches the main output's chain: unsourced. The other five were not read for
+  this pass.
+
 ## Sources
 
 - AB1 https://www.ableton.com/en/live-manual/12/using-plug-ins/
@@ -204,3 +216,7 @@ new name). "Unsourced" marks what no vendor page settled.
   Refused automated reading: help.ableton.com, support.presonus.com, forum.cockos.com,
   wiki.cockos.com; the REAPER guide PDF was too large. So AB4 to AB7, all on
   help.ableton.com, were not checked a second time.
+- Third pass (section N):
+  ABL-MIX https://www.ableton.com/en/live-manual/12/mixing/ ;
+  BW-DEV https://www.bitwig.com/userguide/latest/introduction_to_devices ;
+  BW-MIX https://www.bitwig.com/userguide/latest/the_mix_view .
