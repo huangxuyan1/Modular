@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <limits>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "ControllerLane.h"
 #include "Faders.h"
@@ -33,6 +36,10 @@ constexpr int kDeepestModulation = 16;
 
 // The longest attack or release a follower takes, in milliseconds.
 constexpr double kLongestTime = 10000.0;
+
+// The furthest either side of 0 a slider of the toolkit runs: it refuses to draw
+// one with an end past half of a float's range.
+constexpr float kWidestReach = std::numeric_limits<float>::max() / 2;
 
 // 1, 2 or 5 of a power of ten, the least at or above `value`, which is
 // positive.
@@ -72,6 +79,39 @@ std::string exactText(double value) {
   return std::string(text, result.ptr);
 }
 
+// The controller MIDI gives an instrument's control, which a soundfont track is
+// built to hear on it; none for any other control. The window's own copy of the
+// pairs, since the DAW's table is out of its reach (the build check), and the
+// view data does not say which modulation came with the instrument.
+std::string_view ownController(const std::string& control) {
+  constexpr std::pair<std::string_view, std::string_view> kOwn[] = {
+      {"instrument.sustain", "cc64"},       {"instrument.mod-wheel", "cc1"},
+      {"instrument.volume", "cc7"},         {"instrument.pan", "cc10"},
+      {"instrument.expression", "cc11"},    {"instrument.pitch-bend", "pitch-bend"},
+      {"instrument.pressure", "pressure"}};
+  for (const auto& [name, controller] : kOwn)
+    if (name == control) return controller;
+  return {};
+}
+
+// The modulators of a track with a row of their own: all but the first
+// modulation of each instrument control by its own controller, which came with
+// the instrument. A second one was added by a hand and is shown.
+std::vector<ModulatorRow> rowsOf(const TrackView& track) {
+  std::vector<ModulatorRow> rows;
+  for (std::size_t i = 0; i < track.controls.size(); ++i) {
+    const ControlView& control = track.controls[i];
+    const std::string_view own = ownController(control.name);
+    bool found = own.empty();
+    for (std::size_t m = 0; m < control.modulators.size(); ++m) {
+      const bool builtIn = !found && control.modulators[m].controller == own;
+      if (builtIn) found = true;
+      else rows.push_back({i, m});
+    }
+  }
+  return rows;
+}
+
 // A control change's resting value, as the controller node rests it: General
 // MIDI's power-on value.
 int restingValue(const std::string& controller) {
@@ -81,15 +121,20 @@ int restingValue(const std::string& controller) {
   return 0;
 }
 
-// The decimals a value is written with: on a straight scale its step's, on a
-// logarithmic one three significant figures', no finer than a thousandth. A
-// negative count rounds to tens, hundreds and so on.
+// The decimals that give a value `figures` significant figures, `most` at the
+// most. A negative count rounds to tens, hundreds and so on.
+int decimalsFor(double value, int figures, int most) {
+  if (value == 0 || !std::isfinite(value)) return 0;
+  const int magnitude = static_cast<int>(std::floor(std::log10(std::abs(value))));
+  return std::min(figures - 1 - magnitude, most);
+}
+
+// The decimals a slider's value is sent with: on a straight scale its step's, on
+// a logarithmic one three significant figures', no finer than a thousandth.
 int decimalsOf(const SliderScale& scale, double value) {
   if (!scale.logarithmic)
     return static_cast<int>(std::max(0.0, -std::floor(std::log10(scale.step) + 1e-9)));
-  if (value == 0) return 0;
-  const int figures = 2 - static_cast<int>(std::floor(std::log10(std::abs(value))));
-  return std::min(figures, 3);
+  return decimalsFor(value, 3, 3);
 }
 
 double roundTo(double value, int decimals) {
@@ -227,15 +272,13 @@ std::vector<std::vector<ModulatorRow>> shownModulators(const ViewData& view,
                                                        const std::set<NodeId>& folded) {
   std::vector<std::vector<ModulatorRow>> shown;
   for (const TrackView& track : view.tracks) {
-    std::vector<ModulatorRow> rows;
-    if (!folded.contains(track.id))
-      for (std::size_t i = 0; i < track.controls.size(); ++i)
-        for (std::size_t m = 0; m < track.controls[i].modulators.size(); ++m)
-          rows.push_back({i, m});
-    shown.push_back(std::move(rows));
+    shown.push_back(folded.contains(track.id) ? std::vector<ModulatorRow>{}
+                                              : rowsOf(track));
   }
   return shown;
 }
+
+bool hasModulatorRows(const TrackView& track) { return !rowsOf(track).empty(); }
 
 const ControlView* controlNamed(const TrackView& track, const std::string& name) {
   for (const ControlView& control : track.controls)
@@ -292,9 +335,10 @@ SliderScale depthScale(const ControlView& modulated, const ControlView& depth) {
   const LaneScale lane = laneScale(modulated);
   double reach = lane.top - lane.bottom;
   if (!(reach > 0) || !std::isfinite(reach)) reach = 1;
-  // A depth typed beyond it widens the slider, so the slider shows it.
+  // A depth typed beyond it widens the slider, so the slider shows it, as far as
+  // the toolkit lets one run.
   if (depth.value && std::isfinite(*depth.value) && std::abs(*depth.value) > reach)
-    reach = roundUp(std::abs(*depth.value));
+    reach = std::min<double>(roundUp(std::abs(*depth.value)), kWidestReach);
   SliderScale scale;
   scale.low = -reach;
   scale.high = reach;
@@ -332,6 +376,10 @@ std::string sliderWord(const SliderScale& scale, double value) {
   // The ends exactly, however they round.
   if (held == scale.low || held == scale.high) return exactText(held);
   return decimalText(held, decimalsOf(scale, held));
+}
+
+std::string projectWord(double value) {
+  return decimalText(value, decimalsFor(value, 6, 6));
 }
 
 std::string sliderText(const std::string& what, const std::string& word,

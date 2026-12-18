@@ -933,8 +933,9 @@ The small nodes a mixer strip is made of. The value source and the gain are in
 `modular/nodes/BasicNodes.h`; the pan node, the gate's two pieces and the level meter
 are in `modular/nodes/MixerNodes.h`. All are header-only and know no DAW word: a strip
 is wired from them by the app that names it. Every control is a value input, so
-whatever drives it, a value source today or an automation lane later, changes nothing
-in the node, and a value change never needs a compile.
+whatever drives it, a value source, a [line node](#the-line-node) or a
+[modulator](#modulator-nodes), changes nothing in the node, and a value change never
+needs a compile.
 
 | Node | Ports | Behavior |
 | --- | --- | --- |
@@ -1053,8 +1054,10 @@ shares with a clip: it follows the anchors on a transport input as `ClipNode` do
 and gives the beat at any frame and a grid of frames to step on. A node keeps one,
 calls `prepare(sampleRate)` from its own `prepare()`, and feeds it its transport
 input's events each block; it writes nothing itself and nothing of it is saved. The
-lane, the LFO, the envelope follower, the tempo lane and the controller node use it, so
-they step alike.
+line node, the LFO, the envelope follower and the controller node use it. The loop
+node's tempo line works its steps out by itself ([LoopNode](#loopnode)), on a grid of
+the same spacing counted from the same anchors. So a lane, a modulator and the tempo
+that start together step on the same frames.
 
 - **Anchors.** A play-from anchor (Play, a seek, a loop's wrap) starts it from its beat,
   on its frame. A place anchor starts one that follows nothing and is ignored by one
@@ -1237,7 +1240,8 @@ control's modulation through a [product](#value-nodes) with a depth
   (Play, a seek, a loop's wrap), every controller goes back to rest on that frame
   before the messages there, so a passage never inherits what an earlier play left, and
   a clip's chase on that frame sets what came before. As the value wire keeps the last
-  step on a frame, a controller rest and chased again on one frame never steps there.
+  step on a frame, a controller put back to rest and chased to the value it already had
+  makes no step there.
   It takes a message whether or not it follows: a stop leaves every controller where it
   is.
 - **Following.** The controllers it follows are a setting, in its outputs' order.

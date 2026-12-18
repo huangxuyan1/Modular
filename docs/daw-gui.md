@@ -12,18 +12,19 @@ the File menu), 10 (the arrangement's gestures at parity with the walking
 skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the mixer),
 18 (the loop) and 19 (the claim's automated proof), and automation tickets 10 (lanes
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
-the piano roll) and 14 (modulators in the window). The window opens, plays, seeks,
-loops, sets the tempo, saves, opens and bounces, adds, renames, reorders, resounds and
-removes tracks, makes, imports, moves, trims, splits, copies, renames and removes clips
-by mouse, writes and edits notes in the piano roll and a clip's pedal and other
-controllers in the lane under it, undoes and redoes, sets each track's volume, pan,
-mute and solo with meters to watch, draws a lane for any of a track's controls, adds,
-shapes and removes its modulators, its faders moving with their lanes as the song
-plays, and sets, moves and removes time signatures under the ruler, its bars following
-them everywhere. The spec's claim, that the window drives the DAW system through
-command text alone and holds nothing the graph does not, is
-[proved by test](#the-claim) but for the user's song written by hand, which closes it
-in the roadmap.
+the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window), 16
+(the replay of them all) and 20 (points by a double click, no rows for an instrument's
+own controllers). The window opens, plays, seeks, loops, sets the tempo, saves, opens
+and bounces, adds, renames, reorders, resounds and removes tracks, makes, imports,
+moves, trims, splits, copies, renames and removes clips by mouse, writes and edits notes
+in the piano roll and a clip's pedal and other controllers in the lane under it, undoes
+and redoes, sets each track's volume, pan, mute and solo with meters to watch, draws a
+lane for any of a track's controls, adds, shapes and removes its modulators, its faders
+moving with their lanes as the song plays, sets, moves and removes time signatures under
+the ruler, its bars following them everywhere, and draws the tempo in a lane below them.
+The spec's claim, that the window drives the DAW system through command text alone and
+holds nothing the graph does not, is [checked by tests](#the-claim) that run on every
+build, and closed in the [roadmap](roadmap.md) on the user's tries.
 
 ## Starting it
 
@@ -40,10 +41,11 @@ Build it with the normal Windows build ([windows.md](windows.md)); it is
 
 One window, top to bottom:
 
-- a transport bar: the **File** and **Edit** menus, **Play**, **Stop**, **Loop**,
-  **Undo**, **Redo**, the playhead's position as `Bar <bar>:<beat>`, the **Tempo** and
-  **Re-enable all**;
-- the arrangement, in the middle;
+- a transport bar: the **File** and **Edit** menus, **Play**, **Stop**, **Undo**,
+  **Redo**, **Loop**, the playhead's position as `<bar>.<beat>.<sixteenth>`, the
+  **Tempo** and **Re-enable all**;
+- the arrangement, in the middle: the ruler, the signature lane, the tempo lane when the
+  song has one, and the tracks, each with its lanes and modulators under it;
 - one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
   window opens on the console. A splitter along the pane's top edge, dragged up or
   down, makes it taller or shorter, leaving it and the arrangement at least four lines
@@ -91,7 +93,8 @@ eighth holds two, a half eight, and a beat shorter than a sixteenth, in x/32, on
 the fourth eighth of a bar of 6/8 reads `13.4.1` and `13.4.2`. It is read from the view
 data, the same way playing or stopped, and while the song plays it changes four times
 a beat. While the playhead is dragged on the ruler, and until its `seek` has run, the
-counter follows the playhead being dragged, as the piano roll's playhead does. A project without a single transport has no position, and the counter reads
+counter follows the playhead being dragged, as the piano roll's playhead does. A
+project without a single transport has no position, and the counter reads
 `-`. The sixteenth is the one the place is in, rounded down: `2:2.75` reads
 `2.2.4`, `2:2.333` reads `2.2.2` and `1:1` reads `1.1.1`. The place is rounded first
 as the console writes it, to a thousandth of the bar's own beat, or of a beat where its
@@ -263,7 +266,8 @@ the finished gesture's line reaches the session.
   on, and the sound goes there with it, since the seek drops what the device had
   queued ([daw.md](daw.md#play)). A [fader](#the-mixer) let go shows the value it sent
   the same way, and so do the controls that show the view data: the **Loop** box, a
-  tempo or a velocity typed and ended, and a name renamed in place show what they sent
+  tempo or a velocity typed and ended, a number typed into a
+  [modulator's slider](#modulators) and a name renamed in place show what they sent
   until the project has been read after their line, never their old value for a
   frame. While a note move waits, the velocity field reads the notes moved.
 - **New clips.** Double-clicking empty space in a track's lane makes an empty clip
@@ -373,7 +377,7 @@ gesture, ending in one line on `tempo`.
 | --- | --- |
 | **Add lane** in the tempo's menu | `lane add tempo` |
 | **Remove lane** in the tempo's menu | `lane remove tempo` |
-| A click on the lane, or a press there dragged and let go | `point add tempo <bar>:<beat> <bpm>` |
+| A double click on the lane, its second press dragged or not, let go | `point add tempo <bar>:<beat> <bpm>` |
 | A tempo point dragged and let go | `point move tempo <points> <bar>:<beat> [<bpm>]` |
 | A shape chosen in a point's menu, or a curve's handle dragged and let go | `point shape tempo <points> straight\|hold\|curve [<tension>]` |
 | Delete or Backspace with tempo points selected, or a right-click on one | `point remove tempo <points>` |
@@ -385,7 +389,8 @@ gesture, ending in one line on `tempo`.
   name, and on the lane away from its points and segments. It holds **Add lane** while
   the song has no tempo lane, and otherwise **Re-enable lane**, greyed unless a typed
   tempo overrides the lane, and **Remove lane**. The tempo takes no modulator. A project
-  without a single transport has no tempo: its Tempo field is greyed and opens no menu. A new project's transport becomes the
+  without a single transport has no tempo: its Tempo field is greyed and opens no menu.
+  A transport that is a bare timer, as in a project saved before the loop, becomes the
   transport supernode at `lane add tempo`, as at its first `loop`; the lane starts with
   one point at the hand-set tempo.
 - **The lane's height** spans its points, from below the slowest to above the fastest by
@@ -393,12 +398,12 @@ gesture, ending in one line on `tempo`.
   hand-set tempo, which the lane does not draw, does not move it. The span follows the
   points after each line, so a point dragged to the top, let go, leaves room to drag it
   further. A point takes the whole tempo at its height, and the top and foot their own.
-- **Points** are added, moved, shaped, bent and removed as a lane's: on the grid the
-  arrangement snaps to, on the song's bars through its
-  [time signatures](#the-signature-lane), or with Alt to a thousandth of a beat; Ctrl with
-  a click adds a point to the selection; a press on the tempo lane leaves the lanes'
-  selection to it, and a press elsewhere in the arrangement but a lane leaves no point
-  selected.
+- **Points** are added by a double click, moved, shaped, bent and removed as a lane's:
+  on the grid the arrangement snaps to, on the song's bars through its
+  [time signatures](#the-signature-lane), or with Alt to a thousandth of a beat; Ctrl
+  with a click adds a point to the selection; a press on the tempo lane leaves the
+  lanes' selection to it, and a press elsewhere in the arrangement but a lane leaves no
+  point selected.
 - **Override.** A tempo typed in the Tempo field is `tempo <bpm>`, which overrides the
   lane until it is re-enabled ([daw.md](daw.md#override)): the lane is then drawn dimmed,
   its name says `overridden`, and its **Re-enable**, at the foot of its name, plays it
@@ -416,9 +421,10 @@ controls, so a lane is shown exactly when it exists, from the view data alone
 ([daw.md](daw.md#lanes)). A lane's header names its control as commands name it
 (`volume`, `pan.mod1.rate`); beside it, the lane's line runs across the timeline, with a
 square at each point and, on a curve, a ring in the middle of its segment, the curve's
-handle. A track with lanes has an arrow at the end of its name: clicked, it folds its
-lanes away and shows them again. Folding is where the user is looking: it sends nothing,
-is not saved, and the lanes, folded or not, play as they are.
+handle. A track with a row under it, a lane's or a [modulator's](#modulators), has an
+arrow at the end of its name: clicked, it folds their rows away and shows them again.
+Folding is where the user is looking: it sends nothing, is not saved, and the lanes,
+folded or not, play as they are.
 
 The line is the line the lane's node plays, worked out from the points in the view data
 by the line node's formula (`laneValueAt()`), since the window never asks the graph. A lane's
@@ -444,7 +450,7 @@ table later needs no window code. Solo is no control and has no menu.
 | --- | --- |
 | **Add lane** in a control's menu | `lane add #<track> <control>` |
 | **Remove lane** in a control's menu | `lane remove #<track> <control>` |
-| A click on a lane, or a press there dragged and let go | `point add #<track> <control> <bar>:<beat> <value>` |
+| A double click on a lane, its second press dragged or not, let go | `point add #<track> <control> <bar>:<beat> <value>` |
 | A point dragged and let go | `point move #<track> <control> <points> <bar>:<beat> [<value>]` |
 | A shape chosen in a point's menu | `point shape #<track> <control> <points> straight\|hold\|curve` |
 | A curve's handle dragged up or down and let go | `point shape #<track> <control> <point> curve <tension>` |
@@ -452,13 +458,14 @@ table later needs no window code. Solo is no control and has no menu.
 | **Re-enable** in an overridden lane's header, or **Re-enable lane** in its menu | `lane enable #<track> <control>` |
 | **Re-enable all** in the transport bar | `lane enable all` |
 
-- **Adding a point.** A press on a lane away from its points and handles puts a point at
-  the grid line nearest the pointer, the grid the arrangement snaps to, and at the value
-  of its height: a volume to a tenth of a decibel, a flag on above the lane's middle and
-  off below, any other control to about a two-hundredth of its range, and the top and
-  foot their own values exactly. While the button is held the point follows the pointer;
-  letting go sends `point add` there, and the new point is selected. With Alt held, a
-  point goes to the beat under the pointer to a thousandth instead of the grid line.
+- **Adding a point.** A double click on a lane away from its points and handles puts a
+  point at the grid line nearest the pointer, the grid the arrangement snaps to, and at
+  the value of its height: a volume to a tenth of a decibel, a flag on above the lane's
+  middle and off below, any other control to about a two-hundredth of its range, and the
+  top and foot their own values exactly. While the second press is held the point follows
+  the pointer; letting go sends `point add` there, and the new point is selected. With
+  Alt held, a point goes to the beat under the pointer to a thousandth instead of the
+  grid line. One click there adds nothing and leaves no point selected.
 - **Moving points.** A press within 6 pixels of a point selects it alone, unless it is
   selected already; Ctrl with a click adds it to the selection, or takes it out, and
   drags nothing. Dragged once the pointer has moved 4 pixels, the pressed point follows
@@ -501,14 +508,14 @@ table later needs no window code. Solo is no control and has no menu.
 
 ### Modulators
 
-Every modulator a track has is shown under it, a row each, from the view data alone
-([daw.md](daw.md#modulators)): a control's modulators in a row each under its lane, or,
-for a control with no lane, where its lane would be, so the rows under a track follow
-the order of its controls, a control's lane before its modulators. A modulator's row is
-one control tall, shorter than a lane's. Its header names the modulator as commands name
-it, `pan.mod1`, and, fainter, its kind: `LFO`, `follower`, or the controller a
-controller modulation follows, `cc64 sustain`. Along the row, from the left of the
-timeline, are its controls:
+Every modulator added to a track's controls is shown under it, a row each, from the view
+data alone ([daw.md](daw.md#modulators)): a control's modulators in a row each under its
+lane, or, for a control with no lane, where its lane would be, so the rows under a track
+follow the order of its controls, a control's lane before its modulators. A modulator's
+row is one control tall, shorter than a lane's. Its header names the modulator as
+commands name it, `pan.mod1`, and, fainter, its kind: `LFO`, `follower`, or the
+controller a controller modulation follows, `cc64 sustain`. Along the row, from the left
+of the timeline, are its controls:
 
 - its **depth**, a slider reading `depth 0.5`, in the units of the control it
   modulates (`depth -6 dB` on a volume), for every kind;
@@ -516,10 +523,16 @@ timeline, are its controls:
   **Triangle**, **Square**, **Rising saw** and **Falling saw**;
 - a follower's **attack** and **release**, `attack 10 ms`, `release 150 ms`.
 
-A soundfont track's seven controller modulations, which carry its clips' pedal and
-controllers to its instrument, are modulators like any other, so a new soundfont track
-shows seven rows under it, one for each instrument control. The track's arrow folds its
-modulators' rows away with its lanes, and shows them again.
+The seven controller modulations a soundfont track is built with, which carry its clips'
+pedal and controllers to its instrument
+([daw.md](daw.md#the-instruments-controls)), have no row: they came with the instrument,
+and a row each would fill the timeline with what nobody added. So a new track starts with
+none. They are the first modulation of each instrument control by the controller MIDI
+gives it, `cc64` on `instrument.sustain`; a second one, or any other modulator on those
+controls or on their depths, is shown. Every instrument control and its depth is in the
+track's header menu, which adds its lane. The track's arrow folds its modulators' rows
+away with its lanes, and shows them again; a track with neither has no arrow, and a
+fold ends when the last row it hides is removed.
 
 A control's menu (above) holds, after its lane's items, **Add LFO**, **Add envelope
 follower** and **Add controller**, a submenu of the controllers its clips can send it:
@@ -534,23 +547,43 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 | **Add LFO** or **Add envelope follower** in a control's menu | `mod add #<track> <control> lfo\|follower` |
 | A controller chosen under **Add controller** | `mod add #<track> <control> controller <controller>` |
 | A depth or a rate pressed, dragged and let go | `gesture mod-<track>-<n> set #<track> <control>.mod<m>.depth\|rate <value>`, each time it moves |
+| A depth or a rate double-clicked and a number typed | `set #<track> <control>.mod<m>.depth\|rate <number>` |
 | A wave chosen from an LFO's list | `mod wave #<track> <control> <m> <wave>` |
 | A follower's attack or release pressed, dragged and let go | `gesture mod-<track>-<n> mod attack\|release #<track> <control> <m> <milliseconds>`, each time it moves |
+| A follower's attack or release double-clicked and a number typed | `mod attack\|release #<track> <control> <m> <number>` |
 | **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
 
 - **A drag is one gesture,** as a fader's is ([the mixer](#the-mixer)): a line each time
-  the value it shows changes, every line of one drag under one key, `mod-7-3`, the value
-  let go sent last, so one `undo` takes the whole drag back. A press jumps the slider to
-  the pointer; pressed and let go where it stands, it sends nothing. Let go, a slider
-  shows the value let go until the project has been read after its line, and a wave
-  chosen shows that wave meanwhile.
+  the value it sends changes, every line of one drag under one key, `mod-7-3`, the value
+  let go sent last, so one `undo` takes the whole drag back. A press alone moves nothing
+  and sends nothing, unlike a fader's: once the pointer has moved 6 pixels with the
+  button held, as far as a double click's two clicks may lie apart, the slider goes to
+  it, or, pressed by its grab, moves with it. Let go, a slider shows the value let go
+  until the project has been read after its line, and a wave chosen shows that wave
+  meanwhile.
+- **A number typed.** A double click on a slider, a depth, a rate, an attack or a
+  release, opens it for typing with the number it reads selected, and changes nothing by
+  itself. Enter, or a click elsewhere, sends what was typed as it was typed, without the
+  spaces around it, in one line, so a pitch bend's depth goes back to exactly `8192`; a
+  number out of range, or what is no number, such as `0,5`, is the session's `error:` and
+  changes nothing. Escape, a field left as it opened and an empty one send nothing, as
+  does a slider that leaves the view while it is open. Until its line has run the slider
+  reads the number typed. Typed over a lane that plays, it overrides the lane, as any
+  hand does. A fader pressed to end the typing stays where it is, since its press falls
+  while that line runs ([Slow commands](#slow-commands)).
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
   typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
   of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
   10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
-  no finer than a thousandth; the ends are sent exactly, `0.015625`.
+  no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
+  drag's alone. A slider nobody drags reads the value the project holds, its lane's while
+  the lane plays, to six significant figures and no finer than a millionth, with a whole
+  number in full: a pitch bend's depth of 8192 reads `depth 8192`, though its slider
+  sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
+  Dragged, a slider reads the value it sends, until the project has been read after the
+  last; pressed, with nothing sent or to send, it still reads the project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at
@@ -741,7 +774,7 @@ the eighths in 6/8:
 | Gesture | Line sent |
 | --- | --- |
 | A drag on empty pedal strip, or a click there | `controller add #<track> #<clip> cc64 <bar>:<beat> 127 <bar>:<beat> 0` |
-| A click on empty strip of any other controller, or a press there dragged and let go | `controller add #<track> #<clip> <controller> <bar>:<beat> <value>` |
+| A double click on empty strip of any other controller, its second press dragged or not, let go | `controller add #<track> #<clip> <controller> <bar>:<beat> <value>` |
 | A block or a value dragged and let go | `controller move #<track> #<clip> <controller> <messages> <bar>:<beat> [<value>]` |
 | A block's start or end dragged and let go | `controller move #<track> #<clip> cc64 <message> <bar>:<beat>` |
 | Delete or Backspace with items selected, a right-click on one, or the right button dragged over several and let go | `controller remove #<track> #<clip> <controller> <messages>` |
@@ -760,9 +793,10 @@ the eighths in 6/8:
   Let go, one `controller add` of its press, 127, and its release, 0: one step of undo.
   New messages are on channel 1. A press before the clip's content begins draws
   nothing.
-- **Adding a value.** A press on the empty strip of any other controller adds a point
-  at the grid line nearest the pointer and the value under it, and a drag carries it
-  there before it is let go, its value written beside it.
+- **Adding a value.** A double click on the empty strip of any other controller adds a
+  point at the grid line nearest the pointer and the value under it, and a drag of its
+  second press carries it there before it is let go, its value written beside it. One
+  click there adds nothing and leaves nothing selected.
 - **Moving.** A press on an item selects it alone, unless it is selected already, and
   a drag moves the selected items: the pressed one's beat follows the pointer, snapped,
   and for values its value moves as far as the pointer does, written beside it; the
@@ -966,23 +1000,43 @@ checked:
 - **No other way in.** The [build check](#the-build-check) fails a `daw_gui` source
   that reaches past the session's calls and the view data.
 - **The log replays.** A window test performs one session of gestures covering every
-  feature, by the pointer and the keys, with no line typed: two tracks added with
-  **Add track**, a MIDI file dropped on a lane (through `drop()`, as the program
-  passes a drop on), an empty clip made by a double click and three notes
-  drawn in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and
-  duplicated with Ctrl+D, a volume fader dragged in a header and a pan fader in a
-  strip, a mute clicked and taken back by Ctrl+Z, a solo clicked on and off, the
-  loop's end and start handles dragged, the loop switched on and off by **Loop**, the
-  switch undone, redone with Ctrl+Y and undone with **Undo**, a 3/4 set at bar 9 from
-  the signature lane's menu and dragged to bar 11, a seek, Ctrl+S through the chooser
-  and **Bounce...**. The console's
-  lines, written to a file as they stand, go to the real `daw_cli --script` on a new
-  project, which saves and bounces to the same files: both are the window's bytes.
+  feature, by the pointer and the keys, with no line typed at the prompt: two tracks
+  added with **Add track**, a MIDI file dropped on a lane (through `drop()`, as the
+  program passes a drop on), an empty clip made by a double click and three notes drawn
+  in it in the piano roll, a clip moved, trimmed, split, copied with Ctrl and duplicated
+  with Ctrl+D, a volume fader dragged in a header and a pan fader in a strip, a mute
+  clicked and taken back by Ctrl+Z, a solo clicked on and off, the loop's end and start
+  handles dragged, the loop switched on and off by **Loop**, the switch undone, redone
+  with Ctrl+Y and undone with **Undo**, a seek, Ctrl+S through the chooser and
+  **Bounce...**. Automation ticket 16 grew it by that work's gestures, so one song holds
+  them all:
+  - in the controller lane, a pedal block drawn, moved and stretched and another
+    right-clicked away, and a pitch bend added, dragged and another deleted;
+  - in the signature lane, a 3/4 set at bar 9 and dragged to bar 11, and a 6/8 typed
+    and removed;
+  - a volume lane added from its fader's menu, points added, one of them inside the 3/4,
+    dragged and removed by Delete and by a right-click, a curve chosen and bent, the lane
+    overridden by its fader and re-enabled, and a mute lane added from the header's list
+    of controls and removed;
+  - an LFO on the pan with its depth and rate dragged, its wave chosen and a lane on its
+    depth, a follower on the volume with its depth, attack and release dragged, and a
+    controller added from the list and removed;
+  - the tempo lane added from the Tempo field's menu, removed and brought back by
+    Ctrl+Z, its points added and dragged, a curve chosen and bent, a tempo typed over it
+    and its **Re-enable**, then the tempo and the volume both overridden and **Re-enable
+    all**;
+  - a pan lane added from a mixer strip and left overridden in the song that is saved.
+
+  The console's lines, written to a file as they stand, go to the real
+  `daw_cli --script` on a new project, which saves and bounces to the same files: both
+  are the window's bytes.
   A second test takes the lines as a person would, from **Copy lines**, after typed
   lines one of which failed, and replays them to the same bytes.
 - **Nothing shown lives outside the project.** The view data the window drew from,
   printed by `view`, is printed again byte for byte by a fresh `daw_cli` that opens
-  the saved project, but the playhead, which is [not saved](daw.md#view-data).
+  the saved project, but the playhead, which is [not saved](daw.md#view-data): the
+  lanes, the override, the modulators, the tempo lane, the time signatures and the
+  clip's pedal among them.
 - **Edits while playing.** A window test plays with a stepped device, draws a note in
   the piano roll and drags a fader between two blocks, and from the block after the
   edit, past the fader's few milliseconds of smoothing, the samples heard are the
@@ -1072,13 +1126,11 @@ comments are removed, a source fails on:
   header of `apps/daw/`;
 - a name qualified by `modular::` other than the session (`modular::daw::Session`),
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
-  `OtherView`, `ProblemView`, `TransportView`, `ControlView`, `SignatureView`, `LaneView`,
-  `LanePointView`), `idText`, `kindWord` and a lane's value at a beat (`laneValueAt`),
-  and the id type and no-node
-  value its fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which
-  takes the project, and `serializeView()`, the printed form, are refused;
-  the controller lane adds a clip's controller messages, `ControllerView`, to the
-  records, and the modulators a control's modulators, `ModulatorView`;
+  `ControllerView`, `OtherView`, `ProblemView`, `TransportView`, `ControlView`,
+  `ModulatorView`, `SignatureView`, `LaneView`, `LanePointView`), `idText`, `kindWord`
+  and a lane's value at a beat (`laneValueAt`), and the id type and no-node value its
+  fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which takes the
+  project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable
   unqualified;
 - a name qualified by an alias of `modular` (`namespace m = modular;`);
@@ -1197,41 +1249,43 @@ in CTest beside the purity check, on every platform.
   and its header, and the rows' scroll; a lane's scale for a volume, a flag, a pan, a
   controller's, a pitch bend's and a rate's range and a depth's fitted one, values to
   heights and back; a point, a segment and a curve's handle under the pointer and the
-  line drawn; the points selected, kept through renumbering; and in a real session, a
-  click adding a point on the grid and free of it, at silence, on a flag's lane and on
-  6/8's eighths; a
-  point dragged giving one `point move` with its preview, along the timeline keeping its
-  value, never before the song's start, and a click, a drag back and Escape giving none;
-  several points moved together, a point at silence staying there and the move held to
-  the range; a flag's points switched; a curve's tension dragged, falling and rising,
-  held to 1, and a press or Escape giving none; and the points selected removed in one
-  line; each drag's preview the lane the session then holds.
+  line drawn; the points selected, kept through renumbering; and in a real session, one
+  click adding nothing and a double click a point, on the grid and free of it, at
+  silence, on a flag's lane and on 6/8's eighths; a point dragged giving one
+  `point move` with its preview, along the timeline keeping its value, never before the
+  song's start, and a click, a drag back and Escape giving none; several points moved
+  together, a point at silence staying there and the move held to the range; a flag's
+  points switched; a curve's tension dragged, falling and rising, held to 1, and a press
+  or Escape giving none; and the points selected removed in one line; each drag's
+  preview the lane the session then holds.
   The modulators (`tests/test_daw_gui_modulators.cpp`): each modulator line's words,
   and that the session takes them; a control's menu adding an LFO, a follower or a
   controller from the list, the controllers a track's clips hold among them, and none
   for a control the DAW cannot read; every control a track lists taking an LFO and a
   controller through its menu, and a follower where the session allows one, its
-  refusal changing nothing; the modulators shown under each track and folded; a
-  modulator's row under its control's lane or where its lane would be, the rows after
-  it moved down, what lies under the pointer there and the rows' scroll; where a control
-  shows while its lane plays, on straight, held and curved segments, the curve by its
-  documented formula, in decibels from silence, and overridden; each kind's signal and
-  each controller's from where it rests; the modulation range from LFOs, followers and
-  controllers, negative depths, a depth's lane and a depth's own modulators, held to the
-  range, at silence and for a control the DAW cannot read; the band across a lying and a standing
-  fader; the depth's, rate's and time's scales and words; a slider's drag sending its
-  lines under one key, none for a move that rounds to the value sent, the value let go
-  last, a new key for the next drag and nothing for a press let go where it stood; and a
-  depth's drag in a real session as one step of undo.
+  refusal changing nothing; the modulators shown under each track and folded, none for
+  the controllers an instrument is built with; a modulator's row under its control's
+  lane or where its lane would be, the rows after it moved down, what lies under the
+  pointer there and the rows' scroll; where a control shows while its lane plays, on
+  straight, held and curved segments, the curve by its documented formula, in decibels
+  from silence, and overridden; each kind's signal and each controller's from where it
+  rests; the modulation range from LFOs, followers and controllers, negative depths, a
+  depth's lane and a depth's own modulators, held to the range, at silence and for a
+  control the DAW cannot read; the band across a lying and a standing fader; the
+  depth's, rate's and time's scales and words; what a slider reads, the value the
+  project holds, off its steps too, and its drag's value only once that has one to send;
+  a slider's drag sending its lines under one key, none for a move that rounds to the
+  value sent, the value let go last, a new key for the next drag and nothing for a press
+  let go where it stood; and a depth's drag in a real session as one step of undo.
   The tempo lane (`tests/test_daw_gui_tempo.cpp`): its lines' words, in 4/4 and in
   6/8's eighths; the tempo's menu with no tempo, with no lane, with a lane playing and
   overridden; where the lane lies under the signature lane only while the song has one,
   the tracks below it and what lies under the pointer there; its scale around its
   points and the hand-set tempo, held to 1 and 1000 bpm, in whole tempos; the lane as
   shown, on the song's bars; the tempo the Tempo field shows, the lane's at the playhead
-  or the hand-set one; and in a real session a tempo point added by a click, dragged,
-  its curve bent and removed, each one line on `tempo` the session takes, a typed tempo
-  overriding the lane and its re-enable.
+  or the hand-set one; and in a real session a tempo point added by a double click,
+  dragged, its curve bent and removed, each one line on `tempo` the session takes, a
+  typed tempo overriding the lane and its re-enable.
   The controller lane (`tests/test_daw_gui_controller_lane.cpp`): the list and the
   controller a clip shows first; the lane at the roll's foot, open and folded, and in
   small areas; values to pixels and back; the pedal's blocks, a press never let go, a
@@ -1244,13 +1298,13 @@ in CTest beside the purity check, on every platform.
   block's start and end dragged, kept clear, and dragged back giving none; a block's
   edges answering to its own channel, a block moved onto its neighbours stopping at
   them, a lone release stopping a block drawn, and a block pressed and let go on one
-  beat still taken; a value
-  added by a click and by a drag, moved by one line on release, in time alone, and
-  held within the controller's values; a click selecting an item alone, Escape, and an
-  empty press clearing the selection; a right-click and a right drag removing items in
-  one line, nothing on empty strip or once cancelled; the selection kept through
-  renumbering; and a block and a bend drawn, moved, stretched and removed in a real
-  session by the lines the drags send, the removal undone.
+  beat still taken; a value added by a double click and by its drag, and by no single
+  click, moved by one line on release, in time alone, and held within the controller's
+  values; a click selecting an item alone, Escape, and an empty press clearing the
+  selection; a right-click and a right drag removing items in one line, nothing on empty
+  strip or once cancelled; the selection kept through renumbering; and a block and a
+  bend drawn, moved, stretched and removed in a real session by the lines the drags
+  send, the removal undone.
 - `daw_gui_window_tests` (`tests/test_daw_gui_window.cpp`, Windows): the real drawing
   code runs in process on Dear ImGui's null backend, with no window, no graphics device
   and no person. Keys, characters, the mouse and its wheel go into Dear ImGui's input
@@ -1357,7 +1411,7 @@ in CTest beside the purity check, on every platform.
   then undone one gesture at a time; a click in the lane taking the selection from the
   notes and Delete removing the block, and a note clicked after taking it back; pitch
   bend chosen from the list, which opens the lane and sends nothing, two values added
-  by clicks, one dragged, the other selected and removed by Backspace, each undone,
+  by double clicks, one dragged, the other selected and removed by Backspace, each undone,
   and the list counting a controller's messages; and an imported clip's pedal opening
   the lane, heard, and removed by a right drag in one line, then the lane folded by
   its arrow staying folded for that clip shown again until opened. The claim
@@ -1408,42 +1462,52 @@ in CTest beside the purity check, on every platform.
   lane** from the right-click menu of a header's volume fader and mute button and of a
   strip's pan fader, the lane drawn under its track and the next track a row lower, and
   **Remove lane**; a header's menu listing every control, an LFO's rate included, whose
-  submenu adds its lane; a point added by a click, dragged with its preview and nothing
-  sent until the release, a segment made a curve from its point's menu, its handle
-  dragged, a point removed by Delete and another by a right-click, and Ctrl+Z taking
-  each back in turn; a lane overridden by a header's fader, drawn `overridden`, enabled
-  by its **Re-enable**, then two lanes overridden enabled by **Re-enable all**, greyed
-  before, and that undone in one step; a track's lanes folded and shown again, sending
-  nothing; and a session of lane gestures on a new project whose console log, run by
-  the real `daw_cli --script`, saves and bounces the window's bytes and prints its view
-  data again from the saved file. The modulators, each checked by the console's lines
-  and the view data: a soundfont track's seven controller rows; an LFO, a follower and
-  a controller from the list added from the faders' menus, each a row under its track
-  and the next track lower; a follower on the sustain's controller depth, from its
-  slider's menu, refused with its reason in the console and nothing changed; a depth, a
-  rate, an attack and a release dragged, each drag's lines under one key; a wave chosen
-  from its list; a depth's lane added from its slider's menu; a modulator removed from
-  its menu with its depth's lane; and Ctrl+Z taking each back in turn. With a stepped
-  device, a volume fader showing its lane's value at the song's start and past the
-  lane's next point while playing, an LFO's range drawn across it, a hand overriding the
-  lane and the fader then showing its hand-set value, and the **M** of a mute lane
-  holding it on sending `off`. And a session of modulator gestures on a new project
-  whose console log, run by the real `daw_cli --script`, saves and bounces the window's
-  bytes and prints its view data again from the saved file. It runs in hosted CI.
-  nothing; and a session of lane gestures on a new project whose console log, run by the
-  real `daw_cli --script`, saves and bounces the window's bytes and prints its view data
-  again from the saved file. The tempo lane, each checked by the console's lines and the
-  view data: **Add lane** from the Tempo field's menu, the lane drawn under the signature
-  lane with its tempos' span and the tracks a row lower, **Remove lane** from its name's
-  menu, and Ctrl+Z taking each back; tempo points added by clicks, one dragged with its
-  preview and nothing sent until the release, a segment made a curve and its handle
-  dragged, a point removed by Delete and another by a right-click, and Ctrl+Z taking
-  each back in turn; the Tempo field showing the lane's tempo at the playhead, a tempo
-  typed overriding the lane, which is drawn dimmed and `overridden`, re-enabled by its
-  **Re-enable**, by **Re-enable all** and by the tempo's menu, and undone; and a session
-  of tempo gestures on a new project whose console log, run by the real
-  `daw_cli --script`, saves and bounces the window's bytes and prints its view data
-  again from the saved file. It runs in hosted CI.
+  submenu adds its lane; one click on a lane sending nothing, a point added by a double
+  click, dragged with its preview and nothing sent until the release, a segment made a
+  curve from its point's menu, its handle dragged, a point removed by Delete and another
+  by a right-click, and Ctrl+Z taking each back in turn; a lane overridden by a header's
+  fader, drawn `overridden`, enabled by its **Re-enable**, then two lanes overridden
+  enabled by **Re-enable all**, greyed before, and that undone in one step; a track's
+  lanes folded and shown again, sending nothing; and a session of lane gestures on a new
+  project whose console log, run by the real `daw_cli --script`, saves and bounces the
+  window's bytes and prints its view data again from the saved file. The modulators,
+  each checked by the console's lines and the view data: a new soundfont track without a
+  row; an LFO, a follower and a controller from the list added from the faders' menus,
+  each a row under its track and the next track lower; a follower on the sustain's
+  controller depth, from the header's menu, refused with its reason in the console and
+  nothing changed; a depth, a rate, an attack and a release dragged, each drag's lines
+  under one key; a wave chosen from its list; a depth's lane added from its slider's
+  menu; a modulator removed from its menu with its depth's lane; and Ctrl+Z taking each
+  back in turn. A pitch bend's depth typed off its slider's steps reading as typed, also
+  while pressed where it stands, then the value its drag sends and the typed one again
+  after an undo, and a volume's depth reading what was typed and what its lane holds. A
+  press away from a slider's grab moving nothing, its grab drawn where it was and nothing
+  sent, until the pointer is dragged. A double click on a depth, a rate, an attack and a
+  release opening each for typing and sending nothing itself; the number sent as typed in
+  one line, on Enter, on a click elsewhere and on a press on a header's fader, one step
+  of undo, read by the slider while its line waits, and overriding a depth's lane; the
+  number it read typed again sent too; Escape, an empty field and one left as it opened
+  sending nothing; what is no number, a `%` in it too, and a rate out of range refused
+  and changing nothing; a depth near a float's largest; and a modulator removed while its
+  slider is open taking the field with it. With a stepped device, a volume fader showing
+  its lane's value at the song's start and past the lane's next point while playing, an
+  LFO's range drawn across
+  it, a hand overriding the lane and the fader then showing its hand-set value, and the
+  **M** of a mute lane holding it on sending `off`. And a session of modulator gestures
+  on a new project whose console log, run by the real `daw_cli --script`, saves and
+  bounces the window's bytes and prints its view data again from the saved file. The
+  tempo lane, each checked by the console's lines and the view data: **Add lane** from
+  the Tempo field's menu, the lane drawn under the signature lane with its tempos' span
+  and the tracks a row lower, **Remove lane** from its name's menu, and Ctrl+Z taking
+  each back; tempo points added by double clicks, one dragged with its preview and
+  nothing sent until the release, a segment made a curve and its handle dragged, a point
+  removed by Delete and another by a right-click, and Ctrl+Z taking each back in turn;
+  the Tempo field showing the lane's tempo at the playhead, a tempo typed overriding the
+  lane, which is drawn dimmed and `overridden`, re-enabled by its **Re-enable**, by
+  **Re-enable all** and by the tempo's menu, and undone; and a session of tempo gestures
+  on a new project whose console log, run by the real `daw_cli --script`, saves and
+  bounces the window's bytes and prints its view data again from the saved file. It runs
+  in hosted CI.
 
   The window's font (`tests/test_daw_gui_fonts.cpp`, in the same program), made by
   the program's own function: from the system's fonts folder, every printable ASCII
@@ -1460,11 +1524,12 @@ Not covered by a test: the Win32 window and Direct3D 11 themselves (`main.cpp`):
 it opens, rests, resizes, sets its title, shows the system's file choosers and ends on
 close or `quit`. Those were checked by starting the program: it opened titled
 `Untitled - daw_gui`, used no processor time while left alone and ended with status 0
-when told to close; started with a saved project, its title named the file. Nobody
-has looked at the window or used the file choosers by hand; how it looks is not
-checked by a test. Nor is a Windows input method: the tests type characters into Dear
-ImGui's queue as the Win32 backend would, so where the input method's windows open
-waits for a check by hand.
+when told to close; started with a saved project, its title named the file. How the
+window looks is not checked by a test: the user tried it by hand, in four rounds for
+[the claim](#the-claim), and the automation's lanes, modulators, controllers and tempo
+wait for the same tries (automation ticket 16 holds their script). Nor is a Windows
+input method: the tests type characters into Dear ImGui's queue as the Win32 backend
+would, so where the input method's windows open waits for a check by hand.
 
 The spec asks for Dear ImGui's test engine to perform the input. It is not used here;
 its licence differs from Dear ImGui's, and the user has not approved fetching it. The

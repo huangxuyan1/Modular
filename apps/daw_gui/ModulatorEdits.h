@@ -81,11 +81,15 @@ std::string modulatorKindLabel(const modular::daw::ModulatorView& modulator);
 std::vector<ControlItem> modulatorItems(const modular::daw::TrackView& track,
                                         const modular::daw::ControlView& control);
 
-// The modulators shown under each track (ArrangementView::modulatorRows):
-// every modulator of each of its controls, in the order of its controls and
-// then by number; none for a track whose id is in `folded`.
+// The modulators shown under each track (ArrangementView::modulatorRows), in
+// the order of its controls and then by number: every modulator of each of its
+// controls but the ones its instrument is built with, the controller MIDI
+// gives each of a soundfont's seven controls, so a track starts with no row;
+// none for a track whose id is in `folded`.
 std::vector<std::vector<ModulatorRow>> shownModulators(
     const modular::daw::ViewData& view, const std::set<modular::NodeId>& folded);
+// Whether the track has a modulator's row to show or fold.
+bool hasModulatorRows(const modular::daw::TrackView& track);
 
 // The track's control named so, or none.
 const modular::daw::ControlView* controlNamed(const modular::daw::TrackView& track,
@@ -150,10 +154,15 @@ SliderScale rateScale(const modular::daw::ControlView& rate);
 // A follower's attack's or release's, from 0 to 10000 milliseconds on a
 // logarithmic scale.
 SliderScale timeScale();
-// A value as the slider gives it, rounded and held.
+// A value as a drag of the slider gives it, rounded and held.
 double sliderValue(const SliderScale& scale, double value);
-// The same as a line writes it: "0.25", "-6.5", "0.015625".
+// The same as the line it sends writes it: "0.25", "-6.5", "0.015625".
 std::string sliderWord(const SliderScale& scale, double value);
+// A value the project holds, as a slider nobody drags reads it, whatever steps
+// the slider sends: to six significant figures, as many as a float always
+// keeps, and no finer than a millionth, a whole number in full: "8192",
+// "-6.04", "0.015625".
+std::string projectWord(double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,
@@ -208,8 +217,14 @@ public:
   bool busy() const { return busy_; }
   // Whether it has a value it has not sent yet.
   bool waiting() const { return busy_ && value_ != sent_; }
-  // Whether this slider is being dragged: it then shows value().
+  // Whether this is the slider pressed or dragged.
   bool holds(const SliderTarget& target) const { return busy_ && target == target_; }
+  // Whether that slider shows value(): while it has sent a value or has one to
+  // send. Until then, as when pressed where it stands, it shows what the project
+  // holds, which its steps may pass by.
+  bool shows(const SliderTarget& target) const {
+    return holds(target) && (sentAny_ || waiting());
+  }
   // The value it was dragged to, rounded as a line sends it.
   double value() const { return value_; }
   // The scale it was pressed with, kept while it lasts, so the slider keeps

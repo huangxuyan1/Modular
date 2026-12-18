@@ -205,9 +205,10 @@ private:
 //   under the pointer, a drag stretching its release along the grid, a click
 //   drawing one grid step; it stays clear of the blocks either side, its
 //   release a thousandth short of the next press. For any
-//   other controller, adding a point at the grid line nearest the pointer and
-//   the value under it, which a drag carries before it is let go. Let go, one
-//   `controller add`: a block's press and release, or the point;
+//   other controller, a double click adds a point at the grid line nearest the
+//   pointer and the value under it, which a drag carries before its second
+//   press (`twice`) is let go; one click only leaves nothing selected. Let go,
+//   one `controller add`: a block's press and release, or the point;
 // - on an item, moving the selected items, the item pressed selected alone
 //   first unless it was selected; its beat follows the pointer, snapped, and
 //   for values its value too, and the others keep their distance. A pedal's
@@ -228,7 +229,7 @@ public:
 
   void press(const RollView& roll, const ControllerLane& lane, modular::NodeId track,
              const modular::daw::ClipView& clip, ControllerSelection& selection, float x,
-             float y, bool modifier, const Grid& grid);
+             float y, bool modifier, const Grid& grid, bool twice = false);
   void move(const RollView& roll, const ControllerLane& lane, float x, float y);
   // The button let go: the drag's one line, or nothing when it changed
   // nothing. The selection follows: an item drawn is selected, moved items

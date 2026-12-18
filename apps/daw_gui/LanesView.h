@@ -35,9 +35,10 @@ public:
 
   // Lays out the lanes under the tracks for this frame (ArrangementView::lanes):
   // every lane a track has, none for a track whose lanes are folded. It also
-  // forgets selected points the view no longer holds.
+  // forgets selected points the view no longer holds, and the fold of a track
+  // left with no row.
   void place(ArrangementView& arrangement);
-  // Each track's fold button, in its header while it has lanes, and each
+  // Each track's fold button, in its header while it has a row to fold, and each
   // overridden lane's Re-enable, in its header; in the toolkit window the
   // arrangement is drawn in, before its own item, so the pointer finds them
   // first.
@@ -53,11 +54,13 @@ public:
   // The left button pressed on a lane's row (Hit::Kind::Automation) or on the
   // tempo lane (TempoLane): a point, a curve's handle or a new point, as
   // PointDrag takes it. `modifier` (Ctrl) selects, `free` (Alt) places off the
-  // grid. Nothing while a line runs.
+  // grid, and `twice` is a double click's second press, which adds a point.
+  // Nothing while a line runs.
   void press(const ArrangementView& arrangement, const Hit& hit, float x, float y,
-             bool modifier, bool free);
+             bool modifier, bool free, bool twice);
   // The same on a lane the caller shows, such as the tempo lane.
-  void press(const ShownLane& lane, float x, float y, bool modifier, bool free);
+  void press(const ShownLane& lane, float x, float y, bool modifier, bool free,
+             bool twice);
   void move(float x, float y, bool free);
   // Let go: the drag's line, if any, is sent.
   void release();

@@ -557,9 +557,11 @@ void Window::drawArrangement() {
   draw->ChannelsSetCurrent(1);
   drawRename(view);
   drawSignatureForm(view);
+  // The modulators' first: a press on a fader ends the typing in a slider, whose
+  // line must go out before the fader's.
+  modulators_.drawControls(arrangement_, playhead());
   mixer_.drawHeaders(arrangement_, playhead());
   lanes_.drawButtons(arrangement_);
-  modulators_.drawControls(arrangement_, playhead());
   draw->ChannelsSetCurrent(0);
   drawAddTrack(view);
   // One item over the whole arrangement takes the pointer.
@@ -647,6 +649,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
   const float y = io.MousePos.y;
   if (ImGui::IsItemActivated()) {
     const Hit hit = hitTest(arrangement_, view, x, y);
+    const bool twice = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
     // A click in the arrangement leaves no note selected, so Delete acts here.
     piano_.clearSelection();
     ctrlClip_.reset();
@@ -679,7 +682,7 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
     } else if (automation) {
       selection_.clear();
       if (hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::TempoLane)
-        lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt);
+        lanes_.press(arrangement_, hit, x, y, io.KeyCtrl, io.KeyAlt, twice);
     } else if (hit.kind == Hit::Kind::Modulator) {
       // A modulator's row away from its controls selects nothing.
       selection_.clear();
@@ -695,8 +698,9 @@ void Window::pointer(const ViewData& view, std::size_t rows) {
       drag_.press(arrangement_, view, x, y);
     // A double click on a clip or a header edits its name in place; on an
     // empty lane it makes a clip there; on the signature lane it opens the
-    // signature at the bar there for typing.
-    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    // signature at the bar there for typing. On a control's lane or the tempo's
+    // it adds a point, above.
+    if (twice) {
       if (hit.kind == Hit::Kind::Clip || hit.kind == Hit::Kind::Header) {
         drag_.cancel();
         edit_.cancel();
