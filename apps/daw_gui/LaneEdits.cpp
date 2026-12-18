@@ -9,6 +9,7 @@
 
 #include "Faders.h"
 #include "Gestures.h"
+#include "LfoCurve.h"
 #include "PianoRoll.h"
 
 namespace daw_gui {
@@ -193,7 +194,7 @@ std::vector<std::vector<std::size_t>> shownLanes(const ViewData& view,
     std::vector<std::size_t> lanes;
     if (!folded.contains(track.id))
       for (std::size_t i = 0; i < track.controls.size(); ++i)
-        if (track.controls[i].lane) lanes.push_back(i);
+        if (track.controls[i].lane || hasLfo(track.controls[i])) lanes.push_back(i);
     shown.push_back(std::move(lanes));
   }
   return shown;

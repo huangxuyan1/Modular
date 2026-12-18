@@ -333,7 +333,8 @@ TEST_CASE("the tempo lane is found by its key, as a track's control's lane is") 
   CHECK_FALSE(daw_gui::anyOverridden(song.data()));
 }
 
-TEST_CASE("every lane a track has is shown under it, unless its lanes are folded") {
+TEST_CASE("every lane a track has is shown under it, and the row of every control with "
+          "an LFO, unless its lanes are folded") {
   ViewData view;
   modular::daw::TrackView bass;
   bass.id = 4;
@@ -350,6 +351,18 @@ TEST_CASE("every lane a track has is shown under it, unless its lanes are folded
   CHECK(daw_gui::shownLanes(view, {4}) == Shown{{}, {1}});
   CHECK(daw_gui::shownLanes(view, {4, 8}) == Shown{{}, {}});
   CHECK(daw_gui::shownLanes(ViewData{}, {}).empty());
+
+  // A control with an LFO has its row too, with a lane or without, where its curve
+  // is drawn; a follower or a controller alone gives none.
+  modular::daw::ModulatorView lfo;
+  lfo.kind = "lfo";
+  modular::daw::ModulatorView follower;
+  follower.kind = "follower";
+  view.tracks[0].controls[1].modulators = {lfo};
+  view.tracks[1].controls[0].modulators = {follower};
+  view.tracks[1].controls[1].modulators = {follower, lfo};
+  CHECK(daw_gui::shownLanes(view, {}) == Shown{{0, 1, 2}, {1}});
+  CHECK(daw_gui::shownLanes(view, {4}) == Shown{{}, {1}});
 }
 
 TEST_CASE("a track's lanes take rows under it, and the rows after move down") {

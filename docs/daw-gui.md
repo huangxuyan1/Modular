@@ -14,13 +14,15 @@ skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the m
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
 the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window), 16
 (the replay of them all), 19 and 24 (a value typed into a modulator's slider or a
-fader) and 20 (points by a double click, no rows for an instrument's own controllers).
+fader), 20 (points by a double click, no rows for an instrument's own controllers) and
+22 (an LFO's settings and its curve on its control's row).
 The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
 renames, reorders, resounds and removes tracks, makes, imports, moves, trims, splits,
 copies, renames and removes clips by mouse, writes and edits notes in the piano roll and
 a clip's pedal and other controllers in the lane under it, undoes and redoes, sets each
 track's volume, pan, mute and solo with meters to watch, draws a lane for any of a
-track's controls, adds, shapes and removes its modulators, its faders moving with their
+track's controls, adds, shapes and removes its modulators, draws the curve an LFO makes
+of its control along the song, its faders moving with their
 lanes as the song plays, sets, moves and removes time signatures under the ruler, its
 bars following them everywhere, and draws the tempo in a lane below them. The spec's
 claim, that the window drives the DAW system through command text alone and holds
@@ -148,8 +150,8 @@ The arrangement draws from the view data alone:
   missing, is marked: its name reads `! Bass` and the problem's text, which names the
   missing file, stands in place of the instrument, with `(+N more)` when there are
   others. Along the header's foot are the track's [mixer controls](#the-mixer). Under a
-  track's row, a row for each of its [lanes](#lanes) and a shorter one for each of its
-  [modulators](#modulators);
+  track's row, a row for each of its [lanes](#lanes) and for each control with an
+  [LFO](#an-lfos-curve), and a shorter one for each of its [modulators](#modulators);
 - the **bar ruler** along the top, its bars through the
   [time signatures](daw.md#time-signatures): a line and a number for each bar, or for
   every second or fourth bar of a signature when they would crowd, counted from the
@@ -422,7 +424,10 @@ controls, so a lane is shown exactly when it exists, from the view data alone
 ([daw.md](daw.md#lanes)). A lane's header names its control as commands name it
 (`volume`, `pan.mod1.rate`); beside it, the lane's line runs across the timeline, with a
 square at each point and, on a curve, a ring in the middle of its segment, the curve's
-handle. A track with a row under it, a lane's or a [modulator's](#modulators), has an
+handle. A control with an LFO has a row in the same place whether it has a lane or
+not, and the curve the LFO makes of it is drawn over it ([An LFO's
+curve](#an-lfos-curve)). A track with a row under it, a lane's, a control's or a
+[modulator's](#modulators), has an
 arrow at the end of its name: clicked, it folds their rows away and shows them again.
 Folding is where the user is looking: it sends nothing, is not saved, and the lanes,
 folded or not, play as they are.
@@ -511,17 +516,23 @@ table later needs no window code. Solo is no control and has no menu.
 
 Every modulator added to a track's controls is shown under it, a row each, from the view
 data alone ([daw.md](daw.md#modulators)): a control's modulators in a row each under its
-lane, or, for a control with no lane, where its lane would be, so the rows under a track
-follow the order of its controls, a control's lane before its modulators. A modulator's
-row is one control tall, shorter than a lane's. Its header names the modulator as
+row, its lane's or, for a control with an LFO and no lane, the row the LFO gives it
+([An LFO's curve](#an-lfos-curve)), or, for a control with neither, where its lane
+would be, so the rows under a track follow the order of its controls, a control's row
+before its modulators. A modulator's row is one control tall, shorter than a lane's. Its header names the modulator as
 commands name it, `pan.mod1`, and, fainter, its kind: `LFO`, `follower`, or the
 controller a controller modulation follows, `cc64 sustain`. Along the row, from the left
 of the timeline, are its controls:
 
 - its **depth**, a slider reading `depth 0.5`, in the units of the control it
   modulates (`depth -6 dB` on a volume), for every kind;
-- an LFO's **rate**, `rate 0.25 per beat`, and its **wave**, a list of **Sine**,
-  **Triangle**, **Square**, **Rising saw** and **Falling saw**;
+- an LFO's **rate**, `rate 0.25 per length`, the cycles in each of its lengths; its
+  **wave**, a list of **Sine**, **Triangle**, **Square**, **Rising saw** and **Falling
+  saw**; its unit, a list of **Beats**, where its length follows the beat, and
+  **Time**, where it keeps its own time; its **length**, read as `mod length` writes
+  it, `length 1/2.` for a dotted half beat or `length 350ms`; and its **phase**,
+  `phase 90 degrees`. So all an LFO's settings sit in its row, under the row where its
+  curve is drawn;
 - a follower's **attack** and **release**, `attack 10 ms`, `release 150 ms`.
 
 The seven controller modulations a soundfont track is built with, which carry its clips'
@@ -550,6 +561,9 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 | A depth or a rate pressed, dragged and let go | `gesture mod-<track>-<n> set #<track> <control>.mod<m>.depth\|rate <value>`, each time it moves |
 | A depth or a rate double-clicked and a number typed | `set #<track> <control>.mod<m>.depth\|rate <number>` |
 | A wave chosen from an LFO's list | `mod wave #<track> <control> <m> <wave>` |
+| **Beats** or **Time** chosen from an LFO's unit | `mod length #<track> <control> <m> <length>`, its length as long in the other unit |
+| An LFO's length or phase pressed, dragged and let go | `gesture mod-<track>-<n> mod length\|phase #<track> <control> <m> <length\|degrees>`, each time it moves |
+| An LFO's length or phase double-clicked and typed | `mod length\|phase #<track> <control> <m> <typed>` |
 | A follower's attack or release pressed, dragged and let go | `gesture mod-<track>-<n> mod attack\|release #<track> <control> <m> <milliseconds>`, each time it moves |
 | A follower's attack or release double-clicked and a number typed | `mod attack\|release #<track> <control> <m> <number>` |
 | **Remove** in a modulator's menu | `mod remove #<track> <control> <m>` |
@@ -559,25 +573,32 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   let go sent last, so one `undo` takes the whole drag back. As with a fader, a press
   alone moves nothing and sends nothing until the pointer has moved 6 pixels. Let go, a
   slider shows the value let go until the project has been read after its line, and a
-  wave chosen shows that wave meanwhile.
-- **A number typed.** A double click on a slider, a depth, a rate, an attack or a
-  release, opens it for typing, as it does [a fader](#the-mixer), with the number it
-  reads selected, and changes nothing by itself. Enter, or a click elsewhere, sends what
+  wave or a unit chosen shows that wave or unit meanwhile.
+- **A number typed.** A double click on a slider, a depth, a rate, an attack, a
+  release, an LFO's length or its phase, opens it for typing, as it does
+  [a fader](#the-mixer), with the number it reads selected, and changes nothing by
+  itself. Enter, or a click elsewhere, sends what
   was typed as it was typed, without the spaces around it, in one line, so a pitch
   bend's depth goes back to exactly `8192`; a number out of range, or what is no number,
   such as `0,5`, is the session's `error:` and changes nothing. Escape, a field left as
   it opened and an empty one send nothing, as does a slider that leaves the view while
   it is open. Until its line has run the slider reads the number typed. Typed over a
   lane that plays, it overrides the lane, as any hand does. A fader or another slider
-  pressed to end the typing stays where it is, as [there](#the-mixer).
+  pressed to end the typing stays where it is, as [there](#the-mixer). An LFO's length
+  takes what `mod length` takes, `1/2.`, `16t` or `350ms`, and in time a plain number
+  is milliseconds: `350` typed sends `350ms`.
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
   typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
-  of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
+  of a pan. A rate runs from 1/64 to 16 cycles a length and a follower's time from 0 to
   10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
-  no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
-  drag's alone. A slider nobody drags reads the value the project holds, its lane's while
+  no finer than a thousandth; the ends are sent exactly, `0.015625`. An LFO's length in
+  beats steps through the musician's lengths, shortest first, from a triplet eighth
+  (`1/8t`) to a dotted sixteen beats (`16.`), on a logarithmic scale, so dragged right a
+  sway gets slower; in time it runs from 10 to 60000 milliseconds on a logarithmic
+  scale, by three significant figures. Its phase runs from 0 to 360 by whole degrees.
+  Those steps are the drag's alone. A slider nobody drags reads the value the project holds, its lane's while
   the lane plays, to six significant figures and no finer than a millionth, with a whole
   number in full: a pitch bend's depth of 8192 reads `depth 8192`, though its slider
   sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
@@ -586,14 +607,74 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at
-  the playhead while that lane plays. A follower's attack and release are settings, not
-  controls; the right button on them opens the modulator's menu.
+  the playhead while that lane plays. A follower's attack and release and an LFO's
+  unit, length and phase are settings, not controls; the right button on them opens the
+  modulator's menu.
+- **Beats or time.** Choosing the other unit keeps the length as long as it is at the
+  tempo where the playhead stands: a beat at 128 beats a minute is 468.75 milliseconds,
+  sent to three figures, `469ms`; back in beats, the listed length nearest as long on
+  the length's slider, `350ms` at 128 becoming `1/2.`. With no tempo, 120 beats a
+  minute stands in. One choice is one line, so one step of undo.
 - **Refusals.** A modulator the session refuses, such as a follower on an instrument's
   control or on the depth of a modulator of one, which would hear what it moves, shows
   its `error:` in the console and the status line and changes nothing.
 - **Undo.** Each gesture is one line or one drag under one key, so Ctrl+Z, **Undo** or a
   typed `undo` takes back one gesture at a time: a modulator added, a drag, a wave, a
-  removal, which also brings back the lane of its depth that it took with it.
+  unit, a removal, which also brings back the lane of its depth that it took with it.
+
+#### An LFO's curve
+
+A control with an LFO has a row under its track whether it has a lane or not, a lane's
+row tall, where its lane would be (automation ticket 22). With a lane, it is the lane's
+row; without one, its header names the control and says `no lane`. Where no lane's line
+plays, without a lane or with one a hand overrides, the row draws the control's hand-set
+value as a flat line in the lanes' colour, the value the curve swings around. Over it, in
+a colour of its own, is the curve: the value the control takes along the song with its
+LFOs, as heard when the song plays from bar 1. The right button on the row of a control
+with no lane opens the control's menu, which adds a lane; a press on it does nothing
+else, since it has no points. Removing the control's last LFO takes the row away with
+the curve, unless the control has a lane.
+
+- **Worked out from the view data alone,** as a lane's line is (`lfoCurve()`, in
+  `apps/daw_gui/LfoCurve.h`): at each beat, the control's value without its LFOs, its
+  lane's while the lane plays and its hand-set value while it has none or a hand
+  overrides it, plus each LFO's depth times its signal, held to the control's range as
+  the node that reads it holds it. The signal is the LFO node's own formula
+  ([node-io.md](node-io.md#modulator-nodes)), which the view data gives the window as
+  `lfoSignalAt()`; its place in its wave is the sum, from bar 1, of its speed, the rate
+  over the length, times the beats that pass, or in time the seconds that pass, read
+  from the tempo and the tempo lane as a bounce plays them (`secondsAt()`). With a rate
+  that never moves that is the beats, or the seconds, times the speed, exactly the
+  formula node-io.md gives; with a rate that moves, it is what is heard from bar 1, to
+  within the steps the window sums it in, not
+  what Play at a later bar starts from ([daw.md](daw.md#modulators) says how those
+  differ). A depth and a rate are worked out the same way: their lanes, and LFOs on
+  them, swelling the swing or speeding the wave, are in the curve.
+- **Not drawn ahead.** A follower moves its control by what is heard and a controller
+  modulation by what the clips send, so neither is in the curve, on the control or on
+  an LFO's depth or rate: the curve is what the LFOs make of the control. Each keeps its
+  row and the shaded range on its control's fader and sliders
+  ([below](#controls-that-move-with-their-lanes)).
+- **Several LFOs on one control** make one curve, their sum, since that is what the
+  control does; each sets its own settings in its own row under the control's row.
+- **Too fast to draw.** The curve is worked out at the edge of each column of pixels and
+  drawn as a line through them. Where a wave moves more than an eighth of its cycle
+  across a column, a line through the edges would show a false, slower wave, so that
+  column is drawn as a band, fainter, from the least to the most the curve reaches in it.
+  So a fast LFO zoomed out is a band as wide as its swing, and zoomed in it becomes a
+  line where the pixels can show its cycles. Inside a slower column the line reaches
+  the top or the foot a wave turns at, a sine's peak between two columns' edges, and a
+  square's edge is a line straight up or down.
+- **The curve follows the hand.** It is drawn from the view data as it will be once the
+  lines sent have run: while a depth, a rate, a length or a phase is dragged, or after a
+  number is typed into one, a wave or a unit chosen, or a point of the control's lane,
+  of a depth's or a rate's lane, or of the tempo lane dragged, it shows the curve the
+  line will make, from the first frame, as the slider and the lane show their own
+  value. A value out of range, such as a phase of 400 typed, which the session refuses,
+  changes nothing drawn.
+- **On the lane's scale.** The curve lies on the row's scale, the one the lane's line
+  uses; where it goes beyond it, as a depth's own curve may, it is held at the row's
+  edge.
 
 #### Controls that move with their lanes
 
@@ -1154,7 +1235,9 @@ comments are removed, a source fails on:
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
   `ControllerView`, `OtherView`, `ProblemView`, `TransportView`, `ControlView`,
   `ModulatorView`, `SignatureView`, `LaneView`, `LanePointView`), `idText`, `kindWord`
-  and a lane's value at a beat (`laneValueAt`), and the id type and no-node value its
+  a lane's value at a beat (`laneValueAt`), and an LFO's signal and the second a beat
+  is heard at, which an LFO's curve is drawn with (`lfoSignalAt`, `secondsAt`), and the
+  id type and no-node value its
   fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which takes the
   project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable

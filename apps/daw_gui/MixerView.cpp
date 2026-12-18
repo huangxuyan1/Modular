@@ -109,7 +109,8 @@ void MixerView::fader(const TrackView& track, Fader which, const Area& at,
   const std::string head = faderLine(track.id, which, "");
   double shown = volume ? track.volume : track.pan;
   if (drag_.shows(track.id, which)) shown = drag_.value();
-  else if (const auto* sent = numbers_.sent(head)) shown = sent->value;
+  else if (const auto* sent = numbers_.sent(head); sent && sent->value)
+    shown = *sent->value;
   else if (control) shown = shownValue(*control, playhead_).value_or(shown);
   float value = static_cast<float>(volume ? std::max(shown, kFaderFloorDecibels) : shown);
   const float low = volume ? static_cast<float>(kFaderFloorDecibels) : -1.0f;
