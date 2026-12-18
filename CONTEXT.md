@@ -347,9 +347,19 @@ moving a track's pan. How it is wired is saved; its output never is.
 _Avoid_: automation (authored and played back, where modulation is generated), CV
 
 **Modulator** (DAW):
-What makes modulation for a control: an LFO that follows the beat, an envelope follower
-on a track's own audio, or the controllers in a track's clips.
+What makes modulation for a control: an LFO that follows the beat or keeps its own
+time, an envelope follower on a track's own audio, or the controllers in a track's
+clips.
 _Avoid_: modulation source, mod
+
+**Length** (an LFO's):
+How long one cycle of an LFO takes, chosen by the user in one of two units: in beats,
+one of a musician's lengths, 1/8 to 16 beats, straight, dotted or triplet, so it stays
+on the beat through every tempo; or in milliseconds, so it keeps its own time. Its rate
+then counts cycles in each length, 1 by default. Its **phase**, 0 to 360 degrees, is
+where in the cycle the wave starts.
+_Avoid_: rate or speed for what the user chooses (a rate in cycles per beat is what a
+length replaced); period; sync and free (other instruments' words for the two units)
 
 **Controller** (DAW):
 A value a clip's MIDI sets on each channel and that holds until set again: a control

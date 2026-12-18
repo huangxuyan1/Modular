@@ -2,7 +2,7 @@
 
 **What to build:** an LFO whose speed is said as a length, in beats or in time, and whose
 wave can start anywhere in its cycle, in the node, its commands and its saved form. The
-window follows in [ticket 22](22-the-lfos-curve-and-settings.md).
+window follows in ticket 22, the LFO's curve and settings (not in the repository yet).
 
 **Musician.** I set a sway to a dotted half beat and it stays on the beat through a tempo
 change. I set another to 350 milliseconds and it keeps its own time. I turn the phase so
