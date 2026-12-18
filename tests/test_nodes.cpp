@@ -2600,7 +2600,8 @@ TEST_CASE("a loop node says the time through its tempo line, on every anchor it 
     CHECK(seen[0] == TimeRec{101, Kind::PlayFrom, 0.0, 0.0});
     CHECK(seen[1] == TimeRec{48101, Kind::Tempo, 2.0, 1.0});
     CHECK(seen[2] == TimeRec{60101, Kind::PlayFrom, 4.0, 3.0});
-    CHECK(seen[3] == TimeRec{70101, Kind::Place, std::get<2>(seen[3]), 3.0 + 10000 / 48000.0});
+    CHECK(seen[3] ==
+          TimeRec{70101, Kind::Place, std::get<2>(seen[3]), 3.0 + 10000 / 48000.0});
     CHECK(seen[4] == TimeRec{80101, Kind::PlayFrom, 2.5, 1.5});
     CHECK(seen[5] == TimeRec{104101, Kind::PlayFrom, 2.0, 1.0});
     CHECK(std::get<1>(seen[6]) == Kind::Stop);

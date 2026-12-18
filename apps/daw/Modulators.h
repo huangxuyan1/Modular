@@ -104,8 +104,8 @@ void appendModulatorControls(const Workspace& project, NodeId track,
                              const Control& control, std::vector<Control>& out);
 
 // Adds a modulator of the kind to the control, at depth 0 and, for an LFO, a
-// sine one beat long at phase 0 and rate 1, so nothing heard changes; builds the control's
-// chain first if it has none (buildChain). Through the workspace's edit calls,
+// sine one beat long at phase 0 and rate 1, so nothing heard changes; builds the
+// control's chain first if it has none (buildChain). Through the workspace's edit calls,
 // so inside a batch it is one step of undo: a structural edit. Returns its
 // number. Throws, changing nothing it has not changed through the edit calls,
 // for a control that is Absent or Unknown, with its refusal; for a follower

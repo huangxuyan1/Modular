@@ -553,8 +553,8 @@ TEST_CASE("a new LFO is one beat long at phase 0, and writes what an LFO wrote b
               [](std::uint64_t frame) { return sineAt(frame / 24000.0 * 0.25); });
 }
 
-TEST_CASE("in beats, the length is how many beats a cycle takes, and it stays on the beat "
-          "through a tempo change") {
+TEST_CASE("in beats, the length is how many beats a cycle takes, and it stays on the "
+          "beat through a tempo change") {
   // A dotted half beat, 0.75 of a beat, at 120 beats a minute and then at 90
   // from frame 30000: 24000 frames a beat, then 32000.
   constexpr std::uint64_t kChange = 30000, kLast = 70000;
@@ -608,8 +608,8 @@ TEST_CASE("in milliseconds, the length is a cycle's time, and a tempo change doe
   }
 }
 
-TEST_CASE("in milliseconds, Play at a later beat and a seek start the wave where it would "
-          "be had the song played from bar 1") {
+TEST_CASE("in milliseconds, Play at a later beat and a seek start the wave where it "
+          "would be had the song played from bar 1") {
   // 120 beats a minute: beat 32 is 16 seconds after beat 0, beat 6.5 is 3.25.
   constexpr std::uint64_t kSeek = 20011, kLast = 40000;
   const std::vector<Change> changes{

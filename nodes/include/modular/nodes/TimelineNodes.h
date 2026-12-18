@@ -1144,9 +1144,10 @@ private:
         if (step->frame >= limit) return;
         // findTempo keeps every step an edit makes from falling before its block.
         assert(step->frame >= blockStart);
-        out.push(Event::make(
-            static_cast<std::uint32_t>(step->frame - blockStart),
-            TransportAnchor{Kind::Tempo, step->beat, step->tempo, secondsAt(step->frame)}));
+        const TransportAnchor stepped{Kind::Tempo, step->beat, step->tempo,
+                                      secondsAt(step->frame)};
+        out.push(
+            Event::make(static_cast<std::uint32_t>(step->frame - blockStart), stepped));
         steps_.retempo(*step);
         diverged_ = true;
         continue;
@@ -1155,8 +1156,8 @@ private:
       const double tempo = tempoFrom(start_, steps_.anchor().tempo);
       clock_frame_ = wrap;
       clock_seconds_ = wrapSeconds();
-      out.push(Event::make(static_cast<std::uint32_t>(wrap - blockStart),
-                           TransportAnchor{Kind::PlayFrom, start_, tempo, clock_seconds_}));
+      const TransportAnchor wrapped{Kind::PlayFrom, start_, tempo, clock_seconds_};
+      out.push(Event::make(static_cast<std::uint32_t>(wrap - blockStart), wrapped));
       steps_.start({wrap, start_, tempo});
       from_wrap_ = true;
       wrap_frame_ = wrap;
@@ -1174,8 +1175,8 @@ private:
   }
   // The time at a stream frame, from the last play-from.
   double secondsAt(std::uint64_t frame) const {
-    return clock_seconds_ +
-           (static_cast<double>(frame) - static_cast<double>(clock_frame_)) / sample_rate_;
+    const double after = static_cast<double>(frame) - static_cast<double>(clock_frame_);
+    return clock_seconds_ + after / sample_rate_;
   }
   // The time at the range's start, worked out again only when the start, the
   // line, its switch or the timer's tempo changed: a wrap sends it each pass.

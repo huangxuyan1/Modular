@@ -274,8 +274,8 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   CHECK(song.run("controls Keys") ==
         "volume: 0 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms\n"
         "volume.mod1.depth: 0 dB, lane none, modulators none\n"
-        "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees, mod2 follower attack 10 ms "
-        "release 150 ms\n"
+        "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees, "
+        "mod2 follower attack 10 ms release 150 ms\n"
         "pan.mod1.depth: 0, lane none, modulators none\n"
         "pan.mod1.rate: 1 per length, lane none, modulators none\n"
         "pan.mod2.depth: 0, lane none, modulators none\n"
@@ -501,10 +501,12 @@ TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, an
   CHECK(song.keys() != stepping);
   CHECK(song.run("controls Keys").find(
             "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees\n"
-            "pan.mod1.depth: 0.5, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees\n"
+            "pan.mod1.depth: 0.5, lane none, modulators mod1 lfo sine length 1 beat "
+            "phase 0 degrees\n"
             "pan.mod1.depth.mod1.depth: 0.5, lane none, modulators none\n"
             "pan.mod1.depth.mod1.rate: 1 per length, lane none, modulators none\n"
-            "pan.mod1.rate: 1 per length, lane none, modulators mod1 lfo square length 1 beat phase 0 degrees\n"
+            "pan.mod1.rate: 1 per length, lane none, modulators mod1 lfo square length 1 "
+            "beat phase 0 degrees\n"
             "pan.mod1.rate.mod1.depth: 0.5 per length, lane none, modulators none\n"
             "pan.mod1.rate.mod1.rate: 0.25 per length, lane none, modulators none\n") !=
         std::string::npos);
@@ -537,7 +539,8 @@ TEST_CASE("a modulator's depth and rate take lanes through the same commands, a 
   CHECK(song.refused("point add Keys pan.mod1.rate 3 17") ==
         "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n");
   CHECK(song.run("controls Keys").find(
-            "pan: 0, lane none, modulators mod1 lfo square length 1 beat phase 0 degrees\n"
+            "pan: 0, lane none, modulators mod1 lfo square length 1 beat phase 0 "
+            "degrees\n"
             "pan.mod1.depth: 0, lane on with 2 points, modulators none\n"
             "pan.mod1.rate: 1 per length, lane on with 2 points, modulators none\n") !=
         std::string::npos);
@@ -875,7 +878,9 @@ TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by so
         "error: control: Keys has no control named pan.mod1.depth\n");
   CHECK(daw::projectSnapshot(project) == before);
   CHECK(song.run("undo") == "undid tool\n");
-  CHECK(song.run("controls Keys").find("pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees\n") !=
+  CHECK(song.run("controls Keys")
+            .find("pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 "
+                  "degrees\n") !=
         std::string::npos);
 }
 
@@ -1278,14 +1283,15 @@ TEST_CASE("mod length sets an LFO's length in beats or in milliseconds and mod p
   CHECK(song.run("mod length Keys pan 1 1/2.") == "Keys pan.mod1 length 1/2. beat\n");
   CHECK(song.run("mod phase Keys pan 1 270") == "Keys pan.mod1 phase 270 degrees\n");
   CHECK(song.run("controls Keys")
-            .find("pan: 0, lane none, modulators mod1 lfo sine length 1/2. beat phase 270 "
-                  "degrees\n"
+            .find("pan: 0, lane none, modulators mod1 lfo sine length 1/2. beat phase "
+                  "270 degrees\n"
                   "pan.mod1.depth: 0, lane none, modulators none\n"
                   "pan.mod1.rate: 1 per length, lane none, modulators none\n") !=
         std::string::npos);
   CHECK(song.run("view").find(
             "    modulator number 1 kind lfo wave sine depth \"pan.mod1.depth\" "
-            "rate \"pan.mod1.rate\" length \"1/2.\" unit beats amount 0.75 phase 270\n") !=
+            "rate \"pan.mod1.rate\" length \"1/2.\" unit beats amount 0.75 phase "
+            "270\n") !=
         std::string::npos);
   auto lfo = modulatorOf(song.session, "pan", 1);
   CHECK(lfo.lengthUnit == "beats");
@@ -1297,8 +1303,8 @@ TEST_CASE("mod length sets an LFO's length in beats or in milliseconds and mod p
   CHECK(song.run("controls Keys")
             .find("modulators mod1 lfo sine length 350 ms phase 270 degrees\n") !=
         std::string::npos);
-  CHECK(song.run("view").find("rate \"pan.mod1.rate\" length \"350ms\" unit ms amount 350 "
-                              "phase 270\n") != std::string::npos);
+  CHECK(song.run("view").find("rate \"pan.mod1.rate\" length \"350ms\" unit ms "
+                              "amount 350 phase 270\n") != std::string::npos);
   lfo = modulatorOf(song.session, "pan", 1);
   CHECK(lfo.lengthUnit == "ms");
   CHECK(lfo.length == 350.0);
@@ -1351,7 +1357,8 @@ TEST_CASE("mod length and mod phase refuse what they cannot do and change nothin
        "error: usage: mod length <track> <control> <modulator> <length>\n"},
       {"mod length Drums pan 1 1", "error: track: no track named Drums\n"},
       {"mod length Keys tilt 1 1", "error: control: Keys has no control named tilt\n"},
-      {"mod length Keys pan one 1", "error: mod: a modulator is a number such as 2: one\n"},
+      {"mod length Keys pan one 1",
+       "error: mod: a modulator is a number such as 2: one\n"},
       {"mod length Keys pan 4 1", "error: mod: Keys pan has no modulator 4\n"},
       {"mod length Keys pan 2 1",
        "error: mod: Keys pan.mod2 is a follower, which has no length\n"},
@@ -1370,7 +1377,8 @@ TEST_CASE("mod length and mod phase refuse what they cannot do and change nothin
         "350MS", "350 ms", "9ms", "9.99ms", "60001ms", "1e3ms", "-5ms", "+5ms", "nanms",
         "infms", "ms", ".5ms", "350ms ", "beats"})
     if (std::string(word).find(' ') == std::string::npos)
-      refused.push_back({"mod length Keys pan 1 " + std::string(word), lengths + word + '\n'});
+      refused.push_back(
+          {"mod length Keys pan 1 " + std::string(word), lengths + word + '\n'});
   for (const char* degrees : {"-1", "360.5", "nan", "inf", "1e2", "+5", "90deg", ".5"})
     refused.push_back({"mod phase Keys pan 1 " + std::string(degrees),
                        std::string("error: mod: a phase is from 0 to 360 degrees: ") +
@@ -1394,8 +1402,9 @@ TEST_CASE("undo and redo take mod length and mod phase back and make them again"
   std::vector<std::string> views{song.run("view")};
   std::vector<std::string> snapshots{daw::projectSnapshot(song.project())};
   const std::vector<std::string> commands{
-      "mod length Keys pan 1 1/2.", "mod phase Keys pan 1 90", "mod length Keys pan 1 350ms",
-      "mod length Keys pan 1 2t", "mod phase Keys pan 1 0"};
+      "mod length Keys pan 1 1/2.", "mod phase Keys pan 1 90",
+      "mod length Keys pan 1 350ms", "mod length Keys pan 1 2t",
+      "mod phase Keys pan 1 0"};
   for (const auto& command : commands) {
     song.run(command);
     views.push_back(song.run("view"));
@@ -1414,8 +1423,9 @@ TEST_CASE("undo and redo take mod length and mod phase back and make them again"
   }
 }
 
-TEST_CASE("an LFO in beats stays on the beat through a tempo lane, and one in milliseconds "
-          "keeps its own time, each heard on the grid frames its place works out to") {
+TEST_CASE("an LFO in beats stays on the beat through a tempo lane, and one in "
+          "milliseconds keeps its own time, each heard on the grid frames its place "
+          "works out to") {
   // A tempo lane held at 150 to bar 2, beat 4, then at 100: 19200 frames a
   // beat, then 28800 from frame 76800.
   const auto beatAt = [](std::uint64_t frame) {
@@ -1432,7 +1442,8 @@ TEST_CASE("an LFO in beats stays on the beat through a tempo lane, and one in mi
   // rounding would pick the frame.
   const std::vector<Case> cases{
       // A dotted half beat: a cycle every 0.75 beats, whatever the tempo.
-      {"1/2.", "10", [&](std::uint64_t g) { return high(beatAt(g) / 0.75 + 10.0 / 360); }},
+      {"1/2.", "10",
+       [&](std::uint64_t g) { return high(beatAt(g) / 0.75 + 10.0 / 360); }},
       // A triplet beat, more than a quarter turn on.
       {"1t", "100",
        [&](std::uint64_t g) { return high(beatAt(g) / (2.0 / 3) + 100.0 / 360); }},
@@ -1515,7 +1526,8 @@ TEST_CASE("the song bounces the same bytes at every block size with LFOs in beat
            "mod phase Keys pan 1 33.5", "mod add Keys volume lfo",
            "set Keys volume.mod1.depth -12", "mod length Keys volume 1 350ms",
            "mod phase Keys volume 1 270", "mod add Keys pan.mod1.rate lfo",
-           "set Keys pan.mod1.rate.mod1.depth 0.5", "mod length Keys pan.mod1.rate 1 123ms",
+           "set Keys pan.mod1.rate.mod1.depth 0.5",
+           "mod length Keys pan.mod1.rate 1 123ms",
            "mod add Bass mute lfo", "mod wave Bass mute 1 square",
            "set Bass mute.mod1.depth 1", "mod length Bass mute 1 2."})
     song.run(command);
@@ -1573,11 +1585,12 @@ TEST_CASE("a project saved before an LFO had a length opens with each LFO one be
   runOk(session, "save");
   const auto saved = folder.read("project.modular");
   const std::string text(saved.begin(), saved.end());
-  CHECK(text.find("\"modular.lfo/2\"\nSETTINGS \"square ms 350 0\"") != std::string::npos);
+  CHECK(text.find("\"modular.lfo/2\"\nSETTINGS \"square ms 350 0\"") !=
+        std::string::npos);
 }
 
-TEST_CASE("mod length and mod phase while playing are value changes: they build no Engine, "
-          "and are heard from the next block") {
+TEST_CASE("mod length and mod phase while playing are value changes: they build no "
+          "Engine, and are heard from the next block") {
   const auto play = [](bool change) {
     Song song("150", 8);
     song.run("mod add Keys pan lfo");

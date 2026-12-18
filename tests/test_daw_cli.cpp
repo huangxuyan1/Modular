@@ -372,7 +372,8 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                      "    lane state overridden floor -1\n") != std::string::npos);
   // Pan's modulator follows its lane, and its own controls follow it.
   CHECK(printed.find("    modulator number 1 kind lfo wave square "
-                     "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\" length \"1\" unit beats amount 1 phase 0\n"
+                     "depth \"pan.mod1.depth\" rate \"pan.mod1.rate\" "
+                     "length \"1\" unit beats amount 1 phase 0\n"
                      "  control name \"pan.mod1.depth\" units \"\" value 0.25"
                      " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n") !=
         std::string::npos);
@@ -380,7 +381,8 @@ TEST_CASE("the view data a script prints is printed again, byte for byte, by a f
                      " low 0.015625 high 16\n"
                      "    modulator number 1 kind lfo wave sine "
                      "depth \"pan.mod1.rate.mod1.depth\" "
-                     "rate \"pan.mod1.rate.mod1.rate\" length \"1\" unit beats amount 1 phase 0\n") != std::string::npos);
+                     "rate \"pan.mod1.rate.mod1.rate\" "
+                     "length \"1\" unit beats amount 1 phase 0\n") != std::string::npos);
   CHECK(printed.find("    modulator number 1 kind follower attack 10 release 150 "
                      "depth \"volume.mod1.depth\"\n"
                      "  control name \"volume.mod1.depth\" units \"dB\" value -4.5"

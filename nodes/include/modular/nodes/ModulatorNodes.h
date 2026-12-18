@@ -17,9 +17,9 @@
 #include "TransportFollower.h"
 
 // Nodes that move a value by themselves: an LFO that follows the beat or the
-// time, and an envelope follower that hears audio. An app wires one's output into whatever
-// value it moves, such as one input of a sum after a value source; nothing here
-// knows who reads it or why.
+// time, and an envelope follower that hears audio. An app wires one's output
+// into whatever value it moves, such as one input of a sum after a value
+// source; nothing here knows who reads it or why.
 //
 // Each follows the anchors on a transport input with a TransportFollower, as a
 // clip does, and its output is its signal times its `depth`, a value input.
@@ -155,7 +155,8 @@ public:
     if (length.unit == Length::Unit::Beats)
       return length.amount >= kShortestBeats && length.amount <= kLongestBeats;
     return length.unit == Length::Unit::Milliseconds &&
-           length.amount >= kShortestMilliseconds && length.amount <= kLongestMilliseconds;
+           length.amount >= kShortestMilliseconds &&
+           length.amount <= kLongestMilliseconds;
   }
   // Whether it takes a phase: from 0 to kWholeTurn degrees.
   static bool validPhase(double degrees) {
