@@ -613,6 +613,8 @@ void Window::drawArrangement() {
     drawTrack(draw, arrangement_, row, track, look);
   }
   lanes_.draw(draw, arrangement_);
+  // Over a control's row, the curve its LFOs make of it.
+  modulators_.drawCurves(draw, arrangement_, lanes_.drag());
   modulators_.draw(draw, arrangement_);
   // Where a dragged header would land: a line on the far edge of the row it
   // is over, as seen from where it came.

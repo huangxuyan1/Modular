@@ -73,9 +73,7 @@ void NumberField::finish() {
   if (!done.edited || typed.empty() || console_.busy()) return;
   const std::string word = done.line.word ? done.line.word(typed) : typed;
   console_.send(done.line.head + word);
-  // Only a number is shown in its place: a slider's text is the toolkit's format.
-  if (const auto number = numberIn(word))
-    sent_ = Sent{done.line.head, word, *number};
+  sent_ = Sent{done.line.head, word, numberIn(word)};
 }
 
 } // namespace daw_gui

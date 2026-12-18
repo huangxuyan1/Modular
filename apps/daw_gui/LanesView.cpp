@@ -230,16 +230,49 @@ void LanesView::draw(ImDrawList* draw, const ArrangementView& arrangement) {
   const ArrangementFrame& frame = arrangement.frame;
   for (std::size_t row = 0; row < arrangement.laneRows.size(); ++row) {
     for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
-      const auto shown = shownLane(arrangement, row, lane);
-      if (!shown) continue;
-      const Area& strip = shown->row;
+      const Area strip = laneRowArea(arrangement, row, lane);
       if (strip.y + strip.height < frame.lanes.y ||
           strip.y > frame.lanes.y + frame.lanes.height)
         continue;
       const Area header{frame.headers.x, strip.y, frame.headers.width, strip.height};
-      drawLane(draw, *shown, header, frame.lanes);
+      if (const auto shown = shownLane(arrangement, row, lane))
+        drawLane(draw, *shown, header, frame.lanes);
+      else if (const ControlView* control = rowControl(arrangement, row, lane))
+        drawControlRow(draw, *control, strip, header, frame.lanes);
     }
   }
+}
+
+const ControlView* LanesView::rowControl(const ArrangementView& arrangement,
+                                         std::size_t row, std::size_t lane) const {
+  const ViewData& view = console_.view();
+  if (row >= view.tracks.size() || row >= arrangement.laneRows.size() ||
+      lane >= arrangement.laneRows[row].size())
+    return nullptr;
+  const TrackView& track = view.tracks[row];
+  const std::size_t index = arrangement.laneRows[row][lane];
+  return index < track.controls.size() ? &track.controls[index] : nullptr;
+}
+
+void LanesView::drawControlRow(ImDrawList* draw, const ControlView& control,
+                               const Area& strip, const Area& header,
+                               const Area& visible) const {
+  const float foot = header.y + header.height;
+  draw->AddRectFilled(topLeft(header), bottomRight(header),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade));
+  draw->AddLine({header.x, foot}, {strip.x + strip.width, foot},
+                ImGui::GetColorU32(ImGuiCol_Separator));
+  label(header, control.name, ImGui::GetColorU32(ImGuiCol_Text));
+  label(header, "no lane", ImGui::GetColorU32(ImGuiCol_TextDisabled),
+        ImGui::GetTextLineHeightWithSpacing());
+  // Its hand-set value along the song, where a lane's line would be.
+  draw->PushClipRect(topLeft(visible), bottomRight(visible), true);
+  draw->AddRectFilled(topLeft(strip), bottomRight(strip), kLaneGroundColour);
+  if (control.value) {
+    const float y = valueY(laneScale(control), strip, *control.value);
+    draw->AddLine({strip.x, y}, {strip.x + strip.width, y}, kLaneColour, 1.5f);
+  }
+  draw->PopClipRect();
 }
 
 void LanesView::drawTempo(ImDrawList* draw, const ArrangementView& arrangement) {
@@ -295,7 +328,15 @@ void LanesView::release() {
 void LanesView::rightClick(const ArrangementView& arrangement, const Hit& hit, float x,
                            float y) {
   const auto shown = shownAt(arrangement, hit);
-  if (!shown) return;
+  if (!shown) {
+    // A control's row without a lane: the control's menu, which adds one.
+    const bool row =
+        hit.kind == Hit::Kind::Automation || hit.kind == Hit::Kind::AutomationHeader;
+    if (row && hit.track < console_.view().tracks.size())
+      if (const ControlView* control = rowControl(arrangement, hit.track, hit.laneRow))
+        openControlMenu({console_.view().tracks[hit.track].id, control->name});
+    return;
+  }
   const bool header =
       hit.kind == Hit::Kind::AutomationHeader || hit.kind == Hit::Kind::TempoHeader;
   if (header) openControlMenu(shown->key);

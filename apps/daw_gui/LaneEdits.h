@@ -87,9 +87,10 @@ std::vector<ControlItem> laneItems(const LaneKey& key, const modular::daw::LaneV
 // "Re-enable all" has one to enable.
 bool anyOverridden(const modular::daw::ViewData& view);
 
-// The lanes shown under each track (ArrangementView::lanes): every lane each
-// has, by the index of its control, in the order of its controls; none for a
-// track whose id is in `folded`.
+// The controls' rows shown under each track (ArrangementView::laneRows): every
+// control with a lane or an LFO, whose row draws the curve the LFO makes of it
+// (LfoCurve.h), by the index of the control, in the order of the controls; none
+// for a track whose id is in `folded`.
 std::vector<std::vector<std::size_t>> shownLanes(const modular::daw::ViewData& view,
                                                  const std::set<modular::NodeId>& folded);
 

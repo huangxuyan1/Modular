@@ -15,7 +15,8 @@ struct ImDrawList;
 // The lanes' drawing code: each control's lane in a row under its track, its
 // header with the control's name and, while a hand overrides it, a way to
 // re-enable it; its line and points drawn from the view data, dimmed while
-// overridden; a track's fold button; the gestures on a lane's points; and the
+// overridden; the row of a control with an LFO and no lane, its hand-set value
+// along it; a track's fold button; the gestures on a lane's points; and the
 // menus: a control's, wherever it opens, and a point's, which shapes the
 // segment leaving it. It changes the project only by lines handed to the
 // console, one a gesture.
@@ -43,8 +44,9 @@ public:
   // arrangement is drawn in, before its own item, so the pointer finds them
   // first.
   void drawButtons(const ArrangementView& arrangement);
-  // The lanes' rows: their headers, their lines and their points, a drag's
-  // preview in place of what it changes.
+  // The controls' rows: a lane's header, line and points, a drag's preview in place
+  // of what it changes; and a control's with no lane, its name, "no lane" and its
+  // hand-set value, where its LFO's curve is drawn (ModulatorsView).
   void draw(ImDrawList* draw, const ArrangementView& arrangement);
   // The tempo lane under the signature lane, while the song has one, drawn as
   // a lane's row with its name, `tempo`, and the tempos at its top and foot
@@ -68,7 +70,8 @@ public:
   void cancel() { drag_.cancel(); }
   // The right button on a lane's row, or the tempo lane: on a point it removes
   // the point; on a segment it opens the point's menu; anywhere else, and on the
-  // lane's header or the tempo lane's name, it opens its control's menu.
+  // lane's header or the tempo lane's name, it opens its control's menu, as it
+  // does anywhere on the row of a control with no lane.
   void rightClick(const ArrangementView& arrangement, const Hit& hit, float x, float y);
   // The same on a lane the caller shows.
   void rightClick(const ShownLane& lane, float x, float y);
@@ -113,6 +116,13 @@ private:
   // The lane in the `lane`th row under the track in `row`, as shown now.
   std::optional<ShownLane> shownLane(const ArrangementView& arrangement, std::size_t row,
                                      std::size_t lane) const;
+  // The control whose row that is, lane or none, if the view still has it.
+  const modular::daw::ControlView* rowControl(const ArrangementView& arrangement,
+                                              std::size_t row, std::size_t lane) const;
+  // The row of a control with no lane: its header and its hand-set value along
+  // `strip`, clipped to `visible`.
+  void drawControlRow(ImDrawList* draw, const modular::daw::ControlView& control,
+                      const Area& strip, const Area& header, const Area& visible) const;
   // The items of the control's menu (controlItems()), each sending its line.
   void menuItems(const LaneKey& control);
   bool send(const std::string& line);

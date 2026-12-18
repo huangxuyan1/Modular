@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
+#include "LfoCurve.h"
 #include "Numbers.h"
+#include "TempoEdits.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -20,6 +23,15 @@ using modular::daw::ViewData;
 // The band of a control's modulation range across its slider, in the lanes'
 // colour.
 constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
+// An LFO's curve over its control's row, and the band a wave too fast for the
+// columns sweeps in each.
+constexpr ImU32 kCurveColour = IM_COL32(110, 200, 240, 255);
+constexpr ImU32 kSweepColour = IM_COL32(110, 200, 240, 90);
+// The tempo an LFO's unit is switched at where the song has none.
+constexpr double kDefaultTempo = 120.0;
+// An LFO's units as its list names them.
+constexpr const char* kBeatsLabel = "Beats";
+constexpr const char* kTimeLabel = "Time";
 // A modulator's header is drawn this much fainter than a track's.
 constexpr float kHeaderShade = 0.4f;
 
@@ -50,6 +62,53 @@ bool within(const Area& box, const Area& area) {
 // How far in from its ends a slider's run starts: the toolkit's grab padding
 // and half its grab.
 float sliderInset() { return 2.0f + ImGui::GetStyle().GrabMinSize / 2; }
+
+// The line a length typed into an LFO's length goes out with: in time, a plain
+// number is milliseconds; anything else as typed.
+std::string typedLength(bool milliseconds, const std::string& text) {
+  if (milliseconds && numberIn(text)) return text + "ms";
+  return text;
+}
+
+// A control's curve over its row, a column a pixel wide each: a line through the
+// columns' edges, and where a wave is too fast for that, the band it sweeps in the
+// column.
+void drawCurve(ImDrawList* draw, const ViewData& timing, const TrackView& track,
+               const ControlView& control, const LaneScale& scale, const Area& row,
+               const Timeline& timeline) {
+  const float left = std::floor(row.x);
+  const float right = row.x + row.width;
+  if (!(right > left)) return;
+  const auto count = static_cast<std::size_t>(std::ceil(right - left));
+  const CurveColumns columns{timeline.beat(left), 1.0 / timeline.pixelsPerBeat, count};
+  const auto curve = lfoCurve(timing, track, control, columns);
+  if (curve.empty()) return;
+  const auto spot = [&](std::size_t i) {
+    return ImVec2(left + static_cast<float>(i), valueY(scale, row, curve[i].value));
+  };
+  std::vector<ImVec2> line;
+  const auto flush = [&] {
+    if (line.size() > 1)
+      draw->AddPolyline(line.data(), static_cast<int>(line.size()), kCurveColour, 1.5f);
+    line.clear();
+  };
+  for (std::size_t i = 0; i + 1 < curve.size(); ++i) {
+    if (!curve[i].fast) {
+      if (line.empty()) line.push_back(spot(i));
+      line.push_back(spot(i + 1));
+      continue;
+    }
+    if (!line.empty()) {
+      line.push_back(spot(i));
+      flush();
+    }
+    const float x = left + static_cast<float>(i);
+    const float top = valueY(scale, row, curve[i].reach.high);
+    const float foot = std::max(valueY(scale, row, curve[i].reach.low), top + 1);
+    draw->AddRectFilled({x, top}, {x + 1, foot}, kSweepColour);
+  }
+  flush();
+}
 
 } // namespace
 
@@ -94,31 +153,33 @@ void ModulatorsView::askMenu(const Shown& row) {
 
 void ModulatorsView::slider(const char* id, const std::string& what,
                             const SliderTarget& target, const SliderScale& scale,
-                            double value, const std::string& units, const Area& at,
-                            const Shown& row, std::optional<double> playhead) {
+                            double value, const std::string& word,
+                            const std::string& units, const Area& at, const Shown& row,
+                            std::optional<double> playhead,
+                            std::function<std::string(const std::string&)> typed) {
   const ImGuiID item = ImGui::GetID(id);
   if (numbers_.openOn(item)) {
     numbers_.draw(at);
     return;
   }
   const std::string head = sliderLine(target, "");
-  // Dragged, the value it sends, in the slider's steps; typed, the number sent
-  // until it is read back, but for "-inf", a volume's alone; else the one the project
+  // Dragged, the value it sends, in the slider's steps; typed, the word sent until
+  // it is read back, but for "-inf", a volume's alone; else the one the project
   // holds, as it stands.
   double showing = value;
-  std::string word;
+  std::string reads = word;
   if (drag_.shows(target)) {
     showing = drag_.value();
-    word = sliderWord(scale, showing);
-  } else if (const auto* typed = numbers_.sent(head);
-             typed && std::isfinite(typed->value)) {
-    showing = typed->value;
-    word = typed->word;
-  } else {
-    word = projectWord(value);
+    reads = sentWord(scale, showing);
+  } else if (const auto* sent = numbers_.sent(head)) {
+    if (const auto number = wordValue(target, sent->word);
+        number && std::isfinite(*number)) {
+      showing = *number;
+      reads = sent->word;
+    }
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, word, units);
+  const std::string words = sliderText(what, reads, units);
   const bool dragging = drag_.holds(target) && pointerDragged();
   int flags = sliderFlags(dragging);
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
@@ -130,7 +191,8 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers_.open(item, word, {head, nullptr});
+      numbers_.open(item, reads, {head, std::move(typed)});
+      typed_ = target;
     } else if (!console_.busy()) {
       drag_.press(target, scale, showing);
     }
@@ -139,7 +201,7 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   if (ImGui::IsItemDeactivated() && drag_.holds(target)) drag_.release();
   const bool rightClicked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
   if (target.kind != SliderTarget::Kind::Control) {
-    // A follower's time is no control: its right button opens the
+    // A modulator's setting is no control: its right button opens the
     // modulator's menu.
     if (rightClicked) askMenu(row);
   } else {
@@ -182,6 +244,105 @@ void ModulatorsView::wave(const Area& at, const Shown& row) {
   }
 }
 
+LfoLength ModulatorsView::lengthShown(const Shown& row) const {
+  const ModulatorKey key{row.track->id, row.control->name, row.modulator->number};
+  if (lengthSent_ && lengthSent_->modulator == key)
+    if (const auto length = lengthNamed(lengthSent_->word)) return *length;
+  return lengthOf(*row.modulator);
+}
+
+std::string ModulatorsView::lengthWordShown(const Shown& row) const {
+  const ModulatorKey key{row.track->id, row.control->name, row.modulator->number};
+  if (lengthSent_ && lengthSent_->modulator == key) return lengthSent_->word;
+  return row.modulator->lengthWord;
+}
+
+void ModulatorsView::unit(const Area& at, const Shown& row,
+                          std::optional<double> playhead) {
+  const ModulatorKey modulator{row.track->id, row.control->name, row.modulator->number};
+  const LfoLength length = lengthShown(row);
+  ImGui::SetCursorScreenPos(topLeft(at));
+  ImGui::SetNextItemWidth(at.width);
+  if (ImGui::BeginCombo("##unit", length.milliseconds ? kTimeLabel : kBeatsLabel)) {
+    for (const bool milliseconds : {false, true}) {
+      const bool chosen = milliseconds == length.milliseconds;
+      // A choice sends nothing while a line runs, as the window's buttons.
+      if (ImGui::Selectable(milliseconds ? kTimeLabel : kBeatsLabel, chosen) && !chosen &&
+          !console_.busy()) {
+        const double tempo =
+            shownTempo(console_.view(), playhead).value_or(kDefaultTempo);
+        const std::string word = lengthWord(otherUnit(length, tempo));
+        console_.send(modLengthLine(modulator, word));
+        lengthSent_ = LengthSent{modulator, word};
+      }
+    }
+    ImGui::EndCombo();
+  } else if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+    askMenu(row);
+  }
+  ImGui::SetItemTooltip("Beats: the length follows the beat. Time: it keeps its own "
+                        "time, in milliseconds.");
+}
+
+TrackView ModulatorsView::previewed(const TrackView& track,
+                                   const PointDrag& laneDrag) const {
+  TrackView shown = track;
+  // A lane's points dragged, as the drag previews them.
+  if (laneDrag.shows() && laneDrag.lane().track == track.id)
+    for (ControlView& control : shown.controls)
+      if (control.name == laneDrag.lane().control && control.lane)
+        control.lane = laneDrag.preview();
+  // A slider dragged: the value it sends; typed into: the word sent.
+  if (drag_.shows(drag_.target()))
+    applyWord(shown, drag_.target(), sentWord(drag_.scale(), drag_.value()));
+  if (typed_)
+    if (const auto* sent = numbers_.sent(sliderLine(*typed_, "")))
+      applyWord(shown, *typed_, sent->word);
+  // A wave or a unit chosen.
+  if (waveSent_)
+    if (ModulatorView* lfo = modulatorOf(shown, waveSent_->modulator))
+      lfo->wave = waveSent_->wave;
+  if (lengthSent_) {
+    const ModulatorKey& key = lengthSent_->modulator;
+    applyWord(shown, {SliderTarget::Kind::Length, key.track, key.control, key.number},
+              lengthSent_->word);
+  }
+  return shown;
+}
+
+void ModulatorsView::drawCurves(ImDrawList* draw, const ArrangementView& arrangement,
+                                const PointDrag& laneDrag) {
+  const ViewData& view = console_.view();
+  const ArrangementFrame& frame = arrangement.frame;
+  // The tempo lane dragged moves an LFO in time with it.
+  ViewData tempoDragged;
+  const ViewData* timing = &view;
+  if (laneDrag.shows() && laneDrag.lane() == tempoLaneKey()) {
+    tempoDragged.tempo = view.tempo;
+    tempoDragged.transport.tempoLane = laneDrag.preview();
+    timing = &tempoDragged;
+  }
+  draw->PushClipRect(topLeft(frame.lanes), bottomRight(frame.lanes), true);
+  const std::size_t rows = std::min(view.tracks.size(), arrangement.laneRows.size());
+  for (std::size_t row = 0; row < rows; ++row) {
+    const TrackView& track = view.tracks[row];
+    std::optional<TrackView> shown;
+    for (std::size_t lane = 0; lane < arrangement.laneRows[row].size(); ++lane) {
+      const std::size_t index = arrangement.laneRows[row][lane];
+      if (index >= track.controls.size() || !hasLfo(track.controls[index])) continue;
+      const Area strip = laneRowArea(arrangement, row, lane);
+      if (strip.y + strip.height < frame.lanes.y ||
+          strip.y > frame.lanes.y + frame.lanes.height)
+        continue;
+      if (!shown) shown = previewed(track, laneDrag);
+      // On the scale its lane's line is drawn on.
+      drawCurve(draw, *timing, *shown, shown->controls[index],
+                laneScale(track.controls[index]), strip, arrangement.timeline);
+    }
+  }
+  draw->PopClipRect();
+}
+
 void ModulatorsView::drawControls(const ArrangementView& arrangement,
                                   std::optional<double> playhead) {
   pump();
@@ -207,24 +368,38 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
           depthShown.value = *value;
           const SliderScale scale =
               drag_.holds(target) ? drag_.scale() : depthScale(control, depthShown);
-          slider("##depth", "depth", target, scale, *value, depth->units, at.depth,
-                 *found, playhead);
+          slider("##depth", "depth", target, scale, *value, projectWord(*value),
+                 depth->units, at.depth, *found, playhead);
         }
       }
+      const auto setting = [&](SliderTarget::Kind kind) {
+        return SliderTarget{kind, track.id, control.name, modulator.number};
+      };
       if (modulator.kind == "lfo") {
         if (const ControlView* rate = controlNamed(track, modulator.rate)) {
           if (const auto value = shownValue(*rate, playhead))
             slider("##rate", "rate", {SliderTarget::Kind::Control, track.id, rate->name},
-                   rateScale(*rate), *value, rate->units, at.rate, *found, playhead);
+                   rateScale(*rate), *value, projectWord(*value), rate->units, at.rate,
+                   *found, playhead);
         }
         wave(at.wave, *found);
+        unit(at.unit, *found, playhead);
+        // Its length, in the unit it shows, read as `mod length` writes it.
+        const LfoLength length = lengthShown(*found);
+        slider("##length", "length", setting(SliderTarget::Kind::Length),
+               lengthScale(length.milliseconds), length.amount, lengthWordShown(*found),
+               "", at.length, *found, playhead, [milliseconds = length.milliseconds](
+                   const std::string& text) { return typedLength(milliseconds, text); });
+        slider("##phase", "phase", setting(SliderTarget::Kind::Phase), phaseScale(),
+               modulator.phase, projectWord(modulator.phase), "degrees", at.phase,
+               *found, playhead);
       } else if (modulator.kind == "follower") {
-        slider("##attack", "attack",
-               {SliderTarget::Kind::Attack, track.id, control.name, modulator.number},
-               timeScale(), modulator.attack, "ms", at.attack, *found, playhead);
-        slider("##release", "release",
-               {SliderTarget::Kind::Release, track.id, control.name, modulator.number},
-               timeScale(), modulator.release, "ms", at.release, *found, playhead);
+        slider("##attack", "attack", setting(SliderTarget::Kind::Attack), timeScale(),
+               modulator.attack, projectWord(modulator.attack), "ms", at.attack, *found,
+               playhead);
+        slider("##release", "release", setting(SliderTarget::Kind::Release), timeScale(),
+               modulator.release, projectWord(modulator.release), "ms", at.release,
+               *found, playhead);
       }
       ImGui::PopID();
       ImGui::PopID();
