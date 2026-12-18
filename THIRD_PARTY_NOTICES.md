@@ -75,6 +75,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+The SDK's `moduleinfo.json` reader, compiled into the host library, includes `json.h` by
+Neil Henning (https://github.com/sheredom/json.h), shipped in `vst3_public_sdk`, whose
+header dedicates it to the public domain under the Unlicense.
+
 VST is a registered trademark of Steinberg Media Technologies GmbH. Modular describes
 the feature as "VST3 plugin hosting" and uses the name in no product or app name. No
 third-party plugin is fetched or used; the tests load Modular's own fixture plugins.

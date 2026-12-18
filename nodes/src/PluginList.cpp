@@ -51,8 +51,9 @@ fs::path pathOf(std::string_view text) {
 
 template <typename Number>
 bool number(std::string_view text, Number& value) {
-  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-  return error == std::errc() && end == text.data() + text.size();
+  const char* const last = text.data() + text.size();
+  const auto [end, error] = std::from_chars(text.data(), last, value);
+  return error == std::errc() && end == last;
 }
 
 const PluginFormat* formatNamed(std::string_view name) {
@@ -404,8 +405,8 @@ PluginList::Signature PluginList::signatureOf(const fs::path& bundle) {
   note(bundle);
   std::error_code error;
   if (!fs::is_directory(bundle, error)) return signature;
-  fs::recursive_directory_iterator at(bundle, fs::directory_options::skip_permission_denied,
-                                      error);
+  fs::recursive_directory_iterator at(
+      bundle, fs::directory_options::skip_permission_denied, error);
   for (; !error && at != fs::recursive_directory_iterator(); at.increment(error))
     note(at->path());
   return signature;
@@ -503,7 +504,8 @@ void PluginList::flatten() {
   skipped_.clear();
   for (const auto& bundle : bundles_) {
     entries_.insert(entries_.end(), bundle.classes.begin(), bundle.classes.end());
-    for (const auto& reason : bundle.refusals) skipped_.push_back({bundle.bundle, reason});
+    for (const auto& reason : bundle.refusals)
+      skipped_.push_back({bundle.bundle, reason});
   }
 }
 
@@ -529,7 +531,8 @@ void PluginList::read() {
     auto& f = *fields;
     if (f[0] == "bundle" && f.size() == 5) {
       Scanned bundle{f[1], pathOf(f[2]).make_preferred(), {}, {}, {}};
-      if (!number(f[3], bundle.signature.modified) || !number(f[4], bundle.signature.size))
+      if (!number(f[3], bundle.signature.modified) ||
+          !number(f[4], bundle.signature.size))
         return;
       bundles.push_back(std::move(bundle));
     } else if (bundles.empty()) {
@@ -565,7 +568,8 @@ void PluginList::write() const {
           << '\n';
       for (const auto& entry : bundle.classes)
         out << classLine(entry.plugin, entry.ownWindow) << '\n';
-      for (const auto& reason : bundle.refusals) out << joined({"skipped", reason}) << '\n';
+      for (const auto& reason : bundle.refusals)
+        out << joined({"skipped", reason}) << '\n';
     }
     out.close();
     if (!out) failed();
@@ -610,8 +614,9 @@ const PluginListEntry* PluginList::named(std::string_view name, std::string_view
   if (vendors.size() > 1) {
     std::string named;
     for (const auto& one : vendors) named += (named.empty() ? "" : ", ") + one;
-    throw std::invalid_argument("plugin list: plugins by more than one vendor are named " +
-                                std::string(name) + " (" + named + "): name the vendor");
+    throw std::invalid_argument(
+        "plugin list: plugins by more than one vendor are named " + std::string(name) +
+        " (" + named + "): name the vendor");
   }
   for (const auto* inOrder : pluginFormats())
     for (const auto* match : matches)

@@ -224,7 +224,8 @@ TEST_CASE("a start scans the bundles installed or changed since the last, and fo
   machine.touch("TestSynth.vst3");
   fs::remove_all(machine.plugins() / "TestDelay.vst3");
   auto list = listOn(machine);
-  CHECK(machine.named(list.scan()) == "TestGain.vst3 TestSynth.vst3 Vendor/TestMono.vst3");
+  CHECK(machine.named(list.scan()) ==
+        "TestGain.vst3 TestSynth.vst3 Vendor/TestMono.vst3");
 
   std::vector<std::string> names;
   for (const auto& entry : list.entries()) names.push_back(entry.plugin.reference.name);
@@ -287,8 +288,9 @@ TEST_CASE("the list finds a saved class by its id or by an id it replaces, and a
   auto list = listOn(machine);
   list.scan();
 
-  const PluginReference synth = {"VST3",       std::string(kTestSynthId), "TestSynth.vst3",
-                                 "Test Synth", "Modular Tests",           "1.0.0"};
+  const PluginReference synth = {"VST3",          std::string(kTestSynthId),
+                                 "TestSynth.vst3", "Test Synth",
+                                 "Modular Tests", "1.0.0"};
   auto found = list.find(synth);
   REQUIRE(found);
   CHECK(found->format == pluginFormats().front());
@@ -370,7 +372,8 @@ TEST_CASE("a name finds its class, a vendor or a format choosing between plugins
   CHECK(list.named("Pad", "Acme", "VST3") == pad);
   CHECK_FALSE(list.named("Pad", "", "CLAP"));
 
-  const auto found = list.find({"VST3", "ac0e0000000000000000000000000002", "", "", "", ""});
+  const auto found =
+      list.find({"VST3", "ac0e0000000000000000000000000002", "", "", "", ""});
   REQUIRE(found);
   CHECK(found->bundle == machine.plugins() / "Pad.vst3");
 }

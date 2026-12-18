@@ -56,7 +56,8 @@ add_dependencies(modular_plugin_fixtures NotAPlugin)
 
 # Test Gain's moduleinfo.json, where a VST3 bundle lists its classes, says Test Gain
 # replaces the class id an older Test Gain had, as the plugin list reads it.
-set(moduleinfo "${MODULAR_PLUGIN_FIXTURES}/TestGain.vst3/Contents/Resources/moduleinfo.json")
+set(moduleinfo
+  "${MODULAR_PLUGIN_FIXTURES}/TestGain.vst3/Contents/Resources/moduleinfo.json")
 add_custom_command(OUTPUT "${moduleinfo}"
   COMMAND "${CMAKE_COMMAND}" -E copy
     "${CMAKE_CURRENT_SOURCE_DIR}/TestGain.moduleinfo.json" "${moduleinfo}"
