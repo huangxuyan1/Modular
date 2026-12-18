@@ -101,13 +101,9 @@ std::vector<ModulatorRow> rowsOf(const TrackView& track) {
   std::vector<ModulatorRow> rows;
   for (std::size_t i = 0; i < track.controls.size(); ++i) {
     const ControlView& control = track.controls[i];
-    const std::string_view own = ownController(control.name);
-    bool found = own.empty();
-    for (std::size_t m = 0; m < control.modulators.size(); ++m) {
-      const bool builtIn = !found && control.modulators[m].controller == own;
-      if (builtIn) found = true;
-      else rows.push_back({i, m});
-    }
+    const auto builtIn = builtInModulator(control);
+    for (std::size_t m = 0; m < control.modulators.size(); ++m)
+      if (m != builtIn) rows.push_back({i, m});
   }
   return rows;
 }
@@ -280,6 +276,14 @@ std::vector<std::vector<ModulatorRow>> shownModulators(const ViewData& view,
 
 bool hasModulatorRows(const TrackView& track) { return !rowsOf(track).empty(); }
 
+std::optional<std::size_t> builtInModulator(const ControlView& control) {
+  const std::string_view own = ownController(control.name);
+  if (own.empty()) return std::nullopt;
+  for (std::size_t m = 0; m < control.modulators.size(); ++m)
+    if (control.modulators[m].controller == own) return m;
+  return std::nullopt;
+}
+
 const ControlView* controlNamed(const TrackView& track, const std::string& name) {
   for (const ControlView& control : track.controls)
     if (control.name == name) return &control;
@@ -412,7 +416,7 @@ bool SliderDrag::press(const SliderTarget& target, const SliderScale& scale,
   target_ = target;
   scale_ = scale;
   value_ = sent_ = sliderValue(scale, value);
-  key_ = "mod-" + std::to_string(target.track) + '-' + std::to_string(gestures_);
+  key_ = kind_ + '-' + std::to_string(target.track) + '-' + std::to_string(gestures_);
   return true;
 }
 
