@@ -18,6 +18,9 @@ configuring to list the registered tests. The suite covers:
 
 - the kernel, node, authoring, MIDI-file and soundfont tests, graph persistence included;
   the soundfont tests' golden clips give the same bits under Node as natively;
+- the plugin node's saved form with no format (`plugin_persistence_tests`): a project
+  saved with a plugin opens with it missing, plays the rest and saves back unchanged
+  ([graph-persistence.md](graph-persistence.md#plugin-representation));
 - the kernel and workspace purity check with its self-test, the DAW window's source
   check with its self-test (`daw_gui_sources`, `daw_gui_check`), and the soundfont node's
   portable-maths check (`soundfont_portable_maths`), which read the source;

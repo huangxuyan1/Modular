@@ -105,3 +105,20 @@ committed exactly as it was written, and `.gitattributes` exempts the folder fro
 line-ending conversion. `daw_controls_tests` checks that the project opens here,
 bounces the same bytes and saves them again; the automation tickets test against it,
 and every later DAW must still open it.
+
+`plugin-project.modular` is a 1,337-byte graph saved with a plugin node
+(`MODULAR_GRAPH 3`, `modular.plugin/1`). Its plugin is Test Synth, Modular's own fixture
+instrument (`tests/fixtures/plugins/TestSynth.cpp`), with its `Level` set to 0.25 by hand
+and given a value input that nothing feeds. Its state is Test Synth's own, made-up
+bytes, and its sound sheet names `Level` at 0.25. Test-only nodes of
+`tests/test_plugin_persistence.cpp`, saved by their kind alone, play a fixed tune into
+it and a steady sibling beside it, each into a capture. It holds node kinds, ids, the
+plugin's reference by class id and bundle file name, never a path, and no personal
+data. `plugin_persistence_tests` opens it where Test Synth is not installed, as every
+build without a plugin format is, the `web` build's included, and checks that it plays
+the rest and saves the same bytes; in a build with the VST3 format, it checks that the
+same graph saves these bytes.
+
+That Save wrote it on plugin-hosting ticket 04's branch, at its commit `987c2ad`, from a
+line added to that test for one run and then removed. It is committed exactly as Save wrote
+it, and `.gitattributes` exempts it from line-ending conversion.

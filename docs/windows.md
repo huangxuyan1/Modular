@@ -21,7 +21,10 @@ signatures (`daw_signatures_tests`), lanes (`daw_lanes_tests`), modulators
 claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
-window (`daw_gui_window_tests`), plus the CLI smoke tests
+window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
+(`plugin_node_tests`, see [VST3 plugin hosting](#vst3-plugin-hosting)) and its saved
+form (`plugin_persistence_tests`), plus the CLI
+smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
 the workspace (`kernel_purity`, with its self-test `purity_check`), the check that the
@@ -55,6 +58,8 @@ For the flat graph editor, launch `build/windows/Debug/graph_editor.exe` and see
 The DAW's window, `build/windows/Debug/daw_gui.exe`, is drawn with Dear ImGui, which
 the `windows` preset fetches at configure time at a pinned commit, so the first
 configure needs the network ([daw-gui.md](daw-gui.md)). Its tests need no screen.
+The preset also fetches Steinberg's VST 3 SDK for [VST3 plugin
+hosting](#vst3-plugin-hosting).
 
 For a focused build/check, the script accepts `-Target` and `-TestRegex`; for
 example, `-Target authoring_tests -TestRegex '^authoring_tests$'`. With neither
@@ -77,6 +82,60 @@ Prefer the script in agent shells: it normalizes duplicate `Path`/`PATH`
 environment entries that otherwise cause MSBuild error MSB6001 before compilation.
 It changes only the current process environment. MSVC compiles sources as UTF-8,
 so non-ASCII comments work regardless of the Windows display language.
+
+## VST3 plugin hosting
+
+The [plugin node](node-io.md#pluginnode), its format seam and its saved form build
+in every configuration, as `modular_plugin` and `modular_plugin_persistence`, with
+`plugin_persistence_tests`. The CMake option `MODULAR_VST3` adds the VST3 format, the
+fixture plugins the tests load, the cases on them and `plugin_node_tests`. The
+`windows` preset turns it on, so the script, the individual commands above and CI all
+build it. It
+exists only on Windows and never under Emscripten: the `web` presets fetch and build
+nothing of it.
+
+With it on, configuring fetches three repositories of Steinberg's VST 3 SDK
+(`vst3_pluginterfaces`, `vst3_base`, `vst3_public_sdk`) from GitHub, each as the archive
+of the commit the tag `v3.8.1_build_84` names, checked against its SHA-256, into
+`build/windows/_deps/vst3sdk/`; the first configure needs the network. No SDK source is
+committed; its MIT notice is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+The build adds:
+
+- `modular_plugin_sdk` and `modular_plugin_host`: the SDK files a host compiles, with
+  `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
+  as public usage requirements;
+- the VST3 format, compiled into `modular_plugin` (`cmake/PluginSdk.cmake`);
+- the fixture plugins, as bundle folders under
+  `build/windows/tests/fixtures/plugins/<config>/`, with no install, symlink or admin
+  rights (`tests/fixtures/plugins/`);
+- `plugin_node_tests`, a headless doctest suite in the CTest run, and the fixture cases
+  of `plugin_persistence_tests`.
+
+What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
+MSBuild), each build in a fresh folder:
+
+| step | time |
+| --- | --- |
+| fresh configure, with the fetch | 12.7 s, against 5.1 s with the option off |
+| configure again, already fetched | 4.6 s |
+| the plugin parts after the kernel (SDK, fixtures, node, tests), Debug | 16.6 s |
+| the same, Release | 18.3 s |
+| `plugin_node_tests` | 1.2 s Debug, 0.6 s Release |
+| `plugin_persistence_tests` | 8.3 s Debug, 1.5 s Release, most of it the size limit's 131 MiB of Test Big State |
+| disk, `_deps/vst3sdk/` | 21 MB, most of it the SDK's examples, which are not compiled |
+
+CI caches nothing: each Windows job fetches the SDK again, which a cache keyed on the
+tag could save later.
+
+To build without it, configure with it off into another folder. The node and its saved
+form still build, with no format, so every plugin is missing there, as in the `web`
+build, and `plugin_persistence_tests` runs its cases that need none:
+
+```powershell
+cmake -S . -B build/no-plugins -G "Visual Studio 17 2022" -A x64 -DMODULAR_VST3=OFF
+cmake --build build/no-plugins --config Debug --parallel
+ctest --test-dir build/no-plugins --build-config Debug --label-exclude desktop
+```
 
 ## Continuous integration
 
@@ -104,7 +163,8 @@ makes it fail rather than pass.
   target and run CTest with `--label-exclude desktop`: the kernel, node, authoring,
   MIDI-file, soundfont and web render core tests, the golden clips among them, the
   CLI smoke test, the soundfont extract tool's test, the DAW window's tests and its
-  source check, kernel purity and the soundfont portable-maths check. The golden clips pass with the same values here and in the
+  source check, the plugin node's tests on the fixture plugins, kernel purity and the
+  soundfont portable-maths check. The golden clips pass with the same values here and in the
   `web` job ([web.md](web.md#golden-clips)).
 - **Build path, web:** on `ubuntu-24.04`, a `web` job installs the pinned Emscripten,
   builds with the `web` presets, runs the web build's tests under Node and

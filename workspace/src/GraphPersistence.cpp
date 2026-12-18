@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -47,15 +48,21 @@ const NodeCodec& codecFor(const std::string& kind, std::span<const NodeCodec> co
   throw std::invalid_argument("open: unsupported node kind " + kind);
 }
 
-std::string hex(std::span<const std::byte> bytes) {
+// Stored bytes as lowercase hex, written a chunk at a time rather than built whole.
+void writeHex(std::ostream& output, std::span<const std::byte> bytes) {
   constexpr char digits[] = "0123456789abcdef";
-  std::string result;
+  std::array<char, 8192> chunk{};
+  std::size_t used = 0;
   for (const auto byte : bytes) {
     const auto value = std::to_integer<unsigned>(byte);
-    result += digits[value >> 4];
-    result += digits[value & 15];
+    chunk[used++] = digits[value >> 4];
+    chunk[used++] = digits[value & 15];
+    if (used == chunk.size()) {
+      output.write(chunk.data(), static_cast<std::streamsize>(used));
+      used = 0;
+    }
   }
-  return result;
+  output.write(chunk.data(), static_cast<std::streamsize>(used));
 }
 
 std::vector<std::byte> unhex(const std::string& text) {
@@ -239,11 +246,70 @@ void writePorts(std::ostream& output, const char* direction,
   for (const auto& port : ports) writePort(output, port);
 }
 
+// What Save keeps while it writes. Each node record counts against the format's
+// size limit, and the largest is remembered, so a graph too large to save names
+// the node that takes the most of it. Once the file would pass the limit,
+// records are only counted, never written, so such a graph is not encoded whole.
+struct SaveContext {
+  // Where a node's record is, and how many bytes of the file it takes.
+  struct Record {
+    GraphPath path;
+    NodeId node = kNoNode;
+    std::uint64_t bytes = 0;
+  };
+  std::span<const NodeCodec> codecs;
+  GraphPath path;            // the supernodes leading to the graph being written
+  std::uint64_t skipped = 0; // the bytes of records counted but not written
+  Record largest;
+};
+
+// Save's refusal of a graph past the limit: its largest node, by graph path
+// and id, innermost supernode first, and that node's record in MiB to one place.
+std::string tooLarge(const SaveContext& context) {
+  std::ostringstream message;
+  message.imbue(std::locale::classic());
+  message << "save: graph exceeds 256 MiB format limit";
+  const auto& largest = context.largest;
+  if (largest.node == kNoNode) return message.str();
+  message << "; its largest node is node " << largest.node;
+  for (auto at = largest.path.rbegin(); at != largest.path.rend(); ++at)
+    message << " in supernode " << *at;
+  message << ", at " << std::fixed << std::setprecision(1)
+          << static_cast<double>(largest.bytes) / (1024 * 1024) << " MiB";
+  return message.str();
+}
+
+// A primitive's record: its kind, settings and stored bytes, then its ports.
+// Written once its size is known to fit under the limit, else only counted.
+void writeNode(std::ostream& text, NodeId id, const Node& node, SaveContext& context) {
+  const auto& codec = codecFor(node, context.codecs);
+  const auto content = codec.save(node);
+  std::ostringstream head, tail;
+  head.imbue(std::locale::classic());
+  tail.imbue(std::locale::classic());
+  head << "NODE " << id << ' ' << std::quoted(codec.kind)
+       << "\nSETTINGS " << std::quoted(content.settings) << "\nCONTENT \"";
+  tail << "\"\n"; // hex digits need no escape, so this closes the quoted bytes
+  writePorts(tail, "INPUTS", node.inputs());
+  writePorts(tail, "OUTPUTS", node.outputs());
+  const auto first = head.str(), last = tail.str();
+  const std::uint64_t bytes = first.size() + 2 * content.stored.size() + last.size();
+  if (bytes > context.largest.bytes) context.largest = {context.path, id, bytes};
+  const auto written = static_cast<std::uint64_t>(text.tellp());
+  if (context.skipped > 0 || written + bytes > kMaxFileBytes) {
+    context.skipped += bytes;
+    return;
+  }
+  text << first;
+  writeHex(text, content.stored);
+  text << last;
+}
+
 // One graph's records: its id history, its nodes and its wires. A supernode's
 // record holds its inner graph's records the same way, closed by
 // END_SUPERNODE, so serialization never flattens. A boundary node's record is
 // its direction, as seen from outside, and the one port it exposes.
-void writeGraph(std::ostream& text, const Graph& graph, std::span<const NodeCodec> codecs,
+void writeGraph(std::ostream& text, const Graph& graph, SaveContext& context,
                 std::size_t depth) {
   text << "NEXT " << graph.nextIdentity() << "\nNODES " << graph.nodeCount() << '\n';
   for (const auto id : graph.nodeIds()) {
@@ -252,7 +318,9 @@ void writeGraph(std::ostream& text, const Graph& graph, std::span<const NodeCode
       if (depth + 1 > kMaxNesting)
         throw std::invalid_argument("save: supernodes nested too deeply");
       text << "SUPERNODE " << id << '\n';
-      writeGraph(text, supernode->inner(), codecs, depth + 1);
+      context.path.push_back(id);
+      writeGraph(text, supernode->inner(), context, depth + 1);
+      context.path.pop_back();
       text << "END_SUPERNODE\n";
     } else if (const auto* boundary = dynamic_cast<const BoundaryNode*>(&node)) {
       if (depth == 0)
@@ -262,13 +330,7 @@ void writeGraph(std::ostream& text, const Graph& graph, std::span<const NodeCode
            << '\n';
       writePort(text, boundary->exposed());
     } else {
-      const auto& codec = codecFor(node, codecs);
-      const auto content = codec.save(node);
-      text << "NODE " << id << ' ' << std::quoted(codec.kind)
-           << "\nSETTINGS " << std::quoted(content.settings)
-           << "\nCONTENT " << std::quoted(hex(content.stored)) << '\n';
-      writePorts(text, "INPUTS", node.inputs());
-      writePorts(text, "OUTPUTS", node.outputs());
+      writeNode(text, id, node, context);
     }
   }
   text << "WIRES " << graph.connections().size() << '\n';
@@ -384,12 +446,13 @@ void saveGraph(const Workspace& workspace, std::ostream& output,
   text.imbue(std::locale::classic());
   text << std::setprecision(std::numeric_limits<double>::max_digits10);
   text << "MODULAR_GRAPH " << kWrittenVersion << '\n';
-  writeGraph(text, workspace.graph(), codecs, 0);
+  SaveContext context{codecs};
+  writeGraph(text, workspace.graph(), context, 0);
   writeAnnotations(text, workspace);
   text << "END\n";
+  if (static_cast<std::uint64_t>(text.tellp()) + context.skipped > kMaxFileBytes)
+    throw std::invalid_argument(tooLarge(context));
   const auto encoded = text.str();
-  if (encoded.size() > kMaxFileBytes)
-    throw std::invalid_argument("save: graph exceeds 256 MiB format limit");
   output.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
   if (!output) throw std::invalid_argument("save: could not write graph");
 }
