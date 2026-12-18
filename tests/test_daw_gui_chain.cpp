@@ -142,9 +142,9 @@ TEST_CASE("a soundfont track's chain is its soundfont with its seven controls, t
   CHECK(sound.detail.ends_with(", preset 0:0"));
   CHECK(sound.soundfont);
   CHECK(sound.note.empty());
-  CHECK(labelsOf(sound) == std::vector<std::string>{"sustain", "mod wheel", "volume", "pan",
-                                                    "expression", "pitch bend",
-                                                    "pressure"});
+  CHECK(labelsOf(sound) ==
+        std::vector<std::string>{"sustain", "mod wheel", "volume", "pan", "expression",
+                                 "pitch bend", "pressure"});
   // Each names its control, which came with its controller's modulation, whose
   // depth is shown beside it.
   const char* controllers[] = {"cc64", "cc1", "cc7", "cc10", "cc11", "pitch-bend",
@@ -239,7 +239,8 @@ TEST_CASE("a control's slider on a link spans its range, in whole numbers for a 
   CHECK(volume.step == 1);
   CHECK(daw_gui::sliderWord(volume, 63.6) == "64");
   // A pitch bend's lane takes tens, and so does its slider.
-  const auto bend = daw_gui::chainScale(control("instrument.pitch-bend", "", -8192, 8191));
+  const auto bend =
+      daw_gui::chainScale(control("instrument.pitch-bend", "", -8192, 8191));
   CHECK(bend.low == -8192);
   CHECK(bend.high == 8191);
   CHECK(bend.step == 10);
@@ -265,7 +266,8 @@ TEST_CASE("a control's band on a link leaves out the modulation it was built wit
   // An LFO added at depth 10 moves the pan 10 either side of its 64.
   song.run("mod add " + keys + " instrument.pan lfo");
   song.run("set " + keys + " instrument.pan.mod2.depth 10");
-  const auto range = daw_gui::addedRange(song.keys(), named("instrument.pan"), std::nullopt);
+  const auto range =
+      daw_gui::addedRange(song.keys(), named("instrument.pan"), std::nullopt);
   REQUIRE(range);
   CHECK(range->low == doctest::Approx(54));
   CHECK(range->high == doctest::Approx(74));
@@ -296,10 +298,11 @@ TEST_CASE("the tab's slider drags send set lines under a key of their own") {
 TEST_CASE("the lines the tab's controls send are commands the session takes") {
   Song song;
   const auto track = song.track();
-  const std::string sent[] = {daw_gui::setLine(track, "instrument.sustain", "on"),
-                              daw_gui::setLine(track, "instrument.volume", "90"),
-                              daw_gui::setLine(track, "instrument.pitch-bend", "-8192"),
-                              daw_gui::setLine(track, "instrument.volume.mod1.depth", "64")};
+  const std::string sent[] = {
+      daw_gui::setLine(track, "instrument.sustain", "on"),
+      daw_gui::setLine(track, "instrument.volume", "90"),
+      daw_gui::setLine(track, "instrument.pitch-bend", "-8192"),
+      daw_gui::setLine(track, "instrument.volume.mod1.depth", "64")};
   for (const std::string& line : sent) song.run(line);
   const TrackView keys = song.keys();
   const auto valueOf = [&](const std::string& name) {
@@ -326,6 +329,7 @@ TEST_CASE("a chain's links stand side by side with an arrow between, each contro
   CHECK(tall.name.x == 10);
   CHECK(tall.name.y == 30);
   CHECK(tall.name.height == line);
+  CHECK(tall.name.width == doctest::Approx(tall.width));
   const auto& sound = tall.links[0];
   const auto& strip = tall.links[1];
   CHECK(sound.box.x == 10);
@@ -407,9 +411,8 @@ TEST_CASE("a chain's links stand side by side with an arrow between, each contro
 TEST_CASE("a link's note lies under its title, and an instrument without controls is "
           "as narrow as its title allows") {
   const float line = 20;
-  const auto older =
-      daw_gui::placeChain(daw_gui::chainOf(olderTrack("soundfont tone.sf2, preset 0:0")), 0,
-                          0, 300, line);
+  const auto olderChain = daw_gui::chainOf(olderTrack("soundfont tone.sf2, preset 0:0"));
+  const auto older = daw_gui::placeChain(olderChain, 0, 0, 300, line);
   const auto& sound = older.links.at(0);
   CHECK(sound.rows.empty());
   CHECK(inside(sound.note, sound.box));

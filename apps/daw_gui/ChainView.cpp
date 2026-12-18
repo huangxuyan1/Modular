@@ -80,6 +80,17 @@ void arrow(const Area& at) {
                                                 {x - half, y + half}, kArrowColour);
 }
 
+// A slider's text as the toolkit's format takes it: a per cent sign doubled, so a
+// label holding one is shown as it is.
+std::string formatOf(const std::string& words) {
+  std::string format;
+  for (const char c : words) {
+    format += c;
+    if (c == '%') format += '%';
+  }
+  return format;
+}
+
 const TrackView* trackOf(const ViewData& view, modular::NodeId id) {
   for (const TrackView& track : view.tracks)
     if (track.id == id) return &track;
@@ -129,7 +140,7 @@ void ChainView::slider(const char* id, const std::string& what, const TrackView&
     word = projectWord(*value);
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, word, control.units);
+  const std::string words = formatOf(sliderText(what, word, control.units));
   const bool dragging = drag_.holds(target) && pointerDragged();
   ImGui::SetCursorScreenPos(topLeft(at));
   ImGui::SetNextItemWidth(at.width);
@@ -175,7 +186,8 @@ void ChainView::flag(const std::string& what, const TrackView& track,
   askMenu(track.id, control.name);
 }
 
-void ChainView::row(const TrackView& track, const ChainControl& shown, const ChainRow& at) {
+void ChainView::row(const TrackView& track, const ChainControl& shown,
+                    const ChainRow& at) {
   const ControlView& control = track.controls.at(shown.control);
   ImGui::PushID(control.name.c_str());
   if (control.flag) flag(shown.label, track, control, at.value);
@@ -196,21 +208,24 @@ void ChainView::row(const TrackView& track, const ChainControl& shown, const Cha
   ImGui::PopID();
 }
 
-void ChainView::draw(modular::NodeId selected, std::optional<double> playhead) {
+void ChainView::follow(modular::NodeId selected) {
+  if (selected != modular::kNoNode) track_ = selected;
+  if (!trackOf(console_.view(), track_)) track_ = modular::kNoNode;
+}
+
+void ChainView::draw(std::optional<double> playhead) {
   playhead_ = playhead;
   pump();
-  const ViewData& view = console_.view();
-  if (selected != modular::kNoNode) track_ = selected;
-  const TrackView* track = trackOf(view, track_);
+  const TrackView* track = trackOf(console_.view(), track_);
   if (!track) {
-    track_ = modular::kNoNode;
     areas_ = {};
     ImGui::TextDisabled("Select a track in the arrangement to see its chain.");
     return;
   }
   const auto chain = chainOf(*track);
   // Links past the pane's right edge scroll into view.
-  if (ImGui::BeginChild("##chain", ImVec2(0, 0), 0, ImGuiWindowFlags_HorizontalScrollbar)) {
+  if (ImGui::BeginChild("##chain", ImVec2(0, 0), 0,
+                        ImGuiWindowFlags_HorizontalScrollbar)) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float height = ImGui::GetContentRegionAvail().y;
     const float line = ImGui::GetFrameHeight();

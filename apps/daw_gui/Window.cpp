@@ -956,6 +956,8 @@ void Window::drawTrackForm() {
 
 void Window::drawBottomPane() {
   pianoOpen_ = false;
+  // The Device tab follows the track selected, shown or not.
+  chain_.follow(selection_.current().track);
   drawSplitter();
   // The fold button, then the tabs; a tab clicked opens a folded pane.
   if (ImGui::ArrowButton("##fold", pane_.folded ? ImGuiDir_Up : ImGuiDir_Down))
@@ -978,7 +980,7 @@ void Window::drawBottomPane() {
   // The chain of the track selected, or shown last; its Sound... asks for the
   // track's sound, as the track's menu does.
   if (tab("Device")) {
-    if (open) chain_.draw(selection_.current().track, playhead());
+    if (open) chain_.draw(playhead());
     ImGui::EndTabItem();
   }
   if (const auto track = chain_.takeSound()) startTrackForm(*track);

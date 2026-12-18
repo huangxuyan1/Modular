@@ -28,11 +28,14 @@ public:
   ChainView(Console& console, NumberField& numbers, MixerView& mixer)
       : console_(console), numbers_(numbers), mixer_(mixer) {}
 
-  // The tab, from the toolkit's cursor to the end of the space left: the chain of
-  // the track `selected` names, or, while none is, of the track shown last, until
-  // it is removed. With neither, it asks for a track. `playhead` is where the
-  // playhead shows.
-  void draw(modular::NodeId selected, std::optional<double> playhead);
+  // Every frame, whether the tab shows or not: the track `selected` names becomes
+  // the one the tab shows; while none is, the tab keeps the one it had, until that is
+  // removed.
+  void follow(modular::NodeId selected);
+  // The tab, from the toolkit's cursor to the end of the space left: the chain of the
+  // track follow() keeps, or, with none, a line asking for one. `playhead` is where
+  // the playhead shows.
+  void draw(std::optional<double> playhead);
 
   // The track whose chain the tab shows, or none.
   modular::NodeId track() const { return track_; }
@@ -52,7 +55,9 @@ public:
   std::optional<LaneKey> takeMenu() { return std::exchange(menu_, std::nullopt); }
   // Sound... clicked on a soundfont: its track, until the window takes it and
   // asks for the sound, as the track's own Sound... does.
-  std::optional<modular::NodeId> takeSound() { return std::exchange(sound_, std::nullopt); }
+  std::optional<modular::NodeId> takeSound() {
+    return std::exchange(sound_, std::nullopt);
+  }
 
 private:
   // A control's row on an instrument's link: its value, then its built-in

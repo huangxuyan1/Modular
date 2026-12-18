@@ -6773,7 +6773,7 @@ TEST_CASE("a tempo lane drawn by gestures, replayed from the console by "
 
 // --- the claim: one session of gestures of every kind -------------------------------
 
-// --- the Device tab: the selected track's chain -----------------------------------------
+// --- the Device tab: the selected track's chain ----------------------------------------
 
 namespace {
 
@@ -6926,12 +6926,13 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
   // A clip of Bass shows Bass's chain; a press on an empty lane leaves nothing
   // selected and the tab where it was.
   const auto& arrangement = window.arrangement();
-  toolkit.click(window, arrangement.timeline.x(2), middle(daw_gui::rowArea(arrangement, 0)));
+  const float bassRow = middle(daw_gui::rowArea(arrangement, 0));
+  toolkit.click(window, arrangement.timeline.x(2), bassRow);
   rack.finish();
   CHECK(window.selection().clip == rack.track(0).clips.at(0).id);
   CHECK(window.chain().track() == rack.track(0).id);
   pause(toolkit, window);
-  toolkit.click(window, arrangement.timeline.x(24), middle(daw_gui::rowArea(arrangement, 0)));
+  toolkit.click(window, arrangement.timeline.x(24), bassRow);
   rack.finish();
   CHECK(window.selection().track == modular::kNoNode);
   CHECK(window.chain().track() == rack.track(0).id);
@@ -6939,8 +6940,21 @@ TEST_CASE("the Device tab asks for a track until one is selected, then keeps sho
   // Nothing of it reaches the project.
   CHECK(rack.sent().empty());
 
+  // Selected while another tab shows, a track is the one the tab opens on, though a
+  // press since has left nothing selected.
+  clickTab(toolkit, window, "Console");
+  rack.select(1);
+  pause(toolkit, window);
+  toolkit.click(window, arrangement.timeline.x(24), bassRow);
+  rack.finish();
+  REQUIRE(window.selection().track == modular::kNoNode);
+  clickTab(toolkit, window, "Device");
+  CHECK(window.chain().track() == rack.track(1).id);
+  CHECK_FALSE(window.chain().areas().links.empty());
+  CHECK(rack.sent().empty());
+
   // The track shown removed, the tab asks again.
-  rack.run("track remove " + rack.id(0));
+  rack.run("track remove " + rack.id(1));
   drawn = toolkit.frame(window);
   CHECK(window.chain().track() == modular::kNoNode);
   CHECK(contains(drawn, "Select a track in the arrangement to see its chain."));
@@ -6973,7 +6987,9 @@ TEST_CASE("a control in the Device tab dragged sends set lines under one key, un
   const Lines lines = rack.sent();
   REQUIRE(lines.size() >= 2);
   const std::string key = "gesture chain-" + rack.number(0) + '-';
-  const auto keyOf = [](const std::string& line) { return line.substr(0, line.find(" set ")); };
+  const auto keyOf = [](const std::string& line) {
+    return line.substr(0, line.find(" set "));
+  };
   for (const std::string& line : lines) {
     CHECK(startsWith(line, key));
     CHECK(contains(line, " set " + rack.id(0) + ' ' + expression + ' '));
@@ -6994,7 +7010,8 @@ TEST_CASE("a double click on a control or its depth in the Device tab opens it f
   Rack rack;
   rack.select(0);
   const auto bass = rack.id(0);
-  CHECK(rack.type(rack.row("volume").value, "90") == "set " + bass + " instrument.volume 90");
+  CHECK(rack.type(rack.row("volume").value, "90") ==
+        "set " + bass + " instrument.volume 90");
   CHECK(*controlOf(rack.console, 0, "instrument.volume").value == 90);
   CHECK(rack.type(rack.row("pitch bend").depth, "4096.5") ==
         "set " + bass + " instrument.pitch-bend.mod1.depth 4096.5");
@@ -7058,7 +7075,8 @@ TEST_CASE("a right-click on a control in the Device tab opens the control's menu
   };
   CHECK(marks() > 0);
   // Moved by hand there, it overrides the lane, as a fader does.
-  CHECK(rack.type(rack.row("volume").value, "70") == "set " + bass + " instrument.volume 70");
+  CHECK(rack.type(rack.row("volume").value, "70") ==
+        "set " + bass + " instrument.volume 70");
   CHECK(controlOf(rack.console, 0, "instrument.volume").lane->overridden);
   CHECK(inBraces(toolkit.frame(window), "volume 70") == 1);
   // And its menu enables the lane again.
@@ -7067,8 +7085,8 @@ TEST_CASE("a right-click on a control in the Device tab opens the control's menu
   CHECK(inBraces(toolkit.frame(window), "volume 40") == 1);
 }
 
-TEST_CASE("a modulator added from a control's menu in the Device tab shows its band there; "
-          "the one a soundfont is built with shows none") {
+TEST_CASE("a modulator added from a control's menu in the Device tab shows its band "
+          "there; the one a soundfont is built with shows none") {
   Rack rack;
   rack.select(0);
   const auto bass = rack.id(0);

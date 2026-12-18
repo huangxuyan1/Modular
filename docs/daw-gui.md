@@ -14,14 +14,15 @@ skeleton's commands), 15 (clip editing and undo), 16 (the piano roll), 17 (the m
 under the tracks), 11 (time signatures in the window), 12 (the controller lane under
 the piano roll), 13 (the tempo lane in the window), 14 (modulators in the window), 16
 (the replay of them all), 19 and 24 (a value typed into a modulator's slider or a
-fader) and 20 (points by a double click, no rows for an instrument's own controllers).
-The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
+fader), 20 (points by a double click, no rows for an instrument's own controllers) and
+23 (the Device tab). The window opens, plays, seeks, loops, sets the tempo, saves, opens and bounces, adds,
 renames, reorders, resounds and removes tracks, makes, imports, moves, trims, splits,
 copies, renames and removes clips by mouse, writes and edits notes in the piano roll and
 a clip's pedal and other controllers in the lane under it, undoes and redoes, sets each
 track's volume, pan, mute and solo with meters to watch, draws a lane for any of a
 track's controls, adds, shapes and removes its modulators, its faders moving with their
-lanes as the song plays, sets, moves and removes time signatures under the ruler, its
+lanes as the song plays, draws a track's soundfont and mixer strip as its chain with the
+instrument's controls on it, sets, moves and removes time signatures under the ruler, its
 bars following them everywhere, and draws the tempo in a lane below them. The spec's
 claim, that the window drives the DAW system through command text alone and holds
 nothing the graph does not, is [checked by tests](#the-claim) that run on every build,
@@ -47,7 +48,7 @@ One window, top to bottom:
   **Tempo** and **Re-enable all**;
 - the arrangement, in the middle: the ruler, the signature lane, the tempo lane when the
   song has one, and the tracks, each with its lanes and modulators under it;
-- one bottom pane with three tabs, **Piano roll**, **Mixer** and **Console**; the
+- one bottom pane with four tabs, **Piano roll**, **Device**, **Mixer** and **Console**; the
   window opens on the console. A splitter along the pane's top edge, dragged up or
   down, makes it taller or shorter, leaving it and the arrangement at least four lines
   of text each; the arrow before the tabs folds the pane to its row of tabs and opens
@@ -439,7 +440,8 @@ rounded up to 1, 2 or 5 of a power of ten.
 
 A control's menu opens with the right button on its fader or button, the volume and pan
 faders and the **M** in a track's header or in its mixer strip, a modulator's depth or
-rate in its row, and on a lane's header; it names the control and holds **Add lane**,
+rate in its row, an instrument's control or its depth in the
+[Device tab](#the-device-tab), and on a lane's header; it names the control and holds **Add lane**,
 or, for a control with a lane, **Re-enable lane**, greyed while no hand overrides the
 lane, and **Remove lane**; then the [modulators](#modulators) it can take. A track's header
 menu lists every control the view data lists for the track, a modulator's depth and
@@ -530,8 +532,9 @@ pedal and controllers to its instrument
 and a row each would fill the timeline with what nobody added. So a new track starts with
 none. They are the first modulation of each instrument control by the controller MIDI
 gives it, `cc64` on `instrument.sustain`; a second one, or any other modulator on those
-controls or on their depths, is shown. Every instrument control and its depth is in the
-track's header menu, which adds its lane. The track's arrow folds its modulators' rows
+controls or on their depths, is shown. Every instrument control and its depth is drawn in
+the [Device tab](#the-device-tab) and listed in the track's header menu; either opens the
+menu that adds its lane. The track's arrow folds its modulators' rows
 away with its lanes, and shows them again; a track with neither has no arrow, and a
 fold ends when the last row it hides is removed.
 
@@ -831,6 +834,76 @@ the eighths in 6/8:
   blocks; the clip finds its place again and does not chase
   ([editing while playing](daw.md#editing-while-playing)).
 
+### The Device tab
+
+The **Device** tab draws a track's chain: what its sound passes through, left to right,
+from the view data alone. A chain is the track's instrument and then its mixer strip, so
+today a soundfont track's is its soundfont and its strip; plugin instruments and effects
+will join it when plugin hosting comes. The tab shows the chain of the track selected by
+its header or one of its clips, with the track's name above it, and keeps showing that
+track while a press elsewhere, on a lane or on empty space, leaves none selected, so a
+control's lane can be drawn in the arrangement with the control in sight. Before any
+track is selected, and once the track shown is removed, it reads
+`Select a track in the arrangement to see its chain.` Which track it shows is where the
+user is looking: it sends nothing and is not saved.
+
+Each link is a box with its title, and an arrow stands between two links the way the
+sound goes:
+
+- **Soundfont**, with its file and preset after it, `tone.sf2, preset 0:0`, and a
+  **Sound...** button, which asks for the soundfont and the preset as the track's own
+  **Sound...** does. Its seven controls ([daw.md](daw.md#the-instruments-controls)) are
+  a row each: the pedal, `instrument.sustain`, as a **sustain** button, lit while on; the
+  others as sliders reading `mod wheel 0`, `volume 100`, `pan 64`, `expression 127`,
+  `pitch bend 0` and `pressure 0`. Beside each is the depth of the controller
+  modulation it was built with, the one that carries the clips' pedal or controller to
+  it and has no row in the timeline: `cc64 depth 1`, `cc7 depth 127`,
+  `pitch-bend depth 8192`. Taken off with `mod remove`, it leaves the control's row
+  without a depth. The rows run down a column as far as the pane is tall and on into the
+  next, so a short pane makes the box wider, and a chain wider than the pane scrolls
+  sideways.
+- A soundfont set before instruments had controls has none of the seven: its box says
+  so, and its **Sound...** sets it again, with them
+  ([daw.md](daw.md#the-instruments-controls)). An instrument the DAW does not recognize
+  is **Instrument**, and a track without one has **No instrument**; neither has
+  controls.
+- **Mixer strip**: the track's **M** and **S** and its volume and pan faders, the
+  mixer's own ([the mixer](#the-mixer)), with the same lines, typing and menus.
+
+| Gesture | Line sent |
+| --- | --- |
+| A control's or a depth's slider pressed, dragged and let go | `gesture chain-<track>-<n> set #<track> <control> <value>`, each time it moves |
+| A slider double-clicked and a number typed | `set #<track> <control> <number>` |
+| **sustain** clicked | `set #<track> instrument.sustain on` or `off`: the opposite of what it shows |
+| **Sound...**, then **OK** in the form | `track sound #<track> "<soundfont>" [<preset>]` |
+| A mixer strip's control | the mixer's line ([the mixer](#the-mixer)) |
+
+- **A drag is one gesture,** as a modulator's slider's is ([modulators](#modulators)),
+  under a key of the tab's own, `chain-7-3`: a press alone moves nothing, the slider
+  goes to the pointer once it has moved 6 pixels, and the value let go is sent last. A
+  control's slider spans its range, 0 to 127, or -8192 to 8191 for the pitch bend, and a
+  drag sends whole numbers, a pitch bend's in tens, as its lane takes them; a depth's
+  slider spans as a modulator's depth does. Nobody dragging, a slider reads the value
+  the project holds.
+- **A number typed** goes out as it was typed, in one line, as into a modulator's slider:
+  a double click opens the slider with what it reads, and Enter or a click elsewhere
+  sends it. What is out of range is the session's `error:` and changes nothing.
+- **Menus.** The right button on a control, its slider or the **sustain** button, or on
+  a depth, opens that control's menu, the one its lane's header opens
+  ([lanes](#lanes)): **Add lane** draws its lane under the track, and **Add LFO**,
+  **Add envelope follower** and **Add controller** add a modulator, which then has its
+  row in the timeline.
+- **Lanes and modulators.** A control whose lane plays shows the lane's value at the
+  playhead, as a fader does
+  ([Controls that move with their lanes](#controls-that-move-with-their-lanes)), and
+  the top left corner of its slider or button is marked in the lanes' colour, grey while
+  a hand overrides the lane. Moved in the tab, it overrides its lane, as any hand does.
+  Across a control a hand gave modulators lies the band of the range they move it
+  through; the modulation it was built with is left out of the band, since it follows
+  the clips' MIDI over the control's whole range and would band every control of every
+  soundfont.
+- **Undo** takes back one gesture at a time: a drag, a number typed, a click.
+
 ### The mixer
 
 Every track has four controls, drawn from its view data (`volume`, `pan`, `mute`,
@@ -1046,6 +1119,9 @@ checked:
     Ctrl+Z, its points added and dragged, a curve chosen and bent, a tempo typed over it
     and its **Re-enable**, then the tempo and the volume both overridden and **Re-enable
     all**;
+  - in the Device tab, chosen by a track's header, the instrument's expression dragged,
+    its pedal switched on, the depth of its pitch bend's controller typed and a lane added
+    to its volume from the volume's menu there;
   - a pan lane added from a mixer strip and left overridden in the song that is saved.
 
   The console's lines, written to a file as they stand, go to the real
@@ -1085,6 +1161,8 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
 | The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| The Device tab's chain: its links, the controls on them, their sliders' scales and bands, and where it all lies | `Chain` (`modular_daw_gui_core`) | none | every platform |
+| The Device tab's drawing | `ChainView` (`modular_daw_gui_window`), drawing a strip's controls through `MixerView` | Dear ImGui | Windows |
 | When a press on a slider or a fader is a drag, and the field one is typed into | `NumberField` (`modular_daw_gui_window`), used by `MixerView` and `ModulatorsView` | Dear ImGui | Windows |
 | The program: a Win32 window drawn with Direct3D 11, the system's file choosers and drag and drop | `main.cpp` (`daw_gui`) | Dear ImGui's Win32 and Direct3D 11 backends | Windows |
 
@@ -1117,6 +1195,10 @@ Positions are written `bar:beat` there by the window's own code, counting bars a
 each bar's own beat as the DAW counts them, since the build check keeps the DAW's own
 bars and formatting out of reach; a test checks that the session reads every position
 the window writes back as its beat.
+
+`Chain` holds the Device tab's part: a track's chain read from its view data, the
+controls on each link and the depth beside each, a control's slider's scale, the band of
+what a hand added, and where the links, their rows, the arrows and the track's name lie.
 
 `ModulatorEdits` holds the modulators' part: the modulators shown under each track,
 the control menu's modulator items, every modulator line, where a modulator's row holds

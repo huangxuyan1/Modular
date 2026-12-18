@@ -32,7 +32,7 @@ constexpr char kOlderNote[] =
 constexpr float kGapShare = 0.2f;
 constexpr float kPaddingShare = 0.3f;
 constexpr float kValueLines = 8.0f;
-constexpr float kDepthLines = 7.5f;
+constexpr float kDepthLines = 8.5f;
 constexpr float kStripLines = 8.0f;
 constexpr float kColumnGapLines = 0.5f;
 constexpr float kArrowLines = 1.5f;
@@ -113,7 +113,8 @@ SliderScale chainScale(const ControlView& control) {
   SliderScale scale;
   scale.low = lane.bottom;
   scale.high = lane.top;
-  scale.step = lane.top - lane.bottom >= kWholeSpan ? std::max(lane.step, 1.0) : lane.step;
+  const bool whole = lane.top - lane.bottom >= kWholeSpan;
+  scale.step = whole ? std::max(lane.step, 1.0) : lane.step;
   return scale;
 }
 
@@ -122,7 +123,8 @@ std::optional<ValueRange> addedRange(const TrackView& track, const ControlView& 
   const auto builtIn = builtInModulator(control);
   if (!builtIn) return modulationRange(track, control, playhead);
   ControlView added = control;
-  added.modulators.erase(added.modulators.begin() + static_cast<std::ptrdiff_t>(*builtIn));
+  const auto at = static_cast<std::ptrdiff_t>(*builtIn);
+  added.modulators.erase(added.modulators.begin() + at);
   return modulationRange(track, added, playhead);
 }
 
@@ -192,15 +194,18 @@ ChainAreas placeChain(const std::vector<ChainLink>& chain, float x, float y, flo
     const float width = std::max(content + 2 * padding, line * kNarrowestLines);
     at.box = {left, top, width, boxHeight};
     const float button = link.soundfont ? line * kButtonLines : 0;
-    at.title = {inner, titleY, width - 2 * padding - (button > 0 ? button + gap : 0), line};
+    const float beside = button > 0 ? button + gap : 0;
+    at.title = {inner, titleY, width - 2 * padding - beside, line};
     if (button > 0) at.button = {left + width - padding - button, titleY, button, line};
     if (!link.note.empty())
-      at.note = {inner, rowsTop, width - 2 * padding, std::max(rowsBottom - rowsTop, line)};
+      at.note = {inner, rowsTop, width - 2 * padding,
+                 std::max(rowsBottom - rowsTop, line)};
     areas.links.push_back(at);
     left += width;
   }
   areas.width = left - x;
   areas.height = top + boxHeight - y;
+  areas.name.width = std::max(areas.width, areas.name.width);
   return areas;
 }
 

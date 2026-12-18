@@ -101,7 +101,8 @@ struct LinkAreas {
   MixerControls strip;
 };
 
-// Where the tab draws a chain: the track's name across the top, then the links
+// Where the tab draws a chain: the track's name across the top, as wide as the
+// links, then the links
 // side by side from the left, each as tall as the space left, with an arrow
 // between each two the way the sound goes. Each link's rows run down a column as
 // far as they fit, and on into the next column, so a short pane makes a link
