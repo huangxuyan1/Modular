@@ -40,7 +40,8 @@
 // controls of their own, read and moved as every control is and named after
 // the control they modulate: `pan.mod1.depth`, `pan.mod1.rate`. A depth is in
 // the modulated control's units, decibels for a volume, so the sum adds it as
-// it is.
+// it is. An LFO's rate counts its cycles in each length, and its length, in
+// beats or in milliseconds, its phase and its wave are settings of the node.
 //
 // A modulator is numbered among its control's modulators, from 1, in the
 // order of the sum's inputs it feeds: a new one is last, and removing one
@@ -66,9 +67,11 @@ struct Modulator {
   // the control's sum it feeds.
   NodeId node = kNoNode;
   PortId sumInput = kNoPort;
-  // An LFO's wave; a follower's attack and release, in milliseconds; the
-  // controller a controller modulation follows.
+  // An LFO's wave, length and phase in degrees; a follower's attack and
+  // release, in milliseconds; the controller a controller modulation follows.
   nodes::LfoNode::Wave wave = nodes::LfoNode::Wave::Sine;
+  nodes::LfoNode::Length length;
+  double phase = 0.0;
   double attack = 0.0;
   double release = 0.0;
   nodes::ControllerNode::Controller controller = 0;
@@ -76,8 +79,9 @@ struct Modulator {
 
 // The rows a modulator's controls are read as: a depth, in the units of the
 // control it modulates (a flag's depth is a plain number), any finite number
-// a float holds, resting at 0; and an LFO's rate, in cycles per beat ("per
-// beat"), from 1/64 to 16, resting at 1. Neither is in controlTable().
+// a float holds, resting at 0; and an LFO's rate, in cycles in each of its
+// lengths ("per length"), from 1/64 to 16, resting at 1. Neither is in
+// controlTable().
 const ControlKind& depthKindOf(const ControlKind& modulated);
 const ControlKind& rateKind();
 
@@ -100,7 +104,7 @@ void appendModulatorControls(const Workspace& project, NodeId track,
                              const Control& control, std::vector<Control>& out);
 
 // Adds a modulator of the kind to the control, at depth 0 and, for an LFO, a
-// sine at 1 cycle per beat, so nothing heard changes; builds the control's
+// sine one beat long at phase 0 and rate 1, so nothing heard changes; builds the control's
 // chain first if it has none (buildChain). Through the workspace's edit calls,
 // so inside a batch it is one step of undo: a structural edit. Returns its
 // number. Throws, changing nothing it has not changed through the edit calls,
@@ -146,6 +150,36 @@ void removeModulators(Workspace& project, NodeId track, const Control& control,
 // control has no modulator for, and for a follower, which has no wave.
 bool setWave(Workspace& project, NodeId track, const Control& control,
              std::size_t number, nodes::LfoNode::Wave wave);
+
+// An LFO's length in commands (nodes::LfoNode::Length). In beats, one of a
+// musician's lengths: 1/8, 1/4, 1/2, 1, 2, 4, 8 or 16 beats, each straight,
+// "1/2", dotted, half as long again, "1/2.", or triplet, two thirds as long,
+// "1/2t". A beat is a quarter note. In time, a plain decimal number of
+// milliseconds from 10 to 60000 and "ms": "350ms". The length a word names, or
+// nothing.
+std::optional<nodes::LfoNode::Length> lfoLengthNamed(std::string_view word);
+// What a length may be, as a refusal says it.
+inline constexpr char kLfoLengths[] =
+    "a length is 1/8, 1/4, 1/2, 1, 2, 4, 8 or 16 beats, straight, dotted (1/2.) or "
+    "triplet (1/2t), or 10 to 60000 milliseconds (350ms)";
+// The word lfoLengthNamed reads for a length, "1/2." or "350ms". A length in
+// beats none of the list names, which only a file written elsewhere holds, is
+// its number of beats.
+std::string lfoLengthWord(const nodes::LfoNode::Length& length);
+// How a reply and `controls` say a length: "1/2. beat", "2 beats", "350 ms".
+std::string lfoLengthText(const nodes::LfoNode::Length& length);
+
+// Sets the length or the phase, in degrees from 0 to 360, of the control's
+// modulator numbered so, an LFO: a value change, a setting of the node, taken
+// from the next block. A length in the other unit switches the LFO between
+// the beat and time, and the place in its wave goes on from where it was.
+// Returns whether it changed anything. Throws, changing nothing, for a number
+// the control has no modulator for, for a follower or a controller, which have
+// neither, and for a length or a phase the LFO does not take.
+bool setLfoLength(Workspace& project, NodeId track, const Control& control,
+                  std::size_t number, const nodes::LfoNode::Length& length);
+bool setLfoPhase(Workspace& project, NodeId track, const Control& control,
+                 std::size_t number, double degrees);
 
 // A follower's two times, and their words: "attack", "release".
 enum class FollowerTime { Attack, Release };

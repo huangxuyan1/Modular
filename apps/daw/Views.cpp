@@ -114,9 +114,16 @@ std::string controlValueText(const ControlView& control) {
 
 namespace {
 
+// How `controls` says an LFO's length: "1/2. beat", "2 beats", "350 ms", as
+// lfoLengthText (Modulators.h) does.
+std::string lengthText(const ModulatorView& lfo) {
+  if (lfo.lengthUnit == "ms") return formatNumber(lfo.length) + " ms";
+  return lfo.lengthWord + (lfo.length > 1.0 ? " beats" : " beat");
+}
+
 // "modulators none", or each modulator by number with its kind and settings:
-// "modulators mod1 lfo sine, mod2 follower attack 10 ms release 150 ms, mod3
-// controller cc1".
+// "modulators mod1 lfo sine length 1 beat phase 0 degrees, mod2 follower attack
+// 10 ms release 150 ms, mod3 controller cc1".
 std::string modulatorsText(const ControlView& control) {
   if (control.modulators.empty()) return "modulators none";
   std::string text = "modulators ";
@@ -129,7 +136,8 @@ std::string modulatorsText(const ControlView& control) {
     else if (modulator.kind == "controller")
       text += ' ' + modulator.controller;
     else
-      text += ' ' + modulator.wave;
+      text += ' ' + modulator.wave + " length " + lengthText(modulator) + " phase " +
+              formatNumber(modulator.phase) + " degrees";
   }
   return text;
 }
