@@ -8,7 +8,7 @@ the length, the wave or the phase and the curve follows as I do.
 
 **Blocked by:** 21 (An LFO's length and phase), 20 (A double click adds a point).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -19,20 +19,25 @@ The answers below were put to them as questions, and they answered "agree".
 
 **Agreed with the user**
 
-- [ ] A control with an LFO has a row in the timeline whether or not it has a lane. The
+- [x] A control with an LFO has a row in the timeline whether or not it has a lane. The
       row draws the value the control would have without the LFO, its lane's line or its
       hand-set value, and over it the value the LFO makes of it.
-- [ ] The LFO's settings are with that row: beats or time, the length, the wave, the
+      *`shownLanes()`, `LanesView::drawControlRow()`, `ModulatorsView::drawCurves()`.*
+- [x] The LFO's settings are with that row: beats or time, the length, the wave, the
       depth and the phase. While one is dragged the curve follows it.
-- [ ] An envelope follower depends on the sound, so it cannot be drawn ahead. It keeps
-      the shaded range it has now.
+      *In the LFO's own row under it (decided below); `ModulatorsView::previewed()`.*
+- [x] An envelope follower depends on the sound, so it cannot be drawn ahead. It keeps
+      the shaded range it has now. *`modulationRange()` is unchanged; the curve leaves
+      followers out.*
 
 **Also**
 
-- [ ] The curve is worked out from the view data alone, as a lane's line is, and is the
-      value heard when the song plays from bar 1.
-- [ ] Each setting is one command line, so the console's log still replays; the claim's
-      replay test sets each.
+- [x] The curve is worked out from the view data alone, as a lane's line is, and is the
+      value heard when the song plays from bar 1. *`lfoCurve()`, with `lfoSignalAt()`
+      and `secondsAt()` from the view data.*
+- [x] Each setting is one command line, so the console's log still replays; the claim's
+      replay test sets each. *`mod length`, `mod phase`, `mod wave`, `set`; the claim's
+      test drags the length in beats and in ms, the phase, and chooses Time.*
 
 **For this ticket to decide and report** (window policy)
 
@@ -41,9 +46,11 @@ The answers below were put to them as questions, and they answered "agree".
 
 **Proof**
 
-- [ ] Plain C++ tests of the curve against the node's documented formula, window tests
-      of each gesture, and the replay test grown.
-- [ ] `docs/daw-gui.md` follows.
+- [x] Plain C++ tests of the curve against the node's documented formula, window tests
+      of each gesture, and the replay test grown. *`tests/test_daw_gui_lfo_curve.cpp`,
+      the length, phase and preview cases in `tests/test_daw_gui_modulators.cpp`, four
+      window tests and the claim's replay in `tests/test_daw_gui_window.cpp`.*
+- [x] `docs/daw-gui.md` follows: Modulators, "An LFO's curve" and the build check.
 
 **Decided by this ticket** (2026-12-18, with the user away; each is theirs to overturn)
 
@@ -119,3 +126,60 @@ The answers below were put to them as questions, and they answered "agree".
   no number, such as `1/2.`, so the length shows what was typed until it is read back.
 - **The curve's scale** is the row's, the lane's line's; a curve beyond it, as a depth's
   own may be, is held at the row's edge.
+
+## Delivery record
+
+**2026-12-18 — built**, on branch `claude/auto-22-lfo-curve`, cut from PR 126's branch
+(`claude/auto-21-lfo-length-f1bb35` at `2d1c764`), with the user away; the hub session
+picked the ticket under their go-ahead. PR 126's head `0e992b2`, which commits the
+older-LFO fixture's bounce that `.gitignore` had kept out, was merged in with a merge
+commit.
+
+- *Red, then green.* With `lfoCurve()` and `hasLfo()` a stub, the curve's core tests and
+  the control row's failed; they pass with the curve.
+- *Checks*, on Windows with `scripts/build_windows.ps1` (Debug, every target built):
+  at `2889bee`, 39 of 39 tests, the two desktop ones included. After the review fixes,
+  at `2236cde`, 39 of 39 again; `daw_gui_core_tests` holds 197 cases, 8025 checks,
+  and `daw_gui_window_tests` 107 cases. Also `check_docs.py`, `check_line_length.py`,
+  `check_public_content.py` and `git diff --check`.
+- *Not run here:* the `web` build, which CI runs. Emscripten's clang (`em++
+  -fsyntax-only`, emsdk on this machine) takes the changed core sources and their tests
+  without an error.
+- *By hand.* Nobody has looked at the curve in the window; the window tests draw it on
+  Dear ImGui's null backend and read back what was drawn.
+
+## Review
+
+**2026-12-18, `/code-review`** over `origin/claude/auto-21-lfo-length-f1bb35...HEAD`,
+this ticket's changes, Standards and Spec in parallel sub-agents.
+
+*Standards.* Fixed: the build check's section of `docs/daw-gui.md` named the two new
+view-data functions; `applyWord` let a preview through that the session refuses (a
+phase of 400, a value out of the control's range); the preview copied the whole track,
+clips and notes, every frame, and now copies its controls; a vertex drawn twice; a
+length typed in the other unit was drawn on the old unit's scale; a copied `times()`,
+depth limit and whole turn, now shared from `ModulatorEdits.h`; the row header and the
+row's control looked up twice in `LanesView`; unclear names in the curve's code (`Sum`,
+`Wave`, `Place`, `typed`). Declined: the window's own copies of the length list and
+`plainDecimal` (the build check keeps the DAW's out of reach, as with the waves; a
+session test checks every listed word); `slider()`'s eleven parameters (ticket 25,
+in another session, is changing the same function); the switches on
+`SliderTarget::Kind`; the cost of summing from bar 1 each frame (left open, below).
+
+*Spec.* Fixed: a peak inside a slow column was cut short though the decision said it
+was reached, and is now a vertex of the line; the hand-set value was not drawn under
+the curve while a hand overrides the lane; the "exact" claim for an LFO in time on a
+straight rate segment while the tempo lane moves; a stale comment; window tests added
+for a typed depth and a dragged length followed before their lines run, a press and a
+double click on a row without a lane, and the hand-set line. Recorded: a unit chosen and
+the tempo lane dragged are followed by the code and covered by the core tests of
+`applyWord`, not by a window test.
+
+**Open**
+
+- The curve is summed from bar 1 on every frame, to the right edge of the view, in steps
+  of 1/64 beat where a rate moves smoothly; an LFO in time over a tempo lane walks the
+  tempo's steps too. A long song scrolled far right may cost frames; nobody has
+  measured it.
+- The LFO's row of settings is about 49 control heights long and a narrow window cuts
+  its right end off.
