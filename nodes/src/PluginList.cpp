@@ -4,7 +4,6 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
-#include <initializer_list>
 #include <random>
 #include <stdexcept>
 #include <system_error>
@@ -427,7 +426,7 @@ std::vector<fs::path> PluginList::scanBundles(bool all) {
     for (; !error && at != fs::recursive_directory_iterator(); at.increment(error)) {
       const PluginFormat* format = nullptr;
       for (const auto* candidate : pluginFormats())
-        if (candidate->isBundle(at->path())) format = candidate;
+        if (!format && candidate->isBundle(at->path())) format = candidate;
       if (format) {
         here.emplace_back(format, at->path().lexically_normal());
         at.disable_recursion_pending();
