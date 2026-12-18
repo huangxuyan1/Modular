@@ -687,47 +687,48 @@ TEST_CASE("a slider's drag is one gesture: its lines share one key, the value le
 
 TEST_CASE("a slider reads its value to the decimals its drag sends, not rounded to its "
           "steps") {
-  using daw_gui::shownWord;
+  using daw_gui::sliderReading;
   // A pan's depth by hundredths, a volume's by tenths of a decibel: a lane's value at
   // the playhead reads no finer, nor does a float the project holds.
   auto scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", 0));
-  CHECK(shownWord(scale, 0.123456) == "0.12");
-  CHECK(shownWord(scale, 1.2000004f) == "1.2");
-  CHECK(shownWord(scale, -0.75) == "-0.75");
-  CHECK(shownWord(scale, -0.001) == "0");
+  CHECK(sliderReading(scale, 0.123456) == "0.12");
+  CHECK(sliderReading(scale, 1.2000004f) == "1.2");
+  CHECK(sliderReading(scale, -0.75) == "-0.75");
+  CHECK(sliderReading(scale, -0.001) == "0");
   scale = daw_gui::depthScale(volume(), depth("volume.mod1.depth", 0, "dB"));
-  CHECK(shownWord(scale, -4.73958) == "-4.7");
-  CHECK(shownWord(scale, -6.04f) == "-6");
-  CHECK(shownWord(scale, 12.36) == "12.4");
+  CHECK(sliderReading(scale, -4.73958) == "-4.7");
+  CHECK(sliderReading(scale, -6.04f) == "-6");
+  CHECK(sliderReading(scale, 12.36) == "12.4");
   // A depth on a control 0 to 127 in whole numbers; on a pitch bend, whose slider steps
   // by 100, whole numbers too, so 8192 is 8192.
   scale = daw_gui::depthScale(control("instrument.mod-wheel", "", 0, 127),
                               depth("instrument.mod-wheel.mod1.depth", 127));
-  CHECK(shownWord(scale, 63.7) == "64");
+  CHECK(sliderReading(scale, 63.7) == "64");
   scale = daw_gui::depthScale(control("instrument.pitch-bend", "", -8192, 8191),
                               depth("instrument.pitch-bend.mod1.depth", 8192));
   CHECK(scale.step == 100);
-  CHECK(shownWord(scale, 8192) == "8192");
-  CHECK(shownWord(scale, 8190.4) == "8190");
+  CHECK(sliderReading(scale, 8192) == "8192");
+  CHECK(sliderReading(scale, 8190.4) == "8190");
   // A rate and a follower's time to three significant figures, a whole number whole,
   // and the ends as they are.
   scale = daw_gui::rateScale(control("pan.mod1.rate", "per beat", 1.0 / 64, 16, 1));
-  CHECK(shownWord(scale, 1.0 / 64) == "0.015625");
-  CHECK(shownWord(scale, 0.333333) == "0.333");
-  CHECK(shownWord(scale, 1.23456) == "1.23");
-  CHECK(shownWord(scale, 16) == "16");
+  CHECK(sliderReading(scale, 1.0 / 64) == "0.015625");
+  CHECK(sliderReading(scale, 0.333333) == "0.333");
+  CHECK(sliderReading(scale, 1.23456) == "1.23");
+  CHECK(sliderReading(scale, 16) == "16");
   scale = daw_gui::timeScale();
-  CHECK(shownWord(scale, 12.345) == "12.3");
-  CHECK(shownWord(scale, 1234.4) == "1234");
-  CHECK(shownWord(scale, 0.5) == "0.5");
+  CHECK(sliderReading(scale, 12.345) == "12.3");
+  CHECK(sliderReading(scale, 1234.4) == "1234");
+  CHECK(sliderReading(scale, 0.5) == "0.5");
 
   // What a drag sends reads as it is written in its line.
   for (const auto& made : {daw_gui::depthScale(pan(), depth("pan.mod1.depth", 0)),
                            daw_gui::depthScale(volume(),
                                                depth("volume.mod1.depth", 0, "dB")),
                            daw_gui::timeScale()})
-    for (double value = made.low; value <= made.high; value += (made.high - made.low) / 97)
-      CHECK(shownWord(made, daw_gui::sliderValue(made, value)) ==
+    for (double value = made.low; value <= made.high;
+         value += (made.high - made.low) / 97)
+      CHECK(sliderReading(made, daw_gui::sliderValue(made, value)) ==
             daw_gui::sliderWord(made, value));
 }
 

@@ -13,7 +13,7 @@ double-click it, type `-6 dB` and press Enter, and the lane is overridden at -6 
 
 **Blocked by:** 24 (The faders move once dragged, and take a value typed), merged.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
@@ -29,25 +29,116 @@ text shown changes. And let a modulator's depth slider take the control's unit.
 
 **Behaviour**
 
-- [ ] A slider nobody drags reads its value to the decimals a drag of it sends, without
+- [x] A slider nobody drags reads its value to the decimals a drag of it sends, without
       rounding the value to the drag's steps: a volume's depth to a tenth of a decibel, a
       pan's depth to a hundredth, a depth on a 0 to 127 control or a pitch bend in whole
       numbers, a rate or a follower's time to three significant figures; its ends as
       they are. So a pitch bend's depth of 8192 still reads `depth 8192`.
-- [ ] So does the value its lane gives at the playhead while the song plays, and a number
+      *`sliderReading()` (`apps/daw_gui/ModulatorEdits.h`); `sliderWord()`, the word a
+      drag's line holds, is now `sliderReading()` of `sliderValue()`, and writes what it
+      did.*
+- [x] So does the value its lane gives at the playhead while the song plays, and a number
       typed while its line waits.
-- [ ] The field a double click opens holds the value the project holds, to six
+      *`ModulatorsView::slider()` reads all three through `sliderReading()`.*
+- [x] The field a double click opens holds the value the project holds, to six
       significant figures, as before, and what is typed goes out as typed.
-- [ ] A number typed into a slider may end with the unit the slider reads with, in either
+      *`projectWord()`, as the faders' `openedText()`.*
+- [x] A number typed into a slider may end with the unit the slider reads with, in either
       case, with spaces before it or none: `-6 dB` in a volume's depth, `20 ms` in an
       attack. The line holds the number alone. A fader and a slider drop a unit through
       one function.
-- [ ] The faders, which read to a tenth of a decibel and a hundredth of a pan already,
-      are unchanged.
+      *`withoutUnit()` (`apps/daw_gui/Numbers.h`), which `typedWord()` now calls for a
+      volume fader.*
+- [x] The faders, which read to a tenth of a decibel and whole steps of a pan already, at
+      rest and while a lane plays, are unchanged.
+- [ ] Ticket 23's Device tab. *Open: it is not on `main` (PR 125). Its `drawSlider()`
+      writes the text as `ModulatorsView::slider()` did; whichever of the two lands second
+      applies this ticket's three changes there: the text through `sliderReading()`, the
+      field opened with `projectWord(showing)`, and the typed word through
+      `withoutUnit(typed, units)`. A hand-over note says so.*
 
 **Proof**
 
-- [ ] Tests seen failing first, in `tests/test_daw_gui_modulators.cpp` and
-      `tests/test_daw_gui_window.cpp`.
-- [ ] `docs/daw-gui.md`, "Modulators", says what a slider reads and what it takes typed.
-- [ ] Test data is made up.
+- [x] Tests seen failing first, against stand-ins giving the old answers (the reading as
+      `projectWord()`, the word as typed): in `tests/test_daw_gui_modulators.cpp`, "a
+      slider reads its value to the decimals its drag sends, not rounded to its steps"
+      (11 checks failed); in `tests/test_daw_gui_faders.cpp`, "a number typed with the
+      unit it is read in is the number alone" (8 failed); in
+      `tests/test_daw_gui_window.cpp`, "a modulator's slider reads the value the project
+      holds..." (`depth -6.04 dB` and `depth -4.73958 dB` were read) and "a double click
+      on a modulator's slider opens it for typing..." (`-6 dB`, `-4.5DB` and `20 ms` were
+      each the session's `error:`). The stand-ins were never committed: the tests and the
+      code went into one commit, so the history shows no red step.
+- [x] Every word a drag sends reads as its line writes it (the same test, over three
+      scales).
+- [x] `docs/daw-gui.md`, "Modulators": what a slider reads, what its field opens with and
+      what it takes typed, and the test lists.
+- [x] Test data is made up.
+
+## Decided here (app policy)
+
+Nobody could be asked; each choice and its reason, for the user's review.
+
+- **One rule from the slider's own steps, not a table per control.** A slider reads as
+  precisely as a drag of it sends, since its steps were already chosen to suit its
+  control: a tenth of a decibel, a hundredth of a pan, whole numbers for 0 to 127. So
+  what it reads and what it sends agree, and the Device tab's sliders, whose steps are
+  whole numbers for a span of 100 or more, get the same rule through the same code. It
+  is not rounded to the step itself, which would undo ticket 19: a pitch bend's depth
+  steps by 100, and 8192 must read `8192`.
+- **Always, not only while a lane or a modulator moves it.** A reading that changed its
+  decimals as Play starts would itself jump; the faders read rounded at rest since
+  ticket 24; and the exact value is one double click away, in the field. This reverses
+  ticket 19's story, "a volume's depth I typed as -6.04 reads `depth -6.04 dB`": it now
+  reads `depth -6 dB`, without the trailing `.0` the faders' `-6.0 dB` has, since a
+  slider has never written trailing zeros. A modulator moving a slider's control shows
+  as the band around it; the slider reads the value the lane or the hand set.
+- **A rate to three significant figures, not two decimals.** A rate runs from 1/64 to 16
+  on a logarithmic scale: two decimals would read 1/64 as `0.02` and 1/32 as `0.03`,
+  and its drag already sends three figures. A follower's attack and release read the
+  same way, a whole number of milliseconds whole (`1234`, where a drag would send
+  `1230`).
+- **A pan's depth reads a number, `depth 0.25`.** The example "pan as whole L/R steps"
+  is the pan fader's, which reads `L50` already; a depth is an amount either way, not a
+  side.
+- **A number typed reads rounded while its line waits,** as a fader's does, rather than
+  as it was typed: one rule for whatever the slider shows.
+- **Every slider takes its number typed with the unit it reads with,** not only a depth:
+  `20 ms` in an attack and `0.5 per beat` in a rate too, from the units the view data
+  gives. A pan's depth, which reads no unit, refuses `0.5 dB`.
+- **The Tempo field is left as it is.** It follows the tempo lane, but it is a text field
+  the toolkit types into in place, whose text is also what opens for typing; rounding
+  what it shows would round what typing starts from, against "what typing accepts
+  stays at full precision". It reads six significant figures (`%g`), so a bent tempo
+  lane's last digits still run on. Open: giving it the faders' treatment, a reading
+  rounded and a field that opens exact, is a change to the transport bar of its own.
+
+## Checks (2026-12-18)
+
+- Full suite on the code after the review's fixes, `scripts/build_windows.ps1` (Debug),
+  `graph_editor_app` and `graph_editor_gesture` included: 39 of 39 pass. Afterwards one
+  test line was wrapped at 90 columns, and `daw_gui_core_tests` ran again: 183 cases,
+  6921 assertions, all pass.
+- `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
+  `git diff --check` pass.
+- Nobody has tried it in the running program.
+
+## Review (2026-12-18)
+
+`/code-review` on the Standards and Spec axes, pinned to `origin/main...HEAD` at `dac8050`.
+The fixes were checked by tests and not reviewed again.
+
+- **Standards.** No breach of a documented standard. Fixed: `shownWord`, beside
+  `sliderWord` and `projectWord`, did not say how it differs, now `sliderReading`, placed
+  after `sliderWord`; `typedWord()` lowered a volume's text it no longer read; two
+  paragraphs of the docs' test lists left unwrapped. Declined: `sliderReading()` in
+  `Numbers`, which the layers table gives the numbers a slider shows, since it needs
+  `SliderScale` as `sliderWord()` does; the slider's typed-word lambda beside the
+  faders', which calls another function; a type for a unit, a string before this ticket;
+  the unit's test in the faders' file, where `Numbers`' other tests are.
+- **Spec.** Nothing missing in the two items. Recorded above, with reasons, as it asked:
+  the Tempo field left as it is, the Device tab left open for whichever lands second,
+  rounding at rest as well as while a lane plays, a number typed read rounded while its
+  line waits, and a rate to three figures. Fixed: the docs said a slider reads the number
+  typed while its line waits, without saying it is rounded. Not checkable from the
+  branch: the red step, since the tests and the code share a commit.

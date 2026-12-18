@@ -100,12 +100,12 @@ std::string openedText(Fader fader, double value) {
 }
 
 std::string typedWord(Fader fader, const std::string& typed) {
-  const std::string word = lowerCase(typed);
   if (fader == Fader::Volume) {
     // Its unit, as a header reads it, is dropped.
     const std::string number = withoutUnit(typed, "dB");
     return lowerCase(number) == "-inf" ? "-inf" : number;
   }
+  const std::string word = lowerCase(typed);
   if (word == "c") return "0";
   if (word.empty() || (word[0] != 'l' && word[0] != 'r')) return typed;
   const std::string share = trimmed(word.substr(1));

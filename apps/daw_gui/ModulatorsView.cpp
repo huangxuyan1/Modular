@@ -113,7 +113,7 @@ void ModulatorsView::slider(const char* id, const std::string& what,
     showing = typed->value;
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, shownWord(scale, showing), units);
+  const std::string words = sliderText(what, sliderReading(scale, showing), units);
   const bool dragging = drag_.holds(target) && pointerDragged();
   int flags = sliderFlags(dragging);
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;

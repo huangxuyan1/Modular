@@ -339,14 +339,14 @@ double sliderValue(const SliderScale& scale, double value) {
   return std::clamp(rounded, scale.low, scale.high) + 0.0;
 }
 
-std::string shownWord(const SliderScale& scale, double value) {
+std::string sliderReading(const SliderScale& scale, double value) {
   // The ends exactly, however they round.
   if (value == scale.low || value == scale.high) return exactText(value);
   return decimalText(value, decimalsOf(scale, value));
 }
 
 std::string sliderWord(const SliderScale& scale, double value) {
-  return shownWord(scale, sliderValue(scale, value));
+  return sliderReading(scale, sliderValue(scale, value));
 }
 
 std::string sliderText(const std::string& what, const std::string& word,
