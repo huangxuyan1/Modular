@@ -104,21 +104,16 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   const std::string head = sliderLine(target, "");
   // Dragged, the value it sends, in the slider's steps; typed, the number sent
   // until it is read back, but for "-inf", a volume's alone; else the one the project
-  // holds, as it stands.
+  // holds, as it stands. Each reads as precisely as a drag sends.
   double showing = value;
-  std::string word;
   if (drag_.shows(target)) {
     showing = drag_.value();
-    word = sliderWord(scale, showing);
   } else if (const auto* typed = numbers_.sent(head);
              typed && std::isfinite(typed->value)) {
     showing = typed->value;
-    word = typed->word;
-  } else {
-    word = projectWord(value);
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, word, units);
+  const std::string words = sliderText(what, shownWord(scale, showing), units);
   const bool dragging = drag_.holds(target) && pointerDragged();
   int flags = sliderFlags(dragging);
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
@@ -130,7 +125,11 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers_.open(item, word, {head, nullptr});
+      // It opens with the value itself, and takes it typed with the unit it reads in.
+      numbers_.open(item, projectWord(showing),
+                    {head, [units](const std::string& typed) {
+                       return withoutUnit(typed, units);
+                     }});
     } else if (!console_.busy()) {
       drag_.press(target, scale, showing);
     }

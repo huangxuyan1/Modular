@@ -5558,13 +5558,15 @@ TEST_CASE("a modulator's slider reads the value the project holds, and the value
   CHECK(reading("depth 8190") == 1);
 
   // A depth typed between two of its slider's tenths, and a depth lane's value
-  // at the playhead.
+  // at the playhead, each read to the tenths it is dragged in.
   mix.run("mod add " + bass + " volume lfo");
   mix.run("set " + bass + " volume.mod1.depth -6.04");
-  CHECK(reading("depth -6.04 dB") == 1);
+  CHECK(reading("depth -6 dB") == 1);
+  CHECK(reading("depth -6.04 dB") == 0);
   mix.run("lane add " + bass + " volume.mod1.depth");
-  mix.run("point move " + bass + " volume.mod1.depth 1 1:1 -3.25");
-  CHECK(reading("depth -3.25 dB") == 1);
+  mix.run("point move " + bass + " volume.mod1.depth 1 1:1 -4.73958");
+  CHECK(reading("depth -4.7 dB") == 1);
+  CHECK(reading("depth -4.73958 dB") == 0);
   for (const auto& entry : mix.console.entries())
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
 }
@@ -5671,8 +5673,25 @@ TEST_CASE("a double click on a modulator's slider opens it for typing: the numbe
   open(at("volume", 1).release);
   CHECK(type("1234.5") == "mod release " + bass + " volume 1 1234.5");
   CHECK(controlOf(mix.console, 0, "volume").modulators[0].release == 1234.5);
+  // The unit it reads with may follow the number, and the line holds the number alone.
+  open(at("volume", 1).depth);
+  CHECK(type("-6 dB") == "set " + bass + " volume.mod1.depth -6");
+  open(at("volume", 1).depth);
+  CHECK(type("-4.5DB") == "set " + bass + " volume.mod1.depth -4.5");
+  open(at("volume", 1).attack);
+  CHECK(type("20 ms") == "mod attack " + bass + " volume 1 20");
   for (const auto& entry : mix.console.entries())
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+  // It reads to the tenths it is dragged in, and opens with the value it holds.
+  mix.run("set " + bass + " volume.mod1.depth -6.04");
+  CHECK(inBraces(toolkit.frame(window), "depth -6 dB") == 1);
+  open(at("volume", 1).depth);
+  CHECK(inBraces(toolkit.frame(window), "-6.04") == 1);
+  toolkit.key(window, ImGuiKey_Escape);
+  // A pan's depth has no unit: one typed is the session's to refuse.
+  open(at("pan", 1).depth);
+  CHECK(type("0.5 dB") == "set " + bass + " pan.mod1.depth 0.5 dB");
+  CHECK(mix.console.entries().back().failed);
 
   // The number it reads, typed again, is exactly that, though the project holds one
   // that only reads so; blanks around it are left out.

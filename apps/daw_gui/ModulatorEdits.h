@@ -156,6 +156,12 @@ SliderScale rateScale(const modular::daw::ControlView& rate);
 SliderScale timeScale();
 // A value as a drag of the slider gives it, rounded and held.
 double sliderValue(const SliderScale& scale, double value);
+// A value as the slider reads it, whatever gave it: as precisely as the line a drag
+// sends writes it, to its step's decimals on a straight scale and three significant
+// figures on a logarithmic one, never finer than a thousandth, but not rounded to
+// that step nor to a whole number's figures, so a depth of 8192 on a slider stepping
+// by 100 reads "8192"; the ends as they are.
+std::string shownWord(const SliderScale& scale, double value);
 // The same as the line it sends writes it: "0.25", "-6.5", "0.015625".
 std::string sliderWord(const SliderScale& scale, double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",

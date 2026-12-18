@@ -36,12 +36,6 @@ std::string oneDecimal(double value) {
   return text;
 }
 
-std::string lowerCase(std::string word) {
-  for (char& letter : word)
-    if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
-  return word;
-}
-
 // A value as a line writes it: "-inf" for silence, or its shortest form.
 std::string valueWord(double value) {
   return std::isinf(value) ? "-inf" : numberText(value);
@@ -108,10 +102,8 @@ std::string openedText(Fader fader, double value) {
 std::string typedWord(Fader fader, const std::string& typed) {
   const std::string word = lowerCase(typed);
   if (fader == Fader::Volume) {
-    // Its unit, as a header reads it, is dropped, with the spaces before it.
-    const std::string number =
-        word.ends_with("db") ? trimmed(typed.substr(0, typed.size() - 2)) : typed;
-    if (number.empty()) return typed;
+    // Its unit, as a header reads it, is dropped.
+    const std::string number = withoutUnit(typed, "dB");
     return lowerCase(number) == "-inf" ? "-inf" : number;
   }
   if (word == "c") return "0";
