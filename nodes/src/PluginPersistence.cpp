@@ -62,15 +62,16 @@ bool hasOwnPorts(std::span<const PortSpec> inputs, std::span<const PortSpec> out
     wanted.push_back(PortType::audio(channels));
   }
   wanted.insert(wanted.end(), params, value);
+  const auto same = [](const PortSpec& port, PortType type) { return port.type == type; };
   return inputs.size() == wanted.size() &&
-         std::equal(inputs.begin(), inputs.end(), wanted.begin(),
-                    [](const PortSpec& port, PortType type) { return port.type == type; }) &&
+         std::equal(inputs.begin(), inputs.end(), wanted.begin(), same) &&
          outputs.size() == 1 && outputs[0].type == PortType::audio(channels);
 }
 
 // The kind and width saved ports have: an instrument's if they start with notes, an
 // effect's if with sound, its width its sound out's.
-std::pair<PluginKind, std::uint32_t> layoutOf(const NodePorts& ports, std::size_t params) {
+std::pair<PluginKind, std::uint32_t> layoutOf(const NodePorts& ports,
+                                              std::size_t params) {
   const auto refuse = [] {
     return std::invalid_argument(
         "open: a plugin node's ports are not an instrument's or an effect's");
@@ -206,7 +207,8 @@ bool twice(const std::vector<T>& list, Id id) {
 void checkSaved(const Saved& saved, const NodeContent& content) {
   checkReference(saved.reference, "open");
   if (content.stored.size() != saved.stateBytes)
-    throw std::invalid_argument("open: a plugin's state is not the size its record gives");
+    throw std::invalid_argument(
+        "open: a plugin's state is not the size its record gives");
   if (twice(saved.inputs, [](PluginParamId id) { return id; }))
     throw std::invalid_argument("open: a plugin param has one value input at most");
   if (twice(saved.values, [](const auto& value) { return value.first; }))
@@ -256,7 +258,8 @@ std::vector<NodeCodec> pluginCodecs(const PluginResolver& resolver) {
       "modular.plugin/1",
       [](const Node& n) { return typeid(n) == typeid(PluginNode); },
       savePlugin,
-      [&resolver](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+      [&resolver](Graph& g, NodeId id, const NodePorts& ports,
+                  const NodeContent& content) {
         return restorePlugin(g, id, ports, content, resolver);
       }}};
 }

@@ -1,27 +1,40 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <typeinfo>
 #include <vector>
 
+#include "modular/Engine.h"
 #include "modular/GraphPersistence.h"
 #include "modular/Workspace.h"
+#include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/PluginNode.h"
 #include "modular/nodes/PluginPersistence.h"
 
 // The plugin node's saved form, modular.plugin/1 (docs/graph-persistence.md). The cases
 // before the fixture plugins' need no format, so they run in every build, the web
-// build's included, where every plugin is missing.
+// build's included, where every plugin is missing. Frames are odd or prime, so nothing
+// lines up with a block by chance, and every sound case runs at each of kBlockSizes.
 
 using namespace modular;
 using namespace modular::nodes;
 
 namespace {
+
+const std::vector<std::uint32_t> kBlockSizes = {1, 7, 64, 97, 509, 512};
+constexpr std::uint64_t kFrames = 3000;
 
 // A machine with no plugin installed, as every machine is to a build with no format.
 class Nowhere : public PluginResolver {
@@ -39,10 +52,130 @@ const PluginReference kSynth = {"VST3", "6D6F6475546573740000000100000001",
 // Made-up bytes a missing plugin keeps as its state.
 const std::vector<std::uint8_t> kKeptState = {'V', 'S', 'T', '3', 0, 1, 2, 3, 0xfe, 0xff};
 
+// A note Test Synth plays: its frames, key and velocity.
+struct Played {
+  std::uint64_t on, off;
+  int key, velocity;
+};
+
+// The tune every synth here plays: two notes, one after the other.
+const std::vector<Played> kTune = {{101, 1499, 69, 100}, {1613, 2711, 64, 127}};
+
+// Nodes that play the same in every run, so a saved graph keeps them by their kind
+// alone: the tune, a value's steps, a signal, and a sibling that plays on.
+class Tune : public Node {
+public:
+  explicit Tune(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::event(subtype::Midi), "midi");
+  }
+  void process(ProcessContext& ctx) override {
+    const auto from = ctx.blockStartFrame(), to = from + ctx.numFrames();
+    const auto push = [&](std::uint64_t frame, MidiMsg message) {
+      if (frame >= from && frame < to)
+        ctx.eventsOut(out).push(
+            Event::make(static_cast<std::uint32_t>(frame - from), message));
+    };
+    for (const auto& note : kTune) {
+      push(note.on, {0x90, static_cast<std::uint8_t>(note.key),
+                     static_cast<std::uint8_t>(note.velocity)});
+      push(note.off, {0x80, static_cast<std::uint8_t>(note.key), 0});
+    }
+  }
+  PortId out;
+};
+
+// 0.25, then 0.75 from frame 613 and 0.5 from frame 1301.
+double stepsAt(std::uint64_t frame) {
+  return frame < 613 ? 0.25 : frame < 1301 ? 0.75 : 0.5;
+}
+
+class Steps : public Node {
+public:
+  explicit Steps(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::value(subtype::Float), "value");
+  }
+  void process(ProcessContext& ctx) override {
+    const auto from = ctx.blockStartFrame();
+    auto& slot = ctx.valueOut(out);
+    slot.set(static_cast<float>(stepsAt(from)));
+    for (const std::uint64_t at : {613, 1301})
+      if (at > from && at < from + ctx.numFrames())
+        slot.step(static_cast<std::uint32_t>(at - from), static_cast<float>(stepsAt(at)));
+  }
+  PortId out;
+};
+
+// A known signal on two channels, a different one on each, every value an exact float.
+float signal(std::uint32_t channel, std::uint64_t frame) {
+  return channel == 0 ? static_cast<float>(static_cast<int>(frame * 37 % 101) - 50) / 64
+                      : static_cast<float>(static_cast<int>(frame * 53 % 97) - 48) / 64;
+}
+
+class Signal : public Node {
+public:
+  explicit Signal(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::audio(2), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const auto view = ctx.audioOut(out);
+    for (std::uint32_t c = 0; c < 2; ++c)
+      for (std::uint32_t i = 0; i < ctx.numFrames(); ++i)
+        view.channels[c][i] = signal(c, ctx.blockStartFrame() + i);
+  }
+  PortId out;
+};
+
+class Steady : public Node {
+public:
+  explicit Steady(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::audio(1), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    std::fill_n(ctx.audioOut(out).channels[0], ctx.numFrames(), 0.5f);
+  }
+  PortId out;
+};
+
+template <class T>
+NodeCodec testCodec(const char* kind) {
+  return {kind, [](const Node& n) { return typeid(n) == typeid(T); },
+          [](const Node&) { return NodeContent{}; },
+          [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent&) {
+            return g.restoreNode<T>(id, ports);
+          }};
+}
+
+// The plugin codec beside the test nodes' and a capture's, whose channel count is its
+// settings; what it heard is not saved.
+std::vector<NodeCodec> codecs(const PluginResolver& resolver) {
+  auto all = pluginCodecs(resolver);
+  all.push_back(testCodec<Tune>("test.tune/1"));
+  all.push_back(testCodec<Steps>("test.steps/1"));
+  all.push_back(testCodec<Signal>("test.signal/1"));
+  all.push_back(testCodec<Steady>("test.steady/1"));
+  all.push_back(
+      {"test.capture/1",
+       [](const Node& n) { return typeid(n) == typeid(CaptureSinkNode); },
+       [](const Node& n) {
+         return NodeContent{
+             std::to_string(static_cast<const CaptureSinkNode&>(n).channels()), {}};
+       },
+       [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+         return g.restoreNode<CaptureSinkNode>(
+             id, ports, static_cast<std::uint32_t>(std::stoul(content.settings)));
+       }});
+  return all;
+}
+
 std::string save(const Workspace& workspace, const PluginResolver& resolver) {
   std::ostringstream out;
-  saveGraph(workspace, out, pluginCodecs(resolver));
+  saveGraph(workspace, out, codecs(resolver));
   return out.str();
+}
+
+Workspace open(const std::string& text, const PluginResolver& resolver) {
+  std::istringstream in(text);
+  return openGraph(in, codecs(resolver));
 }
 
 // Text as the container quotes it.
@@ -52,13 +185,110 @@ std::string quoted(const std::string& text) {
   return out.str();
 }
 
-Workspace open(const std::string& text, const PluginResolver& resolver) {
-  std::istringstream in(text);
-  return openGraph(in, pluginCodecs(resolver));
-}
-
 PluginNode& pluginAt(Workspace& workspace, NodeId id) {
   return static_cast<PluginNode&>(workspace.graph().node(id));
+}
+
+template <class T>
+T& nodeAt(Workspace& workspace, NodeId id) {
+  return static_cast<T&>(workspace.graph().node(id));
+}
+
+// A fresh run of the graph, kFrames long in blocks of `block` frames.
+void run(Workspace& workspace, std::uint32_t block) {
+  Engine engine(workspace.graph(), 48000, block);
+  while (engine.streamTime() < kFrames)
+    engine.process(static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(block, kFrames - engine.streamTime())));
+}
+
+// One channel of what a capture heard in the last run.
+std::vector<float> heard(Workspace& workspace, NodeId capture,
+                         std::uint32_t channel = 0) {
+  const auto& sink = nodeAt<CaptureSinkNode>(workspace, capture);
+  const auto& samples = sink.samples();
+  const auto channels = sink.channels();
+  std::vector<float> one;
+  for (auto i = samples.size() - kFrames * channels + channel; i < samples.size();
+       i += channels)
+    one.push_back(samples[i]);
+  return one;
+}
+
+bool silent(const std::vector<float>& samples) {
+  return std::all_of(samples.begin(), samples.end(), [](float s) { return s == 0.0f; });
+}
+
+// Test Synth's left channel for kTune as its source documents it, its Level at each
+// frame given and every other param at its default, where the gain is its Level.
+template <class LevelAt>
+std::vector<float> synthLeft(LevelAt level) {
+  std::vector<float> left(kFrames);
+  for (std::uint64_t i = 0; i < kFrames; ++i) {
+    double sum = 0;
+    for (const auto& note : kTune) {
+      if (i < note.on || i >= note.off) continue;
+      const double f = 440.0 * std::pow(2.0, (note.key - 69) / 12.0);
+      const double step = 2.0 * 3.141592653589793 * f / 48000;
+      const auto n = static_cast<double>(i - note.on);
+      sum += (note.velocity / 127.0f) * 0.25 * std::sin(step * n);
+    }
+    left[i] = static_cast<float>(level(i) * 1.0 * sum);
+  }
+  return left;
+}
+
+// The one node of the top graph that `is` picks.
+template <class Is>
+NodeId idOf(Workspace& workspace, Is is) {
+  for (const auto id : workspace.graph().nodeIds())
+    if (is(workspace.graph().node(id))) return id;
+  FAIL("no such node");
+  return kNoNode;
+}
+
+bool isPlugin(const Node& node) { return dynamic_cast<const PluginNode*>(&node); }
+
+// A capture of `channels`, the plugin's (2) or the sibling's (1).
+auto isCapture(std::uint32_t channels) {
+  return [channels](const Node& node) {
+    const auto* sink = dynamic_cast<const CaptureSinkNode*>(&node);
+    return sink && sink->channels() == channels;
+  };
+}
+
+constexpr PluginParamId kLevel = 1; // Test Synth's
+// What Test Synth says of its Level at 0.25: the SDK's own text for a value.
+constexpr const char* kLevelText = "0.2500";
+
+// A received project, tests/fixtures/plugin-project.modular opened where Test Synth is
+// not installed: the synth is missing and silent, says so, keeps what was done with it,
+// and the sibling plays on at every block size.
+void checkReceived(Workspace& received) {
+  auto& synth = pluginAt(received, idOf(received, isPlugin));
+  CHECK_FALSE(synth.loaded());
+  CHECK(synth.warnings() ==
+        std::vector<std::string>{"cannot find Test Synth (Modular Tests 1.0.0)"});
+  CHECK(synth.reference() == kSynth);
+  CHECK(synth.paramInputs() == std::vector<PluginParamId>{kLevel});
+  CHECK(synth.inputs().back().name == "Level");
+  CHECK(synth.paramValue(kLevel) == 0.25);
+  CHECK(synth.sheet() == PluginSheet{"", {{kLevel, "Level", 0.25, kLevelText}}});
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    run(received, block);
+    CHECK(silent(heard(received, idOf(received, isCapture(2)), 0)));
+    CHECK(silent(heard(received, idOf(received, isCapture(2)), 1)));
+    CHECK(heard(received, idOf(received, isCapture(1))) ==
+          std::vector<float>(kFrames, 0.5f));
+  }
+}
+
+// A project as Save wrote it, from tests/fixtures/.
+std::string fixture(const char* name) {
+  std::ifstream in(std::filesystem::path(MODULAR_TEST_FIXTURES) / name, std::ios::binary);
+  REQUIRE(in);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
 } // namespace
@@ -124,6 +354,20 @@ END
   CHECK(save(reopened, nowhere) == saved);
 }
 
+TEST_CASE("a project saved with Test Synth opens where it is not, saved back unchanged") {
+  // The project a build with the plugin saved; here no plugin is installed, as in a
+  // build with no format, such as the web build's.
+  const Nowhere nowhere;
+  const auto saved = fixture("plugin-project.modular");
+  auto received = open(saved, nowhere);
+  checkReceived(received);
+  CHECK(save(received, nowhere) == saved);
+}
+
+#ifndef MODULAR_VST3
+TEST_CASE("a build with no format has none") { CHECK(pluginFormats().empty()); }
+#endif
+
 #ifdef MODULAR_VST3
 
 // The cases on Modular's own fixture plugins (tests/fixtures/plugins/), in a build with
@@ -139,13 +383,37 @@ using modular::test::FixtureResolver;
 
 namespace {
 
-constexpr PluginParamId kLevel = 1;            // Test Synth's
-constexpr PluginParamId kGain = 1, kBypass = 2; // Test Gain's
+constexpr PluginParamId kGain = 1, kBypass = 2;   // Test Gain's
+constexpr PluginParamId kLong = 1;                // Test Delay's
+constexpr PluginParamId kSize = 1, kPresets = 2;  // Test Big State's
 
 PluginSetup setupOf(const FixtureResolver& fixtures, std::string_view name) {
   PluginSetup setup;
   setup.reference = fixtures.reference(name);
   return setup;
+}
+
+// The project tests/fixtures/plugin-project.modular holds: Test Synth playing the tune,
+// its Level set to 0.25 by hand and given an input that nothing feeds, into a capture,
+// beside a steady sibling into its own.
+Workspace synthProject(const FixtureResolver& fixtures) {
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const NodeId synth =
+      graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Synth"));
+  auto& node = pluginAt(workspace, synth);
+  node.setParam(kLevel, 0.25);
+  node.addParamInput(kLevel);
+  const NodeId tune = graph.addNode<Tune>();
+  graph.connect(tune, nodeAt<Tune>(workspace, tune).out, synth, node.midiIn());
+  const NodeId capture = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(synth, node.out(), capture,
+                nodeAt<CaptureSinkNode>(workspace, capture).in());
+  const NodeId steady = graph.addNode<Steady>();
+  const NodeId sink = graph.addNode<CaptureSinkNode>(1);
+  graph.connect(steady, nodeAt<Steady>(workspace, steady).out, sink,
+                nodeAt<CaptureSinkNode>(workspace, sink).in());
+  return workspace;
 }
 
 // Calls one of the fixtures' hooks (tests/fixtures/plugins/Fixture.h) in a bundle a node
@@ -181,7 +449,114 @@ std::string settingsIn(const std::string& file, NodeId id) {
 
 } // namespace
 
-TEST_CASE("the sound sheet lists each param moved from its default in the plugin's words") {
+TEST_CASE("Test Synth reopens with its value set and its inputs, and plays the same") {
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  // One synth whose Level is set by hand, with an input for it that nothing feeds, and
+  // one whose Level input follows a value's steps.
+  const NodeId set = graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Synth"));
+  const NodeId fed = graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Synth"));
+  pluginAt(workspace, set).setParam(kLevel, 0.25);
+  pluginAt(workspace, set).addParamInput(kLevel);
+  const PortId level = pluginAt(workspace, fed).addParamInput(kLevel);
+  const NodeId tune = graph.addNode<Tune>();
+  const NodeId steps = graph.addNode<Steps>();
+  graph.connect(steps, nodeAt<Steps>(workspace, steps).out, fed, level);
+  std::vector<NodeId> captures;
+  for (const NodeId synth : {set, fed}) {
+    graph.connect(tune, nodeAt<Tune>(workspace, tune).out, synth,
+                  pluginAt(workspace, synth).midiIn());
+    captures.push_back(graph.addNode<CaptureSinkNode>(2));
+    graph.connect(synth, pluginAt(workspace, synth).out(), captures.back(),
+                  nodeAt<CaptureSinkNode>(workspace, captures.back()).in());
+  }
+
+  const auto saved = save(workspace, fixtures);
+  auto reopened = open(saved, fixtures);
+  CHECK(save(reopened, fixtures) == saved); // nothing has run: the same bytes
+  auto& again = pluginAt(reopened, set);
+  CHECK(again.loaded());
+  CHECK(again.warnings().empty());
+  CHECK(again.paramInputs() == std::vector<PluginParamId>{kLevel});
+  CHECK(again.setValues() == std::map<PluginParamId, double>{{kLevel, 0.25}});
+  CHECK(pluginAt(reopened, fed).paramInput(kLevel) == level);
+
+  const auto wantSet = synthLeft([](std::uint64_t) { return 0.25; });
+  const auto wantFed = synthLeft(stepsAt);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    for (auto* project : {&workspace, &reopened}) {
+      run(*project, block);
+      CHECK(heard(*project, captures[0]) == wantSet);
+      CHECK(heard(*project, captures[1]) == wantFed);
+    }
+  }
+}
+
+TEST_CASE("Test Delay reopens with its value set and its input, and delays the same") {
+  // Long, set by hand and heard, is in the state: reopened, the plugin delays by 101.
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const NodeId delay =
+      graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Delay"));
+  auto& node = pluginAt(workspace, delay);
+  node.addParamInput(kLong);
+  node.setParam(kLong, 1.0);
+  const NodeId source = graph.addNode<Signal>();
+  graph.connect(source, nodeAt<Signal>(workspace, source).out, delay, node.audioIn());
+  const NodeId capture = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(delay, node.out(), capture,
+                nodeAt<CaptureSinkNode>(workspace, capture).in());
+  run(workspace, 64); // its processor hears Long
+
+  const auto saved = save(workspace, fixtures);
+  auto reopened = open(saved, fixtures);
+  CHECK(pluginAt(reopened, delay).latencySamples() == 101);
+  CHECK(pluginAt(reopened, delay).paramInputs() == std::vector<PluginParamId>{kLong});
+  CHECK(pluginAt(reopened, delay).paramValue(kLong) == 1.0);
+  CHECK(save(reopened, fixtures) == saved);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    for (auto* project : {&workspace, &reopened})
+      for (std::uint32_t c = 0; c < 2; ++c) {
+        run(*project, block);
+        const auto got = heard(*project, capture, c);
+        for (std::uint64_t i = 0; i < kFrames; ++i) {
+          CAPTURE(i);
+          REQUIRE(got[i] == (i < 101 ? 0.0f : signal(c, i - 101)));
+        }
+      }
+  }
+}
+
+TEST_CASE("a project whose synth is not installed plays the rest, saved back unchanged") {
+  FixtureResolver fixtures;
+  auto project = synthProject(fixtures);
+  const auto first = save(project, fixtures);
+  // The fixture the web build opens is this Save's.
+  CHECK(first == fixture("plugin-project.modular"));
+
+  FixtureResolver elsewhere;
+  elsewhere.remove(kSynth.classId);
+  auto received = open(first, elsewhere);
+  checkReceived(received);
+  const auto returned = save(received, elsewhere);
+  CHECK(returned == first);
+
+  // Back where Test Synth is installed, it sounds as before.
+  auto back = open(returned, fixtures);
+  CHECK(pluginAt(back, idOf(back, isPlugin)).loaded());
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    run(back, block);
+    CHECK(heard(back, idOf(back, isCapture(2))) ==
+          synthLeft([](std::uint64_t) { return 0.25; }));
+  }
+}
+
+TEST_CASE("the sound sheet lists each param moved from its default in its own words") {
   const FixtureResolver fixtures;
   Workspace workspace;
   const NodeId id =
@@ -200,6 +575,19 @@ TEST_CASE("the sound sheet lists each param moved from its default in the plugin
   CHECK(gain.sheet() == PluginSheet{"", {{kGain, "Gain", 0.125, "-12.0 dB"}}});
   CHECK(settingsIn(save(workspace, fixtures), id).ends_with(
       "moved 1\nparam 1 \"Gain\" 0.125 \"-12.0 dB\"\n"));
+}
+
+TEST_CASE("the sound sheet names the preset when the plugin reports one") {
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  const NodeId id = workspace.graph().addNode<PluginNode>(
+      fixtures, setupOf(fixtures, "Test Big State"));
+  auto& node = pluginAt(workspace, id);
+  CHECK(node.sheet() == PluginSheet{"Init", {}});
+  node.setParam(kPresets, 1.0); // its second preset, as its own browser would choose it
+  CHECK(node.sheet() == PluginSheet{"Bright", {{kPresets, "Presets", 1.0, "Bright"}}});
+  CHECK(settingsIn(save(workspace, fixtures), id).ends_with(
+      "preset \"Bright\"\nmoved 1\nparam 2 \"Presets\" 1 \"Bright\"\n"));
 }
 
 #endif

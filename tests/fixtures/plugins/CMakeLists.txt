@@ -10,6 +10,8 @@
 #                    reports, with a 480-frame tail and a param that changes both
 #   TestGain.vst3    Test Gain: an effect with a gain, a bypass and a side-chain input
 #   TestMono.vst3    Test Mono: an effect with mono buses only
+#   TestBigState.vst3  Test Big State: an effect whose state is as big as a test
+#                    chooses, and which names its preset
 #   NotAPlugin.vst3  a DLL that exports nothing
 
 set(S "${MODULAR_PLUGIN_SDK}")
@@ -35,7 +37,7 @@ add_library(modular_plugin_fixture_sdk OBJECT
 target_link_libraries(modular_plugin_fixture_sdk PUBLIC modular_plugin_sdk)
 
 add_custom_target(modular_plugin_fixtures)
-foreach(fixture TestSynth TestDelay TestGain TestMono)
+foreach(fixture TestSynth TestDelay TestGain TestMono TestBigState)
   add_library(${fixture} MODULE ${fixture}.cpp)
   target_link_libraries(${fixture} PRIVATE modular_plugin_fixture_sdk)
   set_target_properties(${fixture} PROPERTIES

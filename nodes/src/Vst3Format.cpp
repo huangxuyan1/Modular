@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <memory>
@@ -29,6 +30,7 @@
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -481,6 +483,35 @@ public:
 
   void setParamValue(PluginParamId id, double value) override {
     controller_->setParamNormalized(id, value);
+  }
+
+  // VST3's way for a plugin to say its preset (IUnitInfo): the root unit names a
+  // program list, and the root unit's program change param picks a program in it.
+  std::string presetName() override {
+    auto units = Steinberg::U::cast<sv::IUnitInfo>(controller_);
+    if (!units) return {};
+    sv::ProgramListID list = sv::kNoProgramListId;
+    for (int32 i = 0; i < units->getUnitCount(); ++i) {
+      sv::UnitInfo unit{};
+      if (units->getUnitInfo(i, unit) == kResultOk && unit.id == sv::kRootUnitId)
+        list = unit.programListId;
+    }
+    if (list == sv::kNoProgramListId) return {};
+    for (int32 i = 0; i < controller_->getParameterCount(); ++i) {
+      sv::ParameterInfo info{};
+      if (controller_->getParameterInfo(i, info) != kResultOk ||
+          !(info.flags & sv::ParameterInfo::kIsProgramChange) ||
+          info.unitId != sv::kRootUnitId)
+        continue;
+      const double program = controller_->normalizedParamToPlain(
+          info.id, controller_->getParamNormalized(info.id));
+      sv::String128 name{};
+      if (units->getProgramName(list, static_cast<int32>(std::lround(program)), name) !=
+          kResultOk)
+        return {};
+      return utf8(name);
+    }
+    return {};
   }
 
   std::vector<std::uint8_t> state() override {
