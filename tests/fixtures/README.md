@@ -105,3 +105,30 @@ committed exactly as it was written, and `.gitattributes` exempts the folder fro
 line-ending conversion. `daw_controls_tests` checks that the project opens here,
 bounces the same bytes and saves them again; the automation tickets test against it,
 and every later DAW must still open it.
+
+`before-lfo-length/` holds a DAW project saved before an LFO had a length, a phase or a
+choice between beats and time (automation ticket 21), with what made it and what it
+played:
+
+- `project.modular`, 12,855 bytes, `MODULAR_GRAPH 3`, as `save` wrote it. Its transport
+  runs at 200 beats per minute under a tempo lane from 200 at bar 1, straight down to 160
+  at beat 3 and held there. It holds one track, Lead (preset 0:0), with one clip named
+  line of three notes, made by `clip new` and `note add`, and four LFOs, each saved as
+  `modular.lfo/1`, its wave alone: `pan.mod1`, a sine at depth 0.8 and rate 1;
+  `volume.mod1`, a triangle at depth -6 dB and rate 0.25; `pan.mod2`, a square at depth
+  0.3 and rate 0.37 with a lane on its rate, held at 0.5 from bar 1 and rising to 2 at
+  beat 3; and `pan.mod1.rate.mod1`, a sine on the first LFO's rate at depth 0.5 and rate
+  2. Each rate was then in cycles per beat. The soundfont is linked as `tone.sf2` beside
+  the project, the same font as `before-automation/tone.sf2`, which a test writes there.
+  It holds node kinds, ids, settings, the clip's messages and the DAW's annotations; it
+  has no paths beyond that relative name, and no personal data.
+- `script.txt` is the script that made the project and the bounce.
+- `bounce.wav`, 272,552 bytes, is what `bounce` wrote: 68,127 frames of 16-bit stereo at
+  48,000 frames a second.
+
+`daw_cli --script script.txt`, built at commit `ab4d9b3`, before ticket 21's branch
+changed any source, ran in a folder holding `tone.sf2`, copied from `before-automation/`.
+Running it again wrote the same bytes. Every file is committed exactly as it was written,
+and `.gitattributes` exempts the folder from line-ending conversion.
+`daw_modulators_tests` checks that the project opens here, shows each LFO's length,
+bounces the same bytes and saves them again; every later DAW must still open it.
