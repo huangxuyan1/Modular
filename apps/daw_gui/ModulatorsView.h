@@ -46,13 +46,15 @@ public:
   void draw(ImDrawList* draw, const ArrangementView& arrangement);
   // Over the row of each control with an LFO, the curve its LFOs make of it
   // (lfoCurve()): a line, and where a wave moves faster than the columns of pixels
-  // show, the band it sweeps in each. It is drawn from the view data as it will be
+  // show, the band it sweeps in each; under it, where no lane's line plays, the
+  // control's hand-set value, a flat line. It is drawn from the view data as it will be
   // once the lines sent have run: a slider dragged or typed into, a wave or a unit
   // chosen, and a point of a lane or of the tempo lane dragged (`laneDrag`).
   void drawCurves(ImDrawList* draw, const ArrangementView& arrangement,
                   const PointDrag& laneDrag);
   // The right button on a modulator's row (Hit::Kind::Modulator) away from its
-  // controls, or on its wave, attack or release: the modulator's menu. Called
+  // controls, or on its wave, unit, length, phase, attack or release: the
+  // modulator's menu. Called
   // after drawControls(), it gives way to a menu a control of the row asked
   // for in the same frame.
   void rightClick(const ArrangementView& arrangement, const Hit& hit);
@@ -89,7 +91,7 @@ private:
   // A slider for the target on `scale`, at `at`: it shows `value`, which the
   // project holds and `word` writes, or, dragged or typed into, the value it sends;
   // `what` and `units` name it. A double click opens it for typing, its line's
-  // word what `typed` makes of the text, or the text itself. A control's slider
+  // word what `typedWord` makes of the text, or the text itself. A control's slider
   // shows its modulation range and opens its menu with the right button; a
   // modulator's setting, a follower's time or an LFO's length or phase, opens the
   // modulator's.
@@ -97,7 +99,7 @@ private:
               const SliderScale& scale, double value, const std::string& word,
               const std::string& units, const Area& at, const Shown& row,
               std::optional<double> playhead,
-              std::function<std::string(const std::string&)> typed = nullptr);
+              std::function<std::string(const std::string&)> typedWord = nullptr);
   void wave(const Area& at, const Shown& row);
   // An LFO's unit, Beats or Time, chosen from a list: the other sends its length
   // as long at the tempo where the playhead is (otherUnit()).
@@ -137,9 +139,9 @@ private:
     std::string word;
   };
   std::optional<LengthSent> lengthSent_;
-  // The slider last opened for typing, whose number, once sent, the curves show
+  // The slider last opened for typing, whose word, once sent, the curves show
   // until it is read back.
-  std::optional<SliderTarget> typed_;
+  std::optional<SliderTarget> typedInto_;
 };
 
 } // namespace daw_gui

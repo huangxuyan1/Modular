@@ -49,12 +49,13 @@ The answers below were put to them as questions, and they answered "agree".
 
 - **The control's row.** Every control with an LFO has a row in the timeline, a lane's
   row tall, where its lane would be, with a lane or without (`shownLanes()` lists it
-  beside the lanes). Without a lane its header names the control and says `no lane`,
-  and the row draws the hand-set value as a flat line in the lanes' colour; its right
-  button opens the control's menu, which adds a lane. A press on it does nothing else:
-  it has no points, and a double click there sends nothing. *Why:* the row is the place
-  the curve needs, and a lane added later takes the same row, so nothing moves. A
-  follower or a controller alone gives a control no row.
+  beside the lanes). Without a lane its header names the control and says `no lane`;
+  wherever no lane's line plays, without a lane or with one a hand overrides, the row
+  draws the hand-set value as a flat line in the lanes' colour, under the curve. The
+  right button on a row without a lane opens the control's menu, which adds a lane. A
+  press on it does nothing else: it has no points, and a double click there sends
+  nothing. *Why:* the row is the place the curve needs, and a lane added later takes the
+  same row, so nothing moves. A follower or a controller alone gives a control no row.
 - **The settings sit in the LFO's own row, which stays.** The modulator's row, under
   its control's row, keeps its header and holds every setting in one line from the
   start of the timeline: depth, rate, wave, then the unit (a list of **Beats** and
@@ -92,8 +93,9 @@ The answers below were put to them as questions, and they answered "agree".
   allows both. A place in the wave is the sum from beat 0 of the speed times the beats
   or seconds that pass, stepped at each column's edge, each point of a rate's lane, and
   where a rate moves smoothly (a curved segment, an LFO on it) every 1/64 beat, by the
-  speed in the middle of each step: exact for a rate that never moves and for straight
-  and held segments, to within the steps otherwise. *Why:* the ticket asks for the value
+  speed in the middle of each step: exact for a rate that never moves, and in beats for
+  straight and held segments; to within the steps otherwise, as for an LFO in time on a
+  straight rate segment while the tempo lane moves. *Why:* the ticket asks for the value
   heard when the song plays from bar 1, and with a rate that moves that is the sum, not
   the beat times the rate there, which Play at a later bar starts from (ticket 21's
   limits).
@@ -105,12 +107,12 @@ The answers below were put to them as questions, and they answered "agree".
 - **Several LFOs on one control** make one curve, their sum, the value the control
   takes; each has its own row of settings under the control's row.
 - **A wave faster than the pixels.** The curve is worked out at each pixel column's
-  edge and drawn as a line through them. A column a wave crosses more than an eighth of
-  its cycle in is drawn instead as a fainter band from the least to the most the curve
-  reaches in it, the whole swing once a column holds a cycle. Inside a slower column the
-  wave's tops and jumps count too. *Why:* a line through samples of a fast wave draws a
-  false slow one; the band says how far it swings, and zoomed in it turns back into a
-  line.
+  edge and drawn as a line through them, through the top or the foot a wave turns at
+  inside a column. A column a wave crosses more than an eighth of its cycle in is drawn
+  instead as a fainter band from the least to the most the curve reaches in it, the
+  whole swing once a column holds a cycle. *Why:* a line through samples of a fast wave
+  draws a false slow one; the band says how far it swings, and zoomed in it turns back
+  into a line.
 - **The curve follows the hand.** It is drawn from the view data as the lines sent will
   leave it: a slider dragged or typed into, a wave or a unit chosen, and a point of a
   lane dragged, the tempo lane's included. `NumberField` now keeps a typed word that is

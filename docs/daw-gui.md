@@ -626,9 +626,10 @@ row's header or on the row away from its depth and rate, names it and holds **Re
 
 A control with an LFO has a row under its track whether it has a lane or not, a lane's
 row tall, where its lane would be (automation ticket 22). With a lane, it is the lane's
-row; without one, its header names the control and says `no lane`, and the row draws the
-control's hand-set value as a flat line where a lane's line would be. Over it, in a
-colour of its own, is the curve: the value the control takes along the song with its
+row; without one, its header names the control and says `no lane`. Where no lane's line
+plays, without a lane or with one a hand overrides, the row draws the control's hand-set
+value as a flat line in the lanes' colour, the value the curve swings around. Over it, in
+a colour of its own, is the curve: the value the control takes along the song with its
 LFOs, as heard when the song plays from bar 1. The right button on the row of a control
 with no lane opens the control's menu, which adds a lane; a press on it does nothing
 else, since it has no points. Removing the control's last LFO takes the row away with
@@ -644,7 +645,8 @@ the curve, unless the control has a lane.
   over the length, times the beats that pass, or in time the seconds that pass, read
   from the tempo and the tempo lane as a bounce plays them (`secondsAt()`). With a rate
   that never moves that is the beats, or the seconds, times the speed, exactly the
-  formula node-io.md gives; with a rate that moves, it is what is heard from bar 1, not
+  formula node-io.md gives; with a rate that moves, it is what is heard from bar 1, to
+  within the steps the window sums it in, not
   what Play at a later bar starts from ([daw.md](daw.md#modulators) says how those
   differ). A depth and a rate are worked out the same way: their lanes, and LFOs on
   them, swelling the swing or speeding the wave, are in the curve.
@@ -660,14 +662,16 @@ the curve, unless the control has a lane.
   across a column, a line through the edges would show a false, slower wave, so that
   column is drawn as a band, fainter, from the least to the most the curve reaches in it.
   So a fast LFO zoomed out is a band as wide as its swing, and zoomed in it becomes a
-  line where the pixels can show its cycles. Inside a slower column the curve's turns
-  and jumps, a sine's top or a square's edge, are reached too.
+  line where the pixels can show its cycles. Inside a slower column the line reaches
+  the top or the foot a wave turns at, a sine's peak between two columns' edges, and a
+  square's edge is a line straight up or down.
 - **The curve follows the hand.** It is drawn from the view data as it will be once the
   lines sent have run: while a depth, a rate, a length or a phase is dragged, or after a
   number is typed into one, a wave or a unit chosen, or a point of the control's lane,
   of a depth's or a rate's lane, or of the tempo lane dragged, it shows the curve the
   line will make, from the first frame, as the slider and the lane show their own
-  value.
+  value. A value out of range, such as a phase of 400 typed, which the session refuses,
+  changes nothing drawn.
 - **On the lane's scale.** The curve lies on the row's scale, the one the lane's line
   uses; where it goes beyond it, as a depth's own curve may, it is held at the row's
   edge.
@@ -1231,7 +1235,9 @@ comments are removed, a source fails on:
   the view data's records (`ViewData`, `TrackView`, `ClipView`, `NoteView`,
   `ControllerView`, `OtherView`, `ProblemView`, `TransportView`, `ControlView`,
   `ModulatorView`, `SignatureView`, `LaneView`, `LanePointView`), `idText`, `kindWord`
-  and a lane's value at a beat (`laneValueAt`), and the id type and no-node value its
+  a lane's value at a beat (`laneValueAt`), and an LFO's signal and the second a beat
+  is heard at, which an LFO's curve is drawn with (`lfoSignalAt`, `secondsAt`), and the
+  id type and no-node value its
   fields hold (`modular::NodeId`, `modular::kNoNode`); `readView()`, which takes the
   project, and `serializeView()`, the printed form, are refused;
 - opening or using `namespace modular`, which would make the rest reachable

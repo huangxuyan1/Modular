@@ -15,8 +15,8 @@ struct ImDrawList;
 // The lanes' drawing code: each control's lane in a row under its track, its
 // header with the control's name and, while a hand overrides it, a way to
 // re-enable it; its line and points drawn from the view data, dimmed while
-// overridden; the row of a control with an LFO and no lane, its hand-set value
-// along it; a track's fold button; the gestures on a lane's points; and the
+// overridden; the header and ground of a control with an LFO and no lane; a
+// track's fold button; the gestures on a lane's points; and the
 // menus: a control's, wherever it opens, and a point's, which shapes the
 // segment leaving it. It changes the project only by lines handed to the
 // console, one a gesture.
@@ -46,7 +46,7 @@ public:
   void drawButtons(const ArrangementView& arrangement);
   // The controls' rows: a lane's header, line and points, a drag's preview in place
   // of what it changes; and a control's with no lane, its name, "no lane" and its
-  // hand-set value, where its LFO's curve is drawn (ModulatorsView).
+  // ground, where its hand-set value and its LFO's curve are drawn (ModulatorsView).
   void draw(ImDrawList* draw, const ArrangementView& arrangement);
   // The tempo lane under the signature lane, while the song has one, drawn as
   // a lane's row with its name, `tempo`, and the tempos at its top and foot
@@ -119,8 +119,8 @@ private:
   // The control whose row that is, lane or none, if the view still has it.
   const modular::daw::ControlView* rowControl(const ArrangementView& arrangement,
                                               std::size_t row, std::size_t lane) const;
-  // The row of a control with no lane: its header and its hand-set value along
-  // `strip`, clipped to `visible`.
+  // The row of a control with no lane: its header, and its ground along `strip`,
+  // clipped to `visible`.
   void drawControlRow(ImDrawList* draw, const modular::daw::ControlView& control,
                       const Area& strip, const Area& header, const Area& visible) const;
   // The items of the control's menu (controlItems()), each sending its line.

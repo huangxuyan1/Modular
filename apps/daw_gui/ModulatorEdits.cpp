@@ -33,11 +33,7 @@ constexpr float kGapShare = 0.4f;
 // as the session takes them (docs/daw.md, Modulators).
 constexpr double kShortestMilliseconds = 10.0;
 constexpr double kLongestMilliseconds = 60000.0;
-constexpr double kWholeTurn = 360.0;
 
-// A control's modulators reach at most this deep: a depth's depth's depth...
-// The names in the view data never loop, so this only guards a broken view.
-constexpr int kDeepestModulation = 16;
 
 // The longest attack or release a follower takes, in milliseconds.
 constexpr double kLongestTime = 10000.0;
@@ -124,17 +120,10 @@ double shareOf(double value, double low, double high) {
   return std::clamp((value - low) / (high - low), 0.0, 1.0);
 }
 
-// The product of two spans: every value one times every value of the other.
-ValueRange times(const ValueRange& a, const ValueRange& b) {
-  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
-                            a.high * b.high};
-  return {*std::min_element(std::begin(corners), std::end(corners)),
-          *std::max_element(std::begin(corners), std::end(corners))};
-}
-
 // A plain decimal number with nothing else in the word, as the session reads a
 // time in milliseconds or a phase in degrees: digits first, then perhaps a point
-// and more digits.
+// and more digits. The window's own copy of the session's reading, which is out of
+// its reach (the build check).
 std::optional<double> plainDecimal(const std::string& word) {
   if (word.empty() || word[0] < '0' || word[0] > '9') return std::nullopt;
   if (word.find_first_not_of("0123456789.") != std::string::npos) return std::nullopt;
@@ -180,6 +169,13 @@ std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& con
 }
 
 } // namespace
+
+ValueRange times(const ValueRange& a, const ValueRange& b) {
+  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
+                            a.high * b.high};
+  return {*std::min_element(std::begin(corners), std::end(corners)),
+          *std::max_element(std::begin(corners), std::end(corners))};
+}
 
 std::string modulatorName(const std::string& control, std::size_t number) {
   return control + ".mod" + std::to_string(number);
@@ -498,12 +494,22 @@ std::string sliderLine(const SliderTarget& target, const std::string& word) {
 }
 
 std::optional<double> wordValue(const SliderTarget& target, const std::string& word) {
-  if (target.kind == SliderTarget::Kind::Length) {
+  switch (target.kind) {
+  case SliderTarget::Kind::Control: return numberIn(word);
+  case SliderTarget::Kind::Length:
     if (const auto length = lengthNamed(word)) return length->amount;
     return std::nullopt;
+  case SliderTarget::Kind::Phase:
+  case SliderTarget::Kind::Attack:
+  case SliderTarget::Kind::Release: {
+    const double most =
+        target.kind == SliderTarget::Kind::Phase ? kWholeTurn : kLongestTime;
+    const auto value = plainDecimal(word);
+    if (value && *value <= most) return value;
+    return std::nullopt;
   }
-  if (target.kind == SliderTarget::Kind::Control) return numberIn(word);
-  return plainDecimal(word);
+  }
+  return std::nullopt;
 }
 
 ModulatorView* modulatorOf(TrackView& track, const ModulatorKey& modulator) {
@@ -521,7 +527,9 @@ void applyWord(TrackView& track, const SliderTarget& target, const std::string& 
   if (target.kind == SliderTarget::Kind::Control) {
     if (track.id != target.track) return;
     for (ControlView& control : track.controls) {
-      if (control.name != target.control) continue;
+      if (control.name != target.control || !control.value || *value < control.low ||
+          *value > control.high)
+        continue;
       control.value = *value;
       // A hand overrides the control's lane.
       if (control.lane) control.lane->overridden = true;

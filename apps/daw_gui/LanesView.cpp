@@ -87,6 +87,18 @@ bool hasRows(const TrackView& track) {
   return hasLanes(track) || hasModulatorRows(track);
 }
 
+// A control's row's header: its ground, the line under it and the row, and the
+// control's name in the toolkit's colour `text`.
+void rowHeader(ImDrawList* draw, const Area& header, const Area& row,
+               const std::string& name, ImGuiCol text) {
+  const float foot = header.y + header.height;
+  draw->AddRectFilled(topLeft(header), bottomRight(header),
+                      ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade));
+  draw->AddLine({header.x, foot}, {row.x + row.width, foot},
+                ImGui::GetColorU32(ImGuiCol_Separator));
+  label(header, name, ImGui::GetColorU32(text));
+}
+
 // A shape as its menu item names it: "Straight", "Hold", "Curve".
 std::string shapeLabel(Shape shape) {
   std::string label = shapeName(shape);
@@ -153,18 +165,13 @@ std::optional<ShownLane> LanesView::shownAt(const ArrangementView& arrangement,
 
 std::optional<ShownLane> LanesView::shownLane(const ArrangementView& arrangement,
                                               std::size_t row, std::size_t lane) const {
+  const ControlView* control = rowControl(arrangement, row, lane);
+  if (!control || !control->lane) return std::nullopt;
   const ViewData& view = console_.view();
-  if (row >= view.tracks.size() || row >= arrangement.laneRows.size() ||
-      lane >= arrangement.laneRows[row].size())
-    return std::nullopt;
-  const TrackView& track = view.tracks[row];
-  const std::size_t index = arrangement.laneRows[row][lane];
-  if (index >= track.controls.size() || !track.controls[index].lane) return std::nullopt;
-  const ControlView& control = track.controls[index];
   ShownLane shown;
-  shown.key = {track.id, control.name};
-  shown.lane = *control.lane;
-  shown.scale = laneScale(control);
+  shown.key = {view.tracks[row].id, control->name};
+  shown.lane = *control->lane;
+  shown.scale = laneScale(*control);
   shown.row = laneRowArea(arrangement, row, lane);
   shown.timeline = arrangement.timeline;
   shown.grid = gridOf(arrangement.timeline, barsOf(view));
@@ -257,21 +264,13 @@ const ControlView* LanesView::rowControl(const ArrangementView& arrangement,
 void LanesView::drawControlRow(ImDrawList* draw, const ControlView& control,
                                const Area& strip, const Area& header,
                                const Area& visible) const {
-  const float foot = header.y + header.height;
-  draw->AddRectFilled(topLeft(header), bottomRight(header),
-                      ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade));
-  draw->AddLine({header.x, foot}, {strip.x + strip.width, foot},
-                ImGui::GetColorU32(ImGuiCol_Separator));
-  label(header, control.name, ImGui::GetColorU32(ImGuiCol_Text));
+  rowHeader(draw, header, strip, control.name, ImGuiCol_Text);
   label(header, "no lane", ImGui::GetColorU32(ImGuiCol_TextDisabled),
         ImGui::GetTextLineHeightWithSpacing());
-  // Its hand-set value along the song, where a lane's line would be.
+  // Its ground; its hand-set value and its curve are drawn over it with the LFO's
+  // curve (ModulatorsView::drawCurves()).
   draw->PushClipRect(topLeft(visible), bottomRight(visible), true);
   draw->AddRectFilled(topLeft(strip), bottomRight(strip), kLaneGroundColour);
-  if (control.value) {
-    const float y = valueY(laneScale(control), strip, *control.value);
-    draw->AddLine({strip.x, y}, {strip.x + strip.width, y}, kLaneColour, 1.5f);
-  }
   draw->PopClipRect();
 }
 
@@ -291,13 +290,8 @@ void LanesView::drawTempo(ImDrawList* draw, const ArrangementView& arrangement) 
 void LanesView::drawLane(ImDrawList* draw, const ShownLane& shown, const Area& header,
                          const Area& visible) const {
   const bool overridden = shown.lane.overridden;
-  const float foot = header.y + header.height;
-  draw->AddRectFilled(topLeft(header), bottomRight(header),
-                      ImGui::GetColorU32(ImGuiCol_FrameBg, kHeaderShade));
-  draw->AddLine({header.x, foot}, {shown.row.x + shown.row.width, foot},
-                ImGui::GetColorU32(ImGuiCol_Separator));
-  label(header, shown.key.control,
-        ImGui::GetColorU32(overridden ? ImGuiCol_TextDisabled : ImGuiCol_Text));
+  rowHeader(draw, header, shown.row, shown.key.control,
+            overridden ? ImGuiCol_TextDisabled : ImGuiCol_Text);
   if (overridden)
     label(header, "overridden", kOverriddenColour, ImGui::GetTextLineHeightWithSpacing());
   draw->PushClipRect(topLeft(visible), bottomRight(visible), true);

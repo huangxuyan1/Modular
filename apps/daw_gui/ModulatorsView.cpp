@@ -27,6 +27,9 @@ constexpr ImU32 kRangeColour = IM_COL32(235, 115, 90, 80);
 // columns sweeps in each.
 constexpr ImU32 kCurveColour = IM_COL32(110, 200, 240, 255);
 constexpr ImU32 kSweepColour = IM_COL32(110, 200, 240, 90);
+// The hand-set value a curve swings around where no lane's line plays: the lanes'
+// colour.
+constexpr ImU32 kBaseColour = IM_COL32(235, 115, 90, 255);
 // The tempo an LFO's unit is switched at where the song has none.
 constexpr double kDefaultTempo = 120.0;
 // An LFO's units as its list names them.
@@ -71,11 +74,19 @@ std::string typedLength(bool milliseconds, const std::string& text) {
 }
 
 // A control's curve over its row, a column a pixel wide each: a line through the
-// columns' edges, and where a wave is too fast for that, the band it sweeps in the
-// column.
+// columns' edges, through the top or the foot a wave turns at inside a column, and
+// where a wave is too fast for that, the band it sweeps in the column. Under it,
+// where no lane's line plays, the control's hand-set value, which the curve swings
+// around.
 void drawCurve(ImDrawList* draw, const ViewData& timing, const TrackView& track,
                const ControlView& control, const LaneScale& scale, const Area& row,
                const Timeline& timeline) {
+  const bool lanePlays =
+      control.lane && !control.lane->overridden && !control.lane->points.empty();
+  if (!lanePlays && control.value) {
+    const float y = valueY(scale, row, *control.value);
+    draw->AddLine({row.x, y}, {row.x + row.width, y}, kBaseColour, 1.5f);
+  }
   const float left = std::floor(row.x);
   const float right = row.x + row.width;
   if (!(right > left)) return;
@@ -93,18 +104,25 @@ void drawCurve(ImDrawList* draw, const ViewData& timing, const TrackView& track,
     line.clear();
   };
   for (std::size_t i = 0; i + 1 < curve.size(); ++i) {
-    if (!curve[i].fast) {
+    const CurveColumn& column = curve[i];
+    if (!column.fast) {
       if (line.empty()) line.push_back(spot(i));
+      // A top or a foot between the column's edges, in its middle.
+      const double next = curve[i + 1].value;
+      const double turn =
+          column.reach.high > std::max(column.value, next) ? column.reach.high
+          : column.reach.low < std::min(column.value, next) ? column.reach.low
+                                                            : column.value;
+      if (turn != column.value)
+        line.push_back({left + static_cast<float>(i) + 0.5f, valueY(scale, row, turn)});
       line.push_back(spot(i + 1));
       continue;
     }
-    if (!line.empty()) {
-      line.push_back(spot(i));
-      flush();
-    }
+    // The line so far ends at this column's left edge.
+    flush();
     const float x = left + static_cast<float>(i);
-    const float top = valueY(scale, row, curve[i].reach.high);
-    const float foot = std::max(valueY(scale, row, curve[i].reach.low), top + 1);
+    const float top = valueY(scale, row, column.reach.high);
+    const float foot = std::max(valueY(scale, row, column.reach.low), top + 1);
     draw->AddRectFilled({x, top}, {x + 1, foot}, kSweepColour);
   }
   flush();
@@ -156,7 +174,7 @@ void ModulatorsView::slider(const char* id, const std::string& what,
                             double value, const std::string& word,
                             const std::string& units, const Area& at, const Shown& row,
                             std::optional<double> playhead,
-                            std::function<std::string(const std::string&)> typed) {
+                            std::function<std::string(const std::string&)> typedWord) {
   const ImGuiID item = ImGui::GetID(id);
   if (numbers_.openOn(item)) {
     numbers_.draw(at);
@@ -191,8 +209,8 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers_.open(item, reads, {head, std::move(typed)});
-      typed_ = target;
+      numbers_.open(item, reads, {head, std::move(typedWord)});
+      typedInto_ = target;
     } else if (!console_.busy()) {
       drag_.press(target, scale, showing);
     }
@@ -248,6 +266,10 @@ LfoLength ModulatorsView::lengthShown(const Shown& row) const {
   const ModulatorKey key{row.track->id, row.control->name, row.modulator->number};
   if (lengthSent_ && lengthSent_->modulator == key)
     if (const auto length = lengthNamed(lengthSent_->word)) return *length;
+  // A length typed, in either unit, until it is read back.
+  const SliderTarget typed{SliderTarget::Kind::Length, key.track, key.control, key.number};
+  if (const auto* sent = numbers_.sent(sliderLine(typed, "")))
+    if (const auto length = lengthNamed(sent->word)) return *length;
   return lengthOf(*row.modulator);
 }
 
@@ -286,7 +308,10 @@ void ModulatorsView::unit(const Area& at, const Shown& row,
 
 TrackView ModulatorsView::previewed(const TrackView& track,
                                    const PointDrag& laneDrag) const {
-  TrackView shown = track;
+  // Its controls alone, which are all a curve reads: not its clips and notes.
+  TrackView shown;
+  shown.id = track.id;
+  shown.controls = track.controls;
   // A lane's points dragged, as the drag previews them.
   if (laneDrag.shows() && laneDrag.lane().track == track.id)
     for (ControlView& control : shown.controls)
@@ -295,9 +320,9 @@ TrackView ModulatorsView::previewed(const TrackView& track,
   // A slider dragged: the value it sends; typed into: the word sent.
   if (drag_.shows(drag_.target()))
     applyWord(shown, drag_.target(), sentWord(drag_.scale(), drag_.value()));
-  if (typed_)
-    if (const auto* sent = numbers_.sent(sliderLine(*typed_, "")))
-      applyWord(shown, *typed_, sent->word);
+  if (typedInto_)
+    if (const auto* sent = numbers_.sent(sliderLine(*typedInto_, "")))
+      applyWord(shown, *typedInto_, sent->word);
   // A wave or a unit chosen.
   if (waveSent_)
     if (ModulatorView* lfo = modulatorOf(shown, waveSent_->modulator))

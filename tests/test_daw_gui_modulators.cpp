@@ -948,12 +948,15 @@ TEST_CASE("a line sent is drawn as it will leave the track until the project is 
   const TrackView before = track;
   daw_gui::applyWord(track, length, "1/3");
   daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 1}, "-5");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 1}, "400");
+  daw_gui::applyWord(track, {Target::Kind::Control, 4, "pan"}, "2");
   daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 2}, "90");
   daw_gui::applyWord(track, {Target::Kind::Phase, 7, "pan", 1}, "90");
   daw_gui::applyWord(track, {Target::Kind::Control, 4, "pan.mod1.depth"}, "0,5");
   CHECK(track.controls[0].modulators[0].phase == before.controls[0].modulators[0].phase);
   CHECK(track.controls[0].modulators[0].lengthWord == "1/2.");
   CHECK(*track.controls[1].value == 0.75);
+  CHECK(*track.controls[0].value == 0);
   CHECK(daw_gui::modulatorOf(track, {4, "pan", 2}) == nullptr);
   CHECK(daw_gui::modulatorOf(track, {4, "pan", 1}) == &track.controls[0].modulators[0]);
 
@@ -962,6 +965,9 @@ TEST_CASE("a line sent is drawn as it will leave the track until the project is 
   CHECK(daw_gui::wordValue(length, "350ms") == 350);
   CHECK_FALSE(daw_gui::wordValue(length, "350"));
   CHECK(daw_gui::wordValue({Target::Kind::Phase, 4, "pan", 1}, "90") == 90);
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Phase, 4, "pan", 1}, "400"));
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Attack, 4, "volume", 1}, "20000"));
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Release, 4, "volume", 1}, "1e3"));
   CHECK(daw_gui::wordValue({Target::Kind::Control, 4, "volume"}, "-inf") ==
         -std::numeric_limits<double>::infinity());
 }

@@ -146,6 +146,14 @@ struct ValueRange {
   double low = 0;
   double high = 0;
 };
+// The product of two spans: every value of one times every value of the other.
+ValueRange times(const ValueRange& a, const ValueRange& b);
+
+// A control's modulators reach at most this deep: a depth's depth's depth... The
+// names in the view data never loop, so this only guards a broken view.
+inline constexpr int kDeepestModulation = 16;
+// A whole turn of an LFO's phase, in degrees.
+inline constexpr double kWholeTurn = 360.0;
 
 // The values a modulator's signal runs through, which its depth multiplies:
 // an LFO's from -1 to 1 and a follower's from 0 to 1; a controller's, its
@@ -238,13 +246,15 @@ struct SliderTarget {
 // The line setting the target to a value as a line writes it.
 std::string sliderLine(const SliderTarget& target, const std::string& word);
 // The value a word on the target's line is: a number, or a length's beats or
-// milliseconds. None for a word the session refuses.
+// milliseconds. None for a word the session refuses, a phase or a follower's time
+// out of its range included; a control's range is the control's to say.
 std::optional<double> wordValue(const SliderTarget& target, const std::string& word);
 
 // The track as it will be once the line setting the target to `word` has run, for
 // what is drawn from it until then: a control set by hand, its lane overridden; an
-// LFO's length or phase; a follower's time. A word the session refuses, or a target
-// the track does not have, changes nothing.
+// LFO's length or phase; a follower's time. A word the session refuses, a value out
+// of the target's range included, or a target the track does not have, changes
+// nothing.
 void applyWord(modular::daw::TrackView& track, const SliderTarget& target,
                const std::string& word);
 // The modulator a key names in the track, or none.

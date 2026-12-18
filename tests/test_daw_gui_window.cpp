@@ -6313,6 +6313,18 @@ std::optional<float> curveAt(const daw_gui::Area& row, float x) {
   return static_cast<float>(sum / count);
 }
 
+// Whether the last frame drew the control's hand-set value across the row: points
+// in the lanes' colour at its height, a line's edges, to within a pixel and a half.
+bool baseDrawnAt(const ControlRow& row, double value) {
+  const float y = daw_gui::valueY(row.scale, row.area, value);
+  for (const ImDrawVert& point : drawnBy("##arrangement").VtxBuffer)
+    if (point.col == IM_COL32(235, 115, 90, 255) && point.pos.x > row.area.x + 50 &&
+        point.pos.y >= row.area.y && point.pos.y <= row.area.y + row.area.height &&
+        std::abs(point.pos.y - y) <= 1.5f)
+      return true;
+  return false;
+}
+
 // Checks that the last frame drew the curve in the row at the value expected at a
 // beat, to within a pixel and a half.
 void checkCurveAt(const daw_gui::Window& window, const ControlRow& row, double beat,
@@ -6346,6 +6358,11 @@ TEST_CASE("a control with an LFO has a row, with a lane or without, and the curv
     checkCurveAt(window, row, beat + 0.25, 0.5);
     checkCurveAt(window, row, beat + 0.75, -0.5);
   }
+  CHECK(baseDrawnAt(row, 0));
+  // A press or a double click on it sends nothing: it has no points.
+  const std::size_t sent = mix.sent().size();
+  mix.doubleClick(window.arrangement().timeline.x(6), middle(row.area) - 5);
+  CHECK(mix.sent().size() == sent);
 
   // The row's menu is the pan's: it adds a lane, and the curve swings around the
   // lane's line, here moved to 0.25.
@@ -6359,11 +6376,13 @@ TEST_CASE("a control with an LFO has a row, with a lane or without, and the curv
   toolkit.frame(window);
   checkCurveAt(window, row, 2.25, 0.75);
   checkCurveAt(window, row, 2.75, -0.25);
-  // A hand overrides the lane: around the hand-set value.
+  CHECK_FALSE(baseDrawnAt(row, 0));
+  // A hand overrides the lane: around the hand-set value, drawn under the curve.
   mix.run("set " + bass + " pan -0.25");
   toolkit.frame(window);
   checkCurveAt(window, row, 2.25, 0.25);
   checkCurveAt(window, row, 2.75, -0.75);
+  CHECK(baseDrawnAt(row, -0.25));
   // Removing the LFO leaves the lane and no curve.
   mix.run("mod remove " + bass + " pan 1");
   toolkit.frame(window);
@@ -6557,10 +6576,47 @@ TEST_CASE("the curve follows a setting dragged or chosen at once, before its lin
   toolkit.frame(window);
   checkCurveAt(window, row, 4 + fall + 0.05, -0.5);
 
+  // A depth typed while the console holds its line: the swing at once.
+  mix.console.hold(true);
+  toolkit.doubleClick(window, across(at.depth, 0.05f).x, middle(at.depth));
+  toolkit.retype(window, "0.25");
+  toolkit.frame(window);
+  REQUIRE(mix.console.busy());
+  CHECK(*controlOf(mix.console, 0, "pan.mod1.depth").value == 0.5);
+  checkCurveAt(window, row, 4 + fall - 0.05, 0.25);
+  checkCurveAt(window, row, 4 + fall + 0.05, -0.25);
+  mix.console.hold(false);
+  mix.finish();
+
+  // The length dragged while the console holds its lines: the square's fall comes
+  // half a length after its rise.
+  mix.run("mod phase " + bass + " pan 1 0");
+  mix.console.hold(true);
+  toolkit.press(window, across(at.length, 0.44f).x, middle(at.length));
+  toolkit.move(window, across(at.length, 0.6f).x, middle(at.length));
+  toolkit.move(window, across(at.length, 0.7f).x, middle(at.length));
+  const daw_gui::SliderTarget length{daw_gui::SliderTarget::Kind::Length,
+                                     mix.track(0).id, "pan", 1};
+  REQUIRE(drag.shows(length));
+  const double beats = drag.value();
+  REQUIRE(beats > 1.5);
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).length == 1);
+  toolkit.frame(window);
+  checkCurveAt(window, row, beats * 0.4, 0.25);
+  checkCurveAt(window, row, beats * 0.6, -0.25);
+  toolkit.release(window);
+  mix.console.hold(false);
+  mix.finish();
+  toolkit.frame(window);
+  mix.finish();
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).length == beats);
+
   // A lane's point dragged up: the curve swings around where it is dragged before
   // it is let go.
   mix.run("mod phase " + bass + " pan 1 0");
   mix.run("lane add " + bass + " pan");
+  mix.run("mod length " + bass + " pan 1 1");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
   const auto lane = laneShown(toolkit, window, mix.console, 0, 0);
   const auto from = spotOf(lane, 1);
   const auto to = inLane(lane, 0, 0.25);
