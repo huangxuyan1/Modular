@@ -60,7 +60,8 @@ constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
 constexpr std::array<const char*, kInstrumentControlCount> kControlNames = {
     "sustain", "mod-wheel", "volume", "pan", "expression", "pitch-bend", "pressure"};
 // Each control's resting value in its own units, which a non-number stands for.
-constexpr std::array<double, kInstrumentControlCount> kResting = {0, 0, 100, 64, 127, 0, 0};
+constexpr std::array<double, kInstrumentControlCount> kResting = {0,   0, 100, 64,
+                                                                   127, 0, 0};
 
 // A control's value, in a soundfont instrument's units, as its MIDI controller's,
 // normalized: a flag on from one half, 0 to 127 over 127, and a 14-bit bend whose
@@ -265,7 +266,8 @@ std::string PluginNode::paramText(PluginParamId id, double value) const {
 }
 
 void PluginNode::setParam(PluginParamId id, double value) {
-  if (std::isnan(value)) throw std::invalid_argument("plugin: a param's value is a number");
+  if (std::isnan(value))
+    throw std::invalid_argument("plugin: a param's value is a number");
   value = std::clamp(value, 0.0, 1.0);
   if (instance_) {
     if (!findParam(id))
@@ -279,7 +281,8 @@ void PluginNode::setParam(PluginParamId id, double value) {
 
 std::optional<PluginParamId> PluginNode::lastTouched() const {
   const auto id = touched_.load();
-  return id < 0 ? std::nullopt : std::optional<PluginParamId>(static_cast<PluginParamId>(id));
+  if (id < 0) return std::nullopt;
+  return static_cast<PluginParamId>(id);
 }
 
 std::optional<PluginParamId> PluginNode::bypassParam() const {
@@ -342,8 +345,8 @@ void PluginNode::setState(std::span<const std::uint8_t> state) {
   try {
     instance_->setState(state, reference_.classId);
   } catch (const std::invalid_argument& error) {
-    throw std::invalid_argument("plugin: cannot set the state of " + describe(reference_) +
-                                ": " + error.what());
+    throw std::invalid_argument("plugin: cannot set the state of " +
+                                describe(reference_) + ": " + error.what());
   }
 }
 
@@ -457,7 +460,8 @@ void PluginNode::steps(const ProcessContext& ctx) {
       const double value =
           normalized(control, ctx.valueIn(controls_[c]).valueAt<float>(from));
       if (value == sent_[c]) continue;
-      instance_->controlStep(control, from, std::isnan(sent_[c]) ? value : sent_[c], value);
+      const double before = std::isnan(sent_[c]) ? value : sent_[c];
+      instance_->controlStep(control, from, before, value);
       sent_[c] = value;
     }
     for (std::size_t k = 0; k < paramIns_.size(); ++k) {
@@ -490,7 +494,8 @@ void PluginNode::process(ProcessContext& ctx) {
       const auto kind = message.status & 0xf0;
       // Controllers, pressure, the bend and program changes reach it no other way
       // than through the control inputs.
-      if (message.isValidChannelMessage() && (kind == 0x80 || kind == 0x90 || kind == 0xa0))
+      const bool note = kind == 0x80 || kind == 0x90 || kind == 0xa0;
+      if (message.isValidChannelMessage() && note)
         instance_->note(event.offset, message);
     }
 
@@ -558,7 +563,8 @@ std::vector<std::string> PluginNode::warnings() const {
       kind_ == PluginKind::kInstrument ? "it is silent" : "its input passes through";
   {
     std::lock_guard lock(refusalMutex_);
-    if (!refusal_.empty()) said.push_back(reference_.name + " " + refusal_ + "; " + inert);
+    if (!refusal_.empty())
+      said.push_back(reference_.name + " " + refusal_ + "; " + inert);
   }
   if (failed_.load())
     said.push_back(reference_.name + " failed while processing; " + inert);

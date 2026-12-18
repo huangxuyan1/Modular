@@ -39,3 +39,42 @@ SOFTWARE.
 
 Dear ImGui's test engine, a separate repository under its own licence, is not fetched
 or used.
+
+## VST 3 SDK
+
+VST3 plugin hosting (the `MODULAR_VST3` build option, see
+[windows.md](docs/windows.md#vst3-plugin-hosting)) is built with three repositories of
+Steinberg's VST 3 SDK, `vst3_pluginterfaces`, `vst3_base` and `vst3_public_sdk`, at the
+tag `v3.8.1_build_84`. On Windows, CMake fetches each at configure time as the archive of
+the commit the tag names, checked against its SHA-256 (`cmake/PluginSdk.cmake`), and
+compiles some of their files into the plugin node's host library and the test fixture
+plugins. No SDK source is committed. Each repository carries this licence as
+`LICENSE.txt`:
+
+```
+MIT License
+
+Copyright (c) 2026, Steinberg Media Technologies GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+VST is a registered trademark of Steinberg Media Technologies GmbH. Modular describes
+the feature as "VST3 plugin hosting" and uses the name in no product or app name. No
+third-party plugin is fetched or used; the tests load Modular's own fixture plugins.

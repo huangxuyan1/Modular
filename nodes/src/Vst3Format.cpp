@@ -120,10 +120,12 @@ private:
     if (!getFactory) refuse(shown + " is not a plugin: it has no plugin factory");
     // InitDll is optional; when present it must succeed, and ExitDll is its pair.
     using Entry = bool(PLUGIN_API*)();
-    const auto init =
-        reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(handle_, "InitDll")));
-    exit_ =
-        reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(handle_, "ExitDll")));
+    const auto entry = [this](const char* name) {
+      return reinterpret_cast<Entry>(
+          reinterpret_cast<void*>(GetProcAddress(handle_, name)));
+    };
+    const auto init = entry("InitDll");
+    exit_ = entry("ExitDll");
     if (init && !init()) refuse(shown + " would not start");
     entered_ = true;
     factory_ = Steinberg::owned(getFactory());
@@ -251,7 +253,8 @@ public:
 
   sv::ParamID PLUGIN_API getParameterId() override { return id; }
   int32 PLUGIN_API getPointCount() override { return static_cast<int32>(points.size()); }
-  tresult PLUGIN_API getPoint(int32 index, int32& offset, sv::ParamValue& value) override {
+  tresult PLUGIN_API getPoint(int32 index, int32& offset,
+                              sv::ParamValue& value) override {
     if (index < 0 || index >= getPointCount()) return Steinberg::kResultFalse;
     offset = points[index].first;
     value = points[index].second;
@@ -259,8 +262,8 @@ public:
   }
   // A point at a frame already holding one replaces it, as the SDK's queue does.
   tresult PLUGIN_API addPoint(int32 offset, sv::ParamValue value, int32& index) override {
-    auto at = std::lower_bound(points.begin(), points.end(), offset,
-                               [](const auto& point, int32 o) { return point.first < o; });
+    const auto before = [](const auto& point, int32 o) { return point.first < o; };
+    auto at = std::lower_bound(points.begin(), points.end(), offset, before);
     if (at != points.end() && at->first == offset)
       at->second = value;
     else
@@ -417,12 +420,13 @@ public:
     if (outs < 1) refuse("it has no audio output");
     const bool mainIn = kind == PluginKind::kEffect && ins > 0 && isMain(sv::kInput, 0);
     std::vector<sv::SpeakerArrangement> inputs(ins), outputs(outs);
-    for (int32 i = 0; i < ins; ++i) processor_->getBusArrangement(sv::kInput, i, inputs[i]);
+    for (int32 i = 0; i < ins; ++i)
+      processor_->getBusArrangement(sv::kInput, i, inputs[i]);
     for (int32 i = 0; i < outs; ++i)
       processor_->getBusArrangement(sv::kOutput, i, outputs[i]);
     // The width asked for, and mono where that is refused.
-    for (const auto wanted : {channels == 1 ? sv::SpeakerArr::kMono : sv::SpeakerArr::kStereo,
-                              sv::SpeakerArr::kMono}) {
+    const auto asked = channels == 1 ? sv::SpeakerArr::kMono : sv::SpeakerArr::kStereo;
+    for (const auto wanted : {asked, sv::SpeakerArr::kMono}) {
       if (mainIn) inputs[0] = wanted;
       outputs[0] = wanted;
       if (processor_->setBusArrangements(inputs.data(), ins, outputs.data(), outs) ==
@@ -461,7 +465,9 @@ public:
     return found;
   }
 
-  double paramValue(PluginParamId id) override { return controller_->getParamNormalized(id); }
+  double paramValue(PluginParamId id) override {
+    return controller_->getParamNormalized(id);
+  }
 
   std::string paramText(PluginParamId id, double value) override {
     sv::String128 text{};
@@ -513,7 +519,8 @@ public:
     mapControls();
     buses(info.maxBlockFrames);
     events_.setMaxSize(static_cast<int32>(kEventCapacity));
-    changes_.reserve(kReservedQueues, 2 * static_cast<std::size_t>(info.maxBlockFrames) + 2);
+    // Room for a step on every frame of a block, each two points, without allocating.
+    changes_.reserve(kReservedQueues, 2 * std::size_t{info.maxBlockFrames} + 2);
     timing_ = {};
     timing_.sampleRate = info.sampleRate;
     dropped_ = 0;
@@ -573,7 +580,8 @@ public:
       paramStep(id, frame, before, value);
   }
 
-  bool process(std::uint32_t frames, std::uint64_t streamFrame, std::span<float* const> in,
+  bool process(std::uint32_t frames, std::uint64_t streamFrame,
+               std::span<float* const> in,
                std::span<float* const> out) noexcept override {
     if (!active_) return false;
     data_.numSamples = static_cast<int32>(frames);
@@ -598,7 +606,8 @@ public:
   std::unique_ptr<PluginEditor> openEditor(void* parent) override {
     IPtr<Steinberg::IPlugView> view =
         Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
-    if (!view || view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
+    if (!view ||
+        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
       return nullptr;
     auto editor = std::make_unique<Editor>(std::move(view));
     if (!parent || !editor->attach(parent)) return nullptr;
@@ -687,8 +696,9 @@ private:
     for (std::size_t c = 0; c < kControllers.size(); ++c)
       for (int channel = 0; channel < kChannels; ++channel) {
         sv::ParamID id = 0;
-        if (mapping->getMidiControllerAssignment(0, static_cast<Steinberg::int16>(channel),
-                                                 kControllers[c], id) != kResultTrue)
+        const auto on = static_cast<Steinberg::int16>(channel);
+        const auto controller = kControllers[c];
+        if (mapping->getMidiControllerAssignment(0, on, controller, id) != kResultTrue)
           continue;
         if (std::find(mapped_[c].begin(), mapped_[c].end(), id) == mapped_[c].end())
           mapped_[c].push_back(id);
