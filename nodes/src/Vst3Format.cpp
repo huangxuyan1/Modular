@@ -17,6 +17,10 @@
 #endif
 #include <windows.h>
 
+#include <knownfolders.h>
+#include <shlobj.h>
+#include <wchar.h>
+
 #include "base/source/fbuffer.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ipluginbase.h"
@@ -607,6 +611,15 @@ public:
 
   std::uint64_t dropped() const noexcept override { return dropped_; }
 
+  // VST3 says no more than this: the controls make a view of the plugin's own window
+  // to ask, which is put away unopened.
+  bool hasOwnWindow() override {
+    IPtr<Steinberg::IPlugView> view =
+        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
+    return view &&
+           view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) == kResultTrue;
+  }
+
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) override {
     IPtr<Steinberg::IPlugView> view =
         Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
@@ -788,6 +801,27 @@ private:
 class Vst3 final : public PluginFormat {
 public:
   std::string_view name() const override { return "VST3"; }
+
+  // The folders VST3 names for 64-bit plugins on Windows, as its SDK's own host
+  // searches them: the user's Programs\Common\VST3, then Common Files\VST3. Not the
+  // host's own VST3 folder, since Modular installs no plugin of its own.
+  std::vector<std::filesystem::path> folders() const override {
+    const KNOWNFOLDERID* const known[] = {&FOLDERID_UserProgramFilesCommon,
+                                          &FOLDERID_ProgramFilesCommon};
+    std::vector<std::filesystem::path> found;
+    for (const auto* id : known) {
+      PWSTR folder = nullptr;
+      if (SUCCEEDED(SHGetKnownFolderPath(*id, KF_FLAG_DONT_VERIFY, nullptr, &folder)))
+        found.push_back(std::filesystem::path(folder) / "VST3");
+      CoTaskMemFree(folder);
+    }
+    return found;
+  }
+
+  // A file or a folder named Name.vst3, as VST3 lays a bundle out either way.
+  bool isBundle(const std::filesystem::path& path) const override {
+    return _wcsicmp(path.extension().c_str(), L".vst3") == 0;
+  }
 
   std::vector<PluginClass> classes(const std::filesystem::path& bundle) const override {
     Library library(bundle);
