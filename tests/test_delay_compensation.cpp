@@ -2,7 +2,9 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>
@@ -66,25 +68,80 @@ std::vector<float> signalLate(std::uint64_t late, std::uint32_t channel = 0,
   return samples;
 }
 
-// Writes signalAt() on every channel of its audio output.
+// A level held from each listed frame until the next, over a whole render.
+std::vector<float> held(std::initializer_list<std::pair<std::uint64_t, float>> from,
+                        std::uint64_t frames = kFrames) {
+  std::vector<float> levels(frames, 0.0f);
+  for (const auto& [frame, level] : from)
+    std::fill(levels.begin() + static_cast<std::ptrdiff_t>(std::min(frame, frames)),
+              levels.end(), level);
+  return levels;
+}
+
+// A mark heard: its number and the stream frame it was heard on.
+struct Mark {
+  std::uint64_t frame = 0;
+  std::int32_t id = 0;
+};
+
+// Marks as "frame:id" words, so a failure prints what was heard.
+std::string describe(const std::vector<Mark>& marks) {
+  std::string text;
+  for (const Mark& m : marks)
+    text += (text.empty() ? "" : " ") + std::to_string(m.frame) + ":" + std::to_string(m.id);
+  return text;
+}
+
+// The level a source holds before its first change.
+constexpr float kFirstLevel = 0.25f;
+
+// Writes signalAt() on every channel of its audio output, the marks it was
+// given on their frames, and a level from kFirstLevel through the changes it
+// was given, each a step on its frame. Marks and changes come in frame order.
 class Source : public Node {
 public:
   explicit Source(Graph& graph, std::uint32_t channels = 1) : Node(graph) {
     audio_ = addOutput(PortType::audio(channels), "audio");
+    marks_ = addOutput(PortType::event(kMark), "marks");
+    level_ = addOutput(PortType::value(kLevel), "level");
     channels_ = channels;
   }
   PortId audio() const { return audio_; }
+  PortId marks() const { return marks_; }
+  PortId level() const { return level_; }
+
+  void mark(std::uint64_t frame, std::int32_t id) { toMark_.push_back({frame, id}); }
+  void change(std::uint64_t frame, float level) { changes_.push_back({frame, level}); }
 
   void process(ProcessContext& ctx) override {
+    const std::uint64_t start = ctx.blockStartFrame();
+    const std::uint64_t end = start + ctx.numFrames();
     const AudioView out = ctx.audioOut(audio_);
     for (std::uint32_t c = 0; c < channels_; ++c)
       for (std::uint32_t f = 0; f < ctx.numFrames(); ++f)
-        out.channels[c][f] = signalAt(ctx.blockStartFrame() + f, c);
+        out.channels[c][f] = signalAt(start + f, c);
+
+    EventBuffer& marks = ctx.eventsOut(marks_);
+    for (const Mark& m : toMark_)
+      if (m.frame >= start && m.frame < end)
+        marks.push(Event::make(static_cast<std::uint32_t>(m.frame - start), m.id));
+
+    // The level in force at the block's first frame, then the steps inside it.
+    ValueSlot& level = ctx.valueOut(level_);
+    float first = kFirstLevel;
+    for (const auto& [frame, value] : changes_)
+      if (frame <= start) first = value;
+    level.set(first);
+    for (const auto& [frame, value] : changes_)
+      if (frame > start && frame < end)
+        level.step(static_cast<std::uint32_t>(frame - start), value);
   }
 
 private:
-  PortId audio_ = kNoPort;
+  PortId audio_ = kNoPort, marks_ = kNoPort, level_ = kNoPort;
   std::uint32_t channels_ = 1;
+  std::vector<Mark> toMark_;
+  std::vector<std::pair<std::uint64_t, float>> changes_;
 };
 
 // Puts its audio input out `latency` frames later and reports that latency. It
@@ -122,31 +179,47 @@ private:
   std::vector<std::vector<float>> history_; // [channel][stream frame]
 };
 
-// Records what reaches each of its audio inputs, by stream frame.
+// Records what reaches each of its inputs, by stream frame: the samples of
+// each audio input, the marks, and the level in force at every frame.
 class Probe : public Node {
 public:
   Probe(Graph& graph, std::size_t audioInputs, std::uint32_t channels = 1)
       : Node(graph), heard_(audioInputs, std::vector<std::vector<float>>(channels)) {
     for (std::size_t i = 0; i < audioInputs; ++i)
       audio_.push_back(addInput(PortType::audio(channels), "in" + std::to_string(i)));
+    marks_ = addInput(PortType::event(kMark), "marks");
+    level_ = addInput(PortType::value(kLevel), "level");
   }
   PortId audio(std::size_t input) const { return audio_[input]; }
+  PortId marks() const { return marks_; }
+  PortId level() const { return level_; }
   const std::vector<float>& heard(std::size_t input, std::uint32_t channel = 0) const {
     return heard_[input][channel];
   }
+  const std::vector<Mark>& marksHeard() const { return marksHeard_; }
+  const std::vector<float>& levels() const { return levels_; }
 
   void process(ProcessContext& ctx) override {
+    const std::uint64_t start = ctx.blockStartFrame();
     for (std::size_t i = 0; i < audio_.size(); ++i) {
       const ConstAudioView in = ctx.audioIn(audio_[i]);
       for (std::uint32_t c = 0; c < in.numChannels; ++c)
         heard_[i][c].insert(heard_[i][c].end(), in.channels[c],
                             in.channels[c] + in.numFrames);
     }
+    for (const Event& e : ctx.eventsIn(marks_))
+      marksHeard_.push_back({start + e.offset, e.as<std::int32_t>()});
+    const ValueView level = ctx.valueIn(level_);
+    for (std::uint32_t f = 0; f < ctx.numFrames(); ++f)
+      levels_.push_back(level.valueAt<float>(f));
   }
 
 private:
   std::vector<PortId> audio_;
+  PortId marks_ = kNoPort, level_ = kNoPort;
   std::vector<std::vector<std::vector<float>>> heard_; // [input][channel][frame]
+  std::vector<Mark> marksHeard_;
+  std::vector<float> levels_; // [frame]
 };
 
 void render(Engine& engine, std::uint64_t frames, std::uint32_t block) {
@@ -232,5 +305,62 @@ TEST_CASE("a node fed by three paths of three latencies hears all three in line"
       CHECK(firstDifference(join->heard(input), signalLate(37)) == -1);
     }
     CHECK(engine.pathLatency(*join.node) == 37);
+  }
+}
+
+TEST_CASE("marks on a shorter path move forward across blocks, in their order") {
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    const auto late = place<Delaying>(g, 37);
+    const auto join = place<Probe>(g, 1);
+    g.connect(source.id, source->audio(), late.id, late->in());
+    g.connect(late.id, late->out(), join.id, join->audio(0));
+    g.connect(source.id, source->marks(), join.id, join->marks());
+    // Two marks share a frame, one is on the next, and the last is sent too
+    // late to be heard within the render.
+    source->mark(0, 1);
+    source->mark(101, 2);
+    source->mark(101, 3);
+    source->mark(102, 4);
+    source->mark(509, 5);
+    source->mark(2970, 6);
+
+    Engine engine(g, kRate, kMaxBlock);
+    render(engine, kFrames, block);
+
+    // Each mark is heard on the frame its moment of the audio is.
+    CHECK(firstDifference(join->heard(0), signalLate(37)) == -1);
+    CHECK(describe(join->marksHeard()) == "37:1 138:2 138:3 139:4 546:5");
+  }
+}
+
+TEST_CASE("a level's steps on a shorter path arrive on the frame the audio does") {
+  for (const std::uint32_t block : kBlockSizes) {
+    CAPTURE(block);
+    Graph g;
+    const auto source = place<Source>(g);
+    const auto late = place<Delaying>(g, 37);
+    const auto join = place<Probe>(g, 1);
+    g.connect(source.id, source->audio(), late.id, late->in());
+    g.connect(late.id, late->out(), join.id, join->audio(0));
+    g.connect(source.id, source->level(), join.id, join->level());
+    // Steps one frame apart, one further on, and one too late to be heard.
+    source->change(101, 0.5f);
+    source->change(102, 0.75f);
+    source->change(140, 1.0f);
+    source->change(2990, 2.0f);
+
+    Engine engine(g, kRate, kMaxBlock);
+    render(engine, kFrames, block);
+
+    CHECK(firstDifference(join->heard(0), signalLate(37)) == -1);
+    // Nothing has come through for the first 37 frames, which read as an
+    // empty value does; then the level the source started with.
+    CHECK(firstDifference(join->levels(), held({{37, kFirstLevel},
+                                                {138, 0.5f},
+                                                {139, 0.75f},
+                                                {177, 1.0f}})) == -1);
   }
 }

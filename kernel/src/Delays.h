@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "modular/Buffers.h"
@@ -22,6 +23,50 @@ struct AudioStorage {
     ptrs.resize(channels);
     for (std::uint32_t c = 0; c < channels; ++c) ptrs[c] = data[c].data();
   }
+};
+
+// A first-in, first-out queue on a ring of slots the compile allocates. A slot
+// is reused with whatever storage its last item left in it, so a block
+// allocates nothing while no more is in flight than the compile made room
+// for. Past that the ring doubles: the one allocation a delay can make on the
+// block loop, as EventBuffer::push() and a value's write already can.
+template <class T>
+class Fifo {
+public:
+  explicit Fifo(std::size_t room) : slots_(room > 0 ? room : 1) {}
+
+  // Readies every slot the compile allocated, such as by reserving its storage.
+  template <class Prepare>
+  void prepareSlots(Prepare prepare) {
+    for (T& slot : slots_) prepare(slot);
+  }
+
+  bool empty() const { return size_ == 0; }
+  T& front() { return slots_[head_]; }
+  void pop() {
+    head_ = (head_ + 1) % slots_.size();
+    --size_;
+  }
+  // Adds a slot at the back and returns it, as its last use left it.
+  T& push() {
+    if (size_ == slots_.size()) grow();
+    T& slot = slots_[(head_ + size_) % slots_.size()];
+    ++size_;
+    return slot;
+  }
+
+private:
+  void grow() {
+    std::vector<T> wider(slots_.size() * 2);
+    for (std::size_t i = 0; i < size_; ++i)
+      wider[i] = std::move(slots_[(head_ + i) % slots_.size()]);
+    slots_.swap(wider);
+    head_ = 0;
+  }
+
+  std::vector<T> slots_;
+  std::size_t head_ = 0; // the front's slot
+  std::size_t size_ = 0;
 };
 
 // A delay the compile puts on an input whose paths are shorter than the
@@ -49,7 +94,7 @@ protected:
 // position that goes round it.
 class AudioDelay final : public Delay {
 public:
-  AudioDelay(const AudioStorage& source, std::uint32_t channels, std::uint64_t frames,
+  AudioDelay(const AudioStorage& source, std::uint64_t frames, std::uint32_t channels,
              std::uint32_t maxBlockFrames);
 
   const AudioStorage& out() const { return out_; }
@@ -60,6 +105,50 @@ private:
   std::vector<std::vector<float>> line_; // [channel][position]
   std::size_t at_ = 0;                   // where this block's first frame goes
   AudioStorage out_;
+};
+
+// Events: each waits, with the stream frame it is due on, until the block that
+// holds that frame, and comes out on it. They leave in the order they came, so
+// events on one frame keep their order.
+class EventDelay final : public Delay {
+public:
+  EventDelay(const EventBuffer& source, std::uint64_t frames);
+
+  const EventBuffer& out() const { return out_; }
+  void run(std::uint64_t blockStart, std::uint32_t numFrames) override;
+
+private:
+  struct Waiting {
+    std::uint64_t due = 0; // the stream frame it comes out on
+    Event event;
+  };
+  const EventBuffer* source_;
+  Fifo<Waiting> waiting_; // due frames ascending, as they came
+  EventBuffer out_;
+};
+
+// Values: the value in force at each block's first frame, and every step after
+// it, waits as a change with the stream frame it is due on, and comes out as a
+// step on the delayed wire (ADR-0012). A change to the bytes already kept is
+// not kept again, so a writer that sets one value every block fills no room.
+class ValueDelay final : public Delay {
+public:
+  ValueDelay(const ValueSlot& source, std::uint64_t frames);
+
+  const ValueSlot& out() const { return out_; }
+  void run(std::uint64_t blockStart, std::uint32_t numFrames) override;
+
+private:
+  struct Change {
+    std::uint64_t due = 0; // the stream frame it comes out on
+    std::vector<std::byte> bytes;
+  };
+  void keep(std::uint64_t due, std::span<const std::byte> bytes);
+
+  const ValueSlot* source_;
+  Fifo<Change> changes_;        // due frames ascending
+  std::vector<std::byte> kept_; // the last change kept; empty, as the wire starts
+  ValueSlot out_;
 };
 
 } // namespace modular

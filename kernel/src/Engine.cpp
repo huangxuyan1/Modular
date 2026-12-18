@@ -291,28 +291,37 @@ void Engine::Impl::compile(Graph& authored) {
     for (std::size_t p = 0; p < ins.size(); ++p) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
       const std::uint64_t late = src ? pathLatency[i] - latencyOut[src->node] : 0;
+      // The node keeps the delay; the input reads what comes out of it.
+      const auto delayed = [&w](auto delay) {
+        const auto* out = &delay->out();
+        w.delays.push_back(std::move(delay));
+        return out;
+      };
       switch (ins[p].type.domain) {
         case Domain::Audio: {
+          const std::uint32_t channels = ins[p].type.channels;
           const AudioStorage* fed =
               src ? wiring[src->node].audioOuts[src->port].get() : &silence;
-          if (late > 0) {
-            auto delay = std::make_unique<AudioDelay>(*fed, ins[p].type.channels, late,
-                                                      maxBlockFrames);
-            fed = &delay->out();
-            w.delays.push_back(std::move(delay));
-          }
-          w.audioIns[p] = fed;
-          w.audioInChannels[p] = ins[p].type.channels;
+          w.audioIns[p] = late == 0 ? fed
+                                    : delayed(std::make_unique<AudioDelay>(
+                                          *fed, late, channels, maxBlockFrames));
+          w.audioInChannels[p] = channels;
           break;
         }
-        case Domain::Event:
-          w.eventIns[p] = src ? wiring[src->node].eventOuts[src->port].get()
-                              : &noEvents;
+        case Domain::Event: {
+          const EventBuffer* fed =
+              src ? wiring[src->node].eventOuts[src->port].get() : &noEvents;
+          w.eventIns[p] =
+              late == 0 ? fed : delayed(std::make_unique<EventDelay>(*fed, late));
           break;
-        case Domain::Value:
-          w.valueIns[p] = src ? wiring[src->node].valueOuts[src->port].get()
-                              : &zeroValue;
+        }
+        case Domain::Value: {
+          const ValueSlot* fed =
+              src ? wiring[src->node].valueOuts[src->port].get() : &zeroValue;
+          w.valueIns[p] =
+              late == 0 ? fed : delayed(std::make_unique<ValueDelay>(*fed, late));
           break;
+        }
       }
     }
   }
