@@ -8,52 +8,21 @@
 #include <string_view>
 #include <utility>
 
+#include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/ValueRuns.h"
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
-#ifdef MODULAR_PLUGIN_VST3
-#include "Vst3Format.h"
-#endif
 
 namespace modular::nodes {
 
-std::string describe(const PluginReference& reference) {
-  std::string about = reference.vendor;
-  if (!reference.version.empty())
-    about += (about.empty() ? "" : " ") + reference.version;
-  return about.empty() ? reference.name : reference.name + " (" + about + ")";
-}
-
-std::span<const PluginFormat* const> pluginFormats() {
-#ifdef MODULAR_PLUGIN_VST3
-  static const PluginFormat* const formats[] = {&vst3Format()};
-  return formats;
-#else
-  return {};
-#endif
-}
-
-void pumpPluginMessages() {
-#ifdef _WIN32
-  MSG message;
-  while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-    if (message.message == WM_QUIT) { // the thread's own loop's to see, not ours
-      PostQuitMessage(static_cast<int>(message.wParam));
-      return;
-    }
-    TranslateMessage(&message);
-    DispatchMessageW(&message);
-  }
-#endif
-}
-
 namespace {
+
+// A plugin instrument takes a soundfont instrument's controls, in the same order.
+static_assert(kInstrumentControlCount == SoundFontNode::kControlCount);
+static_assert(static_cast<int>(InstrumentControl::kSustain) ==
+              static_cast<int>(SoundFontNode::Control::kSustain));
+static_assert(static_cast<int>(InstrumentControl::kPitchBend) ==
+              static_cast<int>(SoundFontNode::Control::kPitchBend));
+static_assert(static_cast<int>(InstrumentControl::kPressure) ==
+              static_cast<int>(SoundFontNode::Control::kPressure));
 
 constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
 
@@ -107,6 +76,13 @@ int compareVersions(std::string_view a, std::string_view b) {
   return 0;
 }
 
+// The average of `count` channels at a frame, in double.
+float average(const float* const* channels, std::uint32_t count, std::uint32_t frame) {
+  double sum = 0;
+  for (std::uint32_t c = 0; c < count; ++c) sum += channels[c][frame];
+  return static_cast<float>(sum / count);
+}
+
 } // namespace
 
 // Values set by hand or edited in the plugin's own window that its processor has not
@@ -146,20 +122,20 @@ struct PluginNode::Pending {
 class PluginNode::Host final : public PluginHost {
 public:
   explicit Host(PluginNode& node) : node_(node) {}
-
-  void edited(const PluginEdit& edit) override {
-    if (edit.kind == PluginEdit::Kind::kBegin || edit.kind == PluginEdit::Kind::kValue)
-      node_.touched_.store(edit.param);
-    if (edit.kind == PluginEdit::Kind::kValue && node_.pending_)
-      node_.pending_->put(edit.param, edit.value);
-    if (node_.editHandler_) node_.editHandler_(edit);
-  }
-
+  void edited(const PluginEdit& edit) override { node_.edited(edit); }
   void restartWanted() override { node_.restart_.store(true); }
 
 private:
   PluginNode& node_;
 };
+
+void PluginNode::edited(const PluginEdit& edit) {
+  if (edit.kind == PluginEdit::Kind::kBegin || edit.kind == PluginEdit::Kind::kValue)
+    touched_.store(edit.param);
+  if (edit.kind == PluginEdit::Kind::kValue && pending_)
+    pending_->put(edit.param, edit.value);
+  if (editHandler_) editHandler_(edit);
+}
 
 PluginNode::PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup setup)
     : Node(graph), reference_(setup.reference), channels_(setup.channels),
@@ -171,12 +147,7 @@ PluginNode::PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup
                    setup.paramInputs[i]) > 1)
       throw std::invalid_argument("plugin: a param has one value input at most");
   load(resolver, setup);
-  if (!instance_) {
-    if (!setup.kind)
-      throw std::invalid_argument("plugin: " + trouble_ + ", so its kind must be given");
-    kind_ = *setup.kind;
-    kept_ = std::move(setup.state);
-  }
+  if (!instance_) keptState_ = std::move(setup.state);
 
   controls_.fill(kNoPort);
   if (kind_ == PluginKind::kInstrument) {
@@ -200,27 +171,32 @@ PluginNode::~PluginNode() {
 }
 
 void PluginNode::load(const PluginResolver& resolver, const PluginSetup& setup) {
-  const auto installed = resolver.find(reference_);
-  if (!installed || !installed->format) {
-    trouble_ = "cannot find " + describe(reference_);
-    return;
-  }
-  const auto failed = [&](const std::string& reason) {
+  // A node not loaded takes the given kind; one whose plugin loaded but then failed
+  // also knows the plugin's own.
+  std::optional<PluginKind> kind = setup.kind;
+  const auto failed = [&](const std::string& trouble) {
     instance_.reset();
-    trouble_ = "cannot load " + describe(reference_) + ": " + reason;
+    params_.clear();
+    pending_.reset();
+    trouble_ = trouble;
+    if (!kind)
+      throw std::invalid_argument("plugin: " + trouble_ + ", so its kind must be given");
+    kind_ = *kind;
   };
+  const auto installed = resolver.find(reference_);
+  if (!installed || !installed->format)
+    return failed("cannot find " + describe(reference_));
+  const std::string cannot = "cannot load " + describe(reference_) + ": ";
   try {
     instance_ = installed->format->load(installed->bundle, installed->classId, *host_);
-    kind_ = setup.kind.value_or(instance_->loaded().kind);
+    kind = kind_ = setup.kind.value_or(instance_->loaded().kind);
     widths_ = instance_->arrange(kind_, channels_);
     if (!setup.state.empty()) instance_->setState(setup.state, reference_.classId);
     readParams();
   } catch (const std::invalid_argument& error) {
-    failed(error.what());
-    return;
+    return failed(cannot + error.what());
   } catch (const std::exception&) {
-    failed("it failed while loading");
-    return;
+    return failed(cannot + "it failed while loading");
   }
   // A newer version loads silently; an older one says so (N12). Either way the node
   // now names what is installed, which is what its state comes from.
@@ -244,6 +220,16 @@ const PluginParam* PluginNode::findParam(PluginParamId id) const {
   return at == params_.end() ? nullptr : &*at;
 }
 
+const PluginParam& PluginNode::requireParam(PluginParamId id) const {
+  if (const auto* param = findParam(id)) return *param;
+  throw std::invalid_argument("plugin: " + reference_.name + " has no param " +
+                              std::to_string(id));
+}
+
+void PluginNode::requireLoaded() const {
+  if (!instance_) throw std::invalid_argument("plugin: " + trouble_);
+}
+
 std::vector<PluginParam> PluginNode::params() const {
   std::vector<PluginParam> listed;
   std::copy_if(params_.begin(), params_.end(), std::back_inserter(listed),
@@ -256,8 +242,8 @@ std::optional<double> PluginNode::paramValue(PluginParamId id) const {
     if (!findParam(id)) return std::nullopt;
     return instance_->paramValue(id);
   }
-  const auto at = set_.find(id);
-  return at == set_.end() ? std::nullopt : std::optional<double>(at->second);
+  const auto at = setValues_.find(id);
+  return at == setValues_.end() ? std::nullopt : std::optional<double>(at->second);
 }
 
 std::string PluginNode::paramText(PluginParamId id, double value) const {
@@ -270,13 +256,11 @@ void PluginNode::setParam(PluginParamId id, double value) {
     throw std::invalid_argument("plugin: a param's value is a number");
   value = std::clamp(value, 0.0, 1.0);
   if (instance_) {
-    if (!findParam(id))
-      throw std::invalid_argument("plugin: " + reference_.name + " has no param " +
-                                  std::to_string(id));
+    requireParam(id);
     instance_->setParamValue(id, value);
     pending_->put(id, value);
   }
-  set_[id] = value;
+  setValues_[id] = value;
 }
 
 std::optional<PluginParamId> PluginNode::lastTouched() const {
@@ -299,14 +283,11 @@ PortId PluginNode::declareParamInput(PluginParamId id, std::string name) {
 }
 
 PortId PluginNode::addParamInput(PluginParamId id) {
-  if (!instance_) throw std::invalid_argument("plugin: " + trouble_);
-  const auto* param = findParam(id);
-  if (!param)
-    throw std::invalid_argument("plugin: " + reference_.name + " has no param " +
-                                std::to_string(id));
+  requireLoaded();
+  const PluginParam& param = requireParam(id);
   if (paramInput(id) != kNoPort)
-    throw std::invalid_argument("plugin: " + param->name + " already has an input");
-  return declareParamInput(id, param->name);
+    throw std::invalid_argument("plugin: " + param.name + " already has an input");
+  return declareParamInput(id, param.name);
 }
 
 PortId PluginNode::paramInput(PluginParamId id) const {
@@ -337,11 +318,17 @@ void PluginNode::portRemoved(PortId) { listParamInputs(); }
 void PluginNode::portRestored(PortId) { listParamInputs(); }
 
 std::vector<std::uint8_t> PluginNode::state() const {
-  return instance_ ? instance_->state() : kept_;
+  if (!instance_) return keptState_;
+  try {
+    return instance_->state();
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument("plugin: cannot read the state of " +
+                                describe(reference_) + ": " + error.what());
+  }
 }
 
 void PluginNode::setState(std::span<const std::uint8_t> state) {
-  if (!instance_) throw std::invalid_argument("plugin: " + trouble_);
+  requireLoaded();
   try {
     instance_->setState(state, reference_.classId);
   } catch (const std::invalid_argument& error) {
@@ -354,15 +341,15 @@ void PluginNode::onEdit(std::function<void(const PluginEdit&)> handler) {
   editHandler_ = std::move(handler);
 }
 
-std::unique_ptr<PluginEditor> PluginNode::openEditor(void* parent) {
-  return instance_ ? instance_->openEditor(parent) : nullptr;
+std::unique_ptr<PluginOwnWindow> PluginNode::openOwnWindow(void* parent) {
+  return instance_ ? instance_->openOwnWindow(parent) : nullptr;
 }
 
 std::uint64_t PluginNode::droppedEvents() const {
   return instance_ ? instance_->dropped() : 0;
 }
 
-void PluginNode::refuse(std::string reason) {
+void PluginNode::setRefusal(std::string reason) {
   std::lock_guard lock(refusalMutex_);
   refusal_ = std::move(reason);
 }
@@ -377,7 +364,7 @@ void PluginNode::restart() {
     widths_ = instance_->arrange(kind_, channels_);
     readParams();
   } catch (const std::invalid_argument& error) {
-    refuse(error.what());
+    setRefusal(std::string("could not be set up again: ") + error.what());
     return;
   }
   if (running) start(info_);
@@ -388,10 +375,10 @@ void PluginNode::prepare(const PrepareInfo& info) {
   active_ = false;
   failed_ = false;
   info_ = info;
-  refuse({});
+  setRefusal({});
   if (!instance_) return;
   if (std::this_thread::get_id() != thread_) {
-    refuse("was prepared on another thread than the one that made it");
+    setRefusal("was prepared on another thread than the one that made it");
     return;
   }
   const auto before = latency_.load();
@@ -405,7 +392,7 @@ void PluginNode::start(const PrepareInfo& info) {
   sizeBuffers(info.maxBlockFrames);
   forgetValues();
   if (const auto refused = instance_->start(info)) {
-    refuse(*refused);
+    setRefusal(*refused);
     return;
   }
   latency_ = instance_->latency();
@@ -504,11 +491,8 @@ void PluginNode::process(ProcessContext& ctx) {
     for (std::uint32_t c = 0; c < widths_.in; ++c) {
       float* to = inChannels_[c];
       if (widths_.in == 1 && channels_ > 1) { // a mono plugin hears the average
-        for (std::uint32_t i = 0; i < frames; ++i) {
-          double sum = 0;
-          for (std::uint32_t k = 0; k < channels_; ++k) sum += in.channels[k][i];
-          to[i] = static_cast<float>(sum / channels_);
-        }
+        for (std::uint32_t i = 0; i < frames; ++i)
+          to[i] = average(in.channels, channels_, i);
       } else {
         std::copy_n(in.channels[std::min(c, channels_ - 1)], frames, to);
       }
@@ -531,11 +515,8 @@ void PluginNode::process(ProcessContext& ctx) {
     if (widths_.out == 1) { // a mono plugin is heard on every channel
       std::copy_n(outChannels_[0], frames, out.channels[c]);
     } else if (channels_ == 1) {
-      for (std::uint32_t i = 0; i < frames; ++i) {
-        double sum = 0;
-        for (std::uint32_t k = 0; k < widths_.out; ++k) sum += outChannels_[k][i];
-        out.channels[c][i] = static_cast<float>(sum / widths_.out);
-      }
+      for (std::uint32_t i = 0; i < frames; ++i)
+        out.channels[c][i] = average(outChannels_.data(), widths_.out, i);
     } else if (c < widths_.out) {
       std::copy_n(outChannels_[c], frames, out.channels[c]);
     } else {

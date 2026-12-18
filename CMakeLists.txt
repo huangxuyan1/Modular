@@ -701,9 +701,10 @@ if(MODULAR_VST3)
   add_subdirectory(tests/fixtures/plugins)
 
   # The node and its format seam are portable; only the VST3 format reads the SDK.
-  add_library(modular_plugin nodes/src/PluginNode.cpp nodes/src/Vst3Format.cpp)
+  add_library(modular_plugin nodes/src/PluginNode.cpp nodes/src/PluginFormat.cpp
+    nodes/src/Vst3Format.cpp)
   target_link_libraries(modular_plugin PUBLIC modular_nodes PRIVATE modular_plugin_host)
-  target_compile_definitions(modular_plugin PRIVATE MODULAR_PLUGIN_VST3)
+  target_compile_definitions(modular_plugin PRIVATE MODULAR_VST3)
 
   add_executable(plugin_node_tests tests/test_plugin_node.cpp)
   target_include_directories(plugin_node_tests PRIVATE third_party/doctest)

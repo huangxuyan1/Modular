@@ -82,6 +82,9 @@ struct PluginEdit {
   double value = 0;        // for kValue
 };
 
+// The most events one block hands a plugin; a format drops and counts the rest.
+inline constexpr std::uint32_t kPluginEventCapacity = 512;
+
 // The widths a plugin took on its main audio buses, 0 where it has none.
 struct PluginWidths {
   std::uint32_t in = 0;
@@ -100,13 +103,15 @@ public:
   virtual void restartWanted() = 0;
 };
 
-// A plugin's own window, open in a native parent window. Closed when destroyed.
-class PluginEditor {
+// A plugin's own window: the interface the plugin draws, open in a native parent window
+// an app made (CONTEXT.md, "Plugin window"). Closed when destroyed, which must happen
+// before the plugin it belongs to goes; it keeps the plugin's library loaded till then.
+class PluginOwnWindow {
 public:
   struct Size {
     std::uint32_t width = 0, height = 0;
   };
-  virtual ~PluginEditor() = default;
+  virtual ~PluginOwnWindow() = default;
   virtual Size size() const = 0;
   // Tells the plugin its window was resized; false if it keeps its own size.
   virtual bool resize(Size size) = 0;
@@ -167,12 +172,12 @@ public:
   virtual bool process(std::uint32_t frames, std::uint64_t streamFrame,
                        std::span<float* const> in,
                        std::span<float* const> out) noexcept = 0;
-  // Events the block could not hand over, beyond the format's capacity.
+  // Events the blocks of a run could not hand over, beyond kPluginEventCapacity in one.
   virtual std::uint64_t dropped() const noexcept = 0;
 
   // Opens the plugin's own window into `parent`, a native window handle (an HWND on
   // Windows); null when the plugin has none or it would not open there.
-  virtual std::unique_ptr<PluginEditor> openEditor(void* parent) = 0;
+  virtual std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) = 0;
 };
 
 // A plugin format: how its bundles are read and its classes loaded.

@@ -1294,7 +1294,7 @@ or load.
 | `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
 | `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
 | `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
-| `openEditor(parent)` | The plugin's own window in a native parent window; null while missing or when it has none |
+| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
 | `warnings()` | Why it is missing or silent: see Missing and failing |
 
 **Ports.** An instrument has `midi`, its seven control inputs, then its param inputs,
@@ -1365,16 +1365,18 @@ plugins post work to themselves that way. `GraphExecution` still builds its Engi
 its worker, so the graph editor cannot host plugins until its ticket changes that. A
 plugin that crashes takes the process with it: hosting in process cannot contain that.
 
-**Block size.** The node hands the plugin the Engine's blocks unchanged, so it is block
--size invariant exactly when its plugin is. The fixtures are.
+**Block size.** The node hands the plugin the Engine's blocks unchanged, so it is
+block-size invariant exactly when its plugin is. The fixtures are; the SDK's Note
+Expression Synth is not.
 
 **The fixture plugins** are Modular's own, built from the fetched SDK into the build
 folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
 Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
 the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
-a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin.
-`plugin_node_tests` drives them through the node at block sizes 1, 7, 64, 97, 509 and
-512. The SDK's own example plugins were run through the node by hand: see the ticket,
+a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
+gives each bundle hooks a test calls in place of a person at the plugin's own window.
+`plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
+64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
 `.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
 
 ## MainOutputNode

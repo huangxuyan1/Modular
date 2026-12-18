@@ -279,6 +279,20 @@ bool silent(const std::vector<float>& samples) {
   return std::all_of(samples.begin(), samples.end(), [](float s) { return s == 0.0f; });
 }
 
+// Runs an Engine in blocks of `block` frames until stream frame `to`, the last block cut
+// short to land there, so a test can act between two blocks at a frame of its choosing.
+void runTo(Engine& engine, std::uint32_t block, std::uint64_t to) {
+  while (engine.streamTime() < to)
+    engine.process(static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(block, to - engine.streamTime())));
+}
+
+std::vector<float> slice(const std::vector<float>& samples, std::size_t from,
+                         std::size_t to) {
+  return {samples.begin() + static_cast<std::ptrdiff_t>(from),
+          samples.begin() + static_cast<std::ptrdiff_t>(to)};
+}
+
 PluginSetup setupOf(const FixtureResolver& fixtures, std::string_view name) {
   PluginSetup setup;
   setup.reference = fixtures.reference(name);
@@ -506,13 +520,17 @@ TEST_CASE("the sustain control holds note-offs until it goes off") {
 TEST_CASE("a second Engine on the same graph renders what the first did") {
   const FixtureResolver fixtures;
   const std::vector<Played> note = {{3, 3000, 69, 127}};
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(note));
-  rig.value(rig.node().controlIn(InstrumentControl::kVolume), 127, {{499, 10}});
-  const auto first = rig.run(1000, 128);
-  const auto second = rig.run(1000, 61);
-  CHECK(first.left[498] == synth(note, 1000).left[498]);
-  CHECK(second.left == first.left);
+  for (std::size_t b = 0; b < kBlockSizes.size(); ++b) {
+    const auto block = kBlockSizes[b], other = kBlockSizes[(b + 1) % kBlockSizes.size()];
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    rig.value(rig.node().controlIn(InstrumentControl::kVolume), 127, {{499, 10}});
+    const auto first = rig.run(1000, block);
+    const auto second = rig.run(1000, other);
+    CHECK(first.left[498] == synth(note, 1000).left[498]);
+    CHECK(second.left == first.left);
+  }
 }
 
 namespace {
@@ -564,6 +582,7 @@ TEST_CASE("the params are the automatable ones, with their defaults, values and 
   CHECK(gainParams[1].name == "Bypass");
   CHECK(gainParams[1].bypass);
   CHECK(gain.bypassParam() == kBypass);
+  CHECK_FALSE(gain.openOwnWindow(nullptr)); // it has no window of its own
   // The plugin's own words for a value.
   CHECK(gain.paramText(kGain, 0.25) == "-6.0 dB");
   CHECK(gain.paramText(kGain, 0) == "-inf dB");
@@ -596,15 +615,18 @@ TEST_CASE("a param input steps its param on its frame, at frame 0 the new value 
 TEST_CASE("a param input with nothing wired leaves its param as it is") {
   const FixtureResolver fixtures;
   const std::vector<Played> note = {{3, 900, 69, 127}};
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.node().addParamInput(kLevel);
-  rig.node().setParam(kLevel, 0.5);
-  rig.midi(midiFor(note));
-  CHECK(rig.run(1000, 97).left == synth(note, 1000, [](std::uint64_t) {
-          Knobs k;
-          k.level = 0.5;
-          return k;
-        }).left);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.node().addParamInput(kLevel);
+    rig.node().setParam(kLevel, 0.5);
+    rig.midi(midiFor(note));
+    CHECK(rig.run(1000, block).left == synth(note, 1000, [](std::uint64_t) {
+            Knobs k;
+            k.level = 0.5;
+            return k;
+          }).left);
+  }
 }
 
 TEST_CASE("param inputs are added and removed while authoring, and a removal undone") {
@@ -648,54 +670,59 @@ TEST_CASE("a param with no input keeps the value set, heard from the next block"
           }).left);
   }
 
-  // Set between two blocks of a run, it is heard from the next block's first frame.
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(note));
-  Engine engine(rig.graph(), 48000, 97);
-  for (int b = 0; b < 7; ++b) engine.process(97);
-  rig.node().setParam(kLevel, 2.0); // clamped to 1
-  rig.node().setParam(kLevel, 0.5);
-  for (int b = 0; b < 7; ++b) engine.process(97);
-  CHECK(rig.node().paramValue(kLevel) == 0.5);
-  // The step is at frame 7 * 97 = 679.
-  CHECK(rig.captured().left == synth(note, 14 * 97, [](std::uint64_t i) {
-          Knobs k;
-          k.level = i < 679 ? 1.0 : 0.5;
-          return k;
-        }).left);
+  // Set between two blocks of a run, at frame 679, it is heard from there.
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    Engine engine(rig.graph(), 48000, block);
+    runTo(engine, block, 679);
+    rig.node().setParam(kLevel, 2.0); // clamped to 1
+    rig.node().setParam(kLevel, 0.5);
+    runTo(engine, block, 1500);
+    CHECK(rig.node().paramValue(kLevel) == 0.5);
+    CHECK(rig.captured().left == synth(note, 1500, [](std::uint64_t i) {
+            Knobs k;
+            k.level = i < 679 ? 1.0 : 0.5;
+            return k;
+          }).left);
+  }
 }
 
 TEST_CASE("the plugin's own edits are reported, the last touched kept and heard") {
   const FixtureResolver fixtures;
   const std::vector<Played> note = {{3, 3000, 69, 127}};
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(note));
-  std::vector<PluginEdit> edits;
-  rig.node().onEdit([&edits](const PluginEdit& edit) { edits.push_back(edit); });
-  CHECK_FALSE(rig.node().lastTouched());
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    std::vector<PluginEdit> edits;
+    rig.node().onEdit([&edits](const PluginEdit& edit) { edits.push_back(edit); });
+    CHECK_FALSE(rig.node().lastTouched());
 
-  // A person turns Level to 0.375 in the plugin's own window.
-  hook(fixtures, "TestSynth.vst3", "ModularFixtureTouch", 1u, 0.375);
-  REQUIRE(edits.size() == 3);
-  CHECK(edits[0].kind == PluginEdit::Kind::kBegin);
-  CHECK(edits[0].param == kLevel);
-  CHECK(edits[1].kind == PluginEdit::Kind::kValue);
-  CHECK(edits[1].value == 0.375);
-  CHECK(edits[2].kind == PluginEdit::Kind::kEnd);
-  CHECK(rig.node().lastTouched() == kLevel);
-  CHECK(rig.node().paramValue(kLevel) == 0.375);
-  CHECK(rig.node().setValues().empty()); // the plugin's own, not set by the host
-  // Its processor hears it from the next block.
-  CHECK(rig.run(500, 64).left == synth(note, 500, [](std::uint64_t) {
-          Knobs k;
-          k.level = 0.375;
-          return k;
-        }).left);
+    // A person turns Level to 0.375 in the plugin's own window.
+    hook(fixtures, "TestSynth.vst3", "ModularFixtureTouch", 1u, 0.375);
+    REQUIRE(edits.size() == 3);
+    CHECK(edits[0].kind == PluginEdit::Kind::kBegin);
+    CHECK(edits[0].param == kLevel);
+    CHECK(edits[1].kind == PluginEdit::Kind::kValue);
+    CHECK(edits[1].value == 0.375);
+    CHECK(edits[2].kind == PluginEdit::Kind::kEnd);
+    CHECK(rig.node().lastTouched() == kLevel);
+    CHECK(rig.node().paramValue(kLevel) == 0.375);
+    CHECK(rig.node().setValues().empty()); // the plugin's own, not set by the host
+    // Its processor hears it from the next block.
+    CHECK(rig.run(500, block).left == synth(note, 500, [](std::uint64_t) {
+            Knobs k;
+            k.level = 0.375;
+            return k;
+          }).left);
 
-  // A change that is no param.
-  hook(fixtures, "TestSynth.vst3", "ModularFixtureChanged");
-  REQUIRE(edits.size() == 4);
-  CHECK(edits[3].kind == PluginEdit::Kind::kChanged);
+    // A change that is no param.
+    hook(fixtures, "TestSynth.vst3", "ModularFixtureChanged");
+    REQUIRE(edits.size() == 4);
+    CHECK(edits[3].kind == PluginEdit::Kind::kChanged);
+  }
 }
 
 namespace {
@@ -840,28 +867,37 @@ TEST_CASE("a restart a plugin posts to itself arrives once its thread pumps mess
   rig.node().restart();
   CHECK_FALSE(rig.node().restartWanted());
   CHECK(rig.node().latencySamples() == 101);
-  const auto got = rig.run(700, 97);
-  for (std::uint64_t i = 0; i < 700; ++i) {
-    CAPTURE(i);
-    REQUIRE(got.left[i] == (i < 101 ? 0.0f : signal(0, i - 101)));
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    const auto got = rig.run(700, block);
+    for (std::uint64_t i = 0; i < 700; ++i) {
+      CAPTURE(i);
+      REQUIRE(got.left[i] == (i < 101 ? 0.0f : signal(0, i - 101)));
+    }
   }
 }
 
 TEST_CASE("a restart while running sets the plugin up again with its new latency") {
   const FixtureResolver fixtures;
-  Rig rig(fixtures, setupOf(fixtures, "Test Delay"));
-  rig.audio();
-  Engine engine(rig.graph(), 48000, 64);
-  rig.node().setParam(kLong, 1);
-  for (int b = 0; b < 3; ++b) engine.process(64);
-  rig.node().restart(); // between two blocks, as a client answers a request
-  CHECK(rig.node().latencySamples() == 101);
-  for (int b = 0; b < 5; ++b) engine.process(64);
-  // Set up again at frame 192, its delay starts empty there.
-  const auto got = rig.captured();
-  for (std::uint64_t i = 192; i < 320; ++i) {
-    CAPTURE(i);
-    REQUIRE(got.left[i] == (i < 192 + 101 ? 0.0f : signal(0, i - 101)));
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Delay"));
+    rig.audio();
+    Engine engine(rig.graph(), 48000, block);
+    rig.node().setParam(kLong, 1);
+    runTo(engine, block, 191);
+    rig.node().restart(); // between two blocks, as a client answers a request
+    CHECK(rig.node().latencySamples() == 101);
+    runTo(engine, block, 700);
+    // 37 frames late until frame 191; set up again there, its delay starts empty.
+    const auto got = rig.captured();
+    for (std::uint64_t i = 0; i < 700; ++i) {
+      CAPTURE(i);
+      const float want = i < 191   ? (i < 37 ? 0.0f : signal(0, i - 37))
+                         : i < 292 ? 0.0f
+                                   : signal(0, i - 101);
+      REQUIRE(got.left[i] == want);
+    }
   }
 }
 
@@ -959,7 +995,7 @@ TEST_CASE("a plugin not installed makes a missing instrument that keeps what it 
                        std::invalid_argument);
   CHECK_THROWS_AS(node.addParamInput(2), std::invalid_argument);
   CHECK(node.state() == kKeptState);
-  CHECK_FALSE(node.openEditor(nullptr));
+  CHECK_FALSE(node.openOwnWindow(nullptr));
 }
 
 TEST_CASE("a missing effect passes its input through") {
@@ -995,60 +1031,71 @@ TEST_CASE("a missing plugin cannot be laid out without its kind") {
 TEST_CASE("a plugin failing while it processes goes silent with a warning, and the run "
           "goes on") {
   const FixtureResolver fixtures;
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(kTune));
-  Engine engine(rig.graph(), 48000, 97);
-  for (int b = 0; b < 11; ++b) engine.process(97);
-  hook(fixtures, "TestSynth.vst3", "ModularFixtureFail", 1);
-  for (int b = 0; b < 11; ++b) engine.process(97);
-  hook(fixtures, "TestSynth.vst3", "ModularFixtureFail", 0);
-  for (int b = 0; b < 11; ++b) engine.process(97);
-  CHECK(engine.errorMessage().empty());
-  CHECK(rig.node().warnings() ==
-        std::vector<std::string>{"Test Synth failed while processing; it is silent"});
-  const auto got = rig.captured();
-  const auto want = synth(kTune, 33 * 97);
-  // Its formula, then silence for the rest of the run, once failed.
-  CHECK(std::vector<float>(got.left.begin(), got.left.begin() + 11 * 97) ==
-        std::vector<float>(want.left.begin(), want.left.begin() + 11 * 97));
-  CHECK(silent({got.left.begin() + 11 * 97, got.left.end()}));
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(kTune));
+    {
+      Engine engine(rig.graph(), 48000, block);
+      runTo(engine, block, 1069);
+      hook(fixtures, "TestSynth.vst3", "ModularFixtureFail", 1);
+      runTo(engine, block, 2137);
+      hook(fixtures, "TestSynth.vst3", "ModularFixtureFail", 0);
+      runTo(engine, block, 3000);
+      CHECK(engine.errorMessage().empty());
+    }
+    CHECK(rig.node().warnings() ==
+          std::vector<std::string>{"Test Synth failed while processing; it is silent"});
+    // Its formula, then silence for the rest of the run once failed, as the rest plays.
+    const auto got = rig.captured();
+    CHECK(slice(got.left, 0, 1069) == slice(synth(kTune, 3000).left, 0, 1069));
+    CHECK(silent(slice(got.left, 1069, 3000)));
+    CHECK(rig.sibling() == std::vector<float>(3000, 0.5f));
 
-  // A new run tries it again.
-  CHECK(rig.run(3000, 97).left == synth(kTune, 3000).left);
-  CHECK(rig.node().warnings().empty());
+    // A new run tries it again.
+    CHECK(rig.run(3000, block).left == synth(kTune, 3000).left);
+    CHECK(rig.node().warnings().empty());
+  }
 }
 
 TEST_CASE("a failing effect passes its input through") {
   const FixtureResolver fixtures;
-  Rig rig(fixtures, setupOf(fixtures, "Test Gain"));
-  rig.node().setParam(kGain, 0.25);
-  rig.audio();
-  hook(fixtures, "TestGain.vst3", "ModularFixtureFail", 1);
-  const auto got = rig.run(500, 64);
-  hook(fixtures, "TestGain.vst3", "ModularFixtureFail", 0);
-  CHECK(rig.node().warnings() ==
-        std::vector<std::string>{
-            "Test Gain failed while processing; its input passes through"});
-  for (std::uint64_t i = 0; i < 500; ++i) {
-    CAPTURE(i);
-    REQUIRE(got.left[i] == signal(0, i));
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Gain"));
+    rig.node().setParam(kGain, 0.25);
+    rig.audio();
+    hook(fixtures, "TestGain.vst3", "ModularFixtureFail", 1);
+    const auto got = rig.run(500, block);
+    hook(fixtures, "TestGain.vst3", "ModularFixtureFail", 0);
+    CHECK(rig.node().warnings() ==
+          std::vector<std::string>{
+              "Test Gain failed while processing; its input passes through"});
+    for (std::uint64_t i = 0; i < 500; ++i) {
+      CAPTURE(i);
+      REQUIRE(got.left[i] == signal(0, i));
+      REQUIRE(got.right[i] == signal(1, i));
+    }
   }
 }
 
 TEST_CASE("a plugin refusing the sample rate is silent with a warning as siblings play") {
   const FixtureResolver fixtures;
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(kTune));
-  const auto refused = rig.run(3000, 128, 11025); // Test Synth refuses 11025 Hz
-  CHECK(refused.left.size() == 3000);
-  CHECK(silent(refused.left));
-  CHECK(rig.sibling() == std::vector<float>(3000, 0.5f));
-  CHECK(rig.node().warnings() ==
-        std::vector<std::string>{
-            "Test Synth refused the sample rate or block size; it is silent"});
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(kTune));
+    const auto refused = rig.run(3000, block, 11025); // Test Synth refuses 11025 Hz
+    CHECK(refused.left.size() == 3000);
+    CHECK(silent(refused.left));
+    CHECK(rig.sibling() == std::vector<float>(3000, 0.5f));
+    CHECK(rig.node().warnings() ==
+          std::vector<std::string>{
+              "Test Synth refused the sample rate or block size; it is silent"});
 
-  CHECK(rig.run(3000, 128, 48000).left == synth(kTune, 3000).left);
-  CHECK(rig.node().warnings().empty());
+    CHECK(rig.run(3000, block, 48000).left == synth(kTune, 3000).left);
+    CHECK(rig.node().warnings().empty());
+  }
 }
 
 TEST_CASE("each load failure names the plugin and why, never a folder") {
@@ -1133,38 +1180,83 @@ TEST_CASE("a class that replaces the saved one is accepted and named from then o
   setup.reference = {"VST3", "0123456789ABCDEF0123456789ABCDEF", "OldSynth.vst3",
                      "Old Synth", "Modular Tests", "0.5"};
   fixtures.replace(setup.reference.classId, installed.classId);
-  Rig rig(fixtures, setup);
-  REQUIRE(rig.node().loaded());
-  CHECK(rig.node().warnings().empty());
-  CHECK(rig.node().reference() == installed);
-  rig.midi(midiFor(kTune));
-  CHECK(rig.run(3000, 64).left == synth(kTune, 3000).left);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setup);
+    REQUIRE(rig.node().loaded());
+    CHECK(rig.node().warnings().empty());
+    CHECK(rig.node().reference() == installed);
+    rig.midi(midiFor(kTune));
+    CHECK(rig.run(3000, block).left == synth(kTune, 3000).left);
+  }
 }
 
 TEST_CASE("a node prepared off the thread that made it is silent with a warning") {
   const FixtureResolver fixtures;
-  Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
-  rig.midi(midiFor(kTune));
-  std::thread elsewhere([&rig] { rig.run(1000, 64); });
-  elsewhere.join();
-  CHECK(silent(rig.captured().left));
-  CHECK(rig.node().warnings() ==
-        std::vector<std::string>{"Test Synth was prepared on another thread than the one "
-                                 "that made it; it is silent"});
-  CHECK(rig.run(1000, 64).left == synth(kTune, 1000).left);
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(kTune));
+    std::thread elsewhere([&rig, block] { rig.run(1000, block); });
+    elsewhere.join();
+    CHECK(silent(rig.captured().left));
+    CHECK(rig.sibling() == std::vector<float>(1000, 0.5f));
+    CHECK(rig.node().warnings() ==
+          std::vector<std::string>{"Test Synth was prepared on another thread than the "
+                                   "one that made it; it is silent"});
+    CHECK(rig.run(1000, block).left == synth(kTune, 1000).left);
+  }
 }
 
 TEST_CASE("two plugin nodes play side by side, each its own") {
+  // One host context per node: two instances of one class in one graph, each with its
+  // own notes and its own Level.
   const FixtureResolver fixtures;
-  Rig first(fixtures, setupOf(fixtures, "Test Synth"));
-  first.midi(midiFor(kTune));
-  first.node().setParam(kLevel, 0.5);
-  auto& second = static_cast<PluginNode&>(first.graph().node(
-      first.graph().addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Synth"))));
-  CHECK(first.run(3000, 509).left == synth(kTune, 3000, [](std::uint64_t) {
-          Knobs k;
-          k.level = 0.5;
-          return k;
-        }).left);
-  CHECK(second.paramValue(kLevel) == 1.0);
+  const std::vector<Played> other = {{307, 2203, 62, 77}};
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(kTune));
+    rig.node().setParam(kLevel, 0.5);
+    Graph& graph = rig.graph();
+    const NodeId id =
+        graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Synth"));
+    auto& second = static_cast<PluginNode&>(graph.node(id));
+    const NodeId notes = graph.addNode<MidiAt>(midiFor(other));
+    graph.connect(notes, static_cast<MidiAt&>(graph.node(notes)).out, id,
+                  second.midiIn());
+    const NodeId sink = graph.addNode<CaptureSinkNode>(2);
+    auto& capture = static_cast<CaptureSinkNode&>(graph.node(sink));
+    graph.connect(id, second.out(), sink, capture.in());
+    CHECK(rig.run(3000, block).left == synth(kTune, 3000, [](std::uint64_t) {
+            Knobs k;
+            k.level = 0.5;
+            return k;
+          }).left);
+    CHECK(second.paramValue(kLevel) == 1.0);
+    std::vector<float> left;
+    for (std::size_t i = 0; i < capture.samples().size(); i += 2)
+      left.push_back(capture.samples()[i]);
+    CHECK(left == synth(other, 3000).left);
+  }
+}
+
+TEST_CASE("a plugin that refuses its saved state is missing, and keeps the state") {
+  // Its kind known from the plugin, though none was given, so its ports are an
+  // instrument's; the state it refused is what a Save writes back.
+  const FixtureResolver fixtures;
+  auto setup = setupOf(fixtures, "Test Synth");
+  setup.state = kKeptState;
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setup);
+    CHECK_FALSE(rig.node().loaded());
+    CHECK(rig.node().kind() == PluginKind::kInstrument);
+    CHECK(rig.node().warnings() ==
+          std::vector<std::string>{"cannot load Test Synth (Modular Tests 1.0.0): its "
+                                   "state is not in the .vstpreset layout"});
+    CHECK(rig.node().state() == kKeptState);
+    rig.midi(midiFor(kTune));
+    CHECK(silent(rig.run(1000, block).left));
+  }
 }

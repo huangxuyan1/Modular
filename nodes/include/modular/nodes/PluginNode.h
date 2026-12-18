@@ -77,12 +77,10 @@ struct PluginSetup {
 // with it: hosting in process cannot contain that.
 class PluginNode : public Node {
 public:
-  // The most events one block hands a plugin; more are dropped and counted.
-  static constexpr std::uint32_t kEventCapacity = 512;
-
   // Asks `resolver` where the class is and loads it with the setup's state. Throws
-  // std::invalid_argument for a width other than 1 or 2, or for a missing plugin with
-  // no kind given; any trouble with the plugin itself leaves the node missing instead.
+  // std::invalid_argument for a width other than 1 or 2, a param named twice, or a
+  // plugin not found with no kind given; any other trouble with the plugin itself
+  // leaves the node missing instead.
   PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup setup);
   ~PluginNode() override;
   PluginNode(const PluginNode&) = delete;
@@ -114,7 +112,7 @@ public:
   // processor at the start of its next block. Throws for a param the plugin lacks.
   void setParam(PluginParamId id, double value);
   // The values set by setParam(), the last of each.
-  const std::map<PluginParamId, double>& setValues() const { return set_; }
+  const std::map<PluginParamId, double>& setValues() const { return setValues_; }
   // The param the plugin's own window touched last.
   std::optional<PluginParamId> lastTouched() const;
   // The plugin's bypass param, its own on/off, if it has one.
@@ -148,10 +146,10 @@ public:
   // Each edit the plugin's own window makes, as it makes it, on the node's thread.
   void onEdit(std::function<void(const PluginEdit&)> handler);
   // Opens the plugin's own window into a native parent window; null while missing,
-  // or when the plugin has none.
-  std::unique_ptr<PluginEditor> openEditor(void* parent);
+  // or when the plugin has none. Close it before the node goes.
+  std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent);
 
-  // Events the last run could not hand over, beyond kEventCapacity in a block.
+  // Events the last run could not hand over, beyond kPluginEventCapacity in a block.
   std::uint64_t droppedEvents() const;
 
   void prepare(const PrepareInfo& info) override;
@@ -171,6 +169,7 @@ private:
 
   void load(const PluginResolver& resolver, const PluginSetup& setup);
   void readParams();
+  void edited(const PluginEdit& edit);
   void start(const PrepareInfo& info);
   void sizeBuffers(std::uint32_t frames);
   void forgetValues();
@@ -179,7 +178,9 @@ private:
   void listParamInputs();
   PortId declareParamInput(PluginParamId id, std::string name);
   const PluginParam* findParam(PluginParamId id) const;
-  void refuse(std::string reason);
+  const PluginParam& requireParam(PluginParamId id) const;
+  void requireLoaded() const;
+  void setRefusal(std::string reason);
 
   PluginReference reference_;
   PluginKind kind_ = PluginKind::kInstrument;
@@ -192,9 +193,9 @@ private:
   std::map<PortId, PluginParamId> paramPorts_;
   std::vector<PortId> paramIns_; // the live ones, in port order
 
-  std::vector<std::uint8_t> kept_; // a missing node's state
-  std::string trouble_;            // why it is missing, or an older version
-  std::map<PluginParamId, double> set_;
+  std::vector<std::uint8_t> keptState_; // a missing node's, as it was given
+  std::string trouble_;                  // why it is missing, or an older version
+  std::map<PluginParamId, double> setValues_;
   std::function<void(const PluginEdit&)> editHandler_;
   std::atomic<std::int64_t> touched_{-1}; // the last param touched, -1 for none
 

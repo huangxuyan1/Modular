@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -319,13 +320,14 @@ constexpr std::array<sv::CtrlNumber, kInstrumentControlCount> kControllers = {
 constexpr int kChannels = 16;
 
 // The plugin's own window, attached to a parent window, and the frame it asks to be
-// resized through.
-class Editor : public PluginEditor {
+// resized through. It keeps the plugin's library loaded, so its view's code stays.
+class OwnWindow : public PluginOwnWindow {
 public:
-  Editor(IPtr<Steinberg::IPlugView> view) : view_(std::move(view)) {
+  OwnWindow(IPtr<Steinberg::IPlugView> view, std::shared_ptr<const Library> library)
+      : library_(std::move(library)), view_(std::move(view)) {
     frame_ = Steinberg::owned(new Frame(*this));
   }
-  ~Editor() override {
+  ~OwnWindow() override {
     if (attached_) view_->removed();
     view_->setFrame(nullptr);
   }
@@ -355,21 +357,22 @@ private:
   class Frame
       : public Steinberg::U::Implements<Steinberg::U::Directly<Steinberg::IPlugFrame>> {
   public:
-    explicit Frame(Editor& editor) : editor_(editor) {}
+    explicit Frame(OwnWindow& window) : window_(window) {}
     tresult PLUGIN_API resizeView(Steinberg::IPlugView* view,
                                   Steinberg::ViewRect* rect) override {
-      if (!rect || !editor_.handler_) return Steinberg::kResultFalse;
+      if (!rect || !window_.handler_) return Steinberg::kResultFalse;
       const Size wanted{static_cast<std::uint32_t>(rect->getWidth()),
                         static_cast<std::uint32_t>(rect->getHeight())};
-      if (!editor_.handler_(wanted)) return Steinberg::kResultFalse;
+      if (!window_.handler_(wanted)) return Steinberg::kResultFalse;
       view->onSize(rect);
       return kResultTrue;
     }
 
   private:
-    Editor& editor_;
+    OwnWindow& window_;
   };
 
+  std::shared_ptr<const Library> library_; // first, so it goes last
   IPtr<Steinberg::IPlugView> view_;
   IPtr<Frame> frame_;
   bool attached_ = false;
@@ -388,28 +391,29 @@ class Vst3Instance final : public PluginInstance {
 public:
   Vst3Instance(const std::filesystem::path& given, const std::string& classId,
                PluginHost& host)
-      : library_(std::make_unique<Library>(given)),
+      : library_(std::make_shared<const Library>(given)),
         context_(Steinberg::owned(new Context)),
         handler_(Steinberg::owned(new Handler(host))) {
     const std::string bundle = utf8(bundlePath(given).filename());
+    bool found = false;
     for (auto& [entry, described] : classesOf(library_->factory(), bundle))
       if (sameId(described.reference.classId, classId)) {
         std::memcpy(cid_, entry.cid, sizeof cid_);
         class_ = std::move(described);
-        found_ = true;
+        found = true;
       }
-    if (!found_) refuse(bundle + " holds no class " + classId);
+    if (!found) refuse(bundle + " holds no class " + classId);
     try {
-      begin();
+      createParts();
     } catch (...) {
-      end();
+      releaseParts();
       throw;
     }
   }
 
   ~Vst3Instance() override {
     stop();
-    end();
+    releaseParts();
   }
 
   const PluginClass& loaded() const override { return class_; }
@@ -483,14 +487,13 @@ public:
     Steinberg::MemoryStream stream;
     if (!sv::PresetFile::savePreset(&stream, FUID::fromTUID(cid_), component_,
                                     controller_))
-      refuse(class_.reference.name + " would not give its state");
+      refuse("it would not give its state");
     const auto* data = reinterpret_cast<const std::uint8_t*>(stream.getData());
     return {data, data + stream.getSize()};
   }
 
   void setState(std::span<const std::uint8_t> state,
                 const std::string& savedClassId) override {
-    const std::string& name = class_.reference.name;
     Steinberg::MemoryStream stream(const_cast<std::uint8_t*>(state.data()),
                                    static_cast<Steinberg::TSize>(state.size()));
     sv::PresetFile file(&stream);
@@ -501,11 +504,11 @@ public:
     if (!sameId(text, idText(cid_)) && !sameId(text, savedClassId))
       refuse("its state is another plugin's");
     if (!file.contains(sv::kComponentState) || !file.restoreComponentState(component_))
-      refuse(name + " refused its state");
+      refuse("it refused its state");
     if (!file.restoreComponentState(controller_))
-      refuse(name + "'s controls refused its state");
+      refuse("its controls refused its state");
     if (file.contains(sv::kControllerState) && !file.restoreControllerState(controller_))
-      refuse(name + "'s controls refused their state");
+      refuse("its controls refused their own state");
   }
 
   std::optional<std::string> start(const PrepareInfo& info) override {
@@ -517,9 +520,10 @@ public:
     if (processor_->setupProcessing(setup) != kResultOk)
       return "refused the sample rate or block size";
     mapControls();
-    buses(info.maxBlockFrames);
-    events_.setMaxSize(static_cast<int32>(kEventCapacity));
-    // Room for a step on every frame of a block, each two points, without allocating.
+    pointBuses(info.maxBlockFrames);
+    events_.setMaxSize(static_cast<int32>(kPluginEventCapacity));
+    // Room for kReservedQueues params to step on every frame of a block, each step two
+    // points. A block that moves more params than that allocates.
     changes_.reserve(kReservedQueues, 2 * std::size_t{info.maxBlockFrames} + 2);
     timing_ = {};
     timing_.sampleRate = info.sampleRate;
@@ -603,19 +607,18 @@ public:
 
   std::uint64_t dropped() const noexcept override { return dropped_; }
 
-  std::unique_ptr<PluginEditor> openEditor(void* parent) override {
+  std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) override {
     IPtr<Steinberg::IPlugView> view =
         Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
     if (!view ||
         view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
       return nullptr;
-    auto editor = std::make_unique<Editor>(std::move(view));
-    if (!parent || !editor->attach(parent)) return nullptr;
-    return editor;
+    auto window = std::make_unique<OwnWindow>(std::move(view), library_);
+    if (!parent || !window->attach(parent)) return nullptr;
+    return window;
   }
 
 private:
-  static constexpr std::uint32_t kEventCapacity = 512;
   static constexpr std::size_t kReservedQueues = 16;
 
   bool isMain(sv::BusDirection direction, int32 index) {
@@ -627,7 +630,7 @@ private:
   // Creates, initializes and connects the class's component and controller, and hands
   // the controller the component's state: the sequence the SDK's PlugProvider runs,
   // returning its errors rather than writing them to a process-wide stream.
-  void begin() {
+  void createParts() {
     auto& factory = library_->factory();
     if (auto factory3 = Steinberg::U::cast<Steinberg::IPluginFactory3>(&factory))
       factory3->setHostContext(context_);
@@ -671,7 +674,7 @@ private:
     }
   }
 
-  void end() noexcept {
+  void releaseParts() noexcept {
     if (connected_) {
       auto fromComponent = Steinberg::U::cast<sv::IConnectionPoint>(component_);
       auto fromController = Steinberg::U::cast<sv::IConnectionPoint>(controller_);
@@ -708,7 +711,7 @@ private:
   // Points every audio bus at buffers sized for `frames`: inputs other than the main
   // one read silence, outputs other than the main one write where nothing reads.
   // process() points the main buses at the node's channels before each block.
-  void buses(std::uint32_t frames) {
+  void pointBuses(std::uint32_t frames) {
     quiet_.clear();
     const auto busesOf = [&](sv::BusDirection direction,
                              std::vector<sv::AudioBusBuffers>& buffers) {
@@ -754,13 +757,13 @@ private:
     data_.processContext = &timing_;
   }
 
-  // Declared first, so it is destroyed last, after every object it made.
-  std::unique_ptr<Library> library_;
+  // Declared first, so it is destroyed last, after every object it made. Shared with
+  // the plugin's own window while one is open.
+  std::shared_ptr<const Library> library_;
   IPtr<Context> context_;
   IPtr<Handler> handler_;
   PluginClass class_;
   Steinberg::TUID cid_{};
-  bool found_ = false;
   IPtr<sv::IComponent> component_;
   IPtr<sv::IAudioProcessor> processor_;
   IPtr<sv::IEditController> controller_;
