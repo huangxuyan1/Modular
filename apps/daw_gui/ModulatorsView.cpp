@@ -67,10 +67,12 @@ bool within(const Area& box, const Area& area) {
 float sliderInset() { return 2.0f + ImGui::GetStyle().GrabMinSize / 2; }
 
 // The line a length typed into an LFO's length goes out with: in time, a plain
-// number is milliseconds; anything else as typed.
+// number, or one with "ms" after it as the length reads, is milliseconds; anything
+// else as typed.
 std::string typedLength(bool milliseconds, const std::string& text) {
-  if (milliseconds && numberIn(text)) return text + "ms";
-  return text;
+  if (!milliseconds) return text;
+  const std::string number = withoutUnit(text, "ms");
+  return numberIn(number) ? number + "ms" : text;
 }
 
 // A control's curve over its row, a column a pixel wide each: a line through the
@@ -193,19 +195,22 @@ bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
   const std::string head = sliderLine(target, "");
   // Dragged, the value it sends, in the slider's steps; typed, the word sent until
   // it is read back, but for "-inf", a volume's alone; else the one the project
-  // holds, as it stands.
+  // holds, as it stands. `exact` is that value's own word, which typing opens with.
   double showing = value;
-  std::string reads = word.value_or(projectWord(value));
+  std::string exact = word.value_or(projectWord(value));
   if (drag.shows(target)) {
     showing = drag.value();
-    reads = sentWord(scale, showing);
+    exact = sentWord(scale, showing);
   } else if (const auto* sent = numbers.sent(head)) {
     if (const auto number = wordValue(target, sent->word);
         number && std::isfinite(*number)) {
       showing = *number;
-      reads = sent->word;
+      exact = sent->word;
     }
   }
+  // A value with a text of its own reads as that; any other as precisely as a drag
+  // sends.
+  const std::string reads = word ? exact : sliderReading(scale, showing);
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
   const std::string words = formatOf(sliderText(what, reads, units));
   const bool dragging = drag.holds(target) && pointerDragged();
@@ -219,7 +224,13 @@ bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers.open(item, reads, {head, std::move(typedWord)});
+      // It opens with the value itself, and takes a number typed with the unit it
+      // reads in.
+      if (!typedWord)
+        typedWord = [units](const std::string& typed) {
+          return withoutUnit(typed, units);
+        };
+      numbers.open(item, exact, {head, std::move(typedWord)});
     } else if (!console.busy()) {
       drag.press(target, scale, showing);
     }
@@ -231,7 +242,7 @@ bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
 
 void ModulatorsView::slider(const char* id, const std::string& what,
                             const SliderTarget& target, const SliderScale& scale,
-                            double value, const std::string& word,
+                            double value, const std::optional<std::string>& word,
                             const std::string& units, const Area& at, const Shown& row,
                             std::optional<double> playhead,
                             std::function<std::string(const std::string&)> typedWord) {
@@ -417,7 +428,7 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
           depthShown.value = *value;
           const SliderScale scale =
               drag_.holds(target) ? drag_.scale() : depthScale(control, depthShown);
-          slider("##depth", "depth", target, scale, *value, projectWord(*value),
+          slider("##depth", "depth", target, scale, *value, std::nullopt,
                  depth->units, at.depth, *found, playhead);
         }
       }
@@ -428,7 +439,7 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
         if (const ControlView* rate = controlNamed(track, modulator.rate)) {
           if (const auto value = shownValue(*rate, playhead))
             slider("##rate", "rate", {SliderTarget::Kind::Control, track.id, rate->name},
-                   rateScale(*rate), *value, projectWord(*value), rate->units, at.rate,
+                   rateScale(*rate), *value, std::nullopt, rate->units, at.rate,
                    *found, playhead);
         }
         wave(at.wave, *found);
@@ -440,14 +451,14 @@ void ModulatorsView::drawControls(const ArrangementView& arrangement,
                "", at.length, *found, playhead, [milliseconds = length.milliseconds](
                    const std::string& text) { return typedLength(milliseconds, text); });
         slider("##phase", "phase", setting(SliderTarget::Kind::Phase), phaseScale(),
-               modulator.phase, projectWord(modulator.phase), "degrees", at.phase,
+               modulator.phase, std::nullopt, "degrees", at.phase,
                *found, playhead);
       } else if (modulator.kind == "follower") {
         slider("##attack", "attack", setting(SliderTarget::Kind::Attack), timeScale(),
-               modulator.attack, projectWord(modulator.attack), "ms", at.attack, *found,
+               modulator.attack, std::nullopt, "ms", at.attack, *found,
                playhead);
         slider("##release", "release", setting(SliderTarget::Kind::Release), timeScale(),
-               modulator.release, projectWord(modulator.release), "ms", at.release,
+               modulator.release, std::nullopt, "ms", at.release,
                *found, playhead);
       }
       ImGui::PopID();
