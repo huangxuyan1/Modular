@@ -106,6 +106,35 @@ line-ending conversion. `daw_controls_tests` checks that the project opens here,
 bounces the same bytes and saves them again; the automation tickets test against it,
 and every later DAW must still open it.
 
+`before-lfo-length/` holds a DAW project saved before an LFO had a length, a phase or a
+choice between beats and time (automation ticket 21), with what made it and what it
+played:
+
+- `project.modular`, 12,855 bytes, `MODULAR_GRAPH 3`, as `save` wrote it. Its transport
+  runs at 200 beats per minute under a tempo lane from 200 at bar 1, straight down to 160
+  at beat 3 and held there. It holds one track, Lead (preset 0:0), with one clip named
+  line of three notes, made by `clip new` and `note add`, and four LFOs, each saved as
+  `modular.lfo/1`, its wave alone: `pan.mod1`, a sine at depth 0.8 and rate 1;
+  `volume.mod1`, a triangle at depth -6 dB and rate 0.25; `pan.mod2`, a square at depth
+  0.3 and rate 0.37 with a lane on its rate, held at 0.5 from bar 1 and rising to 2 at
+  beat 3; and `pan.mod1.rate.mod1`, a sine on the first LFO's rate at depth 0.5 and rate
+  2. Each rate was then in cycles per beat. The soundfont is linked as `tone.sf2` beside
+  the project, the same font as `before-automation/tone.sf2`, which a test writes there.
+  It holds node kinds, ids, settings, the clip's messages and the DAW's annotations; it
+  has no paths beyond that relative name, and no personal data.
+- `script.txt` is the script that made the project and the bounce.
+- `bounce.wav`, 272,552 bytes, is what `bounce` wrote of that project: the tone font's
+  sine playing its three made-up notes under its LFOs, 68,127 frames of 16-bit stereo at
+  48,000 frames a second. It holds no recorded or third-party audio.
+
+`daw_cli --script script.txt`, built at commit `ab4d9b3`, before ticket 21's branch
+changed any source, ran in a folder holding `tone.sf2`, copied from `before-automation/`.
+Running it again wrote the same bytes. Every file is committed exactly as it was written,
+`.gitattributes` exempts the folder from line-ending conversion, and `.gitignore` lets
+the bounce in beside the ignored `*.wav`.
+`daw_modulators_tests` checks that the project opens here, shows each LFO's length,
+bounces the same bytes and saves them again; every later DAW must still open it.
+
 `plugin-project.modular` is a 1,337-byte graph saved with a plugin node
 (`MODULAR_GRAPH 3`, `modular.plugin/1`). Its plugin is Test Synth, Modular's own fixture
 instrument (`tests/fixtures/plugins/TestSynth.cpp`), with its `Level` set to 0.25 by hand

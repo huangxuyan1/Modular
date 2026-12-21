@@ -677,7 +677,8 @@ the DAW does.
 
 ### Modulator representation
 
-Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`);
+the LFO's second version, ticket 21 (`.scratch/automation/issues/21-an-lfos-length-and-phase.md`).
 
 `modulatorCodecs()` holds the codecs of the nodes in `ModulatorNodes.h` (see
 [Modulator nodes](node-io.md#modulator-nodes)), which a DAW control's modulators are.
@@ -685,12 +686,22 @@ Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-
 | Kind | Settings | CONTENT |
 | --- | --- | --- |
 | `modular.lfo/1` | The wave's name: `sine`, `triangle`, `square`, `rising-saw` or `falling-saw` | Empty |
+| `modular.lfo/2` | `wave unit length phase`: version 1's wave, `beats` or `ms`, the length in that unit and the phase in degrees, with 17 significant digits | Empty |
 | `modular.envelope-follower/1` | `channels attack release`, the times in milliseconds with 17 significant digits | Empty |
 
+An LFO one beat long at phase 0 saves version 1, the bytes every LFO saved before it
+had a length and a phase, so a project saved before opens and saves again unchanged;
+any other LFO saves version 2, `falling-saw ms 350 90` or `sine beats 0.75 0`, and both
+versions open. A version 1 LFO opens one beat long at phase 0.
+
 A modulator's rate and depth are value inputs, saved as wires to whatever feeds them;
-what it writes, its phase, its envelope and the follower it follows the transport with
-are execution state and are never saved. Open fails, and the caller's graph stays as it
-was, on a wave that is missing, misspelled or followed by anything; on a channel count,
+what it writes, its place in the wave, its envelope and the follower it follows the
+transport with are execution state and are never saved. Open fails, and the caller's
+graph stays as it was, on a wave that is missing, misspelled or followed by anything in
+version 1; on a version 2 wave, unit, length or phase that is missing, misspelled,
+malformed or trailing, a unit other than `beats` or `ms`, a length the LFO does not
+take, 1/16 to 64 beats or 10 to 60000 milliseconds, or a phase not from 0 to 360
+degrees (`nan` and `inf` included); on a channel count,
 attack or release that is missing, malformed or trailing, a channel count of 0, or a
 time that is not from 0 to 10000 milliseconds (`nan` and `inf` included); on stored
 content, which neither kind has; and on any saved port whose type is not the node's,

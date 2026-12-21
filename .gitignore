@@ -8,5 +8,6 @@ __pycache__/
 .claude/settings.local.json
 # Private MIDI investigation; redistribution rights have not been established.
 artifacts/midi-repair/
-# The older-project fixture's bounce, made by the test helpers (tests/fixtures/README.md).
+# The older-project fixtures' bounces, made by the test helpers (tests/fixtures/README.md).
 !tests/fixtures/before-automation/bounce.wav
+!tests/fixtures/before-lfo-length/bounce.wav
