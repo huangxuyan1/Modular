@@ -713,4 +713,20 @@ if(MODULAR_VST3)
     MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
   add_dependencies(plugin_node_tests modular_plugin_fixtures)
   add_test(NAME plugin_node_tests COMMAND plugin_node_tests)
+
+  # Plugin windows (docs/node-io.md#plugin-windows): a plugin's own and the generic one,
+  # plain Win32 for both apps, so Windows alone, as this whole block is.
+  add_library(modular_plugin_window nodes/src/PluginWindowWin32.cpp)
+  target_link_libraries(modular_plugin_window PUBLIC modular_plugin PRIVATE user32 gdi32)
+
+  add_executable(plugin_window_tests tests/test_plugin_window.cpp)
+  target_include_directories(plugin_window_tests PRIVATE third_party/doctest)
+  target_link_libraries(plugin_window_tests PRIVATE modular_plugin_window user32 imm32)
+  target_compile_definitions(plugin_window_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(plugin_window_tests modular_plugin_fixtures)
+  add_test(NAME plugin_window_tests COMMAND plugin_window_tests)
+  # It opens real windows, on a private desktop of its own so nothing reaches the
+  # screen: hosted CI excludes it with --label-exclude desktop, as the editor's.
+  set_tests_properties(plugin_window_tests PROPERTIES LABELS desktop TIMEOUT 60)
 endif()

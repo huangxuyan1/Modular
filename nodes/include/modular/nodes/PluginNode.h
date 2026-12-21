@@ -143,11 +143,22 @@ public:
   // latency and params afresh, and clears the request. A client recompiles after.
   void restart();
 
-  // Each edit the plugin's own window makes, as it makes it, on the node's thread.
+  // Each edit the plugin's own window makes, as it makes it, on the node's thread, and
+  // each edit() a window the app draws for it makes.
   void onEdit(std::function<void(const PluginEdit&)> handler);
   // Opens the plugin's own window into a native parent window; null while missing,
-  // or when the plugin has none. Close it before the node goes.
+  // or when the plugin has none. Throws std::runtime_error, saying why without the
+  // plugin's name, when it has one that would not open. Close it before the node goes.
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent);
+  // An edit made in a window an app draws for the plugin, such as the generic one
+  // (PluginWindow.h), taken as an edit in the plugin's own window is: a value moves
+  // the param, clamped, in the plugin's controls at once and its processor at its next
+  // block, leaving setValues() as it is; a begin or a value makes the param the last
+  // touched; and each edit reaches onEdit()'s handler. Throws for a param the plugin
+  // lacks, a value that is no number, and while missing.
+  void edit(PluginEdit edit);
+  // The thread that made the node, and so its plugin.
+  std::thread::id thread() const { return thread_; }
 
   // Events the last run could not hand over, beyond kPluginEventCapacity in a block.
   std::uint64_t droppedEvents() const;

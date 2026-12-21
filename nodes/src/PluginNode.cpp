@@ -349,6 +349,20 @@ std::unique_ptr<PluginOwnWindow> PluginNode::openOwnWindow(void* parent) {
   return instance_ ? instance_->openOwnWindow(parent) : nullptr;
 }
 
+// What a plugin's controller does for a knob its own window turns: the controls take
+// the value, then the host hears the edit, which hands the value to the processor.
+void PluginNode::edit(PluginEdit edit) {
+  requireLoaded();
+  if (edit.kind != PluginEdit::Kind::kChanged) requireParam(edit.param);
+  if (edit.kind == PluginEdit::Kind::kValue) {
+    if (std::isnan(edit.value))
+      throw std::invalid_argument("plugin: a param's value is a number");
+    edit.value = std::clamp(edit.value, 0.0, 1.0);
+    instance_->setParamValue(edit.param, edit.value);
+  }
+  edited(edit);
+}
+
 std::uint64_t PluginNode::droppedEvents() const {
   return instance_ ? instance_->dropped() : 0;
 }

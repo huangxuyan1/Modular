@@ -344,9 +344,14 @@ public:
     return {static_cast<std::uint32_t>(rect.getWidth()),
             static_cast<std::uint32_t>(rect.getHeight())};
   }
+  bool resizable() const override { return view_->canResize() == kResultTrue; }
+  // The plugin first adjusts the size to one it allows, then takes it, as VST3 asks a
+  // host to do while a person drags the window's edge.
   bool resize(Size size) override {
+    if (!resizable()) return false;
     Steinberg::ViewRect rect(0, 0, static_cast<int32>(size.width),
                              static_cast<int32>(size.height));
+    view_->checkSizeConstraint(&rect); // kNotImplemented leaves the size as asked
     return view_->onSize(&rect) == kResultOk;
   }
   void onResize(std::function<bool(Size)> handler) override {
@@ -607,14 +612,18 @@ public:
 
   std::uint64_t dropped() const noexcept override { return dropped_; }
 
+  // A view the controller will not make is no window; one it makes that will not draw
+  // into an HWND, or will not attach, is a window that would not open.
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) override {
     IPtr<Steinberg::IPlugView> view =
         Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
-    if (!view ||
-        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
-      return nullptr;
+    if (!view) return nullptr;
+    if (view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
+      throw std::runtime_error("it does not draw in a Windows window");
     auto window = std::make_unique<OwnWindow>(std::move(view), library_);
-    if (!parent || !window->attach(parent)) return nullptr;
+    if (!parent) throw std::runtime_error("it was given no window to open in");
+    if (!window->attach(parent))
+      throw std::runtime_error("it refused the window it was given");
     return window;
   }
 

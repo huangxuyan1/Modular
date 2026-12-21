@@ -725,6 +725,83 @@ TEST_CASE("the plugin's own edits are reported, the last touched kept and heard"
   }
 }
 
+TEST_CASE("an edit an app's window makes moves the plugin as its own window's do") {
+  const FixtureResolver fixtures;
+  const std::vector<Played> note = {{3, 3000, 69, 127}};
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    std::vector<PluginEdit> edits;
+    rig.node().onEdit([&edits](const PluginEdit& edit) { edits.push_back(edit); });
+
+    // A slider of the generic window, dragged past its end and back to 0.375.
+    rig.node().edit({PluginEdit::Kind::kBegin, kLevel, 0});
+    CHECK(rig.node().lastTouched() == kLevel);
+    rig.node().edit({PluginEdit::Kind::kValue, kLevel, 1.5});
+    CHECK(rig.node().paramValue(kLevel) == 1.0); // clamped, in its controls at once
+    rig.node().edit({PluginEdit::Kind::kValue, kLevel, 0.375});
+    rig.node().edit({PluginEdit::Kind::kEnd, kLevel, 0});
+    REQUIRE(edits.size() == 4);
+    CHECK(edits[0].kind == PluginEdit::Kind::kBegin);
+    CHECK(edits[1].kind == PluginEdit::Kind::kValue);
+    CHECK(edits[1].value == 1.0); // reported as the plugin took it
+    CHECK(edits[2].value == 0.375);
+    CHECK(edits[3].kind == PluginEdit::Kind::kEnd);
+    CHECK(edits[3].param == kLevel);
+    CHECK(rig.node().paramValue(kLevel) == 0.375);
+    CHECK(rig.node().setValues().empty()); // an edit, as the plugin's own window's
+    // Its processor hears the last value from the next block.
+    CHECK(rig.run(500, block).left == synth(note, 500, [](std::uint64_t) {
+            Knobs k;
+            k.level = 0.375;
+            return k;
+          }).left);
+    rig.node().edit({PluginEdit::Kind::kChanged, 0, 0});
+    REQUIRE(edits.size() == 5);
+    CHECK(edits[4].kind == PluginEdit::Kind::kChanged);
+  }
+
+  // Made between two blocks of a run, at frame 683, it is heard from there.
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    Rig rig(fixtures, setupOf(fixtures, "Test Synth"));
+    rig.midi(midiFor(note));
+    Engine engine(rig.graph(), 48000, block);
+    runTo(engine, block, 683);
+    rig.node().edit({PluginEdit::Kind::kBegin, kLevel, 0});
+    rig.node().edit({PluginEdit::Kind::kValue, kLevel, 0.75});
+    rig.node().edit({PluginEdit::Kind::kEnd, kLevel, 0});
+    runTo(engine, block, 1500);
+    CHECK(rig.captured().left == synth(note, 1500, [](std::uint64_t i) {
+            Knobs k;
+            k.level = i < 683 ? 1.0 : 0.75;
+            return k;
+          }).left);
+  }
+
+  Graph graph;
+  auto& node = static_cast<PluginNode&>(
+      graph.node(graph.addNode<PluginNode>(fixtures, setupOf(fixtures, "Test Gain"))));
+  CHECK(node.thread() == std::this_thread::get_id());
+  CHECK_THROWS_WITH_AS(node.edit({PluginEdit::Kind::kBegin, 99, 0}),
+                       "plugin: Test Gain has no param 99", std::invalid_argument);
+  CHECK_THROWS_WITH_AS(node.edit({PluginEdit::Kind::kValue, kGain, std::nan("")}),
+                       "plugin: a param's value is a number", std::invalid_argument);
+  CHECK(node.paramValue(kGain) == 0.5);
+  CHECK_FALSE(node.lastTouched());
+
+  FixtureResolver without;
+  auto setup = setupOf(without, "Test Gain");
+  setup.kind = PluginKind::kEffect;
+  without.remove(setup.reference.classId);
+  auto& missing =
+      static_cast<PluginNode&>(graph.node(graph.addNode<PluginNode>(without, setup)));
+  CHECK_THROWS_WITH_AS(missing.edit({PluginEdit::Kind::kChanged, 0, 0}),
+                       "plugin: cannot find Test Gain (Modular Tests 1.0.0)",
+                       std::invalid_argument);
+}
+
 namespace {
 
 // The bytes of a .vstpreset's header and chunk list, read as the VST3 SDK lays them

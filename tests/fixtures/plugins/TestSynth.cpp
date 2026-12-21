@@ -40,6 +40,21 @@
 //
 // It refuses to set up processing at 11025 Hz, so a test can see a plugin refuse a
 // rate, and takes Fixture.h's hooks.
+//
+// Its own window: a child window of the class "ModularTestSynthWindow", 320 x 120 when
+// it opens, which a person may resize to any size from 200 x 100 up (a smaller one is
+// taken as that). At a size w x h it has three areas, each a rectangle from its left
+// and top up to, not including, its right and bottom:
+//   Level   x 10 to w - 10, y 10 to 40. A press at x begins an edit of Level and sets
+//           it to (x - 10) / (w - 21), clamped to 0 to 1; each move while pressed sets
+//           it again when that changes it; the release ends the edit. So a drag is
+//           beginEdit, performEdit for each value and endEdit, as real knobs do.
+//   Change  x 10 to w / 2 - 5, y 50 to 80. A click is a change that is no param, as a
+//           sample loaded: the controller says it is dirty (setDirty).
+//   Grow    x w / 2 + 5 to w - 10, y 50 to 80. A click asks the host for 40 more pixels
+//           of height (IPlugFrame::resizeView).
+// The hook ModularFixtureWindowFails(1), exported by this bundle alone, makes the
+// window refuse to attach, as one that will not open; 0 lets it attach again.
 
 #include <algorithm>
 #include <cmath>
@@ -49,15 +64,29 @@
 #include "Fixture.h"
 #include "base/source/fstreamer.h"
 #include "pluginterfaces/base/ibstream.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+extern "C" IMAGE_DOS_HEADER __ImageBase; // this bundle's own module
+
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
 namespace {
+
+// Set by ModularFixtureWindowFails: while set, the window refuses to attach.
+std::atomic<bool> windowFails{false};
 
 const FUID kProcessorUID = fixture::classId(1, 1);
 const FUID kControllerUID = fixture::classId(1, 2);
@@ -230,9 +259,163 @@ private:
   Voice voices_[kVoices];
 };
 
+// The plugin's own window, as the header lays it out: a child window of the host's,
+// whose presses edit Level, say the plugin is dirty, or ask the host to grow it.
+class Window : public EditorView {
+public:
+  static constexpr int32 kWidth = 320, kHeight = 120, kMinWidth = 200, kMinHeight = 100;
+  static constexpr wchar_t kClass[] = L"ModularTestSynthWindow";
+
+  explicit Window(EditController* controller) : EditorView(controller) {
+    rect = ViewRect(0, 0, kWidth, kHeight);
+  }
+
+  tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+    return FIDStringsEqual(type, kPlatformTypeHWND) ? kResultTrue : kResultFalse;
+  }
+
+  tresult PLUGIN_API attached(void* parent, FIDString type) override {
+    if (windowFails || !parent) return kResultFalse;
+    registerClass();
+    hwnd_ = CreateWindowExW(0, kClass, L"Test Synth", WS_CHILD | WS_VISIBLE, 0, 0,
+                            rect.getWidth(), rect.getHeight(), static_cast<HWND>(parent),
+                            nullptr, module(), this);
+    if (!hwnd_) return kResultFalse;
+    return EditorView::attached(parent, type);
+  }
+
+  tresult PLUGIN_API removed() override {
+    endDrag();
+    if (hwnd_) DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+    UnregisterClassW(kClass, module()); // fails, harmlessly, while another is open
+    return EditorView::removed();
+  }
+
+  tresult PLUGIN_API canResize() override { return kResultTrue; }
+
+  tresult PLUGIN_API checkSizeConstraint(ViewRect* asked) override {
+    if (!asked) return kInvalidArgument;
+    asked->right = asked->left + std::max(asked->getWidth(), kMinWidth);
+    asked->bottom = asked->top + std::max(asked->getHeight(), kMinHeight);
+    return kResultTrue;
+  }
+
+  tresult PLUGIN_API onSize(ViewRect* size) override {
+    const tresult result = EditorView::onSize(size);
+    if (hwnd_)
+      SetWindowPos(hwnd_, nullptr, 0, 0, rect.getWidth(), rect.getHeight(),
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    return result;
+  }
+
+  static void unregisterClass() { UnregisterClassW(kClass, module()); }
+
+private:
+  static HINSTANCE module() { return reinterpret_cast<HINSTANCE>(&__ImageBase); }
+
+  static void registerClass() {
+    WNDCLASSW type{};
+    type.lpfnWndProc = &Window::message;
+    type.hInstance = module();
+    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    type.lpszClassName = kClass;
+    RegisterClassW(&type); // fails, harmlessly, while one is registered
+  }
+
+  static LRESULT CALLBACK message(HWND hwnd, UINT id, WPARAM w, LPARAM l) {
+    if (id == WM_NCCREATE)
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(
+                                                 reinterpret_cast<CREATESTRUCTW*>(l)
+                                                     ->lpCreateParams));
+    auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self) return DefWindowProcW(hwnd, id, w, l);
+    const int x = static_cast<short>(LOWORD(l)), y = static_cast<short>(HIWORD(l));
+    switch (id) {
+    case WM_LBUTTONDOWN: self->press(x, y); return 0;
+    case WM_MOUSEMOVE:
+      if (self->dragging_) self->level(x);
+      return 0;
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED: self->endDrag(); return 0;
+    case WM_PAINT: self->paint(); return 0;
+    case WM_NCDESTROY: SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0); break;
+    }
+    return DefWindowProcW(hwnd, id, w, l);
+  }
+
+  EditController& controller() { return *getController(); }
+  int32 width() const { return rect.getWidth(); }
+
+  void press(int x, int y) {
+    const int32 w = width();
+    if (y >= 10 && y < 40 && x >= 10 && x < w - 10) {
+      dragging_ = true;
+      last_ = -1;
+      SetCapture(hwnd_);
+      controller().beginEdit(pLevel);
+      level(x);
+    } else if (y >= 50 && y < 80 && x >= 10 && x < w / 2 - 5) {
+      controller().setDirty(true);
+    } else if (y >= 50 && y < 80 && x >= w / 2 + 5 && x < w - 10 && plugFrame) {
+      ViewRect grown = rect;
+      grown.bottom += 40;
+      plugFrame->resizeView(this, &grown);
+    }
+  }
+
+  void level(int x) {
+    const double value =
+        std::clamp(static_cast<double>(x - 10) / (width() - 21), 0.0, 1.0);
+    if (value == last_) return;
+    last_ = value;
+    controller().setParamNormalized(pLevel, value);
+    controller().performEdit(pLevel, value);
+    InvalidateRect(hwnd_, nullptr, TRUE);
+  }
+
+  void endDrag() {
+    if (!dragging_) return;
+    dragging_ = false; // first: releasing the capture comes back here
+    controller().endEdit(pLevel);
+    if (GetCapture() == hwnd_) ReleaseCapture();
+  }
+
+  void paint() {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd_, &ps);
+    const int32 w = width();
+    const RECT bar{10, 10, w - 10, 40}, change{10, 50, w / 2 - 5, 80},
+        grow{w / 2 + 5, 50, w - 10, 80};
+    RECT filled = bar;
+    filled.right = bar.left + static_cast<LONG>((bar.right - bar.left) *
+                                                controller().getParamNormalized(pLevel));
+    FillRect(dc, &filled, GetSysColorBrush(COLOR_HIGHLIGHT));
+    for (const RECT& area : {bar, change, grow})
+      FrameRect(dc, &area, GetSysColorBrush(COLOR_WINDOWTEXT));
+    SetBkMode(dc, TRANSPARENT);
+    RECT text = change;
+    DrawTextW(dc, L"Change", -1, &text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    text = grow;
+    DrawTextW(dc, L"Grow", -1, &text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    text = bar;
+    DrawTextW(dc, L"Level", -1, &text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    EndPaint(hwnd_, &ps);
+  }
+
+  HWND hwnd_ = nullptr;
+  bool dragging_ = false;
+  double last_ = -1;
+};
+
 class Controller : public EditController, public IMidiMapping {
 public:
   static FUnknown* create(void*) { return static_cast<IEditController*>(new Controller); }
+
+  IPlugView* PLUGIN_API createView(FIDString name) override {
+    return FIDStringsEqual(name, ViewType::kEditor) ? new Window(this) : nullptr;
+  }
 
   tresult PLUGIN_API initialize(FUnknown* context) override {
     const tresult result = EditController::initialize(context);
@@ -309,8 +492,15 @@ public:
 
 } // namespace
 
+extern "C" __declspec(dllexport) void ModularFixtureWindowFails(int on) {
+  windowFails = on != 0;
+}
+
 bool InitModule() { return true; }
-bool DeinitModule() { return true; }
+bool DeinitModule() {
+  Window::unregisterClass();
+  return true;
+}
 
 BEGIN_FACTORY_DEF("Modular Tests", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(kProcessorUID), PClassInfo::kManyInstances,
