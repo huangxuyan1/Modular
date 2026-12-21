@@ -13,6 +13,7 @@
 namespace modular {
 
 class Engine;
+class ValueDelay; // the Engine's own, in kernel/src
 
 // ---------------------------------------------------------------------------
 // Audio: planar float buffers. The engine owns storage; nodes get views that
@@ -173,6 +174,7 @@ public:
 
 private:
   friend class Engine;
+  friend class ValueDelay; // begins each block of the delayed wire it writes
   friend class ValueView;
 
   struct Step {

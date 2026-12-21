@@ -22,7 +22,8 @@ claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
-(`plugin_node_tests`, see [VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
+(`plugin_node_tests`) and the plugin list over its scan helper (`plugin_list_tests`, see
+[VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
 smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
@@ -89,8 +90,9 @@ so non-ASCII comments work regardless of the Windows display language.
 ## VST3 plugin hosting
 
 The CMake option `MODULAR_VST3` builds the [plugin node](node-io.md#pluginnode), its VST3
-format, the fixture plugins its tests load and `plugin_node_tests`. The `windows` preset
-turns it on, so the script, the individual commands above and CI all build it. It
+format, [the plugin list](node-io.md#the-plugin-list) and its scan helper, the fixture
+plugins their tests load, `plugin_node_tests` and `plugin_list_tests`. The `windows`
+preset turns it on, so the script, the individual commands above and CI all build it. It
 exists only on Windows and never under Emscripten: the `web` presets fetch and build
 nothing of it.
 
@@ -105,14 +107,20 @@ The build adds:
   `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
   as public usage requirements;
 - `modular_plugin`: the plugin node and its VST3 format (`cmake/PluginSdk.cmake`);
+- `modular_plugin_list` and `plugin_scan`: the plugin list and the helper program it
+  scans each bundle in, which an app that keeps a list ships beside it;
 - the fixture plugins, as bundle folders under
   `build/windows/tests/fixtures/plugins/<config>/`, with no install, symlink or admin
   rights (`tests/fixtures/plugins/`);
-- `plugin_node_tests`, a headless doctest suite in the CTest run;
+- the scan's own fixtures, Crashes on scan and Hangs on scan, apart under
+  `build/windows/tests/fixtures/plugins/scan/<config>/`;
 - `modular_plugin_window`, the [plugin windows](node-io.md#plugin-windows) both apps
-  open, and `plugin_window_tests`, which opens them on a private Win32 desktop of its
-  own, so nothing reaches the screen. It is labelled `desktop`, so hosted CI and
-  `-ExcludeDesktop` leave it out; it takes about a second.
+  open;
+- `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run,
+  and `plugin_window_tests`, which opens the plugin windows on a private Win32 desktop
+  of its own, so nothing reaches the screen. `plugin_list_tests` takes about 11 s, 10 of
+  them waiting out Hangs on scan. `plugin_window_tests` is labelled `desktop`, so hosted
+  CI and `-ExcludeDesktop` leave it out; it takes about a second.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:

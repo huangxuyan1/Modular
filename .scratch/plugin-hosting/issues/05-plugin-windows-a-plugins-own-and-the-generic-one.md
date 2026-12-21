@@ -87,6 +87,10 @@ below are its cases unless another file is named.
   Test Synth's hook `ModularFixtureWindowFails`); "a plugin with no window of its own gets
   the generic window, and says so" (`Test Gain has no window of its own`, shown above
   the filter box).
+- **The plugin list's flag, taken on from ticket 03:** in `plugin_list_tests`, "a start
+  lists every class of the fixtures with its fields" now checks the true side too: the
+  scan lists Test Synth with a window of its own. Ticket 03 left that side to this
+  ticket, whose Test Synth has one. `hasOwnWindow()` made to say false turns it red.
 - **Nobody's saved state:** "whether a window is open is nothing the plugin or its node
   keeps" (each kind opened, pumped and closed: state, set values, param inputs, values
   and warnings unchanged, no edit).
@@ -127,7 +131,8 @@ Window policy the ticket leaves open, for the user's review:
   window that would not open by throwing `std::runtime_error`, apart from one it has none
   of (null), and gains `PluginOwnWindow::resizable()`; `Vst3Format.cpp`, which ticket 01
   foresaw, implements both and offers a person's size through `checkSizeConstraint`
-  before `onSize`. `tests/test_plugin_node.cpp` tests `edit()`; `CONTEXT.md`'s "Plugin
+  before `onSize`. `tests/test_plugin_node.cpp` tests `edit()`, and ticket 03's
+  `tests/test_plugin_list.cpp` Test Synth's own-window flag; `CONTEXT.md`'s "Plugin
   window" names the generic window; `docs/windows.md` lists the test. The hub authorized
   the `Vst3Format.cpp` change; the rest follow from it and are recorded here for the
   user's review, as the review asked.
@@ -135,6 +140,12 @@ Window policy the ticket leaves open, for the user's review:
   its place when the plugin has none or its own will not open, with a notice naming the
   plugin above the filter box and in `notice()`, so both apps show the same thing and
   the user always gets a window.
+- **A view that draws in no Windows window is no window here.** Ticket 03 (PR 132) gave
+  `Vst3Format.cpp` `ownView()`, the plugin's view when it draws in a Windows window,
+  and built `hasOwnWindow()` on it. After merging `main`, `openOwnWindow()` builds on the
+  same helper, so the plugin list and the window agree: such a plugin gets `Synth has no
+  window of its own`. Before the merge it was a window that would not open, with the
+  reason `it does not draw in a Windows window`.
 - **One window of each kind per plugin**, refused beyond that: a plugin's own and its
   generic window may stand side by side, as the Device tab offers a button for each
   (ticket 14), while no app can open a plugin's view twice, which VST3 plugins rarely
@@ -169,8 +180,8 @@ Window policy the ticket leaves open, for the user's review:
   and `kParamList`, are public so that a test, this ticket's or ticket 14's, reads the
   generic window and drives it as a person does without its pixels.
 - **Words:** `Synth has no window of its own`; `Synth's own window would not open:
-  <why>`, the why being `it does not draw in a Windows window`, `it was given no window
-  to open in`, `it refused the window it was given` or `it failed as it opened`;
+  <why>`, the why being `it was given no window to open in`, `it refused the window it
+  was given` or `it failed as it opened`;
   `plugin window: Synth has its own window open already` (or `its generic window`);
   `plugin window: Gain has no window of its own, and its generic window is open
   already`; `plugin window: Synth belongs to another thread, the one that made it`;

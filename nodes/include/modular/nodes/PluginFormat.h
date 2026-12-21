@@ -45,6 +45,9 @@ enum class PluginKind : std::uint8_t { kInstrument, kEffect };
 struct PluginClass {
   PluginReference reference;
   PluginKind kind = PluginKind::kEffect;
+  // The class ids it takes the place of, as its bundle lists them: a project saved
+  // with one of them finds this class (ADR-0013).
+  std::vector<std::string> replaces;
 };
 
 using PluginParamId = std::uint32_t;
@@ -178,6 +181,8 @@ public:
   // Events the blocks of a run could not hand over, beyond kPluginEventCapacity in one.
   virtual std::uint64_t dropped() const noexcept = 0;
 
+  // Whether the plugin has a window of its own that openOwnWindow() can open here.
+  virtual bool hasOwnWindow() = 0;
   // Opens the plugin's own window into `parent`, a native window handle (an HWND on
   // Windows); null when the plugin has none. Throws std::runtime_error, with a reason
   // that names neither the plugin nor a folder, when it has one that would not open
@@ -190,6 +195,11 @@ class PluginFormat {
 public:
   virtual ~PluginFormat() = default;
   virtual std::string_view name() const = 0;
+  // The folders this system installs the format's bundles in, in the order a class
+  // installed in two is found: for VST3, the user's own folder, then the shared one.
+  virtual std::vector<std::filesystem::path> folders() const = 0;
+  // Whether a file or folder is one of the format's bundles, by its name alone.
+  virtual bool isBundle(const std::filesystem::path& path) const = 0;
   // Every plugin class the bundle holds. Throws std::invalid_argument with a reason
   // that names the bundle by its file name alone.
   virtual std::vector<PluginClass> classes(const std::filesystem::path& bundle) const = 0;

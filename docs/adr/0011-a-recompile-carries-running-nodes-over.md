@@ -38,6 +38,12 @@ bit-exactly.
 
 - State across a recompile is kept by construction: filter state, held notes and a
   loaded plugin survive an edit elsewhere in the graph.
+- *Amended 2026-12-18 by plugin-hosting ticket 02:* the delays the compile adds for
+  delay compensation are Engine storage with one exception. A delay on the same input
+  of a carried node, fed by the same output, with the same type and length, goes on
+  with what it holds, so an edit that changed no latency interrupts no path. One whose
+  length changed, as a node before it reported a new latency, or whose input is fed
+  from elsewhere, starts empty: the brief interruption VST3 allows a latency change.
 - A node may no longer rely on being prepared again to notice an edit. One whose
   authored settings changed while it runs reads them at its next block.
 - An app that edits while playing applies each edit between two blocks, so no edit runs
