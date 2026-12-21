@@ -133,6 +133,32 @@ Nobody could be asked; each choice and its reason, for the user's review.
   All pass. `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check` pass. The merge's resolution was not reviewed again.
 
+## Merged with ticket 22 (2026-12-21)
+
+Ticket 22 (PR 131, an LFO's curve and its settings) landed first. `origin/main` was
+merged in with a plain merge commit; the conflicts were in `ModulatorEdits`,
+`ModulatorsView` and the docs.
+
+- `drawSlider()` takes from ticket 22 the value's own text, `word`, and what a typed
+  word becomes, `typedWord`. Resolved so that a slider given its own text, which only
+  an LFO's length is, reads and opens with that text and shows a word typed as typed,
+  as ticket 22 had it; every other slider reads through `sliderReading()`, a number
+  typed too, opens with `projectWord()`, and, given no `typedWord`, takes its number
+  with its unit through `withoutUnit()`. The modulators' depth, rate, phase, attack and
+  release now pass no text of their own, so a phase reads in whole degrees (`phase 46
+  degrees` for 45.7) and takes `90 degrees`.
+- `sliderWord()` keeps ticket 22's stops (a length's words) and writes any other value
+  through `sliderReading()` of the held value, as before.
+- A length in time also takes its unit typed after it, `250 ms` as well as `250ms` and
+  `250`, all sent as `250ms`; seen failing first (`250 ms` was the session's `usage:`
+  error). Its reading is ticket 22's, unchanged: `length 1/2.`, `length 350ms`.
+- Checks: `daw_gui_core_tests` 209 cases, 8591 assertions; the window's modulator, LFO,
+  Device tab, fader and slider cases, 29 cases, 2958 assertions, the LFO settings case
+  three times more; the full suite, `scripts/build_windows.ps1` (Debug), desktop tests
+  included, 39 of 39. All pass, as do `check_docs.py`, `check_line_length.py`,
+  `check_public_content.py` and `git diff --check`. This resolution was not reviewed
+  again.
+
 ## Review (2026-12-18)
 
 `/code-review` on the Standards and Spec axes, pinned to `origin/main...HEAD` at `dac8050`.
