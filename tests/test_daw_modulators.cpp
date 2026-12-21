@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -72,7 +73,18 @@ struct Folder {
   std::string quoted(const std::string& name) const {
     return '"' + (path / name).string() + '"';
   }
+  std::vector<std::uint8_t> read(const std::string& name) const {
+    std::ifstream in(path / name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+  }
 };
+
+// A file of tests/fixtures, byte for byte.
+std::vector<std::uint8_t> fixture(const std::string& name) {
+  std::ifstream in(std::filesystem::path(MODULAR_TEST_FIXTURES) / name, std::ios::binary);
+  REQUIRE(in);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
 
 // One zone looping a steady sample of `value`, under a release of about a
 // millisecond: a held note sounds one level on both channels from about a
@@ -262,14 +274,14 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   CHECK(song.run("controls Keys") ==
         "volume: 0 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms\n"
         "volume.mod1.depth: 0 dB, lane none, modulators none\n"
-        "pan: 0, lane none, modulators mod1 lfo sine, mod2 follower attack 10 ms "
-        "release 150 ms\n"
+        "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees, "
+        "mod2 follower attack 10 ms release 150 ms\n"
         "pan.mod1.depth: 0, lane none, modulators none\n"
-        "pan.mod1.rate: 1 per beat, lane none, modulators none\n"
+        "pan.mod1.rate: 1 per length, lane none, modulators none\n"
         "pan.mod2.depth: 0, lane none, modulators none\n"
-        "mute: off, lane none, modulators mod1 lfo sine\n"
+        "mute: off, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees\n"
         "mute.mod1.depth: 0, lane none, modulators none\n"
-        "mute.mod1.rate: 1 per beat, lane none, modulators none\n" +
+        "mute.mod1.rate: 1 per length, lane none, modulators none\n" +
             std::string(kInstrumentControls));
   CHECK(song.run("controls Bass") ==
         "volume: 0 dB, lane none, modulators none\n"
@@ -303,7 +315,7 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   CHECK(controls[1].name == "volume.mod1.depth");
   CHECK(controls[1].units == "dB");
   CHECK(controls[4].name == "pan.mod1.rate");
-  CHECK(controls[4].units == "per beat");
+  CHECK(controls[4].units == "per length");
   CHECK(controls[4].value == 1.0);
   CHECK(controls[7].name == "mute.mod1.depth");
   CHECK(controls[7].units.empty());
@@ -312,12 +324,12 @@ TEST_CASE("mod add puts an LFO or a follower on a control at depth 0, controls l
   const auto text = song.run("view");
   CHECK(text.find("  control name \"pan\" units \"\" value 0 low -1 high 1\n"
                   "    modulator number 1 kind lfo wave sine depth \"pan.mod1.depth\" "
-                  "rate \"pan.mod1.rate\"\n"
+                  "rate \"pan.mod1.rate\" length \"1\" unit beats amount 1 phase 0\n"
                   "    modulator number 2 kind follower attack 10 release 150 "
                   "depth \"pan.mod2.depth\"\n"
                   "  control name \"pan.mod1.depth\" units \"\" value 0"
                   " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
-                  "  control name \"pan.mod1.rate\" units \"per beat\" value 1"
+                  "  control name \"pan.mod1.rate\" units \"per length\" value 1"
                   " low 0.015625 high 16\n"
                   "  control name \"pan.mod2.depth\" units \"\" value 0"
                   " low -3.4028234663852886e+38 high 3.4028234663852886e+38\n"
@@ -462,7 +474,7 @@ TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, an
   song.run("mod wave Keys pan.mod1.rate 1 square");
   song.run("set Keys pan.mod1.rate.mod1.depth 0.5");
   CHECK(song.run("set Keys pan.mod1.rate.mod1.rate 0.25") ==
-        "Keys pan.mod1.rate.mod1.rate 0.25 per beat\n");
+        "Keys pan.mod1.rate.mod1.rate 0.25 per length\n");
   const auto stepping = song.keys();
   CHECK(stepping != steady);
   // The pan heard, from the two channels of a steady note: (right - left) /
@@ -488,13 +500,15 @@ TEST_CASE("a modulator modulates another modulator's depth and an LFO's rate, an
   song.run("set Keys pan.mod1.depth.mod1.depth 0.5");
   CHECK(song.keys() != stepping);
   CHECK(song.run("controls Keys").find(
-            "pan: 0, lane none, modulators mod1 lfo sine\n"
-            "pan.mod1.depth: 0.5, lane none, modulators mod1 lfo sine\n"
+            "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees\n"
+            "pan.mod1.depth: 0.5, lane none, modulators mod1 lfo sine length 1 beat "
+            "phase 0 degrees\n"
             "pan.mod1.depth.mod1.depth: 0.5, lane none, modulators none\n"
-            "pan.mod1.depth.mod1.rate: 1 per beat, lane none, modulators none\n"
-            "pan.mod1.rate: 1 per beat, lane none, modulators mod1 lfo square\n"
-            "pan.mod1.rate.mod1.depth: 0.5 per beat, lane none, modulators none\n"
-            "pan.mod1.rate.mod1.rate: 0.25 per beat, lane none, modulators none\n") !=
+            "pan.mod1.depth.mod1.rate: 1 per length, lane none, modulators none\n"
+            "pan.mod1.rate: 1 per length, lane none, modulators mod1 lfo square length 1 "
+            "beat phase 0 degrees\n"
+            "pan.mod1.rate.mod1.depth: 0.5 per length, lane none, modulators none\n"
+            "pan.mod1.rate.mod1.rate: 0.25 per length, lane none, modulators none\n") !=
         std::string::npos);
   sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
 }
@@ -518,16 +532,17 @@ TEST_CASE("a modulator's depth and rate take lanes through the same commands, a 
         "added a lane to Keys pan.mod1.rate\n");
   song.run("point shape Keys pan.mod1.rate 1 hold");
   CHECK(song.run("point add Keys pan.mod1.rate 2:3 2") ==
-        "added point 2 to Keys pan.mod1.rate at bar 2:3, 2 per beat\n");
+        "added point 2 to Keys pan.mod1.rate at bar 2:3, 2 per length\n");
   CHECK(song.run("points Keys pan.mod1.rate") ==
-        "1. bar 1:1, 1 per beat, hold\n"
-        "2. bar 2:3, 2 per beat, straight\n");
+        "1. bar 1:1, 1 per length, hold\n"
+        "2. bar 2:3, 2 per length, straight\n");
   CHECK(song.refused("point add Keys pan.mod1.rate 3 17") ==
         "error: pan.mod1.rate: must be from 0.015625 to 16: 17\n");
   CHECK(song.run("controls Keys").find(
-            "pan: 0, lane none, modulators mod1 lfo square\n"
+            "pan: 0, lane none, modulators mod1 lfo square length 1 beat phase 0 "
+            "degrees\n"
             "pan.mod1.depth: 0, lane on with 2 points, modulators none\n"
-            "pan.mod1.rate: 1 per beat, lane on with 2 points, modulators none\n") !=
+            "pan.mod1.rate: 1 per length, lane on with 2 points, modulators none\n") !=
         std::string::npos);
 
   const auto heard = song.keys();
@@ -744,10 +759,10 @@ TEST_CASE("mod remove takes modulators off, with anything on their own controls,
   CHECK(song.run("controls Keys") ==
         "volume: 0 dB, lane none, modulators none\n"
         "pan: 0, lane none, modulators mod1 follower attack 10 ms release 150 ms, "
-        "mod2 lfo triangle\n"
+        "mod2 lfo triangle length 1 beat phase 0 degrees\n"
         "pan.mod1.depth: 0, lane none, modulators none\n"
         "pan.mod2.depth: 0.25, lane none, modulators none\n"
-        "pan.mod2.rate: 1 per beat, lane none, modulators none\n"
+        "pan.mod2.rate: 1 per length, lane none, modulators none\n"
         "mute: off, lane none, modulators none\n" +
             std::string(kInstrumentControls));
   CHECK(song.run("mod remove Keys pan 1-2") == "removed 2 modulators of pan from Keys\n");
@@ -771,9 +786,9 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
   song.run("mod add Keys volume follower");
   const auto before = daw::projectSnapshot(song.project());
   const std::vector<std::pair<std::string, std::string>> refused{
-      {"mod", "error: usage: mod add|remove|wave|attack|release ...\n"},
+      {"mod", "error: usage: mod add|remove|wave|length|phase|attack|release ...\n"},
       {"mod move Keys pan 1",
-       "error: usage: mod add|remove|wave|attack|release ...\n"},
+       "error: usage: mod add|remove|wave|length|phase|attack|release ...\n"},
       {"mod add Keys pan",
        "error: usage: mod add <track> <control> lfo|follower|controller <controller>\n"},
       {"mod add Keys pan lfo now",
@@ -826,8 +841,8 @@ TEST_CASE("the mod commands and set on a modulator's controls refuse what they c
   // Any depth a float holds, a negative one included, and the rate's two ends.
   CHECK(song.run("set Keys pan.mod1.depth -250.5") == "Keys pan.mod1.depth -250.5\n");
   CHECK(song.run("set Keys pan.mod1.rate 0.015625") ==
-        "Keys pan.mod1.rate 0.016 per beat\n");
-  CHECK(song.run("set Keys pan.mod1.rate 16") == "Keys pan.mod1.rate 16 per beat\n");
+        "Keys pan.mod1.rate 0.016 per length\n");
+  CHECK(song.run("set Keys pan.mod1.rate 16") == "Keys pan.mod1.rate 16 per length\n");
 }
 
 TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by something "
@@ -863,7 +878,9 @@ TEST_CASE("a control the DAW cannot read takes no modulator, and a sum fed by so
         "error: control: Keys has no control named pan.mod1.depth\n");
   CHECK(daw::projectSnapshot(project) == before);
   CHECK(song.run("undo") == "undid tool\n");
-  CHECK(song.run("controls Keys").find("pan: 0, lane none, modulators mod1 lfo sine\n") !=
+  CHECK(song.run("controls Keys")
+            .find("pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 "
+                  "degrees\n") !=
         std::string::npos);
 }
 
@@ -988,6 +1005,10 @@ TEST_CASE("help lists the mod commands") {
         std::string::npos);
   CHECK(help.find("\nmod remove <track> <control> <modulators>  ") != std::string::npos);
   CHECK(help.find("\nmod wave <track> <control> <modulator> <wave>  ") !=
+        std::string::npos);
+  CHECK(help.find("\nmod length <track> <control> <modulator> <length>  ") !=
+        std::string::npos);
+  CHECK(help.find("\nmod phase <track> <control> <modulator> <degrees>  ") !=
         std::string::npos);
 }
 
@@ -1175,4 +1196,465 @@ TEST_CASE("mod attack and mod release while playing are value changes: they buil
   CHECK(std::equal(changed.begin(), changed.begin() + 2 * 10000, plain.begin()));
   const std::size_t second = 2 * (38400 + 300);
   CHECK(std::abs(changed.at(second)) < std::abs(plain.at(second)) * 0.9f);
+}
+
+// --- an LFO's length and phase (automation ticket 21) ------------------------------
+
+namespace {
+
+// Each length of a musician's list as `mod length` spells it, and the beats it
+// lasts: straight, dotted half as long again, triplet two thirds as long.
+struct ListedLength {
+  std::string word;
+  double beats;
+};
+std::vector<ListedLength> listedLengths() {
+  std::vector<ListedLength> lengths;
+  for (const auto& [straight, word] : std::vector<std::pair<double, std::string>>{
+           {0.125, "1/8"}, {0.25, "1/4"}, {0.5, "1/2"}, {1.0, "1"},
+           {2.0, "2"}, {4.0, "4"}, {8.0, "8"}, {16.0, "16"}}) {
+    lengths.push_back({word, straight});
+    lengths.push_back({word + '.', straight * 1.5});
+    lengths.push_back({word + 't', straight * 2.0 / 3.0});
+  }
+  return lengths;
+}
+
+// The square on Keys' mute at depth 1, as `heard` against `reference`, Keys
+// without it: muted while the square is high, from each grid frame on which
+// `muted` changes, through the gate's 5 ms ramp, up to frame `end`.
+template <class Muted>
+void checkMuteSquare(const std::vector<float>& heard, const std::vector<float>& reference,
+                     Muted muted, std::uint64_t end) {
+  // A song that ends muted is heard for less of its tail.
+  REQUIRE(end + kRamp < std::min(heard.size(), reference.size()));
+  std::vector<std::uint64_t> edges;
+  for (std::uint64_t g = kGrid; g < end; g += kGrid)
+    if (muted(g) != muted(g - kGrid)) edges.push_back(g);
+  REQUIRE(edges.size() >= 4);
+  std::uint64_t settledFrom = 0;
+  bool now = muted(0);
+  // A gate that starts muted ramps there from the first frame.
+  if (now) settledFrom = kRamp;
+  for (const auto edge : edges) {
+    CAPTURE(edge);
+    for (auto frame = settledFrom; frame < edge; ++frame)
+      if (heard[frame] != (now ? 0.0f : reference[frame])) {
+        CAPTURE(frame);
+        FAIL_CHECK("a frame moved before the edge it belongs to");
+        break;
+      }
+    CHECK(heard[edge] != (now ? 0.0f : reference[edge]));
+    now = !now;
+    CHECK(heard[edge + kRamp - 1] == (now ? 0.0f : reference[edge + kRamp - 1]));
+    settledFrom = edge + kRamp - 1;
+  }
+}
+
+// The largest difference between `frames` frames of two renderings, from
+// `fromA` in the one and `fromB` in the other, past the first 4800, where the
+// pan node's smoothing has forgotten where it started.
+double apart(const std::vector<float>& a, std::size_t fromA, const std::vector<float>& b,
+             std::size_t fromB, std::size_t frames) {
+  REQUIRE(2 * (fromA + frames) <= a.size());
+  REQUIRE(2 * (fromB + frames) <= b.size());
+  double most = 0;
+  for (std::size_t i = 2 * 4800; i < 2 * frames; ++i)
+    most = std::max(most, double(std::abs(a[2 * fromA + i] - b[2 * fromB + i])));
+  return most;
+}
+
+// The view data of Keys' control named so's modulator numbered so.
+daw::ModulatorView modulatorOf(Session& session, const std::string& control,
+                               std::size_t number) {
+  const auto view = session.view();
+  for (const auto& each : view.tracks.at(0).controls)
+    if (each.name == control) return each.modulators.at(number - 1);
+  FAIL("no control named " << control);
+  return {};
+}
+
+} // namespace
+
+TEST_CASE("mod length sets an LFO's length in beats or in milliseconds and mod phase its "
+          "phase, and controls and view print them") {
+  Song song;
+  song.run("mod add Keys pan lfo");
+  CHECK(song.run("mod length Keys pan 1 1/2.") == "Keys pan.mod1 length 1/2. beat\n");
+  CHECK(song.run("mod phase Keys pan 1 270") == "Keys pan.mod1 phase 270 degrees\n");
+  CHECK(song.run("controls Keys")
+            .find("pan: 0, lane none, modulators mod1 lfo sine length 1/2. beat phase "
+                  "270 degrees\n"
+                  "pan.mod1.depth: 0, lane none, modulators none\n"
+                  "pan.mod1.rate: 1 per length, lane none, modulators none\n") !=
+        std::string::npos);
+  CHECK(song.run("view").find(
+            "    modulator number 1 kind lfo wave sine depth \"pan.mod1.depth\" "
+            "rate \"pan.mod1.rate\" length \"1/2.\" unit beats amount 0.75 phase "
+            "270\n") !=
+        std::string::npos);
+  auto lfo = modulatorOf(song.session, "pan", 1);
+  CHECK(lfo.lengthUnit == "beats");
+  CHECK(lfo.length == 0.75);
+  CHECK(lfo.lengthWord == "1/2.");
+  CHECK(lfo.phase == 270.0);
+
+  CHECK(song.run("mod length Keys pan 1 350ms") == "Keys pan.mod1 length 350 ms\n");
+  CHECK(song.run("controls Keys")
+            .find("modulators mod1 lfo sine length 350 ms phase 270 degrees\n") !=
+        std::string::npos);
+  CHECK(song.run("view").find("rate \"pan.mod1.rate\" length \"350ms\" unit ms "
+                              "amount 350 phase 270\n") != std::string::npos);
+  lfo = modulatorOf(song.session, "pan", 1);
+  CHECK(lfo.lengthUnit == "ms");
+  CHECK(lfo.length == 350.0);
+  CHECK(lfo.lengthWord == "350ms");
+  // A follower and a controller have no length.
+  song.run("mod add Keys pan follower");
+  const auto follower = modulatorOf(song.session, "pan", 2);
+  CHECK(follower.lengthUnit.empty());
+  CHECK(follower.lengthWord.empty());
+
+  // Every length of the list, as many beats as the test works out.
+  for (const auto& listed : listedLengths()) {
+    CAPTURE(listed.word);
+    CHECK(song.run("mod length Keys pan 1 " + listed.word) ==
+          "Keys pan.mod1 length " + listed.word +
+              (listed.beats > 1 ? " beats\n" : " beat\n"));
+    lfo = modulatorOf(song.session, "pan", 1);
+    CHECK(lfo.lengthUnit == "beats");
+    CHECK(lfo.length == listed.beats);
+    CHECK(lfo.lengthWord == listed.word);
+  }
+  // Milliseconds from 10 to 60000, a fraction too, and the phase's two ends.
+  for (const auto& [word, reply] : std::vector<std::pair<std::string, std::string>>{
+           {"10ms", "10 ms"}, {"60000ms", "60000 ms"}, {"123.25ms", "123.25 ms"},
+           {"0350ms", "350 ms"}}) {
+    CAPTURE(word);
+    CHECK(song.run("mod length Keys pan 1 " + word) == "Keys pan.mod1 length " + reply +
+                                                          '\n');
+  }
+  CHECK(song.run("mod phase Keys pan 1 0") == "Keys pan.mod1 phase 0 degrees\n");
+  CHECK(song.run("mod phase Keys pan 1 360") == "Keys pan.mod1 phase 360 degrees\n");
+  CHECK(song.run("mod phase Keys pan 1 12.5") == "Keys pan.mod1 phase 12.5 degrees\n");
+}
+
+TEST_CASE("mod length and mod phase refuse what they cannot do and change nothing, and "
+          "are no step of undo when they change nothing") {
+  Song song("150", 2);
+  song.run("mod add Keys pan lfo");
+  song.run("mod add Keys pan follower");
+  song.run("mod add Keys pan controller cc1");
+  song.run("mod length Keys pan 1 1/4");
+  const auto before = daw::projectSnapshot(song.project());
+  const std::string lengths =
+      "error: mod: a length is 1/8, 1/4, 1/2, 1, 2, 4, 8 or 16 beats, straight, dotted "
+      "(1/2.) or triplet (1/2t), or 10 to 60000 milliseconds (350ms): ";
+  std::vector<std::pair<std::string, std::string>> refused{
+      {"mod length Keys pan 1",
+       "error: usage: mod length <track> <control> <modulator> <length>\n"},
+      {"mod length Keys pan 1 350 ms",
+       "error: usage: mod length <track> <control> <modulator> <length>\n"},
+      {"mod length Drums pan 1 1", "error: track: no track named Drums\n"},
+      {"mod length Keys tilt 1 1", "error: control: Keys has no control named tilt\n"},
+      {"mod length Keys pan one 1",
+       "error: mod: a modulator is a number such as 2: one\n"},
+      {"mod length Keys pan 4 1", "error: mod: Keys pan has no modulator 4\n"},
+      {"mod length Keys pan 2 1",
+       "error: mod: Keys pan.mod2 is a follower, which has no length\n"},
+      {"mod length Keys pan 3 1",
+       "error: mod: Keys pan.mod3 is a controller, which has no length\n"},
+      {"mod phase Keys pan 1",
+       "error: usage: mod phase <track> <control> <modulator> <degrees>\n"},
+      {"mod phase Keys pan 2 90",
+       "error: mod: Keys pan.mod2 is a follower, which has no phase\n"},
+      {"mod phase Keys pan 3 90",
+       "error: mod: Keys pan.mod3 is a controller, which has no phase\n"},
+      {"mod phase Keys pan 4 90", "error: mod: Keys pan has no modulator 4\n"},
+  };
+  for (const char* word :
+       {"1/3", "1/16", "32", "0.5", "3", "1/2d", "1/2T", "1/2..", "1/2.t", "3/4", "350",
+        "350MS", "350 ms", "9ms", "9.99ms", "60001ms", "1e3ms", "-5ms", "+5ms", "nanms",
+        "infms", "ms", ".5ms", "350ms ", "beats"})
+    if (std::string(word).find(' ') == std::string::npos)
+      refused.push_back(
+          {"mod length Keys pan 1 " + std::string(word), lengths + word + '\n'});
+  for (const char* degrees : {"-1", "360.5", "nan", "inf", "1e2", "+5", "90deg", ".5"})
+    refused.push_back({"mod phase Keys pan 1 " + std::string(degrees),
+                       std::string("error: mod: a phase is from 0 to 360 degrees: ") +
+                           degrees + '\n'});
+  for (const auto& [command, reply] : refused) {
+    CAPTURE(command);
+    CHECK(song.refused(command) == reply);
+    CHECK(daw::projectSnapshot(song.project()) == before);
+  }
+  // A length and a phase the LFO already has change nothing and are no step
+  // of undo.
+  CHECK(song.run("mod length Keys pan 1 1/4") == "Keys pan.mod1 length 1/4 beat\n");
+  CHECK(song.run("mod phase Keys pan 1 0") == "Keys pan.mod1 phase 0 degrees\n");
+  CHECK(song.run("undo") == "undid mod length Keys pan 1 1/4\n");
+  CHECK(song.run("undo") == "undid mod add Keys pan controller cc1\n");
+}
+
+TEST_CASE("undo and redo take mod length and mod phase back and make them again") {
+  Song song("150", 2);
+  song.run("mod add Keys pan lfo");
+  std::vector<std::string> views{song.run("view")};
+  std::vector<std::string> snapshots{daw::projectSnapshot(song.project())};
+  const std::vector<std::string> commands{
+      "mod length Keys pan 1 1/2.", "mod phase Keys pan 1 90",
+      "mod length Keys pan 1 350ms", "mod length Keys pan 1 2t",
+      "mod phase Keys pan 1 0"};
+  for (const auto& command : commands) {
+    song.run(command);
+    views.push_back(song.run("view"));
+    snapshots.push_back(daw::projectSnapshot(song.project()));
+  }
+  for (std::size_t i = commands.size(); i-- > 0;) {
+    CAPTURE(commands[i]);
+    CHECK(song.run("undo") == "undid " + commands[i] + '\n');
+    CHECK(song.run("view") == views[i]);
+    CHECK(daw::projectSnapshot(song.project()) == snapshots[i]);
+  }
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    CAPTURE(commands[i]);
+    CHECK(song.run("redo") == "redid " + commands[i] + '\n');
+    CHECK(song.run("view") == views[i + 1]);
+  }
+}
+
+TEST_CASE("an LFO in beats stays on the beat through a tempo lane, and one in "
+          "milliseconds keeps its own time, each heard on the grid frames its place "
+          "works out to") {
+  // A tempo lane held at 150 to bar 2, beat 4, then at 100: 19200 frames a
+  // beat, then 28800 from frame 76800.
+  const auto beatAt = [](std::uint64_t frame) {
+    if (frame < 76800) return frame / 19200.0;
+    return 4.0 + static_cast<double>(frame - 76800) / 28800.0;
+  };
+  const auto high = [](double cycles) { return cycles - std::floor(cycles) < 0.5; };
+  struct Case {
+    std::string length;
+    std::string phase;
+    std::function<bool(std::uint64_t)> muted;
+  };
+  // Each phase keeps the square's edges off the grid's frames, where a float's
+  // rounding would pick the frame.
+  const std::vector<Case> cases{
+      // A dotted half beat: a cycle every 0.75 beats, whatever the tempo.
+      {"1/2.", "10",
+       [&](std::uint64_t g) { return high(beatAt(g) / 0.75 + 10.0 / 360); }},
+      // A triplet beat, more than a quarter turn on.
+      {"1t", "100",
+       [&](std::uint64_t g) { return high(beatAt(g) / (2.0 / 3) + 100.0 / 360); }},
+      // 350 ms: 16800 frames a cycle, through both tempos.
+      {"350ms", "10", [&](std::uint64_t g) { return high(g / 16800.0 + 10.0 / 360); }},
+      // 230.7 ms at a rate of 2, half a turn on: two cycles each 11073.6 frames.
+      {"230.7ms", "180",
+       [&](std::uint64_t g) { return high(g / 11073.6 * 2 + 0.5); }}};
+  for (const auto& each : cases) {
+    CAPTURE(each.length);
+    Song song("150", 8);
+    song.run("lane add tempo");
+    song.run("point shape tempo 1 hold");
+    song.run("point add tempo 2 100 hold");
+    const auto reference = channel(song.keys(), 0);
+    song.run("mod add Keys mute lfo");
+    song.run("mod wave Keys mute 1 square");
+    song.run("set Keys mute.mod1.depth 1");
+    song.run("mod length Keys mute 1 " + each.length);
+    song.run("mod phase Keys mute 1 " + each.phase);
+    if (each.length == "230.7ms") song.run("set Keys mute.mod1.rate 2");
+    const auto heard = channel(song.keys(), 0);
+    checkMuteSquare(heard, reference, each.muted, 76800 + 4 * 28800 - kRamp - 2);
+    sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+  }
+}
+
+TEST_CASE("an LFO in milliseconds sways at Play from a later bar, after a seek and on "
+          "every pass of a loop as the bounce sways there, with a tempo lane and "
+          "without") {
+  // 150 beats a minute, 19200 frames a beat: bar 3 starts on frame 153600 of
+  // the bounce and bar 4 on 230400, and a pass of a loop over bar 3 is 76800
+  // frames. Under a tempo lane held at 150 to bar 2 and at 100 from there,
+  // 28800 frames a beat, bar 3 starts on 192000 and bar 4 on 307200, and a
+  // pass is 115200. A note in each bar, so each is heard alone from where
+  // Play or a seek lands.
+  struct Case {
+    bool lane;
+    std::size_t bar3, bar4, pass;
+  };
+  for (const auto& each : {Case{false, 153600, 230400, 76800},
+                           Case{true, 192000, 307200, 115200}}) {
+    CAPTURE(each.lane);
+    Song song("150", 4);
+    song.run("track mute Bass on");
+    if (each.lane) {
+      song.run("lane add tempo");
+      song.run("point shape tempo 1 hold");
+      song.run("point add tempo 2 100 hold");
+    }
+    song.run("clip new Keys 3 2 later");
+    song.run("note add Keys later 3 4 60");
+    song.run("note add Keys later 4 4 64");
+    song.run("mod add Keys pan lfo");
+    song.run("mod wave Keys pan 1 triangle");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("mod length Keys pan 1 350ms");
+    song.run("mod phase Keys pan 1 40");
+    const auto bounce = song.render();
+    song.run("seek 3");
+    song.run("play");
+    song.steps(100); // 50000 frames into bar 3
+    song.run("seek 4");
+    song.steps(100);
+    song.run("stop");
+    auto heard = *song.heard;
+    CHECK(apart(heard, 0, bounce, each.bar3, 50000) < 1e-6);
+    CHECK(apart(heard, 50000, bounce, each.bar4, 50000) < 1e-6);
+    // Bar 1 of the bounce, where the LFO is elsewhere in its wave, sways
+    // otherwise.
+    CHECK(apart(heard, 0, bounce, 0, 50000) > 0.01);
+
+    // A loop over bar 3: every pass sways as the bounce does there.
+    song.heard->clear();
+    song.run("loop 3 4 on");
+    song.run("seek 3");
+    song.run("play");
+    while (song.heard->size() < 2 * 3 * each.pass) song.steps(1);
+    song.run("stop");
+    heard = *song.heard;
+    for (std::size_t pass = 0; pass < 3; ++pass) {
+      CAPTURE(pass);
+      CHECK(apart(heard, pass * each.pass, bounce, each.bar3, each.pass) < 1e-6);
+    }
+  }
+}
+
+TEST_CASE("the song bounces the same bytes at every block size with LFOs in beats and in "
+          "milliseconds over a tempo lane, and after save and reopen") {
+  Song song("127", 6);
+  const auto still = song.render();
+  for (const auto& command : std::vector<std::string>{
+           "lane add tempo", "point add tempo 1:3 90", "point add tempo 2 140 curve 0.5",
+           "mod add Keys pan lfo", "mod wave Keys pan 1 triangle",
+           "set Keys pan.mod1.depth 0.8", "mod length Keys pan 1 1/4t",
+           "mod phase Keys pan 1 33.5", "mod add Keys volume lfo",
+           "set Keys volume.mod1.depth -12", "mod length Keys volume 1 350ms",
+           "mod phase Keys volume 1 270", "mod add Keys pan.mod1.rate lfo",
+           "set Keys pan.mod1.rate.mod1.depth 0.5",
+           "mod length Keys pan.mod1.rate 1 123ms",
+           "mod add Bass mute lfo", "mod wave Bass mute 1 square",
+           "set Bass mute.mod1.depth 1", "mod length Bass mute 1 2."})
+    song.run(command);
+  const auto view = song.run("view");
+  const auto sound = song.render(17);
+  CHECK(sound != still);
+  sameAtEveryBlockSize([&](std::uint32_t block) { return song.render(block); });
+  CHECK(song.render(64) == sound);
+  song.run("save " + song.folder.quoted("lengths.modular"));
+
+  Session reopened;
+  runOk(reopened, "open " + song.folder.quoted("lengths.modular"));
+  CHECK(runOk(reopened, "view") == view);
+  CHECK(daw::renderSong(reopened.workspace(), 97).interleaved == sound);
+  CHECK(daw::renderSong(reopened.workspace(), 512).interleaved == sound);
+  CHECK(daw::projectSnapshot(reopened.workspace()) ==
+        daw::projectSnapshot(song.project()));
+  auto& bare = reopened.workspace();
+  stripAnnotations(bare, bare.graph(), {});
+  CHECK(daw::renderSong(bare, 64).interleaved == sound);
+}
+
+TEST_CASE("a project saved before an LFO had a length opens with each LFO one beat long, "
+          "bounces the bytes it did and saves them again") {
+  Folder folder;
+  folder.write("project.modular", fixture("before-lfo-length/project.modular"));
+  folder.write("tone.sf2", fixture("before-automation/tone.sf2"));
+  Session session;
+  runOk(session, "open " + folder.quoted("project.modular"));
+  CHECK(runOk(session, "problems") == "no problems\n");
+  // Each rate counted cycles a beat, as each now counts them in a length of
+  // one beat; a rate off the list's lengths stays a rate.
+  CHECK(runOk(session, "controls Lead") ==
+        "volume: 0 dB, lane none, modulators mod1 lfo triangle length 1 beat phase 0 "
+        "degrees\n"
+        "volume.mod1.depth: -6 dB, lane none, modulators none\n"
+        "volume.mod1.rate: 0.25 per length, lane none, modulators none\n"
+        "pan: 0, lane none, modulators mod1 lfo sine length 1 beat phase 0 degrees, "
+        "mod2 lfo square length 1 beat phase 0 degrees\n"
+        "pan.mod1.depth: 0.8, lane none, modulators none\n"
+        "pan.mod1.rate: 1 per length, lane none, modulators mod1 lfo sine length 1 beat "
+        "phase 0 degrees\n"
+        "pan.mod1.rate.mod1.depth: 0.5 per length, lane none, modulators none\n"
+        "pan.mod1.rate.mod1.rate: 2 per length, lane none, modulators none\n"
+        "pan.mod2.depth: 0.3, lane none, modulators none\n"
+        "pan.mod2.rate: 0.37 per length, lane on with 3 points, modulators none\n"
+        "mute: off, lane none, modulators none\n" +
+            std::string(kInstrumentControls));
+  runOk(session, "bounce " + folder.quoted("again.wav"));
+  CHECK(folder.read("again.wav") == fixture("before-lfo-length/bounce.wav"));
+  runOk(session, "save");
+  CHECK(folder.read("project.modular") == fixture("before-lfo-length/project.modular"));
+  // Given a length, an LFO saves its second version.
+  runOk(session, "mod length Lead pan 2 350ms");
+  runOk(session, "save");
+  const auto saved = folder.read("project.modular");
+  const std::string text(saved.begin(), saved.end());
+  CHECK(text.find("\"modular.lfo/2\"\nSETTINGS \"square ms 350 0\"") !=
+        std::string::npos);
+}
+
+TEST_CASE("mod length and mod phase while playing are value changes: they build no "
+          "Engine, and are heard from the next block") {
+  const auto play = [](bool change) {
+    Song song("150", 8);
+    song.run("mod add Keys pan lfo");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("track mute Bass on");
+    song.run("play");
+    song.steps(20); // 10000 frames
+    const auto built = song.session.enginesBuilt();
+    if (change) {
+      song.run("mod length Keys pan 1 350ms");
+      song.run("mod phase Keys pan 1 180");
+    }
+    song.steps(40);
+    CHECK(song.session.enginesBuilt() == built);
+    song.run("stop");
+    return *song.heard;
+  };
+  const auto changed = play(true);
+  const auto plain = play(false);
+  REQUIRE(changed.size() == plain.size());
+  // The same up to the block the change came before, and not after it.
+  CHECK(std::equal(changed.begin(), changed.begin() + 2 * 10000, plain.begin()));
+  CHECK_FALSE(std::equal(changed.begin() + 2 * 10000, changed.begin() + 2 * 10500,
+                         plain.begin() + 2 * 10000));
+}
+
+TEST_CASE("a lane on an LFO's rate keeps counting cycles in each length when the length "
+          "turns from beats to milliseconds") {
+  // At 120 beats a minute a beat is 500 ms, so one beat long and 500 ms long
+  // sway alike, the rate's lane and all.
+  const auto sway = [](const std::string& length) {
+    Song song("120", 6);
+    song.run("track mute Bass on");
+    song.run("mod add Keys pan lfo");
+    song.run("set Keys pan.mod1.depth 1");
+    song.run("lane add Keys pan.mod1.rate");
+    song.run("point add Keys pan.mod1.rate 2 3 hold");
+    song.run("mod length Keys pan 1 " + length);
+    CHECK(song.run("controls Keys")
+              .find("pan.mod1.rate: 1 per length, lane on with 2 points, modulators "
+                    "none\n") != std::string::npos);
+    return channel(song.render(), 0);
+  };
+  const auto beats = sway("1");
+  const auto time = sway("500ms");
+  REQUIRE(beats.size() == time.size());
+  double most = 0;
+  for (std::size_t i = 0; i < beats.size(); ++i)
+    most = std::max(most, double(std::abs(beats[i] - time[i])));
+  CHECK(most < 1e-4);
 }

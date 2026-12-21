@@ -51,11 +51,13 @@ text shown changes. And let a modulator's depth slider take the control's unit.
       volume fader.*
 - [x] The faders, which read to a tenth of a decibel and whole steps of a pan already, at
       rest and while a lane plays, are unchanged.
-- [ ] Ticket 23's Device tab. *Open: it is not on `main` (PR 125). Its `drawSlider()`
-      writes the text as `ModulatorsView::slider()` did; whichever of the two lands second
-      applies this ticket's three changes there: the text through `sliderReading()`, the
-      field opened with `projectWord(showing)`, and the typed word through
-      `withoutUnit(typed, units)`. A hand-over note says so.*
+- [x] Ticket 23's Device tab. *PR 125 landed first; `origin/main` was merged in with
+      ticket 21 (PR 126) on 2026-12-21, and the conflict in `ModulatorsView.cpp` resolved
+      by making this ticket's three changes in the shared `drawSlider()`: the text through
+      `sliderReading()`, the field opened with `projectWord(showing)`, and the typed word
+      through `withoutUnit(typed, units)`. A control there reads whole numbers, `volume
+      64` for 63.7, as do a pitch bend's depth, so ticket 23's test of a depth typed as
+      4096.5 now checks it reads a whole number and opens as `4096.5`.*
 
 **Proof**
 
@@ -104,7 +106,7 @@ Nobody could be asked; each choice and its reason, for the user's review.
 - **A number typed reads rounded while its line waits,** as a fader's does, rather than
   as it was typed: one rule for whatever the slider shows.
 - **Every slider takes its number typed with the unit it reads with,** not only a depth:
-  `20 ms` in an attack and `0.5 per beat` in a rate too, from the units the view data
+  `20 ms` in an attack and `0.5 per length` in a rate too, from the units the view data
   gives. A pan's depth, which reads no unit, refuses `0.5 dB`.
 - **The Tempo field is left as it is.** It follows the tempo lane, but it is a text field
   the toolkit types into in place, whose text is also what opens for typing; rounding
@@ -122,6 +124,14 @@ Nobody could be asked; each choice and its reason, for the user's review.
 - `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
   `git diff --check` pass.
 - Nobody has tried it in the running program.
+
+## Checks after merging `main` (2026-12-21)
+
+- With tickets 23 and 21 merged in: `daw_gui_core_tests` 193 cases, 7164 assertions;
+  the Device tab's window tests and this ticket's three, 11 cases, 825 assertions; the
+  full suite, `scripts/build_windows.ps1` (Debug), desktop tests included, 39 of 39.
+  All pass. `check_docs.py`, `check_line_length.py`, `check_public_content.py` and
+  `git diff --check` pass. The merge's resolution was not reviewed again.
 
 ## Review (2026-12-18)
 

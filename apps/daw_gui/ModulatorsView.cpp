@@ -51,6 +51,17 @@ bool within(const Area& box, const Area& area) {
 // and half its grab.
 float sliderInset() { return 2.0f + ImGui::GetStyle().GrabMinSize / 2; }
 
+// A slider's text as the toolkit's format takes it: a per cent sign doubled, so
+// text holding one is shown as it is.
+std::string formatOf(const std::string& words) {
+  std::string format;
+  for (const char c : words) {
+    format += c;
+    if (c == '%') format += '%';
+  }
+  return format;
+}
+
 } // namespace
 
 void drawRangeBand(const ValueRange& range, double low, double high, bool standing) {
@@ -92,29 +103,30 @@ void ModulatorsView::askMenu(const Shown& row) {
   openMenu_ = true;
 }
 
-void ModulatorsView::slider(const char* id, const std::string& what,
-                            const SliderTarget& target, const SliderScale& scale,
-                            double value, const std::string& units, const Area& at,
-                            const Shown& row, std::optional<double> playhead) {
+bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
+                const char* id, const std::string& what, const SliderTarget& target,
+                const SliderScale& scale, double value, const std::string& units,
+                const Area& at) {
   const ImGuiID item = ImGui::GetID(id);
-  if (numbers_.openOn(item)) {
-    numbers_.draw(at);
-    return;
+  if (numbers.openOn(item)) {
+    numbers.draw(at);
+    return false;
   }
   const std::string head = sliderLine(target, "");
   // Dragged, the value it sends, in the slider's steps; typed, the number sent
   // until it is read back, but for "-inf", a volume's alone; else the one the project
   // holds, as it stands. Each reads as precisely as a drag sends.
   double showing = value;
-  if (drag_.shows(target)) {
-    showing = drag_.value();
-  } else if (const auto* typed = numbers_.sent(head);
+  if (drag.shows(target)) {
+    showing = drag.value();
+  } else if (const auto* typed = numbers.sent(head);
              typed && std::isfinite(typed->value)) {
     showing = typed->value;
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, sliderReading(scale, showing), units);
-  const bool dragging = drag_.holds(target) && pointerDragged();
+  const std::string words =
+      formatOf(sliderText(what, sliderReading(scale, showing), units));
+  const bool dragging = drag.holds(target) && pointerDragged();
   int flags = sliderFlags(dragging);
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
   ImGui::SetCursorScreenPos(topLeft(at));
@@ -126,16 +138,25 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       // It opens with the value itself, and takes it typed with the unit it reads in.
-      numbers_.open(item, projectWord(showing),
-                    {head, [units](const std::string& typed) {
-                       return withoutUnit(typed, units);
-                     }});
-    } else if (!console_.busy()) {
-      drag_.press(target, scale, showing);
+      numbers.open(item, projectWord(showing),
+                   {head, [units](const std::string& typed) {
+                      return withoutUnit(typed, units);
+                    }});
+    } else if (!console.busy()) {
+      drag.press(target, scale, showing);
     }
   }
-  if (ImGui::IsItemActive() && dragging) drag_.move(position);
-  if (ImGui::IsItemDeactivated() && drag_.holds(target)) drag_.release();
+  if (ImGui::IsItemActive() && dragging) drag.move(position);
+  if (ImGui::IsItemDeactivated() && drag.holds(target)) drag.release();
+  return true;
+}
+
+void ModulatorsView::slider(const char* id, const std::string& what,
+                            const SliderTarget& target, const SliderScale& scale,
+                            double value, const std::string& units, const Area& at,
+                            const Shown& row, std::optional<double> playhead) {
+  if (!drawSlider(console_, numbers_, drag_, id, what, target, scale, value, units, at))
+    return;
   const bool rightClicked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
   if (target.kind != SliderTarget::Kind::Control) {
     // A follower's time is no control: its right button opens the

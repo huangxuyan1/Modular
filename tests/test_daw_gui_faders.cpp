@@ -179,8 +179,8 @@ TEST_CASE("a number typed with the unit it is read in is the number alone") {
   CHECK(withoutUnit("-inf db", "dB") == "-inf");
   CHECK(withoutUnit("20 ms", "ms") == "20");
   CHECK(withoutUnit("20MS", "ms") == "20");
-  CHECK(withoutUnit("0.5 per beat", "per beat") == "0.5");
-  CHECK(withoutUnit("0.5 Per Beat", "per beat") == "0.5");
+  CHECK(withoutUnit("0.5 per length", "per length") == "0.5");
+  CHECK(withoutUnit("0.5 Per Length", "per length") == "0.5");
   // Another unit, none, and the unit alone are as typed.
   CHECK(withoutUnit("-6 dB", "ms") == "-6 dB");
   CHECK(withoutUnit("0.5 dB", "") == "0.5 dB");

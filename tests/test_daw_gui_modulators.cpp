@@ -711,7 +711,7 @@ TEST_CASE("a slider reads its value to the decimals its drag sends, not rounded 
   CHECK(sliderReading(scale, 8190.4) == "8190");
   // A rate and a follower's time to three significant figures, a whole number whole,
   // and the ends as they are.
-  scale = daw_gui::rateScale(control("pan.mod1.rate", "per beat", 1.0 / 64, 16, 1));
+  scale = daw_gui::rateScale(control("pan.mod1.rate", "per length", 1.0 / 64, 16, 1));
   CHECK(sliderReading(scale, 1.0 / 64) == "0.015625");
   CHECK(sliderReading(scale, 0.333333) == "0.333");
   CHECK(sliderReading(scale, 1.23456) == "1.23");
