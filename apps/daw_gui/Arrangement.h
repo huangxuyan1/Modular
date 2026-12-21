@@ -72,10 +72,11 @@ struct ModulatorRow {
 };
 
 // The arrangement as the window shows it: its frame, its time and how far its
-// rows are scrolled down, in pixels. `laneRows` are the controls' lanes drawn
+// rows are scrolled down, in pixels. `laneRows` are the controls' rows drawn
 // under each track (LaneEdits.h), in the view data's order of tracks: for each, the
-// indexes into its controls of those whose lanes show, a row each, `rowHeight`
-// tall, under the track's own row. A track past its end shows none.
+// indexes into its controls of those whose rows show, a lane's or the row of a
+// control with an LFO and no lane, a row each, `rowHeight` tall, under the track's
+// own row. A track past its end shows none.
 // `modulatorRows` are the modulators' rows drawn under each track
 // (ModulatorEdits.h), `modulatorHeight` tall: each under its control's lane,
 // or where the lane would be when it has none, so the rows under a track run
@@ -118,9 +119,10 @@ Area clipArea(const ArrangementView& view, std::size_t row,
 
 // What lies under a point. `beat` is the time under it on the ruler, the
 // signature lane and in a lane; `track` indexes the view data's tracks and
-// `clip` that track's clips. A control's lane, in a row under its track, is
-// `Automation` beside the headers and `AutomationHeader` in them; `control`
-// indexes the track's controls and `laneRow` the lanes' rows under it. A
+// `clip` that track's clips. A control's row under its track, its lane's or one
+// with an LFO and no lane, is `Automation` beside the headers and
+// `AutomationHeader` in them; `control` indexes the track's controls and `laneRow`
+// the controls' rows under it. A
 // modulator's row, in the headers or beside them, is `Modulator`: `control`
 // indexes the track's controls and `modulatorRow` the modulators' rows under
 // it.

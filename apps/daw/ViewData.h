@@ -144,6 +144,12 @@ struct ControlView {
 // heard reaches this value at the grid's frames.
 double laneValueAt(const LaneView& lane, double beat);
 
+// An LFO's signal, from -1 to 1, at a place in its wave in cycles, turned by its
+// phase, as the LFO node gives it (ModulatorNodes.h, LfoNode::signalAt): what a
+// window draws an LFO's curve with. 0 for any other modulator, and for a wave the
+// node does not name.
+double lfoSignalAt(const ModulatorView& lfo, double place);
+
 // A track, in the order the views list them. `id` is its supernode's id at
 // the top level; `number` counts from 1. `instrument` describes what plays:
 // "soundfont bass.sf2, preset 0:33", "instrument" or "no instrument".

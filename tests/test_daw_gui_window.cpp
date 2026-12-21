@@ -14,6 +14,7 @@
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -5037,7 +5038,8 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   toolkit.frame(window);
   const float rowHeight = window.arrangement().frame.rowHeight;
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
-  CHECK(window.arrangement().laneRows.at(0).size() == 2);
+  // The volume's and the mute's lanes, and the pan's row, which its LFO gives it.
+  CHECK(window.arrangement().laneRows.at(0).size() == 3);
   // Its modulators' rows fold with its lanes.
   const float modulatorRows =
       static_cast<float>(window.arrangement().modulatorRows.at(0).size()) *
@@ -5053,13 +5055,13 @@ TEST_CASE("a track's lanes fold away and come back, sending nothing") {
   CHECK(window.arrangement().laneRows.at(0).empty());
   CHECK(window.arrangement().modulatorRows.at(0).empty());
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
-        doctest::Approx(keysTop - 2 * rowHeight - modulatorRows));
+        doctest::Approx(keysTop - 3 * rowHeight - modulatorRows));
   CHECK(controlOf(mix.console, 0, "volume").lane);
 
   clickLaneButton(toolkit, window, bassId, "", "##fold");
   mix.finish();
   toolkit.frame(window);
-  CHECK(window.arrangement().laneRows.at(0).size() == 2);
+  CHECK(window.arrangement().laneRows.at(0).size() == 3);
   CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop));
   CHECK(mix.sent().size() == before);
   CHECK(mix.console.unsaved() == unsaved);
@@ -5318,6 +5320,7 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   CHECK_FALSE(contains(drawn, "instrument."));
   const float keysTop = daw_gui::rowArea(window.arrangement(), 1).y;
   const float step = window.arrangement().frame.modulatorHeight;
+  const float tall = window.arrangement().frame.rowHeight;
 
   // The pan fader's menu adds an LFO: a row with its depth, rate and wave.
   const auto pan = mix.header(0).pan;
@@ -5327,10 +5330,14 @@ TEST_CASE("a control's menu adds an LFO, an envelope follower or a controller ch
   CHECK(mix.sent() == Lines{"mod add " + bass + " pan lfo"});
   REQUIRE(controlOf(mix.console, 0, "pan").modulators.size() == 1);
   drawn = toolkit.frame(window);
-  for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per length", "Sine"})
+  for (const char* part : {"pan.mod1", "LFO", "depth 0", "rate 1 per length", "Sine",
+                           "Beats", "length 1", "phase 0 degrees", "no lane"})
     CHECK_MESSAGE(contains(drawn, part), part);
   CHECK(window.arrangement().modulatorRows.at(0).size() == 1);
-  CHECK(daw_gui::rowArea(window.arrangement(), 1).y == doctest::Approx(keysTop + step));
+  // The pan's own row, where the LFO's curve is drawn, and the LFO's under it.
+  CHECK(window.arrangement().laneRows.at(0).size() == 1);
+  CHECK(daw_gui::rowArea(window.arrangement(), 1).y ==
+        doctest::Approx(keysTop + tall + step));
 
   // The volume fader's menu adds an envelope follower.
   const auto volume = mix.header(0).volume;
@@ -6263,6 +6270,412 @@ TEST_CASE("faders and the mute button move with their lanes while the song plays
   CHECK(controlOf(mix.console, 0, "mute").lane->overridden);
   for (const auto& entry : mix.console.entries())
     CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+// --- an LFO's curve and settings on its control's row (automation ticket 22) ---------
+
+namespace {
+
+// An LFO's curve, and the band a wave too fast for the pixels sweeps, as
+// ModulatorsView.cpp draws them.
+constexpr ImU32 kCurveColour = IM_COL32(110, 200, 240, 255);
+constexpr ImU32 kSweepColour = IM_COL32(110, 200, 240, 90);
+
+// A control's row under its track, as a frame drawn now shows it, and the scale
+// its values lie on.
+struct ControlRow {
+  daw_gui::Area area;
+  daw_gui::LaneScale scale;
+};
+ControlRow controlRow(Toolkit& toolkit, daw_gui::Window& window, const Console& console,
+                      std::size_t row, const std::string& name) {
+  toolkit.frame(window);
+  const auto& track = console.view().tracks.at(row);
+  const auto& rows = window.arrangement().laneRows.at(row);
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (track.controls.at(rows[i]).name == name)
+      return {daw_gui::laneRowArea(window.arrangement(), row, i),
+              daw_gui::laneScale(track.controls.at(rows[i]))};
+  FAIL("no row for " << name);
+  return {};
+}
+
+// The height the curve was drawn at in the column of pixels at x of the row: the
+// mean of the points drawn in its colour there, a line's two edges; none where
+// none was drawn.
+std::optional<float> curveAt(const daw_gui::Area& row, float x) {
+  double sum = 0;
+  int count = 0;
+  for (const ImDrawVert& point : drawnBy("##arrangement").VtxBuffer) {
+    if (point.col != kCurveColour || std::abs(point.pos.x - x) > 0.5f ||
+        point.pos.y < row.y || point.pos.y > row.y + row.height)
+      continue;
+    sum += point.pos.y;
+    ++count;
+  }
+  if (count == 0) return std::nullopt;
+  return static_cast<float>(sum / count);
+}
+
+// Whether the last frame drew the control's hand-set value across the row: points
+// in the lanes' colour at its height, a line's edges, to within a pixel and a half.
+bool baseDrawnAt(const ControlRow& row, double value) {
+  const float y = daw_gui::valueY(row.scale, row.area, value);
+  for (const ImDrawVert& point : drawnBy("##arrangement").VtxBuffer)
+    if (point.col == IM_COL32(235, 115, 90, 255) && point.pos.x > row.area.x + 50 &&
+        point.pos.y >= row.area.y && point.pos.y <= row.area.y + row.area.height &&
+        std::abs(point.pos.y - y) <= 1.5f)
+      return true;
+  return false;
+}
+
+// Checks that the last frame drew the curve in the row at the value expected at a
+// beat, to within a pixel and a half.
+void checkCurveAt(const daw_gui::Window& window, const ControlRow& row, double beat,
+                  double value) {
+  const float x = std::round(window.arrangement().timeline.x(beat));
+  const auto y = curveAt(row.area, x);
+  REQUIRE_MESSAGE(y, "no curve at beat " << beat);
+  CHECK_MESSAGE(std::abs(*y - daw_gui::valueY(row.scale, row.area, value)) <= 1.5f,
+                "beat " << beat << ": drawn at " << *y << ", " << value << " lies at "
+                        << daw_gui::valueY(row.scale, row.area, value));
+}
+
+} // namespace
+
+TEST_CASE("a control with an LFO has a row, with a lane or without, and the curve its "
+          "LFO makes of it is drawn there over the line it would follow without") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  CHECK(window.arrangement().laneRows.at(0).empty());
+  mix.run("mod add " + bass + " pan lfo");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
+  const std::string drawn = toolkit.frame(window);
+  CHECK(contains(drawn, "no lane"));
+  auto row = controlRow(toolkit, window, mix.console, 0, "pan");
+  CHECK(row.area.height == window.arrangement().frame.rowHeight);
+  // A sine one beat long around the pan's hand-set 0: half right a quarter beat
+  // into each beat and half left at three quarters, whatever bar.
+  for (const double beat : {0.0, 1.0, 5.0, 20.0}) {
+    checkCurveAt(window, row, beat + 0.25, 0.5);
+    checkCurveAt(window, row, beat + 0.75, -0.5);
+  }
+  CHECK(baseDrawnAt(row, 0));
+  // A press or a double click on it sends nothing: it has no points.
+  const std::size_t sent = mix.sent().size();
+  mix.doubleClick(window.arrangement().timeline.x(6), middle(row.area) - 5);
+  CHECK(mix.sent().size() == sent);
+
+  // The row's menu is the pan's: it adds a lane, and the curve swings around the
+  // lane's line, here moved to 0.25.
+  toolkit.rightClick(window, centre(row.area), middle(row.area));
+  toolkit.clickMenuItem(window, "##arrangement", "##control menu", "Add lane");
+  mix.finish();
+  CHECK(mix.sent().back() == "lane add " + bass + " pan");
+  mix.run("point move " + bass + " pan 1 1:1 0.25");
+  CHECK_FALSE(contains(toolkit.frame(window), "no lane"));
+  row = controlRow(toolkit, window, mix.console, 0, "pan");
+  toolkit.frame(window);
+  checkCurveAt(window, row, 2.25, 0.75);
+  checkCurveAt(window, row, 2.75, -0.25);
+  CHECK_FALSE(baseDrawnAt(row, 0));
+  // A hand overrides the lane: around the hand-set value, drawn under the curve.
+  mix.run("set " + bass + " pan -0.25");
+  toolkit.frame(window);
+  checkCurveAt(window, row, 2.25, 0.25);
+  checkCurveAt(window, row, 2.75, -0.75);
+  CHECK(baseDrawnAt(row, -0.25));
+  // Removing the LFO leaves the lane and no curve.
+  mix.run("mod remove " + bass + " pan 1");
+  toolkit.frame(window);
+  CHECK(window.arrangement().laneRows.at(0).size() == 1);
+  CHECK_FALSE(curveAt(row.area, std::round(window.arrangement().timeline.x(2.25))));
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("an LFO's unit, length and phase are set in its row, a drag one gesture and a "
+          "number typed one line, and Ctrl+Z takes each back") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  const auto number = mix.number(0);
+  mix.run("mod add " + bass + " pan lfo");
+  const auto lfo = [&] { return controlOf(mix.console, 0, "pan").modulators.at(0); };
+  struct State {
+    std::string length;
+    double phase = 0;
+    bool operator==(const State&) const = default;
+  };
+  const auto state = [&] {
+    for (const auto& entry : mix.console.entries())
+      REQUIRE_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+    return State{lfo().lengthWord, lfo().phase};
+  };
+  std::vector<State> states{state()};
+  const auto since = [&](std::size_t from) {
+    const Lines all = mix.sent();
+    return Lines(all.begin() + static_cast<std::ptrdiff_t>(from), all.end());
+  };
+  const auto at = [&] { return modulatorAt(toolkit, window, mix.console, 0, "pan", 1); };
+  // Double-clicks a slider away from its grab, which sends nothing, then types over
+  // what it holds and presses Enter: one line.
+  const auto type = [&](const daw_gui::Area& slider, const std::string& text) {
+    const std::size_t before = mix.sent().size();
+    toolkit.doubleClick(window, across(slider, 0.05f).x, middle(slider));
+    mix.finish();
+    CHECK(mix.sent().size() == before);
+    toolkit.retype(window, text);
+    mix.finish();
+    REQUIRE(mix.sent().size() == before + 1);
+    return mix.sent().back();
+  };
+  std::string drawn = toolkit.frame(window);
+  CHECK(inBraces(drawn, "length 1") == 1);
+  CHECK(inBraces(drawn, "phase 0 degrees") == 1);
+
+  // The length dragged longer: a line each time it moves to another listed length,
+  // all under one key, the last the length it holds.
+  auto slider = at().length;
+  std::size_t from = mix.sent().size();
+  mix.drag({across(slider, 0.5f), across(slider, 0.7f), across(slider, 0.85f)});
+  Lines lines = since(from);
+  REQUIRE_FALSE(lines.empty());
+  const std::string lengthKey =
+      "gesture mod-" + number + "-1 mod length " + bass + " pan 1 ";
+  for (const auto& line : lines) CHECK_MESSAGE(startsWith(line, lengthKey), line);
+  CHECK(lfo().lengthWord == lines.back().substr(lengthKey.size()));
+  CHECK(lfo().lengthUnit == "beats");
+  CHECK(lfo().length > 1);
+  CHECK(inBraces(toolkit.frame(window), "length " + lfo().lengthWord) == 1);
+  states.push_back(state());
+
+  // The phase dragged, by whole degrees.
+  slider = at().phase;
+  from = mix.sent().size();
+  mix.drag({across(slider, 0.3f), across(slider, 0.5f), across(slider, 0.6f)});
+  lines = since(from);
+  REQUIRE_FALSE(lines.empty());
+  const std::string phaseKey =
+      "gesture mod-" + number + "-2 mod phase " + bass + " pan 1 ";
+  for (const auto& line : lines) CHECK_MESSAGE(startsWith(line, phaseKey), line);
+  CHECK(lfo().phase == lastNumber(lines.back()));
+  CHECK(lfo().phase == std::round(lfo().phase));
+  CHECK(lfo().phase > 0);
+  states.push_back(state());
+
+  // Time chosen from the unit's list: a beat, at the song's 128 beats a minute, is
+  // 468.75 milliseconds, sent to three figures.
+  mix.run("mod length " + bass + " pan 1 1");
+  states.push_back(state());
+  auto unit = at().unit;
+  toolkit.click(window, centre(unit), middle(unit));
+  toolkit.clickItem(window, "##Combo_00", "Time");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod length " + bass + " pan 1 469ms");
+  CHECK(lfo().lengthUnit == "ms");
+  drawn = toolkit.frame(window);
+  CHECK(inBraces(drawn, "length 469ms") == 1);
+  CHECK(contains(drawn, "Time"));
+  states.push_back(state());
+
+  // A length typed in time: a plain number is milliseconds.
+  CHECK(type(at().length, "350") == "mod length " + bass + " pan 1 350ms");
+  CHECK(lfo().length == 350);
+  states.push_back(state());
+
+  // Beats again: the listed length nearest as long, 0.75 of a beat.
+  unit = at().unit;
+  toolkit.click(window, centre(unit), middle(unit));
+  toolkit.clickItem(window, "##Combo_00", "Beats");
+  mix.finish();
+  CHECK(mix.sent().back() == "mod length " + bass + " pan 1 1/2.");
+  CHECK(lfo().lengthUnit == "beats");
+  states.push_back(state());
+
+  // A listed length typed in beats, and a phase typed.
+  CHECK(type(at().length, "2t") == "mod length " + bass + " pan 1 2t");
+  CHECK(lfo().length == doctest::Approx(4.0 / 3.0));
+  states.push_back(state());
+  CHECK(type(at().phase, "90") == "mod phase " + bass + " pan 1 90");
+  CHECK(lfo().phase == 90);
+  states.push_back(state());
+  // A length the session refuses is its error and changes nothing.
+  type(at().length, "1/3");
+  CHECK(mix.console.entries().back().failed);
+  CHECK(lfo().lengthWord == "2t");
+
+  // Ctrl+Z takes each gesture back in turn.
+  for (std::size_t step = states.size() - 1; step > 0; --step) {
+    toolkit.key(window, ImGuiKey_Z, true);
+    mix.finish();
+    CHECK(mix.sent().back() == "undo");
+    CHECK_MESSAGE(lfo().lengthWord == states[step - 1].length, "undoing step " << step);
+    CHECK_MESSAGE(lfo().phase == states[step - 1].phase, "undoing step " << step);
+  }
+
+  // Its length's, its phase's and its unit's right button open the LFO's menu.
+  for (const auto& setting : {at().length, at().phase, at().unit}) {
+    toolkit.rightClick(window, centre(setting), middle(setting));
+    CHECK(contains(toolkit.frame(window), "pan.mod1 LFO"));
+    toolkit.key(window, ImGuiKey_Escape);
+  }
+}
+
+TEST_CASE("the curve follows a setting dragged or chosen at once, before its line has "
+          "run, and a lane's point dragged") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("mod add " + bass + " pan lfo");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
+  const auto row = controlRow(toolkit, window, mix.console, 0, "pan");
+  const auto at = modulatorAt(toolkit, window, mix.console, 0, "pan", 1);
+
+  // A square chosen while the console holds the line: a tenth of a beat into a
+  // beat the sine is near 0.29 and the square at 0.5.
+  const auto& timeline = window.arrangement().timeline;
+  const double drawnAt = timeline.beat(std::round(timeline.x(4.1)));
+  checkCurveAt(window, row, 4.1, 0.5 * std::sin(2 * std::numbers::pi * drawnAt));
+  mix.console.hold(true);
+  toolkit.click(window, centre(at.wave), middle(at.wave));
+  toolkit.clickItem(window, "##Combo_00", "Square");
+  toolkit.frame(window);
+  REQUIRE(mix.console.busy());
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).wave == "sine");
+  checkCurveAt(window, row, 4.1, 0.5);
+  checkCurveAt(window, row, 4.6, -0.5);
+  mix.console.hold(false);
+  mix.finish();
+
+  // The phase dragged while the console holds its lines: the square turned by it.
+  mix.console.hold(true);
+  toolkit.press(window, across(at.phase, 0.02f).x, middle(at.phase));
+  toolkit.move(window, across(at.phase, 0.15f).x, middle(at.phase));
+  toolkit.move(window, across(at.phase, 0.3f).x, middle(at.phase));
+  const auto& drag = window.modulators().drag();
+  const daw_gui::SliderTarget phase{daw_gui::SliderTarget::Kind::Phase,
+                                    mix.track(0).id, "pan", 1};
+  REQUIRE(drag.shows(phase));
+  const double degrees = drag.value();
+  REQUIRE(degrees > 20);
+  REQUIRE(degrees < 160);
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).phase == 0);
+  toolkit.frame(window);
+  // The square's fall comes `degrees` earlier in each beat.
+  const double fall = 0.5 - degrees / 360;
+  checkCurveAt(window, row, 4 + fall - 0.05, 0.5);
+  checkCurveAt(window, row, 4 + fall + 0.05, -0.5);
+  toolkit.release(window);
+  mix.console.hold(false);
+  // The held line, then a frame that sends the drag's last, and that line.
+  mix.finish();
+  toolkit.frame(window);
+  mix.finish();
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).phase == degrees);
+  toolkit.frame(window);
+  checkCurveAt(window, row, 4 + fall + 0.05, -0.5);
+
+  // A depth typed while the console holds its line: the swing at once.
+  mix.console.hold(true);
+  toolkit.doubleClick(window, across(at.depth, 0.05f).x, middle(at.depth));
+  toolkit.retype(window, "0.25");
+  toolkit.frame(window);
+  REQUIRE(mix.console.busy());
+  CHECK(*controlOf(mix.console, 0, "pan.mod1.depth").value == 0.5);
+  checkCurveAt(window, row, 4 + fall - 0.05, 0.25);
+  checkCurveAt(window, row, 4 + fall + 0.05, -0.25);
+  mix.console.hold(false);
+  mix.finish();
+
+  // The length dragged while the console holds its lines: the square's fall comes
+  // half a length after its rise.
+  mix.run("mod phase " + bass + " pan 1 0");
+  mix.console.hold(true);
+  toolkit.press(window, across(at.length, 0.44f).x, middle(at.length));
+  toolkit.move(window, across(at.length, 0.6f).x, middle(at.length));
+  toolkit.move(window, across(at.length, 0.7f).x, middle(at.length));
+  const daw_gui::SliderTarget length{daw_gui::SliderTarget::Kind::Length,
+                                     mix.track(0).id, "pan", 1};
+  REQUIRE(drag.shows(length));
+  const double beats = drag.value();
+  REQUIRE(beats > 1.5);
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).length == 1);
+  toolkit.frame(window);
+  checkCurveAt(window, row, beats * 0.4, 0.25);
+  checkCurveAt(window, row, beats * 0.6, -0.25);
+  toolkit.release(window);
+  mix.console.hold(false);
+  mix.finish();
+  toolkit.frame(window);
+  mix.finish();
+  CHECK(controlOf(mix.console, 0, "pan").modulators.at(0).length == beats);
+
+  // A lane's point dragged up: the curve swings around where it is dragged before
+  // it is let go.
+  mix.run("mod phase " + bass + " pan 1 0");
+  mix.run("lane add " + bass + " pan");
+  mix.run("mod length " + bass + " pan 1 1");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
+  const auto lane = laneShown(toolkit, window, mix.console, 0, 0);
+  const auto from = spotOf(lane, 1);
+  const auto to = inLane(lane, 0, 0.25);
+  toolkit.press(window, from.x, from.y);
+  toolkit.move(window, from.x, (from.y + to.y) / 2);
+  toolkit.move(window, from.x, to.y);
+  REQUIRE(window.lanes().drag().shows());
+  const double held = window.lanes().drag().preview().points.at(0).value;
+  CHECK(held == doctest::Approx(0.25).epsilon(0.05));
+  toolkit.frame(window);
+  checkCurveAt(window, row, 4.1, held + 0.5);
+  checkCurveAt(window, row, 4.6, held - 0.5);
+  toolkit.release(window);
+  mix.finish();
+  for (const auto& entry : mix.console.entries())
+    CHECK_MESSAGE(!entry.failed, entry.line << " -> " << entry.reply);
+}
+
+TEST_CASE("a wave faster than the pixels can show is drawn as the band it sweeps in each "
+          "column, and a slower one as a line") {
+  Mix mix;
+  auto& toolkit = mix.toolkit;
+  auto& window = mix.window;
+  const auto bass = modular::daw::idText(mix.track(0).id);
+  mix.run("mod add " + bass + " pan lfo");
+  mix.run("set " + bass + " pan.mod1.depth 0.5");
+  // 16 cycles in each triplet eighth: 192 cycles a beat, 8 in each pixel.
+  mix.run("set " + bass + " pan.mod1.rate 16");
+  mix.run("mod length " + bass + " pan 1 1/8t");
+  const auto row = controlRow(toolkit, window, mix.console, 0, "pan");
+  toolkit.frame(window);
+  std::size_t bands = 0;
+  const float top = daw_gui::valueY(row.scale, row.area, 0.5);
+  const float foot = daw_gui::valueY(row.scale, row.area, -0.5);
+  for (const auto& band : filledIn(drawnBy("##arrangement"), kSweepColour)) {
+    if (band[0] < row.area.x || band[0] >= row.area.x + row.area.width ||
+        band[1] < row.area.y || band[3] > row.area.y + row.area.height)
+      continue;
+    // A column a pixel wide, its solid part half a pixel inside each edge.
+    ++bands;
+    CHECK(band[2] - band[0] <= 1);
+    CHECK(std::abs(band[1] - top) <= 1);
+    CHECK(std::abs(band[3] - foot) <= 1);
+  }
+  CHECK(static_cast<float>(bands) >= row.area.width - 2);
+  CHECK_FALSE(curveAt(row.area, std::round(centre(row.area))));
+
+  // One cycle in each sixteen beats: a line, and no band.
+  mix.run("set " + bass + " pan.mod1.rate 1");
+  mix.run("mod length " + bass + " pan 1 16");
+  toolkit.frame(window);
+  checkCurveAt(window, row, 4, 0.5);
+  checkCurveAt(window, row, 12, -0.5);
+  for (const auto& band : filledIn(drawnBy("##arrangement"), kSweepColour))
+    CHECK_FALSE((band[1] >= row.area.y && band[3] <= row.area.y + row.area.height));
 }
 
 TEST_CASE("modulators added and shaped by gestures, replayed from the console by daw_cli "
@@ -7502,6 +7915,24 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   CHECK(studio.last() == "mod wave " + tone + " pan 1 triangle");
   controlMenu(modulatorOn("pan").depth, "Add lane");
   CHECK(studio.last() == "lane add " + tone + " pan.mod1.depth");
+  // Its length dragged in beats and its phase dragged; Time chosen from its unit's
+  // list, and its length dragged in milliseconds.
+  slider = modulatorOn("pan").length;
+  studio.drag({across(slider, 0.5f), across(slider, 0.6f)});
+  CHECK(contains(studio.last(), " mod length " + tone + " pan 1 "));
+  slider = modulatorOn("pan").phase;
+  studio.drag({across(slider, 0.5f), across(slider, 0.75f)});
+  CHECK(contains(studio.last(), " mod phase " + tone + " pan 1 "));
+  const auto unit = modulatorOn("pan").unit;
+  toolkit.click(window, centre(unit), middle(unit));
+  toolkit.clickItem(window, "##Combo_00", "Time");
+  studio.finish();
+  CHECK(startsWith(studio.last(), "mod length " + tone + " pan 1 "));
+  CHECK(studio.last().ends_with("ms"));
+  slider = modulatorOn("pan").length;
+  studio.drag({across(slider, 0.5f), across(slider, 0.4f)});
+  CHECK(contains(studio.last(), " mod length " + tone + " pan 1 "));
+  CHECK(studio.last().ends_with("ms"));
   controlMenu(level, "Add envelope follower");
   CHECK(studio.last() == "mod add " + tone + " volume follower");
   slider = modulatorOn("volume").depth;
@@ -7659,7 +8090,7 @@ TEST_CASE("a session of gestures, replayed from the console by daw_cli --script,
   for (const char* part :
        {"signature bar 11 beat 40 numerator 3 denominator 4", "tempo-lane state on",
         "lane state on", "lane state overridden", "shape curve tension ",
-        "kind lfo wave triangle", "kind follower attack ",
+        "kind lfo wave triangle", "unit ms amount ", "kind follower attack ",
         "controller name cc64 number 2", "controller name pitch-bend number 1",
         "control name \"instrument.sustain\" units \"flag\" value on",
         "control name \"instrument.pitch-bend.mod1.depth\" units \"\" value 4096"})
