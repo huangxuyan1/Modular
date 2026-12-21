@@ -32,6 +32,10 @@ struct SourcePort {
 struct ResolvedNode {
   std::shared_ptr<Node> node;
   std::vector<std::optional<SourcePort>> inputs; // parallel to node->inputs()
+  // Set by the compile: the latency of the longest path into the node, and the
+  // latency it reported then. Kept here, where a compile already allocates.
+  std::uint64_t pathLatency = 0;
+  std::uint32_t latency = 0;
 };
 
 // Flattens the authored graph by resolution: enumerates the primitive nodes,

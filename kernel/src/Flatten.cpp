@@ -110,7 +110,7 @@ private:
     for (const Hop& h : trail)
       if (h.node == &n && h.port == port)
         throw std::invalid_argument(
-            "engine: graph has a cycle (cycles need delay compensation; not in v1)");
+            "engine: graph has a cycle (breaking one with a delay is not built)");
     trail.push_back(Hop{&n, port});
 
     if (auto* s = dynamic_cast<Supernode*>(&n)) {

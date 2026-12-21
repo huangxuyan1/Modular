@@ -50,6 +50,10 @@ struct PortTypeChange {
 struct PrepareInfo {
   double sampleRate = 0.0;
   std::uint32_t maxBlockFrames = 0;
+  // Whether the blocks are run as fast as they can be computed rather than in
+  // time with a device, as a render to a file is: a node may then take its
+  // best quality. Only the client sets it; the kernel passes it on unread.
+  bool offline = false;
 };
 
 // Handed to Node::process() by the engine; valid only for that call.
@@ -116,9 +120,17 @@ public:
   virtual std::span<const PortSpec> inputs() const { return inputs_; }
   virtual std::span<const PortSpec> outputs() const { return outputs_; }
 
-  // Samples of delay this node introduces from input to output. The engine
-  // will use this for delay compensation (not implemented in v1).
+  // Frames of delay this node puts between its inputs and its outputs. The
+  // compile reads it and lines up every node after this one with the paths
+  // that do not pass through it (delay compensation); a latency that changes
+  // is lined up again at the next recompile, so a node whose latency changed
+  // asks its client for one. Read on the thread that compiles.
   virtual std::uint32_t latencySamples() const { return 0; }
+
+  // Frames this node goes on sounding after its input falls silent, as a
+  // reverb rings: 0 by default. The Engine sums tails along each path and
+  // reads them when a client asks, between blocks (Engine::pathTail).
+  virtual std::uint32_t tailSamples() const { return 0; }
 
   // A running life is the stretch from a node's prepare() to its release():
   // it begins when the first Engine to run the node is built, goes on through

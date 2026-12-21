@@ -45,6 +45,7 @@ add_library(modular_kernel
   kernel/src/Engine.cpp
   kernel/src/Supernode.cpp
   kernel/src/Flatten.cpp
+  kernel/src/Delays.cpp
 )
 target_include_directories(modular_kernel PUBLIC kernel/include)
 
@@ -301,6 +302,18 @@ add_executable(kernel_tests tests/test_kernel.cpp)
 target_include_directories(kernel_tests PRIVATE third_party/doctest)
 target_link_libraries(kernel_tests PRIVATE modular_nodes)
 add_test(NAME kernel_tests COMMAND kernel_tests)
+
+# Delay compensation, tails and the offline field, on the kernel alone with test nodes.
+add_executable(delay_compensation_tests tests/test_delay_compensation.cpp)
+target_include_directories(delay_compensation_tests PRIVATE third_party/doctest)
+target_link_libraries(delay_compensation_tests PRIVATE modular_kernel)
+add_test(NAME delay_compensation_tests COMMAND delay_compensation_tests)
+if(EMSCRIPTEN)
+  # Under Node its longest delays outgrow the default memory; it links Node's raw
+  # file system as the other newer test targets do.
+  target_link_options(delay_compensation_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
+                      -sNODERAWFS=1)
+endif()
 
 add_executable(node_tests tests/test_nodes.cpp)
 # A clip chasing its controllers (automation ticket 04).
@@ -744,4 +757,23 @@ if(MODULAR_VST3)
     MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
   add_dependencies(plugin_node_tests modular_plugin_fixtures)
   add_test(NAME plugin_node_tests COMMAND plugin_node_tests)
+
+  # The plugin list (docs/node-io.md#the-plugin-list) and plugin_scan, the helper it
+  # runs once per bundle; the apps that keep a list ship the helper beside them. Its
+  # test runs the real helper over copies of the fixtures.
+  add_library(modular_plugin_list nodes/src/PluginList.cpp nodes/src/TimedRun.cpp)
+  target_link_libraries(modular_plugin_list PUBLIC modular_plugin)
+  add_executable(plugin_scan apps/plugin_scan/main.cpp)
+  target_link_libraries(plugin_scan PRIVATE modular_plugin_list)
+
+  add_executable(plugin_list_tests tests/test_plugin_list.cpp)
+  target_include_directories(plugin_list_tests PRIVATE third_party/doctest)
+  target_link_libraries(plugin_list_tests PRIVATE modular_plugin_list)
+  target_compile_definitions(plugin_list_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}"
+    MODULAR_PLUGIN_SCAN_FIXTURES="${MODULAR_PLUGIN_SCAN_FIXTURES}"
+    MODULAR_PLUGIN_SCAN="$<TARGET_FILE:plugin_scan>")
+  add_dependencies(plugin_list_tests modular_plugin_fixtures
+    modular_plugin_scan_fixtures plugin_scan)
+  add_test(NAME plugin_list_tests COMMAND plugin_list_tests)
 endif()

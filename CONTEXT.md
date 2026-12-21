@@ -172,9 +172,10 @@ authored graph.
 _Avoid_: runtime graph, compiled patch
 
 **Compile**:
-The step that turns the authored graph into the executed graph (today: topo sort + storage
-allocation in the Engine constructor; sprint 2 adds flattening). It also resolves ids into
-whatever dense form the engine wants — unobservable from outside, since no node names another.
+The step that turns the authored graph into the executed graph (today: flattening, topo
+sort, delay compensation and storage allocation in the Engine constructor). It also
+resolves ids into whatever dense form the engine wants — unobservable from outside, since
+no node names another.
 _Avoid_: bake, freeze (nothing is frozen; the compiled form is a snapshot)
 
 **Recompile**:
@@ -188,6 +189,16 @@ The delays a compile adds so that every path into a join arrives together, whate
 latency a node on one of them reports. Nobody sets it; a latency that changes is lined up
 again at the next recompile.
 _Avoid_: PDC, latency compensation
+
+**Path latency**:
+The latency of the longest path into a node: the sum of what the nodes on it report.
+Every input of the node is heard that late, so a client asks it of the node it hears.
+_Avoid_: total latency, plugin delay
+
+**Tail**:
+How long a node goes on sounding after its input falls silent, as a reverb rings. Tails
+add along a path: an echo after a reverb rings for both.
+_Avoid_: release (a node's release ends its running life), decay
 
 **Running life**:
 The stretch from a node's `prepare` to its `release`. It spans every recompile that
