@@ -696,3 +696,29 @@ add_test(NAME daw_gui_check COMMAND "${CMAKE_COMMAND}"
 add_test(NAME soundfont_portable_maths
          COMMAND "${CMAKE_COMMAND}" -P
                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_soundfont_maths.cmake")
+
+# Plugin hosting (docs/node-io.md#pluginnode): Steinberg's VST 3 SDK, fetched at configure
+# time, the plugin node with its VST3 format, and the fixture plugins its tests load.
+# Windows only and never under Emscripten; the windows preset turns it on, and with it
+# off nothing is fetched or built.
+if(WIN32 AND NOT EMSCRIPTEN)
+  option(MODULAR_VST3 "Build VST3 plugin hosting (fetches the plugin SDK)" OFF)
+endif()
+if(MODULAR_VST3)
+  include(cmake/PluginSdk.cmake)
+  add_subdirectory(tests/fixtures/plugins)
+
+  # The node and its format seam are portable; only the VST3 format reads the SDK.
+  add_library(modular_plugin nodes/src/PluginNode.cpp nodes/src/PluginFormat.cpp
+    nodes/src/Vst3Format.cpp)
+  target_link_libraries(modular_plugin PUBLIC modular_nodes PRIVATE modular_plugin_host)
+  target_compile_definitions(modular_plugin PRIVATE MODULAR_VST3)
+
+  add_executable(plugin_node_tests tests/test_plugin_node.cpp)
+  target_include_directories(plugin_node_tests PRIVATE third_party/doctest)
+  target_link_libraries(plugin_node_tests PRIVATE modular_plugin)
+  target_compile_definitions(plugin_node_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(plugin_node_tests modular_plugin_fixtures)
+  add_test(NAME plugin_node_tests COMMAND plugin_node_tests)
+endif()

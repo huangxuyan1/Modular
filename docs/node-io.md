@@ -1309,6 +1309,130 @@ control's modulation through a [product](#value-nodes) with a depth
   [graph-persistence.md](graph-persistence.md#controller-representation). What its
   controllers hold is execution state and never saved.
 
+## PluginNode
+
+Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
+node") for the end state: later tickets add the plugin list a project's plugins are
+found in, the saved form, a plugin's own window, the tail and offline mode.
+
+Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
+with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
+plugin of any format in process: VST3 plugin hosting is the only format built, behind
+a format seam (`modular/nodes/PluginFormat.h`) that a later format or a sandbox fills
+the same way. The node names no format's type; only `nodes/src/Vst3Format.cpp` reads
+the SDK.
+
+**Words.** A *plugin* is a class a *bundle* holds: VST3 lays a bundle out as a folder,
+`Synth.vst3/Contents/x86_64-win/Synth.vst3`. A *reference* names the class by what it
+is, never by where it is installed (ADR-0013): its format, its class id (VST3's 32
+hex digits), its bundle's file name, its name, vendor and version. A *resolver* finds
+where the class a reference names is installed; the apps pass the plugin list, tests
+one over the fixture folder (`tests/PluginFixtures.h`). A plugin's *state* is the
+bytes it saves of itself. A *missing* node holds a reference its resolver cannot find
+or load.
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults) and its param inputs. Throws for another width, a param named twice, or a missing plugin with no kind |
+| `reference()` | What a project saves: the installed class's own once loaded, the given one byte for byte while missing |
+| `kind()` / `channels()` / `loaded()` | Instrument or effect, the audio ports' width, and whether the plugin loaded |
+| `midiIn()`, `controlIn(control)` inputs | An instrument's: `midi`, `event<midi>`, then seven `value<float>` inputs, `sustain`, `mod-wheel`, `volume`, `pan`, `expression`, `pitch-bend`, `pressure`; `kNoPort` on an effect |
+| `audioIn()` input | An effect's: `in`, `audio<width>`; `kNoPort` on an instrument |
+| `out()` output | `out`, `audio<width>` |
+| `params()` | The automatable params in the plugin's order: id, name, default and whether it is the bypass; none while missing |
+| `paramValue(id)` / `paramText(id, value)` | A param's value, 0 to 1, and the plugin's own text for a value ("-6.0 dB") |
+| `setParam(id, value)` / `setValues()` | Edit-only: sets a param, clamped, and keeps the value; see Params |
+| `addParamInput(id)` / `paramInput(id)` / `paramOf(port)` / `paramInputs()` | Edit-only: a `value<float>` input for a param, named by it, after the others; `graph.removePort()` removes one |
+| `lastTouched()` / `bypassParam()` | The param the plugin's own window touched last, and the plugin's bypass param |
+| `onEdit(handler)` | Each edit the plugin's own window makes: a param's begin, values and end, and "changed" for a change that is no param |
+| `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
+| `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
+| `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
+| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
+| `warnings()` | Why it is missing or silent: see Missing and failing |
+
+**Ports.** An instrument has `midi`, its seven control inputs, then its param inputs,
+and `out`; an effect has `in`, its param inputs, and `out`. The node asks the plugin
+for its width on its main buses. A plugin that refuses takes what it will: a mono
+plugin hears the average of the node's channels and is heard on every one. A
+side-chain bus hears silence and has no port. An instrument's other outputs and any
+MIDI a plugin sends go unused, until buses exist.
+
+**Notes and controls.** Note-ons, note-offs and a key's pressure reach the plugin at
+their frames. Controllers, channel pressure, pitch bend and program changes in the
+MIDI are ignored: a controller reaches an instrument only by a way a lane can take, its
+control inputs. Each control input is in a soundfont's units
+([Control inputs](#control-inputs)) and reaches the plugin through its own MIDI mapping,
+as a step of the param it maps that MIDI controller to on any channel: the sustain as
+on (1) or off (0) from one half, 0 to 127 as that over 127, the bend's -8192 to 8191
+as 0 to 1 with its centre exactly 0.5. A non-number is the control's resting value. A
+plugin that maps a controller to nothing hears nothing of that control.
+
+**Params.** A param input carries the param's value, 0 to 1, clamped; a non-number is
+0. A step at frame k reaches a VST3 plugin as two points, the old value at k - 1 and the
+new at k, since VST3 reads a param's points as a line from each to the next
+(ADR-0012); a step at a block's first frame is the new value alone. A control or param
+input with nothing wired to it carries no value, so its param keeps the value it has,
+where a soundfont's unwired volume is silence. A param with no input keeps the value
+`setParam` gave it: the plugin's controls take it at once, its processor at the start
+of its next block, so a value set while no Engine runs is heard from the next run's
+first frame, and `state()` holds it only once a block has run. An edit in the plugin's
+own window reaches the processor the same way. Every run starts the same: the plugin
+is activated afresh and its first block sends each wired input's value at frame 0, so
+a second Engine on the graph renders what the first did.
+
+**State.** For VST3 the state is a `.vstpreset`: the processor's chunk and the
+controls' chunk under the class id, laid out by the SDK's preset file, so a preset
+file and a saved state are the same bytes. A state given at construction may carry
+the id of a class the installed one replaces. One the plugin refuses leaves the node
+missing, with the state kept, so nothing the user did is lost.
+
+**Latency and restarts.** `latencySamples()` is what the plugin said when it loaded,
+then when each run started. A plugin may know it only once set up for the rate: a run
+that finds another sets the restart request, so a client that compiled with the old
+one compiles again. A plugin asks for a restart itself when its latency, buses, params
+or MIDI mapping change; VST3's `restartComponent` sets the request. A client answers
+between blocks with `restart()`, which sets the plugin up again, running or not, and
+reads its latency and params afresh; it recompiles after. Test Delay's `Long` param
+asks for one from a Windows timer, as a plugin posting work to itself does.
+
+**Missing and failing.** A class its resolver cannot find makes a missing node, whose
+one warning names it: `cannot find Synth (Vendor 1.2)`. One that will not load is
+missing too: `cannot load Synth (Vendor 1.2): Synth.vst3 is not a plugin: it has no
+plugin factory`, or another reason in Modular's own words, never the SDK's or the
+system's, and never a folder. A missing node keeps its reference, its state and the
+ports it was given (a param input it could not name is `param <id>`), keeps the values
+`setParam` gives it, and is otherwise inert: a missing instrument plays silence and a
+missing effect passes its input through. A plugin that refuses the rate or block size,
+that fails while processing, or that is prepared on the wrong thread does the same for
+the rest of its run, with its own warning (`Test Synth failed while processing; it is
+silent`), and the run goes on; the next run tries it again. An installed version older
+than the reference's loads with a warning naming both (`Synth is version 1.1 here,
+older than the 1.2 it was saved with`); a newer one loads silently, and so does a
+class that replaces the saved one.
+
+**Threads.** Every call that reaches the plugin but `process()` is made on the thread
+that made the node: an Engine is built and released there, as the DAW's `Playback`
+does. A node prepared on another thread is silent with a warning. That thread also
+pumps its window messages between its other work, with `pumpPluginMessages()`, since
+plugins post work to themselves that way. `GraphExecution` still builds its Engine on
+its worker, so the graph editor cannot host plugins until its ticket changes that. A
+plugin that crashes takes the process with it: hosting in process cannot contain that.
+
+**Block size.** The node hands the plugin the Engine's blocks unchanged, so it is
+block-size invariant exactly when its plugin is. The fixtures are; the SDK's Note
+Expression Synth is not.
+
+**The fixture plugins** are Modular's own, built from the fetched SDK into the build
+folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
+Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
+the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
+a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
+gives each bundle hooks a test calls in place of a person at the plugin's own window.
+`plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
+64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
+`.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
+
 ## MainOutputNode
 
 Include `modular/nodes/MainOutputNode.h`; the node is header-only. It is where a
