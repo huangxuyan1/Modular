@@ -344,10 +344,12 @@ its phase, its curve on the control's row and a depth typed; and the follower's 
 is typed with its unit. Each step was checked against `docs/daw-gui.md`, and its labels
 against the window's code; none was tried in the window. Ticket 25's readings and units,
 `volume 64`, `depth 0.12` and `1000 ms`, were written from PR 127's description before it
-merged. *Open:* they are checked against what merged once it does. The roadmap's close,
-drafted, now counts twenty-five tickets; nothing else in it changed, since the replay
-test it names already holds the **Device** tab's gestures, an LFO's length and phase and
-numbers typed.
+merged, then checked against `docs/daw-gui.md` once it had, with `origin/main` at
+`a65e9e7` merged in: a pan's depth reads to a hundredth and opens to six figures, an
+instrument's control reads whole, a follower's time takes `ms`, and nothing in the script
+needed to change. The roadmap's close, drafted, now counts twenty-five tickets; nothing
+else in it changed, since the replay test it names already holds the **Device** tab's
+gestures, an LFO's length and phase and numbers typed.
 
 ## Review
 
