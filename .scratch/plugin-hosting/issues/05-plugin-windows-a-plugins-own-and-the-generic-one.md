@@ -11,7 +11,7 @@ generic one, moves a slider, and sees one begin, the values and one end.
 
 **Blocked by:** 01 (The plugin node plays fixture plugins).
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Suggested model:** Opus.
 
