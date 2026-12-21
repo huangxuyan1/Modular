@@ -22,7 +22,8 @@ claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
-(`plugin_node_tests`) and the plugin list over its scan helper (`plugin_list_tests`, see
+(`plugin_node_tests`), its saved form (`plugin_persistence_tests`) and the plugin list
+over its scan helper (`plugin_list_tests`, see
 [VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
 smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
@@ -85,10 +86,13 @@ so non-ASCII comments work regardless of the Windows display language.
 
 ## VST3 plugin hosting
 
-The CMake option `MODULAR_VST3` builds the [plugin node](node-io.md#pluginnode), its VST3
-format, [the plugin list](node-io.md#the-plugin-list) and its scan helper, the fixture
-plugins their tests load, `plugin_node_tests` and `plugin_list_tests`. The `windows`
-preset turns it on, so the script, the individual commands above and CI all build it. It
+The [plugin node](node-io.md#pluginnode), its format seam and its saved form build
+in every configuration, as `modular_plugin` and `modular_plugin_persistence`, with
+`plugin_persistence_tests`. The CMake option `MODULAR_VST3` adds the VST3 format,
+[the plugin list](node-io.md#the-plugin-list) and its scan helper, the fixture plugins
+their tests load, the cases on them, `plugin_node_tests` and `plugin_list_tests`. The
+`windows` preset turns it on, so the script, the individual commands above and CI all
+build it. It
 exists only on Windows and never under Emscripten: the `web` presets fetch and build
 nothing of it.
 
@@ -102,7 +106,7 @@ The build adds:
 - `modular_plugin_sdk` and `modular_plugin_host`: the SDK files a host compiles, with
   `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
   as public usage requirements;
-- `modular_plugin`: the plugin node and its VST3 format (`cmake/PluginSdk.cmake`);
+- the VST3 format, compiled into `modular_plugin` (`cmake/PluginSdk.cmake`);
 - `modular_plugin_list` and `plugin_scan`: the plugin list and the helper program it
   scans each bundle in, which an app that keeps a list ships beside it;
 - the fixture plugins, as bundle folders under
@@ -110,8 +114,9 @@ The build adds:
   rights (`tests/fixtures/plugins/`);
 - the scan's own fixtures, Crashes on scan and Hangs on scan, apart under
   `build/windows/tests/fixtures/plugins/scan/<config>/`;
-- `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run.
-  `plugin_list_tests` takes about 11 s, 10 of them waiting out Hangs on scan.
+- `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run,
+  and the fixture cases of `plugin_persistence_tests`. `plugin_list_tests` takes about
+  11 s, 10 of them waiting out Hangs on scan.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:
@@ -123,13 +128,15 @@ MSBuild), each build in a fresh folder:
 | the plugin parts after the kernel (SDK, fixtures, node, tests), Debug | 16.6 s |
 | the same, Release | 18.3 s |
 | `plugin_node_tests` | 1.2 s Debug, 0.6 s Release |
+| `plugin_persistence_tests` | 8.3 s Debug, 1.5 s Release, most of it the size limit's 131 MiB of Test Big State |
 | disk, `_deps/vst3sdk/` | 21 MB, most of it the SDK's examples, which are not compiled |
 
 CI caches nothing: each Windows job fetches the SDK again, which a cache keyed on the
 tag could save later.
 
-To build without it, as before the option existed, configure with it off into another
-folder:
+To build without it, configure with it off into another folder. The node and its saved
+form still build, with no format, so every plugin is missing there, as in the `web`
+build, and `plugin_persistence_tests` runs its cases that need none:
 
 ```powershell
 cmake -S . -B build/no-plugins -G "Visual Studio 17 2022" -A x64 -DMODULAR_VST3=OFF

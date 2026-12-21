@@ -146,6 +146,10 @@ public:
   // it only through paramStep().
   virtual void setParamValue(PluginParamId id, double value) = 0;
 
+  // The name of the preset the plugin says it is on, as a sound sheet shows it; empty
+  // when it says none.
+  virtual std::string presetName() = 0;
+
   // The plugin's whole state, in the format's own layout.
   virtual std::vector<std::uint8_t> state() = 0;
   // Throws std::invalid_argument, worded without a path, for bytes that are not a state
