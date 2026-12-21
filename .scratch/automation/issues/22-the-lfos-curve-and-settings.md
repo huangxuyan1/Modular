@@ -148,6 +148,14 @@ commit.
 - *By hand.* Nobody has looked at the curve in the window; the window tests draw it on
   Dear ImGui's null backend and read back what was drawn.
 
+**2026-12-21 — the Device tab merged in.** PR 125 (automation 23) reached `main`, and
+PR 126's branch took it (`4964eb7`); that branch was merged into this one. The Device
+tab had taken the modulators' slider out as `drawSlider()`; it now also takes the
+project's word and what a typed word becomes, which an LFO's length needs, and the
+Device tab's sliders pass neither. The claim's replay test checks both tickets' parts of
+the view. Full suite at `1917039`: 39 of 39; `daw_gui_core_tests` 207 cases, 8268
+checks; `daw_gui_window_tests` 115 cases.
+
 ## Review
 
 **2026-12-18, `/code-review`** over `origin/claude/auto-21-lfo-length-f1bb35...HEAD`,
