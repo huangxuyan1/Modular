@@ -26,11 +26,14 @@ using modular::daw::idText;
 // gap between two, as a share of one.
 constexpr float kSliderLines = 9.0f;
 constexpr float kWaveLines = 6.0f;
+constexpr float kUnitLines = 4.5f;
 constexpr float kGapShare = 0.4f;
 
-// A control's modulators reach at most this deep: a depth's depth's depth...
-// The names in the view data never loop, so this only guards a broken view.
-constexpr int kDeepestModulation = 16;
+// The lengths an LFO takes in milliseconds, and its phase's whole turn in degrees,
+// as the session takes them (docs/daw.md, Modulators).
+constexpr double kShortestMilliseconds = 10.0;
+constexpr double kLongestMilliseconds = 60000.0;
+
 
 // The longest attack or release a follower takes, in milliseconds.
 constexpr double kLongestTime = 10000.0;
@@ -113,12 +116,26 @@ double shareOf(double value, double low, double high) {
   return std::clamp((value - low) / (high - low), 0.0, 1.0);
 }
 
-// The product of two spans: every value one times every value of the other.
-ValueRange times(const ValueRange& a, const ValueRange& b) {
-  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
-                            a.high * b.high};
-  return {*std::min_element(std::begin(corners), std::end(corners)),
-          *std::max_element(std::begin(corners), std::end(corners))};
+// A plain decimal number with nothing else in the word, as the session reads a
+// time in milliseconds or a phase in degrees: digits first, then perhaps a point
+// and more digits. The window's own copy of the session's reading, which is out of
+// its reach (the build check).
+std::optional<double> plainDecimal(const std::string& word) {
+  if (word.empty() || word[0] < '0' || word[0] > '9') return std::nullopt;
+  if (word.find_first_not_of("0123456789.") != std::string::npos) return std::nullopt;
+  return numberIn(word);
+}
+
+// The stop nearest a value, on the scale's own spacing.
+const SliderStop& nearestStop(const SliderScale& scale, double value) {
+  const auto distance = [&](const SliderStop& stop) {
+    return scale.logarithmic ? std::abs(std::log(stop.value / value))
+                             : std::abs(stop.value - value);
+  };
+  return *std::min_element(scale.stops.begin(), scale.stops.end(),
+                           [&](const SliderStop& a, const SliderStop& b) {
+                             return distance(a) < distance(b);
+                           });
 }
 
 std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& control,
@@ -148,6 +165,13 @@ std::optional<ValueRange> rangeOf(const TrackView& track, const ControlView& con
 }
 
 } // namespace
+
+ValueRange times(const ValueRange& a, const ValueRange& b) {
+  const double corners[] = {a.low * b.low, a.low * b.high, a.high * b.low,
+                            a.high * b.high};
+  return {*std::min_element(std::begin(corners), std::end(corners)),
+          *std::max_element(std::begin(corners), std::end(corners))};
+}
 
 std::string modulatorName(const std::string& control, std::size_t number) {
   return control + ".mod" + std::to_string(number);
@@ -185,6 +209,70 @@ std::string modTimeLine(const ModulatorKey& modulator, FollowerTime time,
                         const std::string& milliseconds) {
   return std::string(time == FollowerTime::Attack ? "mod attack " : "mod release ") +
          modulatorWords(modulator) + ' ' + milliseconds;
+}
+
+std::string modLengthLine(const ModulatorKey& modulator, const std::string& length) {
+  return "mod length " + modulatorWords(modulator) + ' ' + length;
+}
+
+std::string modPhaseLine(const ModulatorKey& modulator, const std::string& degrees) {
+  return "mod phase " + modulatorWords(modulator) + ' ' + degrees;
+}
+
+const std::vector<SliderStop>& lfoLengths() {
+  // Worked out as the DAW works them out, so each is the same double.
+  static const std::vector<SliderStop> lengths = [] {
+    std::vector<SliderStop> made;
+    constexpr std::pair<double, const char*> kStraight[] = {
+        {0.125, "1/8"}, {0.25, "1/4"}, {0.5, "1/2"}, {1.0, "1"},
+        {2.0, "2"},     {4.0, "4"},    {8.0, "8"},   {16.0, "16"}};
+    constexpr const char* kDotted[] = {"1/8.", "1/4.", "1/2.", "1.",
+                                       "2.",   "4.",   "8.",   "16."};
+    constexpr const char* kTriplet[] = {"1/8t", "1/4t", "1/2t", "1t",
+                                        "2t",   "4t",   "8t",   "16t"};
+    for (std::size_t i = 0; i < std::size(kStraight); ++i) {
+      const auto [beats, word] = kStraight[i];
+      made.push_back({word, beats});
+      made.push_back({kDotted[i], beats * 1.5});
+      made.push_back({kTriplet[i], beats * 2.0 / 3.0});
+    }
+    std::sort(made.begin(), made.end(),
+              [](const SliderStop& a, const SliderStop& b) { return a.value < b.value; });
+    return made;
+  }();
+  return lengths;
+}
+
+std::optional<LfoLength> lengthNamed(const std::string& word) {
+  for (const SliderStop& listed : lfoLengths())
+    if (word == listed.word) return LfoLength{false, listed.value};
+  if (!word.ends_with("ms")) return std::nullopt;
+  const auto milliseconds = plainDecimal(word.substr(0, word.size() - 2));
+  if (!milliseconds || *milliseconds < kShortestMilliseconds ||
+      *milliseconds > kLongestMilliseconds)
+    return std::nullopt;
+  return LfoLength{true, *milliseconds};
+}
+
+std::string lengthWord(const LfoLength& length) {
+  if (length.milliseconds) return projectWord(length.amount) + "ms";
+  for (const SliderStop& listed : lfoLengths())
+    if (listed.value == length.amount) return listed.word;
+  return projectWord(length.amount);
+}
+
+LfoLength lengthOf(const ModulatorView& lfo) {
+  return {lfo.lengthUnit == "ms", lfo.length};
+}
+
+LfoLength otherUnit(const LfoLength& length, double tempo) {
+  if (!(tempo > 0)) return length;
+  if (!length.milliseconds) {
+    const SliderScale time = lengthScale(true);
+    return {true, sliderValue(time, length.amount * 60000.0 / tempo)};
+  }
+  const SliderScale beats = lengthScale(false);
+  return {false, sliderValue(beats, length.amount * tempo / 60000.0)};
 }
 
 std::string waveLabel(const std::string& wave) {
@@ -298,6 +386,12 @@ ModulatorControls modulatorControls(const Area& row, float line) {
                    line * kSliderLines, line};
   controls.wave = {controls.rate.x + controls.rate.width + gap, y, line * kWaveLines,
                    line};
+  controls.unit = {controls.wave.x + controls.wave.width + gap, y, line * kUnitLines,
+                   line};
+  controls.length = {controls.unit.x + controls.unit.width + gap, y,
+                     line * kSliderLines, line};
+  controls.phase = {controls.length.x + controls.length.width + gap, y,
+                    line * kSliderLines, line};
   controls.attack = controls.rate;
   controls.release = {controls.wave.x, y, line * kSliderLines, line};
   return controls;
@@ -334,9 +428,33 @@ SliderScale timeScale() {
   return scale;
 }
 
+SliderScale lengthScale(bool milliseconds) {
+  SliderScale scale;
+  scale.logarithmic = true;
+  if (milliseconds) {
+    scale.low = kShortestMilliseconds;
+    scale.high = kLongestMilliseconds;
+    scale.unit = "ms";
+    return scale;
+  }
+  scale.stops = lfoLengths();
+  scale.low = scale.stops.front().value;
+  scale.high = scale.stops.back().value;
+  return scale;
+}
+
+SliderScale phaseScale() {
+  SliderScale scale;
+  scale.low = 0;
+  scale.high = kWholeTurn;
+  scale.step = 1;
+  return scale;
+}
+
 double sliderValue(const SliderScale& scale, double value) {
   if (std::isnan(value) || value <= scale.low) return scale.low;
   if (value >= scale.high) return scale.high;
+  if (!scale.stops.empty()) return nearestStop(scale, value).value;
   const double rounded = scale.logarithmic
                              ? roundTo(value, decimalsOf(scale, value))
                              : std::round(value / scale.step) * scale.step;
@@ -345,9 +463,14 @@ double sliderValue(const SliderScale& scale, double value) {
 
 std::string sliderWord(const SliderScale& scale, double value) {
   const double held = sliderValue(scale, value);
+  if (!scale.stops.empty()) return nearestStop(scale, held).word;
   // The ends exactly, however they round.
   if (held == scale.low || held == scale.high) return exactText(held);
   return decimalText(held, decimalsOf(scale, held));
+}
+
+std::string sentWord(const SliderScale& scale, double value) {
+  return sliderWord(scale, value) + scale.unit;
 }
 
 std::string sliderText(const std::string& what, const std::string& word,
@@ -366,8 +489,73 @@ std::string sliderLine(const SliderTarget& target, const std::string& word) {
   case SliderTarget::Kind::Release:
     return modTimeLine({target.track, target.control, target.number},
                        FollowerTime::Release, word);
+  case SliderTarget::Kind::Length:
+    return modLengthLine({target.track, target.control, target.number}, word);
+  case SliderTarget::Kind::Phase:
+    return modPhaseLine({target.track, target.control, target.number}, word);
   }
   return {};
+}
+
+std::optional<double> wordValue(const SliderTarget& target, const std::string& word) {
+  switch (target.kind) {
+  case SliderTarget::Kind::Control: return numberIn(word);
+  case SliderTarget::Kind::Length:
+    if (const auto length = lengthNamed(word)) return length->amount;
+    return std::nullopt;
+  case SliderTarget::Kind::Phase:
+  case SliderTarget::Kind::Attack:
+  case SliderTarget::Kind::Release: {
+    const double most =
+        target.kind == SliderTarget::Kind::Phase ? kWholeTurn : kLongestTime;
+    const auto value = plainDecimal(word);
+    if (value && *value <= most) return value;
+    return std::nullopt;
+  }
+  }
+  return std::nullopt;
+}
+
+ModulatorView* modulatorOf(TrackView& track, const ModulatorKey& modulator) {
+  if (track.id != modulator.track) return nullptr;
+  for (ControlView& control : track.controls)
+    if (control.name == modulator.control && modulator.number >= 1 &&
+        modulator.number <= control.modulators.size())
+      return &control.modulators[modulator.number - 1];
+  return nullptr;
+}
+
+void applyWord(TrackView& track, const SliderTarget& target, const std::string& word) {
+  const auto value = wordValue(target, word);
+  if (!value) return;
+  if (target.kind == SliderTarget::Kind::Control) {
+    if (track.id != target.track) return;
+    for (ControlView& control : track.controls) {
+      if (control.name != target.control || !control.value || *value < control.low ||
+          *value > control.high)
+        continue;
+      control.value = *value;
+      // A hand overrides the control's lane.
+      if (control.lane) control.lane->overridden = true;
+    }
+    return;
+  }
+  ModulatorView* modulator =
+      modulatorOf(track, {target.track, target.control, target.number});
+  if (!modulator) return;
+  switch (target.kind) {
+  case SliderTarget::Kind::Attack: modulator->attack = *value; break;
+  case SliderTarget::Kind::Release: modulator->release = *value; break;
+  case SliderTarget::Kind::Phase: modulator->phase = *value; break;
+  case SliderTarget::Kind::Length: {
+    const LfoLength length = *lengthNamed(word);
+    modulator->lengthUnit = length.milliseconds ? "ms" : "beats";
+    modulator->length = length.amount;
+    modulator->lengthWord = lengthWord(length);
+    break;
+  }
+  case SliderTarget::Kind::Control: break;
+  }
 }
 
 bool SliderDrag::press(const SliderTarget& target, const SliderScale& scale,
@@ -399,7 +587,7 @@ std::optional<std::string> SliderDrag::take() {
   if (!busy_ || value_ == sent_) return std::nullopt;
   sent_ = value_;
   sentAny_ = true;
-  return gestureLine(key_, sliderLine(target_, sliderWord(scale_, value_)));
+  return gestureLine(key_, sliderLine(target_, sentWord(scale_, value_)));
 }
 
 void SliderDrag::settle() {

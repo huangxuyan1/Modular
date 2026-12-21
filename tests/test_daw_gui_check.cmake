@@ -73,6 +73,11 @@ expect_check("void f(const modular::daw::TrackView& t) { modular::daw::idText(t.
 expect_check("auto k = modular::daw::ProblemView::Kind::Warning;" passes)
 expect_check("void f(const modular::daw::NoteView& n) { int key = n.key; }" passes)
 expect_check("modular::NodeId id = modular::kNoNode;" passes)
+# An LFO's signal and the second a beat is heard at, which the window draws an LFO's
+# curve with: worked out from the view data alone.
+expect_check("auto f(const modular::daw::ModulatorView& m) {\n\
+return modular::daw::lfoSignalAt(m, 0); }" passes)
+expect_check("double s = modular::daw::secondsAt(view, 4.0);" passes)
 # Not reading the project, nor the printed form.
 expect_check("auto v = modular::daw::readView(project, false);" fails)
 expect_check("auto text = modular::daw::serializeView(view);" fails)

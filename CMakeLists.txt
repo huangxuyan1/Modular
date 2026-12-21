@@ -234,6 +234,8 @@ target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Signatures.cpp
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LaneEdits.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ControllerLane.cpp)
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/ModulatorEdits.cpp)
+# A control's curve with its LFOs, worked out from the view data.
+target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/LfoCurve.cpp)
 # The numbers the sliders and the faders show and are typed.
 target_sources(modular_daw_gui_core PRIVATE apps/daw_gui/Numbers.cpp)
 # The tempo lane under the signature lane.
@@ -579,6 +581,7 @@ target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_signatures.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lanes.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_controller_lane.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_modulators.cpp)
+target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_lfo_curve.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_tempo.cpp)
 target_sources(daw_gui_core_tests PRIVATE tests/test_daw_gui_chain.cpp)
 target_include_directories(daw_gui_core_tests PRIVATE third_party/doctest)

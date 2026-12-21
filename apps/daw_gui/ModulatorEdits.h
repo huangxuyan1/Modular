@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,10 +16,10 @@
 // A control's modulators as plain C++, with no toolkit type: the lines a
 // control's menu, a modulator's row and a modulator's menu send, which
 // modulators show under each track, where a control shows while its lane
-// moves it and the range its modulators move it through, how a row's sliders
-// span and round their values, and the drag of one slider as one gesture. A
-// drag in progress is where the user is looking; only its lines reach the
-// project.
+// moves it and the range its modulators move it through, an LFO's lengths, how a
+// row's sliders span and round their values, what a line sent will make of the
+// track, and the drag of one slider as one gesture. A drag in progress is where
+// the user is looking; only its lines reach the project.
 namespace daw_gui {
 
 // A modulator's name in commands: the control's with `.mod` and its number,
@@ -54,6 +55,44 @@ std::string setLine(modular::NodeId track, const std::string& control,
 enum class FollowerTime { Attack, Release };
 std::string modTimeLine(const ModulatorKey& modulator, FollowerTime time,
                         const std::string& milliseconds);
+// An LFO's length, as lengthWord() writes it: "mod length #4 pan 1 1/2.",
+// "mod length #4 pan 1 350ms".
+std::string modLengthLine(const ModulatorKey& modulator, const std::string& length);
+// An LFO's phase in degrees: "mod phase #4 pan 1 90".
+std::string modPhaseLine(const ModulatorKey& modulator, const std::string& degrees);
+
+// A value with a name of its own on a slider, such as an LFO's length of a dotted
+// half beat, "1/2.", which is 0.75.
+struct SliderStop {
+  const char* word;
+  double value;
+};
+
+// An LFO's lengths in beats as `mod length` spells them (docs/daw.md, Modulators),
+// shortest first: 1/8, 1/4, 1/2, 1, 2, 4, 8 and 16 beats, each straight, dotted,
+// half as long again ("1/2."), and triplet, two thirds as long ("1/2t"). The
+// window's own copy of the DAW's list, which is out of its reach (the build check).
+const std::vector<SliderStop>& lfoLengths();
+
+// An LFO's length: `amount` beats, or with `milliseconds` that many milliseconds.
+struct LfoLength {
+  bool milliseconds = false;
+  double amount = 1;
+  bool operator==(const LfoLength&) const = default;
+};
+// The length a word of `mod length` names: a listed length in beats, "1/2.", or a
+// plain decimal number of milliseconds from 10 to 60000 and "ms", "350ms". None
+// for any other word, which the session refuses.
+std::optional<LfoLength> lengthNamed(const std::string& word);
+// The word `mod length` takes for a length: its listed word, or its number of beats
+// where none is listed, or its milliseconds and "ms".
+std::string lengthWord(const LfoLength& length);
+// An LFO's length as the view data gives it.
+LfoLength lengthOf(const modular::daw::ModulatorView& lfo);
+// The length in the other unit that lasts as long at `tempo` beats per minute: in
+// milliseconds as a drag of the length's slider sends them, three significant
+// figures from 10 to 60000; in beats the listed length nearest it.
+LfoLength otherUnit(const LfoLength& length, double tempo);
 
 // An LFO's waves, as `mod wave` names them and its row's list labels them.
 struct WaveChoice {
@@ -113,6 +152,14 @@ struct ValueRange {
   double low = 0;
   double high = 0;
 };
+// The product of two spans: every value of one times every value of the other.
+ValueRange times(const ValueRange& a, const ValueRange& b);
+
+// A control's modulators reach at most this deep: a depth's depth's depth... The
+// names in the view data never loop, so this only guards a broken view.
+inline constexpr int kDeepestModulation = 16;
+// A whole turn of an LFO's phase, in degrees.
+inline constexpr double kWholeTurn = 360.0;
 
 // The values a modulator's signal runs through, which its depth multiplies:
 // an LFO's from -1 to 1 and a follower's from 0 to 1; a controller's, its
@@ -143,12 +190,16 @@ Area rangeBand(const Area& fader, float inset, double low, double high,
 // logarithmic scale or a straight one. A value it gives is rounded, to `step`
 // on a straight scale and to three significant figures, but no finer than a
 // thousandth, on a logarithmic one, and held to its ends, which it reaches
-// exactly.
+// exactly; on a scale of `stops` it is the stop nearest, written as the stop's
+// word. A line writes a value with `unit` after it, as `mod length` takes
+// milliseconds: "350ms".
 struct SliderScale {
   double low = 0;
   double high = 1;
   bool logarithmic = false;
   double step = 0.01;
+  std::span<const SliderStop> stops;
+  const char* unit = "";
 };
 // A depth's: either side of 0 as far as the control it modulates spans in its
 // lane (laneScale()), or as far as the depth stands when that is further, in
@@ -160,29 +211,38 @@ SliderScale rateScale(const modular::daw::ControlView& rate);
 // A follower's attack's or release's, from 0 to 10000 milliseconds on a
 // logarithmic scale.
 SliderScale timeScale();
+// An LFO's length's: in beats, the listed lengths (lfoLengths()) on a logarithmic
+// scale, each a stop; in milliseconds, from 10 to 60000 on a logarithmic scale,
+// written with "ms".
+SliderScale lengthScale(bool milliseconds);
+// An LFO's phase's: from 0 to 360 degrees by whole degrees.
+SliderScale phaseScale();
 // A value as a drag of the slider gives it, rounded and held.
 double sliderValue(const SliderScale& scale, double value);
-// The same as the line it sends writes it: "0.25", "-6.5", "0.015625".
+// The same as the slider reads it: "0.25", "-6.5", "0.015625", "1/2.".
 std::string sliderWord(const SliderScale& scale, double value);
-// What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per beat",
+// The same as the line it sends writes it, with the scale's unit: "0.25", "350ms".
+std::string sentWord(const SliderScale& scale, double value);
+// What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per length",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,
                        const std::string& units);
 
 // Where a modulator's row holds its controls, left to right from the start of
 // its strip across the lanes, each a control `line` tall in the middle of the
-// row: its depth; then an LFO's rate and wave, or in the same places a
-// follower's attack and release. A controller modulation has its depth alone.
+// row: its depth; then an LFO's rate, wave, unit, beats or time, length and
+// phase, or in the rate's and the wave's places a follower's attack and release.
+// A controller modulation has its depth alone.
 struct ModulatorControls {
-  Area depth, rate, wave, attack, release;
+  Area depth, rate, wave, unit, length, phase, attack, release;
 };
 ModulatorControls modulatorControls(const Area& row, float line);
 
 // What a slider in a modulator's row sets: a control, by `set` (a depth or a
-// rate), or a follower's attack or release, named by the control the
-// follower modulates and its number.
+// rate), or a setting of the modulator, named by the control it modulates and
+// its number: a follower's attack or release, an LFO's length or phase.
 struct SliderTarget {
-  enum class Kind { Control, Attack, Release };
+  enum class Kind { Control, Attack, Release, Length, Phase };
   Kind kind = Kind::Control;
   modular::NodeId track = modular::kNoNode;
   std::string control;
@@ -191,6 +251,21 @@ struct SliderTarget {
 };
 // The line setting the target to a value as a line writes it.
 std::string sliderLine(const SliderTarget& target, const std::string& word);
+// The value a word on the target's line is: a number, or a length's beats or
+// milliseconds. None for a word the session refuses, a phase or a follower's time
+// out of its range included; a control's range is the control's to say.
+std::optional<double> wordValue(const SliderTarget& target, const std::string& word);
+
+// The track as it will be once the line setting the target to `word` has run, for
+// what is drawn from it until then: a control set by hand, its lane overridden; an
+// LFO's length or phase; a follower's time. A word the session refuses, a value out
+// of the target's range included, or a target the track does not have, changes
+// nothing.
+void applyWord(modular::daw::TrackView& track, const SliderTarget& target,
+               const std::string& word);
+// The modulator a key names in the track, or none.
+modular::daw::ModulatorView* modulatorOf(modular::daw::TrackView& track,
+                                         const ModulatorKey& modulator);
 
 // A drag of one slider in a modulator's row, from press to release: one
 // gesture, as a fader's is (FaderDrag). Each value it moves to becomes a line
@@ -238,6 +313,8 @@ public:
   // The scale it was pressed with, kept while it lasts, so the slider keeps
   // its span under the pointer.
   const SliderScale& scale() const { return scale_; }
+  // The slider pressed or dragged, while busy().
+  const SliderTarget& target() const { return target_; }
 
 private:
   bool busy_ = false;
