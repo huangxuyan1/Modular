@@ -440,8 +440,9 @@ void Playback::stop() {
   // queued up to it, and the playhead follows that until it is heard.
   auto& timer = *run_->timer;
   const auto written = written_.load(std::memory_order_acquire);
+  const auto last = (written + history_ - 1) % history_;
   const double beat = written > songFrom_.load(std::memory_order_acquire)
-                          ? ends_[(written - 1) % history_].load(std::memory_order_relaxed)
+                          ? ends_[last].load(std::memory_order_relaxed)
                           : run_->made();
   timer.stop();
   timer.setPosition(beat);

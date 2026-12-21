@@ -1041,7 +1041,8 @@ std::string Session::audition(const Words& words) {
   // stopped or playing, between two blocks.
   playback_.wake(project_, "audition");
   const auto held = playback_.hold();
-  auditionKey(*notes, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(velocity));
+  auditionKey(*notes, static_cast<std::uint8_t>(key),
+              static_cast<std::uint8_t>(velocity));
   return "sounded key " + std::to_string(key) + " on " + name + '\n';
 }
 

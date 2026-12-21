@@ -133,7 +133,8 @@ TEST_CASE("a live event node saves its subtype and nothing it was sent") {
   std::ostringstream saved;
   // The recorder has no codec: the node is saved alone.
   auto& top = project.graph();
-  top.disconnect(wired.recorder, static_cast<RecorderNode&>(top.node(wired.recorder)).in());
+  const auto recorderIn = static_cast<RecorderNode&>(top.node(wired.recorder)).in();
+  top.disconnect(wired.recorder, recorderIn);
   top.removeNode(wired.recorder);
   saveGraph(project, saved, codecs);
   CHECK(saved.str().find("\"modular.live-events/1\"\nSETTINGS \"" +

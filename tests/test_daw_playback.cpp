@@ -554,12 +554,13 @@ TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and with
                  : halts == "open" ? "open " + file
                                    : std::string("new"));
       CHECK(player.session.enginesBuilt() == built + 1);
-      const auto haltedAt = player.heard->left.size();
+      const auto& heard = player.heard->left;
+      const auto haltedAt = heard.size();
       player.ring(2048);
       // The release was ringing; from the halt, silence.
-      CHECK(player.heard->left[haltedAt - 1] != 0.0f);
-      CHECK(std::all_of(player.heard->left.begin() + static_cast<std::ptrdiff_t>(haltedAt),
-                        player.heard->left.end(), [](float s) { return s == 0.0f; }));
+      CHECK(heard[haltedAt - 1] != 0.0f);
+      const auto from = heard.begin() + static_cast<std::ptrdiff_t>(haltedAt);
+      CHECK(std::all_of(from, heard.end(), [](float s) { return s == 0.0f; }));
       // A command that fails halts nothing.
       player.run("play");
       player.play(2048);
