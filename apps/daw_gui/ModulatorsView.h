@@ -34,12 +34,15 @@ namespace daw_gui {
 void drawRangeBand(const ValueRange& range, double low, double high, bool standing);
 
 // A lying slider at `at` for the target on `scale`, named `what`, with `units` after
-// its value: it reads `value`, which the project holds, as `word` writes it or else
-// to six figures (projectWord()), or, dragged or typed into, the value it sends. A
-// press moves it only once the pointer is dragged, a drag starts only when its lines
-// could be sent, and a double click opens it for typing in `numbers`, its line's word
-// what `typedWord` makes of the text, or the text itself. Its drag's lines are
-// `drag`'s to send. Returns whether it was drawn as a slider, the item just drawn;
+// its value: it reads `value`, which the project holds, or, dragged or typed into,
+// the value it sends. Given `word`, the value's own text, as an LFO's length has, it
+// reads and opens for typing with that text, and a word typed reads as typed; else it
+// reads as precisely as a drag sends (sliderReading()), a number typed too, and opens
+// with the value to six figures (projectWord()). A press moves it only once the
+// pointer is dragged, a drag starts only when its lines could be sent, and a double
+// click opens it for typing in `numbers`, its line's word what `typedWord` makes of the
+// text, or else the text without `units` after it (withoutUnit()). Its drag's lines
+// are `drag`'s to send. Returns whether it was drawn as a slider, the item just drawn;
 // with the field open in its place, it was not. As the modulators' rows and the
 // Device tab draw theirs.
 bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
@@ -103,15 +106,16 @@ private:
   };
   std::optional<Shown> shown(const ArrangementView& arrangement, std::size_t row,
                              std::size_t modulator) const;
-  // A slider for the target on `scale`, at `at`: it shows `value`, which the
-  // project holds and `word` writes, or, dragged or typed into, the value it sends;
-  // `what` and `units` name it. A double click opens it for typing, its line's
-  // word what `typedWord` makes of the text, or the text itself. A control's slider
-  // shows its modulation range and opens its menu with the right button; a
-  // modulator's setting, a follower's time or an LFO's length or phase, opens the
-  // modulator's.
+  // A slider for the target on `scale`, at `at`, drawn by drawSlider(): it shows
+  // `value`, which the project holds, written as `word` writes it if given, or,
+  // dragged or typed into, the value it sends; `what` and `units` name it. A double
+  // click opens it for typing, its line's word what `typedWord` makes of the text, or
+  // the text without its unit. A control's slider shows its modulation range and opens
+  // its menu with the right button; a modulator's setting, a follower's time or an
+  // LFO's length or phase, opens the modulator's.
   void slider(const char* id, const std::string& what, const SliderTarget& target,
-              const SliderScale& scale, double value, const std::string& word,
+              const SliderScale& scale, double value,
+              const std::optional<std::string>& word,
               const std::string& units, const Area& at, const Shown& row,
               std::optional<double> playhead,
               std::function<std::string(const std::string&)> typedWord = nullptr);
