@@ -524,8 +524,10 @@ of the timeline, are its controls:
 
 - its **depth**, a slider reading `depth 0.5`, in the units of the control it
   modulates (`depth -6 dB` on a volume), for every kind;
-- an LFO's **rate**, `rate 0.25 per beat`, and its **wave**, a list of **Sine**,
-  **Triangle**, **Square**, **Rising saw** and **Falling saw**;
+- an LFO's **rate**, `rate 0.25 per length`, the cycles in each of its lengths, and its
+  **wave**, a list of **Sine**, **Triangle**, **Square**, **Rising saw** and **Falling
+  saw**. Its length and phase (automation ticket 21) are not drawn yet: `mod length`
+  and `mod phase` typed in the console set them, and ticket 22 draws them;
 - a follower's **attack** and **release**, `attack 10 ms`, `release 150 ms`.
 
 The seven controller modulations a soundfont track is built with, which carry its clips'
@@ -579,7 +581,7 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
   typed beyond that, and sends in that lane's steps: a tenth of a decibel, a hundredth
-  of a pan. A rate runs from 1/64 to 16 cycles a beat and a follower's time from 0 to
+  of a pan. A rate runs from 1/64 to 16 cycles a length and a follower's time from 0 to
   10000 milliseconds, each on a logarithmic scale, and sends three significant figures,
   no finer than a thousandth; the ends are sent exactly, `0.015625`. Those steps are the
   drag's alone. A slider nobody drags reads the value the project holds, its lane's while

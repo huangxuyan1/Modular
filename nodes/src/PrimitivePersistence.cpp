@@ -754,6 +754,36 @@ bool inFourFourAlone(const Node& n) {
   return signatures.size() == 1 && signatures[0] == TimeSignature{};
 }
 
+// Whether an LFO is one beat long at phase 0, as every LFO was before it had a
+// length and a phase.
+bool atLfoDefaults(const Node& n) {
+  const auto& node = static_cast<const LfoNode&>(n);
+  return node.length() == LfoNode::Length{} && node.phase() == 0.0;
+}
+
+// An LFO's wave by its name, modular.lfo/1's SETTINGS, checking its ports
+// first.
+std::string lfoWave(const Node& n) {
+  const auto& node = static_cast<const LfoNode&>(n);
+  const auto value = PortType::value(subtype::Float);
+  const std::array inputs{PortType::event(subtype::Transport), value, value};
+  const std::array outputs{value};
+  requirePorts(node, inputs, outputs);
+  return LfoNode::nameOf(node.wave());
+}
+
+// modular.lfo/2's SETTINGS: the wave, the length's unit and amount and the
+// phase.
+std::string lfoWaveLengthAndPhase(const Node& n) {
+  const auto& node = static_cast<const LfoNode&>(n);
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10) << lfoWave(n)
+       << ' ' << LfoNode::nameOf(node.length().unit) << ' ' << node.length().amount << ' '
+       << node.phase();
+  return text.str();
+}
+
 // Whether the loop node holds no tempo line and has the line's switch on: the
 // loop node saved before tempo lines, which opens so.
 bool withoutTempoLine(const Node& n) {
@@ -1082,22 +1112,39 @@ std::span<const NodeCodec> modulatorCodecs() {
   static const NodeCodec codecs[]{
     // SETTINGS is the wave's name: sine, triangle, square, rising-saw or
     // falling-saw. Its rate and depth are value inputs, fed by whatever feeds
-    // them; the phase is execution state.
+    // them; its place in the wave is execution state. An LFO one beat long at
+    // phase 0 saves version 1, the bytes it saved before it had a length and a
+    // phase; any other saves version 2.
     {"modular.lfo/1",
-     [](const Node& n) { return typeid(n) == typeid(LfoNode); },
-     [](const Node& n) {
-       const auto& node = static_cast<const LfoNode&>(n);
-       const auto value = PortType::value(subtype::Float);
-       const std::array inputs{PortType::event(subtype::Transport), value, value};
-       const std::array outputs{value};
-       requirePorts(node, inputs, outputs);
-       return NodeContent{LfoNode::nameOf(node.wave()), {}};
-     },
+     [](const Node& n) { return typeid(n) == typeid(LfoNode) && atLfoDefaults(n); },
+     [](const Node& n) { return NodeContent{lfoWave(n), {}}; },
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        const auto wave = LfoNode::waveNamed(content.settings);
        if (!wave || !content.stored.empty())
          throw std::invalid_argument("open: invalid lfo settings");
        return g.restoreNode<LfoNode>(id, ports, *wave);
+     }},
+    // SETTINGS is "wave unit length phase": version 1's wave, `beats` or `ms`,
+    // the length in those units and the phase in degrees, with 17 significant
+    // digits. The LFO checks the length and the phase as it checks them from
+    // any caller.
+    {"modular.lfo/2",
+     [](const Node& n) { return typeid(n) == typeid(LfoNode) && !atLfoDefaults(n); },
+     [](const Node& n) { return NodeContent{lfoWaveLengthAndPhase(n), {}}; },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       SettingsReader input(content.settings, "open: invalid lfo settings");
+       const auto wave = LfoNode::waveNamed(input.word());
+       const auto unit = LfoNode::unitNamed(input.word());
+       LfoNode::Length length;
+       double phase = 0.0;
+       input.number(length.amount);
+       input.number(phase);
+       input.end();
+       if (!wave || !unit || !content.stored.empty()) throw input.invalid();
+       length.unit = *unit;
+       if (!LfoNode::validLength(length) || !LfoNode::validPhase(phase))
+         throw input.invalid();
+       return g.restoreNode<LfoNode>(id, ports, *wave, length, phase);
      }},
     // SETTINGS is "channels attack release", the times in milliseconds with 17
     // significant digits. The envelope is execution state.
