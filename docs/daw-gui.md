@@ -1239,12 +1239,13 @@ Toolkit calls stay in the drawing code, so a later framework replaces that code 
 | --- | --- | --- | --- |
 | The console onto the session, the frame's layout and the bottom pane's splitter, the arrangement's geometry, gestures and selection, the clip edits, the mixer's controls, the playhead and the loop on the ruler, the piano roll's geometry and gestures, the lanes' rows, scale, points and gestures, the File menu's lines, when to draw, the song's bars and the signature lane | `Console`, `Layout`, `Arrangement`, `Gestures`, `Selection`, `ClipEdits`, `Faders`, `LoopRegion`, `PianoRoll`, `LaneEdits`, `FileMenu`, `Pacer`, `Signatures`, `SignatureLane` (`modular_daw_gui_core`) | none | every platform |
 | The modulators' rows, menus, lines and sliders, where a control shows while its lane plays, and its modulation range | `ModulatorEdits` (`modular_daw_gui_core`) | none | every platform |
+| A control's curve with its LFOs, from the view data | `LfoCurve` (`modular_daw_gui_core`) | none | every platform |
 | The numbers a slider and a fader show and are typed | `Numbers` (`modular_daw_gui_core`) | none | every platform |
 | The controller lane's geometry, its list and its gestures | `ControllerLane` (`modular_daw_gui_core`) | none | every platform |
 | The tempo lane's key, menu, scale and place, and the tempo the Tempo field shows | `TempoEdits` (`modular_daw_gui_core`) | none | every platform |
 | The drawing code and the window's font | `Window`, `WindowEdits`, `WindowSignatures`, `MixerView`, `PianoRollView`, `LanesView`, `Fonts` (`modular_daw_gui_window`) | Dear ImGui, and Win32 to find and map the font files | Windows |
 | The controller lane's drawing | `ControllerLaneView` (`modular_daw_gui_window`), drawn by `PianoRollView` | Dear ImGui | Windows |
-| The modulators' rows, sliders, wave lists and menus | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
+| The modulators' rows, sliders, wave and unit lists and menus, and the LFOs' curves | `ModulatorsView` (`modular_daw_gui_window`) | Dear ImGui | Windows |
 | The Device tab's chain: its links, the controls on them, their sliders' scales and bands, and where it all lies | `Chain` (`modular_daw_gui_core`) | none | every platform |
 | The Device tab's drawing | `ChainView` (`modular_daw_gui_window`), drawing a strip's controls through `MixerView` | Dear ImGui | Windows |
 | When a press on a slider or a fader is a drag, and the field one is typed into | `NumberField` (`modular_daw_gui_window`), used by `MixerView`, `ModulatorsView` and `ChainView` | Dear ImGui | Windows |
@@ -1285,11 +1286,14 @@ controls on each link and the depth beside each, a control's slider's scale, the
 what a hand added, and where the links, their rows, the arrows and the track's name lie.
 
 `ModulatorEdits` holds the modulators' part: the modulators shown under each track,
-the control menu's modulator items, every modulator line, where a modulator's row holds
-its controls, the sliders' scales and their words, a slider's drag as one gesture,
-where a control shows while its lane plays, and the range its modulators move it
-through, with the band drawn for it across a fader. `Arrangement` lays the modulators'
-rows out under each track, after their control's lane.
+the control menu's modulator items, every modulator line, an LFO's lengths and the
+length the other unit gives, where a modulator's row holds its controls, the sliders'
+scales and their words, a slider's drag as one gesture, what a line sent will make of
+the track until it is read back, where a control shows while its lane plays, and the
+range its modulators move it through, with the band drawn for it across a fader.
+`Arrangement` lays the modulators' rows out under each track, after their control's
+row. `LfoCurve` works out a control's curve with its LFOs, column by column, with the
+least and most it reaches in each and whether a wave there is too fast for a line.
 
 `ControllerLane` holds the controller lane's part: the list and the controller a clip
 shows first, where the lane lies under the roll and its fold, values to pixels and
