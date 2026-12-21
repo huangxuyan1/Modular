@@ -125,6 +125,24 @@ TEST_CASE("a live event node's flush sends what it holds on the next block's fir
   CHECK(wired.heard.empty());
 }
 
+TEST_CASE("a live event node's pending events are what it holds, in its order, and it "
+          "goes on holding them") {
+  Graph graph;
+  Wired wired(graph);
+  Engine engine(graph, 48000.0, 64);
+  wired.source.send(MidiMsg{0x80, 60, 0}, 100);
+  wired.source.send(MidiMsg{0x90, 60, 100}, 50);
+  const auto pending = wired.source.pending();
+  REQUIRE(pending.size() == 2);
+  CHECK(pending[0].as<MidiMsg>().status == 0x90);
+  CHECK(pending[1].as<MidiMsg>().status == 0x80);
+  for (int i = 0; i < 4; ++i) engine.process(64);
+  REQUIRE(wired.heard.size() == 2);
+  CHECK(wired.heard[0].frame == 50);
+  CHECK(wired.heard[1].frame == 100);
+  CHECK(wired.source.pending().empty());
+}
+
 TEST_CASE("a live event node saves its subtype and nothing it was sent") {
   Workspace project;
   Wired wired(project.graph());
