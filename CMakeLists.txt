@@ -45,6 +45,7 @@ add_library(modular_kernel
   kernel/src/Engine.cpp
   kernel/src/Supernode.cpp
   kernel/src/Flatten.cpp
+  kernel/src/Delays.cpp
 )
 target_include_directories(modular_kernel PUBLIC kernel/include)
 
@@ -301,6 +302,18 @@ add_executable(kernel_tests tests/test_kernel.cpp)
 target_include_directories(kernel_tests PRIVATE third_party/doctest)
 target_link_libraries(kernel_tests PRIVATE modular_nodes)
 add_test(NAME kernel_tests COMMAND kernel_tests)
+
+# Delay compensation, tails and the offline field, on the kernel alone with test nodes.
+add_executable(delay_compensation_tests tests/test_delay_compensation.cpp)
+target_include_directories(delay_compensation_tests PRIVATE third_party/doctest)
+target_link_libraries(delay_compensation_tests PRIVATE modular_kernel)
+add_test(NAME delay_compensation_tests COMMAND delay_compensation_tests)
+if(EMSCRIPTEN)
+  # Under Node its longest delays outgrow the default memory; it links Node's raw
+  # file system as the other newer test targets do.
+  target_link_options(delay_compensation_tests PRIVATE -sALLOW_MEMORY_GROWTH=1
+                      -sNODERAWFS=1)
+endif()
 
 add_executable(node_tests tests/test_nodes.cpp)
 # A clip chasing its controllers (automation ticket 04).

@@ -2,28 +2,20 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
+#include "Delays.h"
 #include "Flatten.h"
+#include "modular/Supernode.h"
 
 namespace modular {
 
 namespace {
-
-// Engine-owned storage backing one audio output port.
-struct AudioStorage {
-  std::vector<std::vector<float>> data; // [channel][frame]
-  std::vector<float*> ptrs;             // rebuilt after allocation
-
-  void allocate(std::uint32_t channels, std::uint32_t maxFrames) {
-    data.assign(channels, std::vector<float>(maxFrames, 0.0f));
-    ptrs.resize(channels);
-    for (std::uint32_t c = 0; c < channels; ++c) ptrs[c] = data[c].data();
-  }
-};
 
 // Port id -> position in one node's port list: the compaction the compile
 // does. Sorted by id rather than indexed by it, because ids are sparse — a
@@ -75,6 +67,34 @@ struct PortKey {
   }
 };
 
+// The longest path latency a compile accepts, in seconds at the rate. Every
+// delay is at most this long, so it bounds what one delayed input allocates:
+// about 1.9 MB a channel at 48 kHz.
+constexpr std::uint32_t kMaxPathLatencySeconds = 10;
+
+std::uint64_t maxPathLatency(double sampleRate) {
+  if (!(sampleRate > 0.0)) return 0;
+  // Every whole number of frames below 2^53 is exact in a double. No device
+  // rate comes near it, and it keeps the conversion defined at any rate.
+  constexpr double kExactFrames = 9007199254740992.0;
+  const double frames = std::ceil(kMaxPathLatencySeconds * sampleRate);
+  return static_cast<std::uint64_t>(std::min(frames, kExactFrames));
+}
+
+// How a compile error names a node: by its id in its own graph, then by each
+// supernode around it, innermost first. Empty if the graph holds no such node.
+std::string nameOf(Graph& graph, const Node& node) {
+  for (const NodeId id : graph.nodeIds()) {
+    Node& candidate = graph.node(id);
+    if (&candidate == &node) return "node " + std::to_string(id);
+    if (auto* super = dynamic_cast<Supernode*>(&candidate)) {
+      const std::string inside = nameOf(super->inner(), node);
+      if (!inside.empty()) return inside + " in supernode " + std::to_string(id);
+    }
+  }
+  return {};
+}
+
 // A node's inputs, an empty key, then its outputs, in declared order.
 std::vector<PortKey> portsOf(const Node& node) {
   std::vector<PortKey> ports;
@@ -115,6 +135,19 @@ struct ProcessContext::Wiring {
   std::vector<std::unique_ptr<AudioStorage>> audioOuts;
   std::vector<std::unique_ptr<EventBuffer>> eventOuts;
   std::vector<std::unique_ptr<ValueSlot>> valueOuts;
+
+  // The delays on this node's inputs, run just before it. A delayed input
+  // reads its delay's output instead of the storage that feeds the delay.
+  struct DelayedInput {
+    // What a recompile matches a delay by, with its length: the input, and the
+    // output that feeds it.
+    PortId port = kNoPort;
+    PortType type;
+    const Node* source = nullptr;
+    PortId sourcePort = kNoPort;
+    std::unique_ptr<Delay> delay;
+  };
+  std::vector<DelayedInput> delays;
 };
 
 ConstAudioView ProcessContext::audioIn(PortId port) const {
@@ -165,6 +198,8 @@ struct Engine::Impl {
     }
   }
   void compile(Graph& authored);
+  // Where a node sits in `nodes`; throws for one this Engine does not run.
+  std::size_t positionOf(const Node& node) const;
 
   PrepareInfo info;
   const Graph* graph = nullptr; // identity only: which graph this was compiled from
@@ -188,8 +223,9 @@ struct Engine::Impl {
   ValueSlot zeroValue;       // zeroed blob
 };
 
-// Builds the executed graph: flatten, order, wiring. It calls no node hook, so
-// a throw from here has changed nothing outside this Impl.
+// Builds the executed graph: flatten, order, delay compensation, wiring. It
+// calls no node hook but latencySamples(), so a throw from here has changed
+// nothing outside this Impl.
 void Engine::Impl::compile(Graph& authored) {
   graph = &authored;
   const std::uint32_t maxBlockFrames = info.maxBlockFrames;
@@ -221,7 +257,30 @@ void Engine::Impl::compile(Graph& authored) {
   }
   if (order.size() != n)
     throw std::invalid_argument(
-        "engine: graph has a cycle (cycles need delay compensation; not in v1)");
+        "engine: graph has a cycle (breaking one with a delay is not built)");
+
+  // --- delay compensation ---
+  // A path's latency is the sum of what the primitives on it report, read once
+  // here. A node hears every input as late as its longest path: an input whose
+  // source comes out earlier is delayed by the difference below.
+  // A path past the bound is refused at the node whose own latency takes it
+  // there, before any delay is allocated.
+  // The latency out of a node is the path's into it plus its own.
+  const auto latencyOut = [this](std::size_t i) {
+    return nodes[i].pathLatency + nodes[i].latency;
+  };
+  const std::uint64_t bound = maxPathLatency(info.sampleRate);
+  for (const std::size_t i : order) {
+    ResolvedNode& r = nodes[i];
+    for (const auto& src : r.inputs)
+      if (src) r.pathLatency = std::max(r.pathLatency, latencyOut(src->node));
+    r.latency = r.node->latencySamples();
+    if (latencyOut(i) > bound)
+      throw std::invalid_argument(
+          "engine: " + nameOf(authored, *r.node) + " makes a path latency of " +
+          std::to_string(latencyOut(i)) + " frames, past the " + std::to_string(bound) +
+          " (" + std::to_string(kMaxPathLatencySeconds) + " s) allowed at this rate");
+  }
 
   // --- allocate wiring ---
   // Silence buffer: one zeroed channel, pointer repeated up to the widest
@@ -272,34 +331,62 @@ void Engine::Impl::compile(Graph& authored) {
   // default when nothing does. Every output's storage exists by now.
   // The input port's own type decides the domain: resolution preserves type
   // equality end to end, since every hop it traced was itself type-checked.
+  // An input whose source comes out earlier than the node's longest path
+  // reads a delay of the difference instead; an unfed input needs none, since
+  // a default delayed is the same default.
   for (std::size_t i = 0; i < n; ++i) {
     auto& w = wiring[i];
     const auto ins = nodes[i].node->inputs();
     for (std::size_t p = 0; p < ins.size(); ++p) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
+      const std::uint64_t late =
+          src ? nodes[i].pathLatency - latencyOut(src->node) : 0;
+      // The node keeps the delay; the input reads what comes out of it.
+      const auto delayed = [&](auto delay) {
+        const Node& from = *nodes[src->node].node;
+        const PortId fromPort = from.outputs()[src->port].id;
+        const auto* out = &delay->out();
+        w.delays.push_back({ins[p].id, ins[p].type, &from, fromPort, std::move(delay)});
+        return out;
+      };
       switch (ins[p].type.domain) {
-        case Domain::Audio:
-          w.audioIns[p] = src ? wiring[src->node].audioOuts[src->port].get()
-                              : &silence;
-          w.audioInChannels[p] = ins[p].type.channels;
+        case Domain::Audio: {
+          const std::uint32_t channels = ins[p].type.channels;
+          const AudioStorage* fed =
+              src ? wiring[src->node].audioOuts[src->port].get() : &silence;
+          w.audioIns[p] = late == 0 ? fed
+                                    : delayed(std::make_unique<AudioDelay>(
+                                          *fed, late, channels, maxBlockFrames));
+          w.audioInChannels[p] = channels;
           break;
-        case Domain::Event:
-          w.eventIns[p] = src ? wiring[src->node].eventOuts[src->port].get()
-                              : &noEvents;
+        }
+        case Domain::Event: {
+          const EventBuffer* fed =
+              src ? wiring[src->node].eventOuts[src->port].get() : &noEvents;
+          w.eventIns[p] =
+              late == 0 ? fed : delayed(std::make_unique<EventDelay>(*fed, late));
           break;
-        case Domain::Value:
-          w.valueIns[p] = src ? wiring[src->node].valueOuts[src->port].get()
-                              : &zeroValue;
+        }
+        case Domain::Value: {
+          const ValueSlot* fed =
+              src ? wiring[src->node].valueOuts[src->port].get() : &zeroValue;
+          w.valueIns[p] =
+              late == 0 ? fed : delayed(std::make_unique<ValueDelay>(*fed, late));
           break;
+        }
       }
     }
   }
 }
 
 Engine::Engine(Graph& graph, double sampleRate, std::uint32_t maxBlockFrames)
-    : impl_(std::make_unique<Impl>()), maxBlockFrames_(maxBlockFrames) {
-  if (maxBlockFrames == 0) throw std::invalid_argument("engine: maxBlockFrames == 0");
-  impl_->info = PrepareInfo{sampleRate, maxBlockFrames};
+    : Engine(graph, PrepareInfo{sampleRate, maxBlockFrames}) {}
+
+Engine::Engine(Graph& graph, const PrepareInfo& info)
+    : impl_(std::make_unique<Impl>()), maxBlockFrames_(info.maxBlockFrames) {
+  if (info.maxBlockFrames == 0)
+    throw std::invalid_argument("engine: maxBlockFrames == 0");
+  impl_->info = info;
   impl_->compile(graph);
 
   // A node joins `running` before its prepare is attempted, so a prepare that
@@ -343,6 +430,24 @@ Engine::Engine(Graph& graph, Engine&& running)
   std::vector<char> carried(old.running.size(), 0);
   impl_->running.reserve(n);
 
+  // A delay is the same in both Engines when it is on the same input of a
+  // carried node, fed by the same output, with the same type and length; its
+  // content is taken over at the handover. One whose length or source changed
+  // starts empty, as a wire does. The running Engine's wiring is parallel to
+  // its `running`, so a carried node's position there is where its old delays
+  // are.
+  std::vector<std::pair<Delay*, Delay*>> sameDelays; // (this Engine's, running's)
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto at = was.find(impl_->nodes[i].node.get());
+    if (at == was.end()) continue;
+    for (const auto& fresh : impl_->wiring[i].delays)
+      for (const auto& running : old.wiring[at->second].delays)
+        if (running.port == fresh.port && running.type == fresh.type &&
+            running.source == fresh.source && running.sourcePort == fresh.sourcePort &&
+            running.delay->frames() == fresh.delay->frames())
+          sameDelays.emplace_back(fresh.delay.get(), running.delay.get());
+  }
+
   // New nodes first. Until the handover this Engine owes a release only to
   // these, so a throw below releases them and leaves `running` as it was.
   for (const ResolvedNode& r : impl_->nodes) {
@@ -370,6 +475,7 @@ Engine::Engine(Graph& graph, Engine&& running)
   // or release. Dropping its share is what finally destroys a removed node.
   for (std::size_t i = old.running.size(); i-- > 0;)
     if (!carried[i]) old.running[i].node->release();
+  for (const auto& [fresh, running] : sameDelays) fresh->takeOver(*running);
   old.running.clear();
   old.wiring.clear();
   old.order.clear();
@@ -379,6 +485,31 @@ Engine::Engine(Graph& graph, Engine&& running)
 }
 
 Engine::~Engine() = default;
+
+std::size_t Engine::Impl::positionOf(const Node& node) const {
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i].node.get() == &node) return i;
+  throw std::invalid_argument("engine: that node does not run in this engine");
+}
+
+std::uint64_t Engine::pathLatency(const Node& node) const {
+  return impl_->nodes[impl_->positionOf(node)].pathLatency;
+}
+
+std::uint64_t Engine::pathTail(const Node& node) const {
+  const std::size_t target = impl_->positionOf(node);
+  // In topological order every source's sum is known before its consumers'.
+  std::vector<std::uint64_t> tailInto(impl_->nodes.size(), 0);
+  for (const std::size_t i : impl_->order) {
+    for (const auto& src : impl_->nodes[i].inputs) {
+      if (!src) continue;
+      const std::uint64_t own = impl_->nodes[src->node].node->tailSamples();
+      tailInto[i] = std::max(tailInto[i], tailInto[src->node] + own);
+    }
+    if (i == target) break;
+  }
+  return tailInto[target];
+}
 
 std::string Engine::errorMessage() const {
   for (const auto& resolved : impl_->nodes) {
@@ -400,6 +531,9 @@ void Engine::process(std::uint32_t numFrames) {
   }
 
   for (std::size_t id : impl_->order) {
+    // Every source of this node has run, so its delays can take this block.
+    for (const auto& input : impl_->wiring[id].delays)
+      input.delay->run(streamTime_, numFrames);
     ProcessContext ctx;
     ctx.wiring_ = &impl_->wiring[id];
     ctx.numFrames_ = numFrames;
