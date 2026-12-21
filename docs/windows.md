@@ -112,7 +112,7 @@ The build adds:
 - `modular_plugin_window`, the [plugin windows](node-io.md#plugin-windows) both apps
   open, and `plugin_window_tests`, which opens them on a private Win32 desktop of its
   own, so nothing reaches the screen. It is labelled `desktop`, so hosted CI and
-  `-ExcludeDesktop` leave it out; it takes about half a second.
+  `-ExcludeDesktop` leave it out; it takes about a second.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:

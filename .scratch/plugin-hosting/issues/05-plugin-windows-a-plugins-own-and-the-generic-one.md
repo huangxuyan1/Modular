@@ -187,7 +187,7 @@ Window policy the ticket leaves open, for the user's review:
   the editor's tests do, so hosted CI leaves them out. On that desktop, with no text
   service, focusing a text box waits two seconds from the fifth window on (measured: the
   call was `SetFocus` on the filter box, before that `ShowWindow` with activation); the
-  test process turns its input method off, which makes the cases take half a second in
+  test process turns its input method off, which makes the cases take about a second in
   all instead of 33.
 
 ## Review
