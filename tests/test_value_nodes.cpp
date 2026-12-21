@@ -941,6 +941,38 @@ TEST_CASE("the follower re-anchors at a tempo anchor without starting, stops at 
   CHECK(follower.startFrame() == 0);
 }
 
+TEST_CASE("the follower counts the time from the anchor that started it, by frames, "
+          "through a tempo anchor, and holds it while stopped") {
+  using Kind = TransportAnchor::Kind;
+  TransportFollower follower;
+  follower.prepare(48000.0);
+  CHECK(follower.secondsAt(500) == 0.0);
+  // An anchor that says a time starts it there.
+  CHECK(follower.take({Kind::PlayFrom, 8.0, 120.0, 12.5}, 1000));
+  CHECK(follower.secondsAt(1000) == 12.5);
+  CHECK(follower.secondsAt(1000 + 24000) == 13.0);
+  // A tempo anchor changes the beats, not the time: it counts from the start.
+  CHECK_FALSE(follower.take({Kind::Tempo, 9.0, 60.0, 99.0}, 25000));
+  CHECK(follower.secondsAt(25000 + 48000) == 12.5 + 72000 / 48000.0);
+  CHECK(follower.beatAt(25000 + 48000) == doctest::Approx(10.0));
+  // A place ignored while it follows changes nothing.
+  CHECK_FALSE(follower.take({Kind::Place, 0.0, 120.0, 0.0}, 80000));
+  CHECK(follower.secondsAt(97000) == 12.5 + 96000 / 48000.0);
+  // Stopped, it holds the time it stopped at.
+  CHECK_FALSE(follower.take({Kind::Stop, 11.0, 60.0}, 97000));
+  CHECK(follower.secondsAt(200000) == 12.5 + 96000 / 48000.0);
+  // An anchor that says no time: the beat at the tempo from beat 0.
+  CHECK(follower.take({Kind::PlayFrom, 6.0, 90.0}, 300000));
+  CHECK(follower.secondsAt(300000) == 6.0 * framesPerBeat(48000.0, 90.0) / 48000.0);
+  CHECK(follower.secondsAt(300000) == doctest::Approx(4.0));
+  // A place that starts it, its time.
+  CHECK_FALSE(follower.take({Kind::Stop, 7.0, 90.0}, 310000));
+  CHECK(follower.take({Kind::Place, 3.0, 90.0, 2.25}, 320000));
+  CHECK(follower.secondsAt(320000 + 4800) == 2.35);
+  follower.prepare(48000.0);
+  CHECK(follower.secondsAt(0) == 0.0);
+}
+
 // --- the product ---------------------------------------------------------------
 
 TEST_CASE("a product steps wherever either input steps, worked out in double, and a "

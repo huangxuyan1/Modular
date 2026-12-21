@@ -387,9 +387,19 @@ moving a track's pan. How it is wired is saved; its output never is.
 _Avoid_: automation (authored and played back, where modulation is generated), CV
 
 **Modulator** (DAW):
-What makes modulation for a control: an LFO that follows the beat, an envelope follower
-on a track's own audio, or the controllers in a track's clips.
+What makes modulation for a control: an LFO that follows the beat or keeps its own
+time, an envelope follower on a track's own audio, or the controllers in a track's
+clips.
 _Avoid_: modulation source, mod
+
+**Length** (an LFO's):
+How long one cycle of an LFO takes, chosen by the user in one of two units: in beats,
+one of a musician's lengths, 1/8 to 16 beats, straight, dotted or triplet, so it stays
+on the beat through every tempo; or in milliseconds, so it keeps its own time. Its rate
+then counts cycles in each length, 1 by default. Its **phase**, 0 to 360 degrees, is
+where in the cycle the wave starts.
+_Avoid_: rate or speed for what the user chooses (a rate in cycles per beat is what a
+length replaced); period; sync and free (other instruments' words for the two units)
 
 **Controller** (DAW):
 A value a clip's MIDI sets on each channel and that holds until set again: a control
@@ -437,6 +447,15 @@ _Avoid_: session (alone), document
 The pane of the DAW's window that lists every command line the window sent with its
 reply, and takes typed commands. Its lines are a script.
 _Avoid_: log, terminal
+
+**Chain** (GUI app):
+A track's instrument and its mixer strip, in the order its sound passes through them, as
+the DAW's window draws them left to right in its Device tab; plugin effects will join
+between the two. Read from the graph, which already holds them in that order; nothing of
+it is saved.
+_Avoid_: device, device chain, rack (Modular's device is the sound card, and Device is
+only the tab's label); chain alone where a control's chain, the select and sum before its
+input, could be meant
 
 **Node warning**:
 Something a node reports about itself that the user should know and that does not stop it
