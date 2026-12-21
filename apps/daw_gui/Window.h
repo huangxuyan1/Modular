@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Arrangement.h"
+#include "ChainView.h"
 #include "ClipEdits.h"
 #include "Console.h"
 #include "FileMenu.h"
@@ -80,6 +81,8 @@ public:
   const LanesView& lanes() const { return lanes_; }
   // The modulators' rows under their tracks.
   const ModulatorsView& modulators() const { return modulators_; }
+  // The selected track's chain, in the bottom pane's Device tab.
+  const ChainView& chain() const { return chain_; }
   // The frame as last laid out, and the bottom pane's height and fold as the
   // user set them: window layout, never in the project.
   const Layout& layout() const { return layout_; }
@@ -169,6 +172,7 @@ private:
   PianoRollView piano_;
   LanesView lanes_;
   ModulatorsView modulators_;
+  ChainView chain_;
   // The frame, the bottom pane's size as the user dragged or folded it, and
   // where on the splitter a drag of it took hold.
   Layout layout_;
