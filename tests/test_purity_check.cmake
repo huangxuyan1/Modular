@@ -25,7 +25,8 @@ endfunction()
 
 foreach(layer kernel workspace/src)
   # Every word of the list, alone and inside identifiers.
-  foreach(word midi sysex velocity tempo note clip track synth chord pitch transcript)
+  foreach(word midi sysex velocity tempo note clip track synth chord pitch transcript
+               plugin vst vst3 clap steinberg)
     expect_check(${layer} "int ${word} = 0;" fails)
   endforeach()
   expect_check(${layer} "class MidiBlock {};" fails)
@@ -37,11 +38,17 @@ foreach(layer kernel workspace/src)
   expect_check(${layer} "int channel2Clip = 0;" fails)
   expect_check(${layer} "auto s = \"Tempo\";" fails)
   expect_check(${layer} "auto s = \"\\ntrack\\tclip\";" fails)
+  # The plugin words: a format's name with its digit is still that name.
+  expect_check(${layer} "class Vst3Module {};" fails)
+  expect_check(${layer} "int clapHost = 0;" fails)
+  expect_check(${layer} "int plugins = 0;" fails)
+  expect_check(${layer} "auto s = \"Steinberg\";" fails)
 
   # A word that only contains one of them is not that word.
   expect_check(${layer} "auto s = \"temporary file\";" passes)
   expect_check(${layer} "int notebook = 0, cliply = 0, trackless = 0;" passes)
   expect_check(${layer} "int synthesis = 0, pitchfork = 0;" passes)
+  expect_check(${layer} "int clapper = 0, pluggable = 0, vstack = 0;" passes)
 
   # Comments are stripped before matching.
   expect_check(${layer} "int a = 0; // a track's clip" passes)
