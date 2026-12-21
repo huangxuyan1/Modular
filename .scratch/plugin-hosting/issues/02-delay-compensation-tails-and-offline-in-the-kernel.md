@@ -200,20 +200,40 @@ public seam with plain test nodes.
   - The bound is checked on the path out of every node.
   - A rate of 0 has a bound of 0.
 
-**Checks.** On the final tree (`902dde3`, `origin/main` still at `0d4d2ea`):
+**CI's `web` job, first run.** `web_smoke` failed its memory check: "rendering a clip
+again and again does not grow the module memory". It requires the heap in use after each
+of 21 renders to stay within 8 bytes. It ranged from 346400 to 346416 bytes, where `main`
+holds 346400 after every render. Nothing of the change outlives a render: the web
+instrument builds an Engine per render, and its graph needs no delay. The cause was the
+compile's two new per-node vectors of latencies, one freed with the compile and one with
+the Engine. They left small free chunks where later allocations that outlive the render
+landed, with remainders the allocator cannot split. The latencies now live on the
+resolved nodes the compile already allocates, so a compile that needs no delay allocates
+nothing new for compensation. Locally, with emsdk 6.0.13 and the `web` preset, the heap
+after each of 21 renders is 346400 bytes on `main`, varied 346400–346416 before the fix,
+and is 346400 after it.
+
+**Checks.** On the final tree, with `origin/main` at `63e2c57` (automation 23, PR 125)
+merged in:
 
 - `scripts/build_windows.ps1` in Debug built every target and ran 40 of 40 tests, the
   `desktop` ones included. That covers the milestone, grouped and nested renders and
-  ADR-0011's carry-over (`kernel_tests`, 78 cases), the node, mixer, value and
-  modulator suites, the DAW's and the window's suites, the web render core's golden
-  clips and both purity tests.
+  ADR-0011's carry-over (`kernel_tests`, 78 cases, 16733 assertions), the node, mixer,
+  value and modulator suites, the DAW's and the window's suites, the web render core's
+  golden clips and both purity tests.
 - `delay_compensation_tests`: 14 cases, 296 assertions.
-- In Release: `kernel_tests` (78 cases) and `delay_compensation_tests` (14 cases) pass.
+- Before the merge, in Release: `kernel_tests` and `delay_compensation_tests` pass.
+- The `web` preset, built locally with emsdk 6.0.13 for every target: under Node, 22 of
+  34 tests pass, `kernel_tests`, `delay_compensation_tests`, `web_core_tests` and
+  `web_smoke` among them.
+  - The 12 that fail are `authoring_tests` and eleven DAW suites. They fail on this
+    Windows host only, because Node joins a Windows drive path as a relative one, so a
+    test's files are not found.
+  - CI's `web` job, on Linux, passed every one of them on this branch before the fix.
 - Also passing: `check_docs.py`, `git diff --check`,
   `check_line_length.py origin/main HEAD` and `check_public_content.py origin/main
   HEAD`.
 
-**Not run here.** The `web` build and its Node run, which CI's `web` job does; no clang
-or Emscripten is installed on this machine. Release in full, which CI's build job runs;
-only the focused tests ran in Release here. Nothing was listened to: no plugin is
-involved, and the claim's sound tests come with later tickets.
+**Not run here.** The `web` suite's 12 file-using tests, on a Linux host, which CI's
+`web` job runs. Release in full, which CI's build job runs. Nothing was listened to:
+no plugin is involved, and the claim's sound tests come with later tickets.
