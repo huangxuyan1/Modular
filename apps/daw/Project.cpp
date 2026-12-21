@@ -219,21 +219,6 @@ InstrumentTemplate soundFontInstrument(std::filesystem::path file,
   };
 }
 
-InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
-                                       std::uint16_t bank, std::uint16_t program,
-                                       float gain) {
-  return [file = std::move(file), font = std::move(font), bank, program,
-          gain](Graph& track) {
-    return soundFontWrapper(
-        track,
-        [&](SoundFontNode& sound) {
-          sound.loadLinked(file, font);
-          sound.setPreset(bank, program);
-        },
-        gain);
-  };
-}
-
 NodeId makeTrack(Workspace& project, const std::string& name,
                  const InstrumentTemplate& instrument) {
   return insertTrack(project, buildTrack(project, name, instrument));

@@ -71,12 +71,6 @@ using InstrumentTemplate = std::function<InstrumentPorts(Graph& track)>;
 InstrumentTemplate soundFontInstrument(std::filesystem::path file,
                                        std::span<const std::uint8_t> bytes,
                                        std::uint16_t bank, std::uint16_t program);
-// The same from a file already parsed, which the instrument shares rather
-// than parses again, with its level stage at `gain`: what an audition,
-// rendered at every key at its track's gain, needs.
-InstrumentTemplate soundFontInstrument(std::filesystem::path file, nodes::SoundFont font,
-                                       std::uint16_t bank, std::uint16_t program,
-                                       float gain);
 
 // Adds a track named `name` holding the instrument the template builds and a
 // mixer strip after it (Mixer.h), after every numbered track in the order.
