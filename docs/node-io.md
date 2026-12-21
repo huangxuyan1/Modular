@@ -1257,9 +1257,10 @@ control's modulation through a [product](#value-nodes) with a depth
 
 ## PluginNode
 
-Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
-node") for the end state: later tickets add the plugin list a project's plugins are
-found in, the saved form, a plugin's own window, the tail and offline mode.
+Status: plugin-hosting tickets 01 and 05 (its [windows](#plugin-windows)). See
+`.scratch/plugin-hosting/spec.md` ("The plugin node") for the end state: later tickets
+add the plugin list a project's plugins are found in, the saved form, the tail and
+offline mode.
 
 Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
 with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
@@ -1290,11 +1291,13 @@ or load.
 | `setParam(id, value)` / `setValues()` | Edit-only: sets a param, clamped, and keeps the value; see Params |
 | `addParamInput(id)` / `paramInput(id)` / `paramOf(port)` / `paramInputs()` | Edit-only: a `value<float>` input for a param, named by it, after the others; `graph.removePort()` removes one |
 | `lastTouched()` / `bypassParam()` | The param the plugin's own window touched last, and the plugin's bypass param |
-| `onEdit(handler)` | Each edit the plugin's own window makes: a param's begin, values and end, and "changed" for a change that is no param |
+| `onEdit(handler)` | Each edit the plugin's own window makes, and each `edit()`: a param's begin, values and end, and "changed" for a change that is no param |
+| `edit(edit)` | An edit made in a window an app draws for the plugin, the generic one: taken as the plugin's own window's edits are (see [Plugin windows](#plugin-windows)). Throws for a param it lacks, a value that is no number, and while missing |
 | `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
 | `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
 | `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
-| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
+| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none, and `std::runtime_error` when it has one that would not open, saying why. Close it before the node goes; [Plugin windows](#plugin-windows) wrap it |
+| `thread()` | The thread that made the node, and so its plugin |
 | `warnings()` | Why it is missing or silent: see Missing and failing |
 
 **Ports.** An instrument has `midi`, its seven control inputs, then its param inputs,
@@ -1372,12 +1375,84 @@ Expression Synth is not.
 **The fixture plugins** are Modular's own, built from the fetched SDK into the build
 folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
 Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
-the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
-a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
+the seven controls, with a minimal window of its own; Test Delay, an effect delaying by
+37 frames; Test Gain, with a gain, a bypass and a side-chain; Test Mono, with mono buses
+only; Test Knobs, passing its input through, with 1,800 params; and Not a plugin. Fixture.h
 gives each bundle hooks a test calls in place of a person at the plugin's own window.
 `plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
 64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
 `.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
+
+## Plugin windows
+
+Status: plugin-hosting ticket 05. The DAW's window and the graph editor open them in
+later tickets of `.scratch/plugin-hosting/`; until then only code and tests do.
+
+Include `modular/nodes/PluginWindow.h` and link `modular_plugin_window`, built with
+`MODULAR_VST3` and so on Windows alone: the windows are plain Win32
+(`nodes/src/PluginWindowWin32.cpp`), so both apps use them whatever draws their own.
+A plugin window is a floating window of its own for one [plugin node](#pluginnode),
+holding the plugin's own interface or the *generic window*: a slider per automatable
+param under a box that filters them by name.
+
+| Surface | Behavior |
+| --- | --- |
+| `PluginWindow(node, kind, title)` | Opens and shows a window for the node's plugin, titled `title` or else the plugin's name: `kOwn` the plugin's own, `kGeneric` the generic one. Throws on another thread than the node's, while the node is missing (`plugin window: Synth (Vendor 1.2) is missing`) and while it has a window open (`plugin window: Synth has a window open already`) |
+| `kind()` / `notice()` | Which window opened, and why the plugin's own did not: `Test Gain has no window of its own`, or `Synth's own window would not open: it refused the window it was given` |
+| `isOpen()` / `handle()` / `close()` | Open until `close()`, a person at its close box or its destruction closes it; its HWND while open |
+| `rows()` | The generic window's sliders after the filter: each param's id, name, value and the plugin's own text for it |
+| `sliderArea(id)` | Where a param's slider lies in the list while its row is in view: a press at x gives the value (x - left) / (right - 1 - left), clamped |
+| `kFilterBox` / `kParamList` | The generic window's filter box and list, as a person finds them: child control ids of `handle()` |
+
+**One per plugin, on its thread.** A node has one window at a time; once it is closed,
+another may open. A window is made, used and destroyed on the thread that made its
+node, which pumps its messages with `pumpPluginMessages()`, and goes before the node.
+It is a top-level window with no owner: a window owned across threads joins the two
+threads' input, so a plugin window owned by the DAW's window would freeze that window
+while a command runs (the spec's R2 Q7). An app that opens one on its own window's
+thread may give it an owner through `handle()`.
+
+**The plugin's own window.** The plugin draws in the window, which is sized as the
+plugin says. When the plugin asks for another size, the window takes it. When the
+plugin says it can be resized, a person may drag the window's edge: the plugin takes
+that size or the nearest it allows (VST3's `checkSizeConstraint`), and the window fits
+what it took. Closing the window removes the plugin's view first and leaves the plugin
+loaded and as it was.
+
+**Asking for the plugin's own window** gets the generic window in its place, with a
+notice above its filter box that names the plugin, when the plugin has none or its own
+will not open (one that draws in no Windows window, or refuses the window it is given).
+
+**The generic window.** A row per automatable param in the plugin's order: its name, its
+slider and the plugin's own text for its value (`-6.0 dB`). A param is listed when its
+name holds each word typed in the filter box, case aside: `osc 2 lev` finds
+`Osc 2 Level`. The list draws only the rows in view, so 1,800 params cost the same three
+child windows as two. It scrolls by its scroll bar, the wheel (three rows a notch) and
+the arrow, Page Up, Page Down, Home and End keys. Ten times a second it reads the params
+afresh, as after a restart, and draws again when a value it shows was changed elsewhere,
+by a command or the plugin itself.
+
+A press on a slider begins its param's edit and moves the param to where it was
+pressed; each move while pressed moves it again when that changes the value, even off
+the row; the release ends the edit. So a drag is one begin, its values and one end, as
+a knob in a plugin's own window is. Closing a window mid-drag ends the edit.
+
+**Edits.** Whichever window makes them, a person's edits reach the node's `onEdit()`
+handler, in order, on the node's thread: a param's begin, its values and its end, and
+"changed" for a change that is no param (VST3's dirty flag), so that an app turns them
+into what it keeps, such as command lines. The generic window's go through
+`PluginNode::edit()`, which the plugin takes as it takes a knob of its own: in its
+controls at once and its processor at its next block, the param becoming the last
+touched, with `setValues()` left as it is.
+
+**Nothing saved.** Neither window is part of a project: opening or closing one changes
+neither the plugin's state nor its node.
+
+**Tests.** `plugin_window_tests` opens Test Synth's own window (laid out in
+`tests/fixtures/plugins/TestSynth.cpp`), the generic windows of Test Gain, Test Synth and
+Test Knobs, and Test Synth's own refusing to open, on a private desktop, and acts as a
+person does: by messages to the windows a person would press, drag, type into or
+scroll. See [windows.md](windows.md#vst3-plugin-hosting).
 
 ## MainOutputNode
 

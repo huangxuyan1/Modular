@@ -131,6 +131,7 @@ struct PluginWindow::Impl {
 
   // The generic window.
   HWND noticeLabel = nullptr, filterLabel = nullptr, filterBox = nullptr, list = nullptr;
+  bool read = false;                 // params has been read once
   std::vector<PluginParam> params;   // the automatable ones, in the plugin's order
   std::vector<std::wstring> names;   // each param's name, folded
   std::vector<std::size_t> listed;   // indices into params that pass the filter
@@ -300,9 +301,10 @@ struct PluginWindow::Impl {
     const auto same = [](const PluginParam& a, const PluginParam& b) {
       return a.id == b.id && a.name == b.name;
     };
-    if (now.size() == params.size() &&
-        std::equal(now.begin(), now.end(), params.begin(), same) && !names.empty())
+    if (read && now.size() == params.size() &&
+        std::equal(now.begin(), now.end(), params.begin(), same))
       return;
+    read = true;
     params = std::move(now);
     names.clear();
     for (const auto& param : params) names.push_back(folded(wide(param.name)));
@@ -518,18 +520,24 @@ struct PluginWindow::Impl {
       }
   }
 
+  // On a screen of another scale the generic window takes the size Windows suggests;
+  // a plugin's own keeps the plugin's size, which only the plugin changes.
   void dpiChanged(UINT now, const RECT& suggested) {
     dpi = now;
-    if (kind == Kind::kGeneric) {
-      makeFont();
-      applyFont();
-    }
     sizing = true;
     SetWindowPos(frame, nullptr, suggested.left, suggested.top,
                  suggested.right - suggested.left, suggested.bottom - suggested.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     sizing = false;
-    if (kind == Kind::kGeneric) layout();
+    if (own) {
+      const auto size = own->size();
+      if (size.width > 0 && size.height > 0)
+        setClientSize(static_cast<int>(size.width), static_cast<int>(size.height));
+      return;
+    }
+    makeFont();
+    applyFont();
+    layout();
   }
 
   // A person dragged the frame of a resizable own window: the plugin takes the size, or
