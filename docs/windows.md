@@ -111,7 +111,7 @@ The build adds:
 - the scan's own fixtures, Crashes on scan and Hangs on scan, apart under
   `build/windows/tests/fixtures/plugins/scan/<config>/`;
 - `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run.
-  `plugin_list_tests` takes about 15 s, 10 of them waiting out Hangs on scan.
+  `plugin_list_tests` takes about 11 s, 10 of them waiting out Hangs on scan.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:
