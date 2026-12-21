@@ -180,3 +180,75 @@ below is the ticket's, for the user's review.
   status in four places: `bounce` halts the Engine, a seek tells the play loop while
   stopped too, the view reads the playhead heard after Stop, and each command ends by
   starting the Engine if the device is open.
+
+## Delivery record
+
+**Built.** Branch `claude/plugin-06-engine-stopped-8d8a7b`, from PR 129's branch
+(`claude/plugin-02-kernel-pdc`) with `origin/main` merged in, and both merged again as
+they moved (PR 129's web heap fix; automation 21, PR 126).
+
+- *The node.* `nodes/include/modular/nodes/LiveEventNode.h` (new, header-only):
+  `send(payload, after)`, `flush()`, `pending()`; its queue cleared at `prepare()`.
+  Codec `modular.live-events/1` in `PrimitivePersistence.{h,cpp}`.
+- *The track.* `Project.{h,cpp}`: the live-notes source last in `buildTrack`,
+  `liveNotesOf`, `ensureLiveNotes`; the soundfont template only `renderKey` used is
+  gone. `ProjectFile.cpp` saves the node.
+- *The play loop.* `Playback.{h,cpp}`: the Engine (`Run`) lives from `wake()`/`start()`
+  or `runIfOpen()` to `halt()`; Stop halts the timer only; the device closes, off, once
+  quiet; `heard()` reads the beats each block began and ended at, less the queue and the
+  path latency; `follow()` runs stopped too and releases the keys live notes taken away
+  still hold.
+- *The keys.* `Audition.{h,cpp}`: `auditionKey` flushes and sends through the live notes.
+- *The session.* `Session.{h,cpp}`: `audition` wakes the Engine, gives an older project
+  its live notes in its own batch, and sends the key; `bounce` and (in
+  `ProjectCommands.cpp`) `new` and `open` halt the Engine just before they act; a seek
+  tells the play loop stopped too; the view reads the playhead heard after Stop; each
+  command ends with `runIfOpen`.
+- *Docs.* `docs/daw.md`, `docs/node-io.md`, `docs/daw-gui.md`, `CONTEXT.md` (Live notes),
+  and a dated line in daw-gui ticket 24.
+- *Tests.* `tests/test_daw_playback.cpp` (`daw_playback_tests`, 9 cases) and
+  `tests/test_live_event_node.cpp` (`live_event_node_tests`, 5 cases), new;
+  `tests/test_daw_session.cpp` (the play, stop and audition cases rewritten for the
+  Engine running stopped; clip ids; the merge's extra input), `test_daw_rules.cpp`,
+  `test_daw_controllers.cpp`, `test_daw_mixer.cpp`.
+
+**Red and green.** The code came first here and the ticket's tests after it, so most
+were never seen red against the old code; that is a departure from test-first, recorded
+as such. To check that the proofs can fail, three behaviours were broken on purpose and
+the proofs run: with no latency in the playhead, with Stop releasing the Engine as before,
+and with a new key not releasing the held one, five of the then eleven cases failed (the
+tail at Stop, Play after Stop, the new key, the playhead, the halts), and all passed
+once the code was put back. The old session tests went red where they pinned the old
+behaviour (Stop dropping the queue, nothing made while stopped, the private audition),
+and were rewritten to the new one. Among the review's fixes, the older-project test
+uses the saved fixture and fails if an `undo` of the first audition leaves its key
+sounding.
+
+**Review** (`/code-review` over `git diff a81af6c..HEAD`, the ticket's own commits, two
+independent reviewers). The findings and what was done are in the PR description:
+four bugs fixed, the Engine started whenever the device is open, the halt moved to
+just before `new`, `open` and `bounce` act so one that fails halts nothing, every sound test at the six block sizes but one, the node
+tests moved to a node target, dead code removed, and the older project from its fixture.
+Recorded rather than changed: copied test helpers, the repeated -80 dBFS constant, the
+`status`-level latency check left to ticket 08, and the refusal that depends on whether
+an Engine runs (above, "For later tickets").
+
+**Checks.** On the final code (`b966208`, `origin/main` at `cd822bb`, PR 129's branch at
+`caa1863`, both merged in):
+
+- `scripts/build_windows.ps1` in Debug built every target and ran 42 of 42 tests, the
+  `desktop` ones included: among them `daw_tests` (115 cases), `daw_playback_tests`
+  (9 cases), `live_event_node_tests` (5 cases), the mixer, controls, lanes, modulators,
+  tempo lane, automation demo, transport, CLI and both window suites, the kernel and
+  delay compensation, and both purity tests.
+- In Release: `live_event_node_tests` (5 cases, 85 assertions), `daw_playback_tests`
+  (9 cases, 280710 assertions), `daw_mixer_tests` (30 cases) and `daw_tests` (115
+  cases) pass.
+- Also passing: `check_docs.py`, `git diff --check`, `check_line_length.py origin/main
+  HEAD` and `check_public_content.py origin/main HEAD`.
+
+**Not run here.** The `web` build and its Node run, which CI's `web` job does: no clang
+or Emscripten here. The new tests use stepped devices only, so they need no threads.
+Release in full, which CI runs. Nothing was listened to: the Windows device's real
+queue (about 100 ms) and how Stop now sounds by hand are the user's to try, and the
+playhead's lag is checked through `Playback`, not through `status` with a latent node.
