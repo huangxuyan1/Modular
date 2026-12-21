@@ -6,6 +6,8 @@
 #include <cctype>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -16,6 +18,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include <knownfolders.h>
+#include <shlobj.h>
+#include <wchar.h>
 
 #include "base/source/fbuffer.h"
 #include "pluginterfaces/base/funknownimpl.h"
@@ -32,6 +38,7 @@
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "public.sdk/source/vst/vstpresetfile.h"
 
@@ -157,9 +164,24 @@ bool hasWord(std::string_view list, std::string_view word) {
   return false;
 }
 
+// What the bundle's moduleinfo.json, where VST3 lists a bundle's classes, says each
+// class replaces; nothing when it has no such file, or one that will not parse.
+Steinberg::ModuleInfo::CompatibilityList compatibilityOf(
+    const std::filesystem::path& bundle) {
+  std::error_code ec;
+  const auto file = bundle / "Contents" / "Resources" / "moduleinfo.json";
+  if (!std::filesystem::is_regular_file(file, ec)) return {};
+  std::ifstream in(file, std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(in), {}};
+  const auto info = Steinberg::ModuleInfoLib::parseJson(text, nullptr);
+  return info ? info->compatibility : Steinberg::ModuleInfo::CompatibilityList{};
+}
+
 // Every audio processor class the factory lists, as this format describes a class.
 std::vector<std::pair<Steinberg::PClassInfo2, PluginClass>> classesOf(
-    Steinberg::IPluginFactory& factory, const std::string& bundle) {
+    Steinberg::IPluginFactory& factory, const std::filesystem::path& path) {
+  const std::string bundle = utf8(path.filename());
+  const auto compatibility = compatibilityOf(path);
   Steinberg::PFactoryInfo info{};
   factory.getFactoryInfo(&info);
   const std::string factoryVendor = info.vendor;
@@ -186,6 +208,10 @@ std::vector<std::pair<Steinberg::PClassInfo2, PluginClass>> classesOf(
                            entry.version};
     described.kind = hasWord(entry.subCategories, "Instrument") ? PluginKind::kInstrument
                                                                 : PluginKind::kEffect;
+    for (const auto& replacing : compatibility)
+      if (sameId(replacing.newCID, described.reference.classId))
+        described.replaces.insert(described.replaces.end(), replacing.oldCID.begin(),
+                                  replacing.oldCID.end());
     found.emplace_back(entry, std::move(described));
   }
   return found;
@@ -396,7 +422,7 @@ public:
         handler_(Steinberg::owned(new Handler(host))) {
     const std::string bundle = utf8(bundlePath(given).filename());
     bool found = false;
-    for (auto& [entry, described] : classesOf(library_->factory(), bundle))
+    for (auto& [entry, described] : classesOf(library_->factory(), bundlePath(given)))
       if (sameId(described.reference.classId, classId)) {
         std::memcpy(cid_, entry.cid, sizeof cid_);
         class_ = std::move(described);
@@ -607,18 +633,29 @@ public:
 
   std::uint64_t dropped() const noexcept override { return dropped_; }
 
+  // VST3 tells no more than this: the controls make a view of the plugin's own window
+  // to ask, which is put away unopened.
+  bool hasOwnWindow() override { return ownView() != nullptr; }
+
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) override {
-    IPtr<Steinberg::IPlugView> view =
-        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
-    if (!view ||
-        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
-      return nullptr;
+    IPtr<Steinberg::IPlugView> view = ownView();
+    if (!view) return nullptr;
     auto window = std::make_unique<OwnWindow>(std::move(view), library_);
     if (!parent || !window->attach(parent)) return nullptr;
     return window;
   }
 
 private:
+  // A view of the plugin's own window that opens in a Windows window, if it has one.
+  IPtr<Steinberg::IPlugView> ownView() {
+    IPtr<Steinberg::IPlugView> view =
+        Steinberg::owned(controller_->createView(sv::ViewType::kEditor));
+    if (!view ||
+        view->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue)
+      return nullptr;
+    return view;
+  }
+
   static constexpr std::size_t kReservedQueues = 16;
 
   bool isMain(sv::BusDirection direction, int32 index) {
@@ -789,11 +826,31 @@ class Vst3 final : public PluginFormat {
 public:
   std::string_view name() const override { return "VST3"; }
 
+  // The folders VST3 names for 64-bit plugins on Windows, as its SDK's own host
+  // searches them: the user's Programs\Common\VST3, then Common Files\VST3. Not the
+  // host's own VST3 folder, since Modular installs no plugin of its own.
+  std::vector<std::filesystem::path> folders() const override {
+    const KNOWNFOLDERID* const known[] = {&FOLDERID_UserProgramFilesCommon,
+                                          &FOLDERID_ProgramFilesCommon};
+    std::vector<std::filesystem::path> found;
+    for (const auto* id : known) {
+      PWSTR folder = nullptr;
+      if (SUCCEEDED(SHGetKnownFolderPath(*id, KF_FLAG_DONT_VERIFY, nullptr, &folder)))
+        found.push_back(std::filesystem::path(folder) / "VST3");
+      CoTaskMemFree(folder);
+    }
+    return found;
+  }
+
+  // A file or a folder named Name.vst3, as VST3 lays a bundle out either way.
+  bool isBundle(const std::filesystem::path& path) const override {
+    return _wcsicmp(path.extension().c_str(), L".vst3") == 0;
+  }
+
   std::vector<PluginClass> classes(const std::filesystem::path& bundle) const override {
     Library library(bundle);
     std::vector<PluginClass> found;
-    for (auto& [entry, described] :
-         classesOf(library.factory(), utf8(bundlePath(bundle).filename())))
+    for (auto& [entry, described] : classesOf(library.factory(), bundlePath(bundle)))
       found.push_back(std::move(described));
     return found;
   }

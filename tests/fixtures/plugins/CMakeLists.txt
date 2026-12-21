@@ -8,9 +8,12 @@
 #                    seven instrument controls through its MIDI mapping
 #   TestDelay.vst3   Test Delay: an effect delaying its input by the 37 frames it
 #                    reports, with a 480-frame tail and a param that changes both
-#   TestGain.vst3    Test Gain: an effect with a gain, a bypass and a side-chain input
+#   TestGain.vst3    Test Gain: an effect with a gain, a bypass and a side-chain input,
+#                    whose moduleinfo.json names an older id it replaces
 #   TestMono.vst3    Test Mono: an effect with mono buses only
 #   NotAPlugin.vst3  a DLL that exports nothing
+#
+# The scan's own fixtures, Crashes on scan and Hangs on scan, are built apart: below.
 
 set(S "${MODULAR_PLUGIN_SDK}")
 set(MODULAR_PLUGIN_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
@@ -50,5 +53,34 @@ set_target_properties(NotAPlugin PROPERTIES SUFFIX ".vst3"
   LIBRARY_OUTPUT_DIRECTORY
     "${MODULAR_PLUGIN_FIXTURES}/NotAPlugin.vst3/Contents/x86_64-win")
 add_dependencies(modular_plugin_fixtures NotAPlugin)
+
+# Test Gain's moduleinfo.json, where a VST3 bundle lists its classes, says Test Gain
+# replaces the class id an older Test Gain had, as the plugin list reads it.
+set(moduleinfo
+  "${MODULAR_PLUGIN_FIXTURES}/TestGain.vst3/Contents/Resources/moduleinfo.json")
+add_custom_command(OUTPUT "${moduleinfo}"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+    "${CMAKE_CURRENT_SOURCE_DIR}/TestGain.moduleinfo.json" "${moduleinfo}"
+  DEPENDS TestGain.moduleinfo.json)
+add_custom_target(modular_plugin_fixture_moduleinfo DEPENDS "${moduleinfo}")
+add_dependencies(modular_plugin_fixtures modular_plugin_fixture_moduleinfo)
+unset(moduleinfo)
+
+# Bundles only the plugin list's scan opens, in its helper's process, built apart under
+# MODULAR_PLUGIN_SCAN_FIXTURES, where nothing that loads each bundle of
+# MODULAR_PLUGIN_FIXTURES in its own process (tests/PluginFixtures.h) meets them:
+#
+#   CrashesOnScan.vst3  Crashes on scan: its plugin factory crashes whoever asks
+#   HangsOnScan.vst3    Hangs on scan: its plugin factory never returns
+set(MODULAR_PLUGIN_SCAN_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/scan/$<CONFIG>")
+set(MODULAR_PLUGIN_SCAN_FIXTURES "${MODULAR_PLUGIN_SCAN_FIXTURES}" PARENT_SCOPE)
+add_custom_target(modular_plugin_scan_fixtures)
+foreach(fixture CrashesOnScan HangsOnScan)
+  add_library(${fixture} MODULE ${fixture}.cpp)
+  set_target_properties(${fixture} PROPERTIES SUFFIX ".vst3"
+    LIBRARY_OUTPUT_DIRECTORY
+      "${MODULAR_PLUGIN_SCAN_FIXTURES}/${fixture}.vst3/Contents/x86_64-win")
+  add_dependencies(modular_plugin_scan_fixtures ${fixture})
+endforeach()
 
 unset(S)

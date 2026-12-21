@@ -1312,8 +1312,9 @@ control's modulation through a [product](#value-nodes) with a depth
 ## PluginNode
 
 Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
-node") for the end state: later tickets add the plugin list a project's plugins are
-found in, the saved form, a plugin's own window, the tail and offline mode.
+node") for the end state: ticket 03 added [the plugin list](#the-plugin-list) a
+project's plugins are found in; later tickets add the saved form, a plugin's own window,
+the tail and offline mode.
 
 Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
 with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
@@ -1432,6 +1433,99 @@ gives each bundle hooks a test calls in place of a person at the plugin's own wi
 `plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
 64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
 `.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
+
+## The plugin list
+
+Status: plugin-hosting ticket 03
+(`.scratch/plugin-hosting/issues/03-the-plugin-list-and-its-scan.md`). No app keeps one
+yet: the DAW's `plugins` commands (ticket 07) and the windows' panels (tickets 12 and
+13) read it.
+
+Include `modular/nodes/PluginList.h` and link `modular_plugin_list`, which the build has
+with `MODULAR_VST3` on. The list is every plugin class installed on this machine, found
+by a scan and kept in a file outside any project that every app shares, and it is the
+resolver an app hands a [plugin node](#pluginnode). It is portable C++: only the formats
+behind the seam load bundles, and running the helper has a Windows branch and a POSIX
+one, which no build compiles yet.
+
+| Surface | Behavior |
+| --- | --- |
+| `pluginPlaces()` | Where the list looks and keeps itself: each format's standard folders, in the formats' order, and `plugin-list.txt` in a `Modular` folder of the user's local application data folder (`%LOCALAPPDATA%` on Windows), unless the two variables below say otherwise |
+| `PluginList(places, helper)` | Reads the list kept in the places' file, if there is one. `helper` is the `plugin_scan` program, which the apps ship beside them |
+| `scan()` | What a start does: scans each bundle new or changed since its last scan, skipped or not, keeps what it knew of the rest, forgets those no longer there, writes the file and returns the bundles it scanned |
+| `rescan()` | Scans every bundle again, those skipped included |
+| `entries()` | Each class listed: its reference (format, class id, bundle name, name, vendor, version), its kind, the ids it replaces, its bundle's path on this machine and whether it has a window of its own |
+| `skipped()` | Each bundle, or class of one, the scan could not list, with why |
+| `find(reference)` | The resolver's answer: see Finding a class |
+| `named(name, vendor, format)` | The class a command line names: see Finding a class |
+
+**Bundles.** The list searches its folders and their subfolders, eight deep, for what a
+format calls its bundle, by name alone: VST3's are files or folders named `Name.vst3`,
+which are not searched further. VST3's folders are the user's own,
+`%LOCALAPPDATA%\Programs\Common\VST3`, then the shared `Common Files\VST3` under
+Program Files, as the SDK's own host searches them, and no other (the spec's R2 Q11).
+Bundles are listed folder by folder, each folder's in the order of their paths.
+
+**The scan.** Each bundle is scanned by one run of the helper, `plugin_scan <format>
+<bundle> <out>`, in a process of its own with no window: it lists the bundle's classes,
+loads each to ask whether it has a window of its own, and writes what it found to
+`<out>`. That runs the plugin's own code, so a plugin that crashes or hangs takes only
+the helper with it. A run that crashes, fails or runs past 10 s (`kPluginScanLimit`)
+leaves its bundle skipped with its reason: `Synth.vst3 crashed its scan (exception
+0xC0000005)`, `Synth.vst3 failed its scan (exit code 3)`, `Synth.vst3 took longer than
+10 s to scan`, or the format's own (`NotAPlugin.vst3 is not a plugin: it has no plugin
+factory`). A class that will not load is skipped by itself (`Synth would not load: it
+would not initialize`) and the bundle's others are listed. A helper that will not start
+throws and changes nothing; a file that cannot be written throws after the scan.
+
+**What changed.** A bundle's signature is a digest of each of its files' modified time
+and place in it, and their sizes together, each read from the file itself: Windows'
+folder listings can lag until a file is next opened, as a scan opens a plugin's library.
+A file put back with an older time counts as a change, as an installer may put one. A
+start scans a bundle whose signature differs from its last scan's, so a plugin
+installed, updated or replaced is scanned, and a skipped bundle stays skipped until it
+changes or a rescan.
+
+**Its file.** Text, a header line and then each bundle's line followed by what its scan
+found, fields separated by tabs, with a tab, a line end or a backslash in a field
+escaped as `\t`, `\n`, `\r` or `\\`, and paths written with `/` (the tabs shown here as
+spaces):
+
+```text
+modular.plugin-list/1
+bundle  VST3  C:/Program Files/Common Files/VST3/Synth.vst3  134420590955418018  6539776
+class   VST3  <class id>  Synth.vst3  Synth  Vendor  1.2  instrument  window  <old id>…
+skipped <reason>
+```
+
+The helper writes the same `class` and `skipped` lines, then `end`. The list is written
+beside its file and moved into place, so it is never half written. It only saves
+scanning again: a file that is no such list is read as an empty one, which the next
+scan rewrites. No project names it or anything in it (ADR-0013).
+
+**Finding a class.** `find()` answers a saved reference, within its format: the class
+with its class id, compared in either case, else the first class listing that id among
+those it replaces, which VST3 reads from the `Compatibility` of the bundle's
+`Contents/Resources/moduleinfo.json`. Of two bundles holding one class, the first listed
+is found, so the user's own folder comes before the shared one. A format this build
+lacks finds nothing. `named()` matches a name exactly, a vendor and a format narrowing
+it: plugins of one name by two vendors with no vendor given throw `plugin list: plugins
+by more than one vendor are named Echo (Acme, Beta): name the vendor`; with no format,
+the first format in the fixed order (`pluginFormats()`, VST3 first) that has the plugin,
+so a line keeps its meaning when a format is added (the spec's R4 Q16).
+
+**Two variables, for tests and scripts only.** `MODULAR_PLUGIN_FOLDERS` replaces the
+folders searched (separated as in `PATH`: `;` on Windows, `:` elsewhere) and
+`MODULAR_PLUGIN_LIST` the list's file, so a test never scans or writes the user's own.
+Set to nothing, each counts as unset. They are not a setting for musicians: Modular
+reads the standard folders only.
+
+**Tests.** `plugin_list_tests` copies the fixture bundles into a folder of its own and
+runs the real helper over them. Two fixtures are the scan's own: Crashes on scan
+(`CrashesOnScan.vst3`, whose plugin factory crashes whoever asks for it) and Hangs on
+scan (`HangsOnScan.vst3`, whose factory never returns), built apart under
+`MODULAR_PLUGIN_SCAN_FIXTURES` so nothing that loads bundles in its own process meets
+them. Test Gain's `moduleinfo.json` says it replaces the id an older Test Gain had.
 
 ## MainOutputNode
 

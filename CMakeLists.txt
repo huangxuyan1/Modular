@@ -734,4 +734,23 @@ if(MODULAR_VST3)
     MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
   add_dependencies(plugin_node_tests modular_plugin_fixtures)
   add_test(NAME plugin_node_tests COMMAND plugin_node_tests)
+
+  # The plugin list (docs/node-io.md#the-plugin-list) and plugin_scan, the helper it
+  # runs once per bundle; the apps that keep a list ship the helper beside them. Its
+  # test runs the real helper over copies of the fixtures.
+  add_library(modular_plugin_list nodes/src/PluginList.cpp nodes/src/TimedRun.cpp)
+  target_link_libraries(modular_plugin_list PUBLIC modular_plugin)
+  add_executable(plugin_scan apps/plugin_scan/main.cpp)
+  target_link_libraries(plugin_scan PRIVATE modular_plugin_list)
+
+  add_executable(plugin_list_tests tests/test_plugin_list.cpp)
+  target_include_directories(plugin_list_tests PRIVATE third_party/doctest)
+  target_link_libraries(plugin_list_tests PRIVATE modular_plugin_list)
+  target_compile_definitions(plugin_list_tests PRIVATE
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}"
+    MODULAR_PLUGIN_SCAN_FIXTURES="${MODULAR_PLUGIN_SCAN_FIXTURES}"
+    MODULAR_PLUGIN_SCAN="$<TARGET_FILE:plugin_scan>")
+  add_dependencies(plugin_list_tests modular_plugin_fixtures
+    modular_plugin_scan_fixtures plugin_scan)
+  add_test(NAME plugin_list_tests COMMAND plugin_list_tests)
 endif()
