@@ -216,9 +216,6 @@ struct Engine::Impl {
   std::vector<ResolvedNode> nodes;
   std::vector<std::size_t> order; // topological
   std::vector<ProcessContext::Wiring> wiring;
-  // The latency of the longest path into each node: the sum of what the nodes
-  // on it reported at compile. Every input of the node is heard this late.
-  std::vector<std::uint64_t> pathLatency;
 
   // defaults for unconnected inputs
   AudioStorage silence;      // zeros, never written; ptrs repeat one channel
@@ -268,17 +265,20 @@ void Engine::Impl::compile(Graph& authored) {
   // source comes out earlier is delayed by the difference below.
   // A path past the bound is refused at the node whose own latency takes it
   // there, before any delay is allocated.
-  std::vector<std::uint64_t> latencyOut(n, 0); // into the node, plus its own
-  pathLatency.assign(n, 0);
+  // The latency out of a node is the path's into it plus its own.
+  const auto latencyOut = [this](std::size_t i) {
+    return nodes[i].pathLatency + nodes[i].latency;
+  };
   const std::uint64_t bound = maxPathLatency(info.sampleRate);
   for (const std::size_t i : order) {
-    for (const auto& src : nodes[i].inputs)
-      if (src) pathLatency[i] = std::max(pathLatency[i], latencyOut[src->node]);
-    latencyOut[i] = pathLatency[i] + nodes[i].node->latencySamples();
-    if (latencyOut[i] > bound)
+    ResolvedNode& r = nodes[i];
+    for (const auto& src : r.inputs)
+      if (src) r.pathLatency = std::max(r.pathLatency, latencyOut(src->node));
+    r.latency = r.node->latencySamples();
+    if (latencyOut(i) > bound)
       throw std::invalid_argument(
-          "engine: " + nameOf(authored, *nodes[i].node) + " makes a path latency of " +
-          std::to_string(latencyOut[i]) + " frames, past the " + std::to_string(bound) +
+          "engine: " + nameOf(authored, *r.node) + " makes a path latency of " +
+          std::to_string(latencyOut(i)) + " frames, past the " + std::to_string(bound) +
           " (" + std::to_string(kMaxPathLatencySeconds) + " s) allowed at this rate");
   }
 
@@ -339,7 +339,8 @@ void Engine::Impl::compile(Graph& authored) {
     const auto ins = nodes[i].node->inputs();
     for (std::size_t p = 0; p < ins.size(); ++p) {
       const std::optional<SourcePort>& src = nodes[i].inputs[p];
-      const std::uint64_t late = src ? pathLatency[i] - latencyOut[src->node] : 0;
+      const std::uint64_t late =
+          src ? nodes[i].pathLatency - latencyOut(src->node) : 0;
       // The node keeps the delay; the input reads what comes out of it.
       const auto delayed = [&](auto delay) {
         const Node& from = *nodes[src->node].node;
@@ -492,7 +493,7 @@ std::size_t Engine::Impl::positionOf(const Node& node) const {
 }
 
 std::uint64_t Engine::pathLatency(const Node& node) const {
-  return impl_->pathLatency[impl_->positionOf(node)];
+  return impl_->nodes[impl_->positionOf(node)].pathLatency;
 }
 
 std::uint64_t Engine::pathTail(const Node& node) const {
