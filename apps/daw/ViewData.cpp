@@ -247,6 +247,12 @@ double laneValueAt(const LaneView& lane, double beat) {
   return nodes::lineValueAt(std::span(around.data(), count), beat, lane.floor);
 }
 
+double lfoSignalAt(const ModulatorView& lfo, double place) {
+  const auto wave = nodes::LfoNode::waveNamed(lfo.wave);
+  if (lfo.kind != "lfo" || !wave) return 0.0;
+  return nodes::LfoNode::signalAt(*wave, place, lfo.phase);
+}
+
 std::string idText(NodeId node) { return '#' + std::to_string(node); }
 
 double secondsAt(const ViewData& view, double beat) {
