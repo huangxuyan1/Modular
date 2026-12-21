@@ -31,6 +31,18 @@ namespace daw_gui {
 // it.
 void drawRangeBand(const ValueRange& range, double low, double high, bool standing);
 
+// A lying slider at `at` for the target on `scale`, named `what`, with `units` after
+// its value: it reads `value`, which the project holds, or, dragged or typed into,
+// the value it sends. A press moves it only once the pointer is dragged, a drag
+// starts only when its lines could be sent, and a double click opens it for typing in
+// `numbers`. Its drag's lines are `drag`'s to send. Returns whether it was drawn as a
+// slider, the item just drawn; with the field open in its place, it was not. As the
+// modulators' rows and the Device tab draw theirs.
+bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
+                const char* id, const std::string& what, const SliderTarget& target,
+                const SliderScale& scale, double value, const std::string& units,
+                const Area& at);
+
 class ModulatorsView {
 public:
   ModulatorsView(Console& console, NumberField& numbers)
