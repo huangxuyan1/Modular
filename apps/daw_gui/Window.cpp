@@ -345,7 +345,8 @@ Window::Window(Console& console, FileChoosers choosers)
       mixer_(console, numbers_),
       piano_(console),
       lanes_(console),
-      modulators_(console, numbers_) {}
+      modulators_(console, numbers_),
+      chain_(console, numbers_, mixer_) {}
 
 void Window::draw() {
   console_.update();
@@ -361,6 +362,7 @@ void Window::draw() {
     piano_.settle();
     lanes_.settle();
     modulators_.settle();
+    chain_.settle();
     loopSent_.reset();
     tempoSent_.reset();
     nameSent_.reset();
@@ -401,7 +403,7 @@ void Window::drop(const std::vector<std::string>& files, float x, float y) {
 
 bool Window::live() const {
   return console_.busy() || console_.view().transport.playing || mixer_.waiting() ||
-         modulators_.waiting();
+         modulators_.waiting() || chain_.waiting();
 }
 
 std::string Window::title() const {
@@ -813,6 +815,8 @@ void Window::drawMenus() {
   if (const auto control = mixer_.takeMenu()) lanes_.openControlMenu(*control);
   // A depth's or a rate's, asked for on its slider in a modulator's row.
   if (const auto control = modulators_.takeMenu()) lanes_.openControlMenu(*control);
+  // An instrument's control's, asked for on its slider or button in the Device tab.
+  if (const auto control = chain_.takeMenu()) lanes_.openControlMenu(*control);
   // The tempo's, asked for on the Tempo field.
   if (std::exchange(tempoMenuAsked_, false)) lanes_.openControlMenu(tempoLaneKey());
   lanes_.drawMenus();
@@ -952,6 +956,8 @@ void Window::drawTrackForm() {
 
 void Window::drawBottomPane() {
   pianoOpen_ = false;
+  // The Device tab follows the track selected, shown or not.
+  chain_.follow(selection_.current().track);
   drawSplitter();
   // The fold button, then the tabs; a tab clicked opens a folded pane.
   if (ImGui::ArrowButton("##fold", pane_.folded ? ImGuiDir_Up : ImGuiDir_Down))
@@ -971,6 +977,13 @@ void Window::drawBottomPane() {
       piano_.draw(selection_.current().track, selection_.current().clip, playhead());
     ImGui::EndTabItem();
   }
+  // The chain of the track selected, or shown last; its Sound... asks for the
+  // track's sound, as the track's menu does.
+  if (tab("Device")) {
+    if (open) chain_.draw(playhead());
+    ImGui::EndTabItem();
+  }
+  if (const auto track = chain_.takeSound()) startTrackForm(*track);
   if (tab("Mixer")) {
     if (open) mixer_.drawPane(playhead());
     ImGui::EndTabItem();
