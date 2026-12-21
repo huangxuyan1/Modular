@@ -72,7 +72,7 @@ a transport supernode. Tracks see the same single wire either way.
 - **Tempo changes inside a song are not locked out.** A later tempo list is the timer sending
   a *tempo* anchor at each change. The skeleton already sends that anchor when the tempo
   changes during playback, so no clip changes then. Gradual ramps and a carried sub-frame
-  remainder were not designed here; the anchor uses well under the event payload's 32
+  remainder were not designed here; the anchor then used 24 of the event payload's 32
   bytes.
   The automation claim built the tempo list as tempo steps
   ([ADR-0012](0012-value-wires-carry-steps-and-lines-are-drawn-above-the-kernel.md)),
@@ -95,3 +95,12 @@ a transport supernode. Tracks see the same single wire either way.
   node send a jump back to the timer, which is a cycle. Placed after the timer it makes
   none, but the timer counts straight on past a wrap, so its position is then not what is
   heard: the loop node gives the beat heard, and Stop sets the timer to it.
+- **An anchor says the time too** (automation ticket 21). An LFO whose length is a number
+  of milliseconds must start, at Play, a seek or a wrap, where the song played from beat 0
+  would have it, through a tempo lane too, and only the timer and the loop node know that
+  time. So the anchor gained a fourth field, the timeline's time in seconds: on a
+  *play-from* where its beat falls from beat 0 at the tempos played, and on any other
+  anchor that time counted on by frames. It fills the payload's 32 bytes; a further
+  field needs a wider event or a payload of its own. The beat stays the timeline's
+  measure: a clip, a lane and an LFO in beats never read the time, and nothing saved
+  holds it.

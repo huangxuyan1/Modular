@@ -183,6 +183,10 @@ std::vector<ModulatorView> modulatorViews(const Workspace& project,
     if (modulator.kind == ModulatorKind::Lfo) {
       shown.wave = nodes::LfoNode::nameOf(modulator.wave);
       shown.rate = name + ".rate";
+      shown.lengthUnit = nodes::LfoNode::nameOf(modulator.length.unit);
+      shown.length = modulator.length.amount;
+      shown.lengthWord = lfoLengthWord(modulator.length);
+      shown.phase = modulator.phase;
     } else if (modulator.kind == ModulatorKind::Controller) {
       shown.controller = nodes::ControllerNode::nameOf(modulator.controller);
     } else {
@@ -208,7 +212,11 @@ std::string modulatorRecords(const ControlView& control) {
       text += " attack " + number(modulator.attack) + " release " +
               number(modulator.release);
     text += " depth " + quoted(modulator.depth);
-    if (lfo) text += " rate " + quoted(modulator.rate);
+    if (lfo)
+      text += " rate " + quoted(modulator.rate) + " length " +
+              quoted(modulator.lengthWord) + " unit " + modulator.lengthUnit +
+              " amount " + number(modulator.length) + " phase " +
+              number(modulator.phase);
     text += '\n';
   }
   return text;

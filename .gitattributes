@@ -6,5 +6,6 @@ tests/fixtures/*.modular -text
 # their SHA-256, so every host checks them out with the same line endings.
 apps/web/*.mjs text eol=lf
 apps/web/*.d.mts text eol=lf
-# The older-project fixture is byte-exact too: what daw_cli wrote and what made it.
+# The older-project fixtures are byte-exact too: what daw_cli wrote and what made it.
 tests/fixtures/before-automation/* -text
+tests/fixtures/before-lfo-length/* -text
