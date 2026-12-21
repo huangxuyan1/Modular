@@ -184,7 +184,8 @@ below is the ticket's, for the user's review.
   `apps/daw/Session.h`; one test
   target in `CMakeLists.txt`; ids and codec lists in `tests/test_daw_rules.cpp` and
   `tests/test_daw_controllers.cpp`, `tests/test_daw_mixer.cpp` (its audition steps the
-  device); a node test target and
+  device), `tests/test_daw_tempo_lane.cpp` (an Engine count read before Stop, which now
+  builds a fresh one); a node test target and
   `tests/test_live_event_node.cpp`; `apps/daw/ProjectCommands.cpp` (the halt before
   `new` and `open`); `.scratch/daw-gui/issues/24-stop-cuts-the-sound-at-once.md` (a dated
   line); `docs/daw-gui.md` and `CONTEXT.md`. `Session.cpp` changed beyond audition and
@@ -248,7 +249,21 @@ Recorded rather than changed: copied test helpers, the repeated -80 dBFS constan
 `status`-level latency check left to ticket 08, and the refusal that depends on whether
 an Engine runs (above, "For later tickets").
 
-**Checks.** CHECKS_PLACEHOLDER
+**Checks.** On the tree after the hub's ruling (`origin/main` at `f2c3e8e`, PR
+131 included, and PR 129's branch at `caa1863`, both merged in):
+
+- `scripts/build_windows.ps1` in Debug built every target and ran 42 tests, the
+  `desktop` ones included: 41 passed, and `daw_tempo_lane_tests` failed on an Engine
+  count read after Stop, which now builds a fresh Engine. With that count read before
+  Stop, its only change since, it passes (18 cases). Among the 41: `daw_tests` (115
+  cases), `daw_playback_tests` (7), `live_event_node_tests` (5), the mixer, controls,
+  lanes, modulators, automation demo, transport, CLI and both window suites, the kernel
+  and delay compensation, and both purity tests.
+- In Release: `live_event_node_tests` (5 cases, 85 assertions), `daw_playback_tests`
+  (7 cases, 307575 assertions), `daw_tempo_lane_tests` (18 cases) and `daw_tests` (115
+  cases) pass.
+- Also passing: `check_docs.py`, `git diff --check`, `check_line_length.py origin/main
+  HEAD` and `check_public_content.py origin/main HEAD`.
 
 **Not run here.** The `web` build and its Node run, which CI's `web` job does: no clang
 or Emscripten here. The new tests use stepped devices only, so they need no threads.
