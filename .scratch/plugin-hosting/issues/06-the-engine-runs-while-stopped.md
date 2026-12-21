@@ -93,7 +93,11 @@ below is the ticket's, for the user's review.
   held, sounds after it; a fresh Engine then runs on in the open device, for the keys. A
   first version of this ticket kept the Engine and played the queue out, so tails rang
   after Stop as a bounce rings out; it is gone.
-- **The conflict, for the user.** The spec asks for tails after Stop: "Stop halts the
+- **The conflict, for the user**, which the hub has since put to them as three options
+  (2026-12-21): A, drop the queue but keep the Engine, so tails ring on from about 100 ms
+  into their fade, perhaps faded in (the hub's recommendation); B, this ticket as it is;
+  C, its first version. Stop is not changed again until they answer.
+  The spec asks for tails after Stop: "Stop halts the
   timeline, and instruments and effects keep processing, so tails ring after Stop"
   (Implementation Decisions, Sound), user story 51 ("so that a reverb's tail rings out
   after Stop and the keys sound at any time"), and grilling R1 Q13, which the user
@@ -197,7 +201,9 @@ below is the ticket's, for the user's review.
 
 **Built.** Branch `claude/plugin-06-engine-stopped-8d8a7b`, from PR 129's branch
 (`claude/plugin-02-kernel-pdc`) with `origin/main` merged in, and both merged again as
-they moved (PR 129's web heap fix; automation 21, PR 126).
+they moved (PR 129's web heap fix; automation 21, PR 126; automation 22, PR 131). PR 129
+merged as `a499dd0`; its final branch and then `origin/main` (with PRs 128, 135 and 127)
+were merged in, the second merge changing nothing.
 
 - *The node.* `nodes/include/modular/nodes/LiveEventNode.h` (new, header-only):
   `send(payload, after)`, `flush()`, `pending()`; its queue cleared at `prepare()`.
