@@ -57,16 +57,18 @@ std::string mixerView(const ViewData& view);
 // A track's controls, one line each, in the table's order, each followed by
 // its modulators' controls:
 //
-//   volume: -6 dB, lane on with 3 points, modulators mod1 lfo sine
+//   volume: -6 dB, lane on with 3 points, modulators mod1 lfo sine length 1/2.
+//     beat phase 0 degrees
 //   volume.mod1.depth: -3 dB, lane none, modulators none
-//   volume.mod1.rate: 0.25 per beat, lane on with 2 points, modulators none
+//   volume.mod1.rate: 0.25 per length, lane on with 2 points, modulators none
 //   pan: -0.5, lane overridden with 2 points, modulators none
 //   mute: off, lane none, modulators mod1 follower attack 10 ms release 150 ms
 //   mute.mod1.depth: 0, lane none, modulators none
 //   volume: unknown
 //
 // Each with its hand-set value, then its lane (laneText) and its modulators, by
-// number with their kind and settings. A control the DAW cannot read is
+// number with their kind and settings; a control's line is one line, which the
+// first above wraps. A control the DAW cannot read is
 // unknown, and says nothing more.
 std::string controlsView(const TrackView& track);
 
