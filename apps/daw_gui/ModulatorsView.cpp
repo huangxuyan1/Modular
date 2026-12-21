@@ -128,6 +128,17 @@ void drawCurve(ImDrawList* draw, const ViewData& timing, const TrackView& track,
   flush();
 }
 
+// A slider's text as the toolkit's format takes it: a per cent sign doubled, so
+// text holding one is shown as it is.
+std::string formatOf(const std::string& words) {
+  std::string format;
+  for (const char c : words) {
+    format += c;
+    if (c == '%') format += '%';
+  }
+  return format;
+}
+
 } // namespace
 
 void drawRangeBand(const ValueRange& range, double low, double high, bool standing) {
@@ -169,27 +180,26 @@ void ModulatorsView::askMenu(const Shown& row) {
   openMenu_ = true;
 }
 
-void ModulatorsView::slider(const char* id, const std::string& what,
-                            const SliderTarget& target, const SliderScale& scale,
-                            double value, const std::string& word,
-                            const std::string& units, const Area& at, const Shown& row,
-                            std::optional<double> playhead,
-                            std::function<std::string(const std::string&)> typedWord) {
+bool drawSlider(const Console& console, NumberField& numbers, SliderDrag& drag,
+                const char* id, const std::string& what, const SliderTarget& target,
+                const SliderScale& scale, double value, const std::string& units,
+                const Area& at, const std::optional<std::string>& word,
+                std::function<std::string(const std::string&)> typedWord) {
   const ImGuiID item = ImGui::GetID(id);
-  if (numbers_.openOn(item)) {
-    numbers_.draw(at);
-    return;
+  if (numbers.openOn(item)) {
+    numbers.draw(at);
+    return false;
   }
   const std::string head = sliderLine(target, "");
   // Dragged, the value it sends, in the slider's steps; typed, the word sent until
   // it is read back, but for "-inf", a volume's alone; else the one the project
   // holds, as it stands.
   double showing = value;
-  std::string reads = word;
-  if (drag_.shows(target)) {
-    showing = drag_.value();
+  std::string reads = word.value_or(projectWord(value));
+  if (drag.shows(target)) {
+    showing = drag.value();
     reads = sentWord(scale, showing);
-  } else if (const auto* sent = numbers_.sent(head)) {
+  } else if (const auto* sent = numbers.sent(head)) {
     if (const auto number = wordValue(target, sent->word);
         number && std::isfinite(*number)) {
       showing = *number;
@@ -197,8 +207,8 @@ void ModulatorsView::slider(const char* id, const std::string& what,
     }
   }
   float position = static_cast<float>(std::clamp(showing, scale.low, scale.high));
-  const std::string words = sliderText(what, reads, units);
-  const bool dragging = drag_.holds(target) && pointerDragged();
+  const std::string words = formatOf(sliderText(what, reads, units));
+  const bool dragging = drag.holds(target) && pointerDragged();
   int flags = sliderFlags(dragging);
   if (scale.logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
   ImGui::SetCursorScreenPos(topLeft(at));
@@ -209,14 +219,27 @@ void ModulatorsView::slider(const char* id, const std::string& what,
   // lines could be sent, as a fader's does.
   if (ImGui::IsItemActivated()) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-      numbers_.open(item, reads, {head, std::move(typedWord)});
-      typedInto_ = target;
-    } else if (!console_.busy()) {
-      drag_.press(target, scale, showing);
+      numbers.open(item, reads, {head, std::move(typedWord)});
+    } else if (!console.busy()) {
+      drag.press(target, scale, showing);
     }
   }
-  if (ImGui::IsItemActive() && dragging) drag_.move(position);
-  if (ImGui::IsItemDeactivated() && drag_.holds(target)) drag_.release();
+  if (ImGui::IsItemActive() && dragging) drag.move(position);
+  if (ImGui::IsItemDeactivated() && drag.holds(target)) drag.release();
+  return true;
+}
+
+void ModulatorsView::slider(const char* id, const std::string& what,
+                            const SliderTarget& target, const SliderScale& scale,
+                            double value, const std::string& word,
+                            const std::string& units, const Area& at, const Shown& row,
+                            std::optional<double> playhead,
+                            std::function<std::string(const std::string&)> typedWord) {
+  const bool drawn = drawSlider(console_, numbers_, drag_, id, what, target, scale, value,
+                                units, at, word, std::move(typedWord));
+  // A field opened in its place: what is typed there is drawn in the curves too.
+  if (numbers_.openOn(ImGui::GetID(id))) typedInto_ = target;
+  if (!drawn) return;
   const bool rightClicked = ImGui::IsItemClicked(ImGuiMouseButton_Right);
   if (target.kind != SliderTarget::Kind::Control) {
     // A modulator's setting is no control: its right button opens the

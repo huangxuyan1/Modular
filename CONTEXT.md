@@ -444,6 +444,15 @@ The pane of the DAW's window that lists every command line the window sent with 
 reply, and takes typed commands. Its lines are a script.
 _Avoid_: log, terminal
 
+**Chain** (GUI app):
+A track's instrument and its mixer strip, in the order its sound passes through them, as
+the DAW's window draws them left to right in its Device tab; plugin effects will join
+between the two. Read from the graph, which already holds them in that order; nothing of
+it is saved.
+_Avoid_: device, device chain, rack (Modular's device is the sound card, and Device is
+only the tab's label); chain alone where a control's chain, the select and sum before its
+input, could be meant
+
 **Node warning**:
 Something a node reports about itself that the user should know and that does not stop it
 running, such as a linked file it cannot find. Derived, never saved.
