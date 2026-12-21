@@ -56,11 +56,12 @@ public:
   void draw(const Area& at);
 
   // A value typed and sent, shown until settle() wherever its slider or fader is
-  // drawn: the word sent and the number it is.
+  // drawn: the word sent and the number it is, if it is one; an LFO's length,
+  // "1/2.", is none.
   struct Sent {
     std::string head;
     std::string word;
-    double value = 0;
+    std::optional<double> value;
   };
   const Sent* sent(const std::string& head) const {
     return sent_ && sent_->head == head ? &*sent_ : nullptr;
