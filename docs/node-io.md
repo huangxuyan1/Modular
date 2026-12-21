@@ -98,8 +98,18 @@ contract and the file's own tempo.
 ### The transport message
 
 A transport wire is `event<transport>` (`subtype::Transport` in `Payloads.h`) and carries
-one payload, `TransportAnchor`: a kind, a beat and a tempo, 24 of the event's 32 bytes.
-An anchor says "at this event's frame the timeline is at beat B and moves at tempo T".
+one payload, `TransportAnchor`: a kind, a beat, a tempo and a time, all 32 of the event's
+bytes. An anchor says "at this event's frame the timeline is at beat B and moves at
+tempo T".
+
+Its time, `seconds` (automation ticket 21), is the timeline's time at the anchor: on a
+`PlayFrom`, where B falls had the timeline played from beat 0 at the tempos it plays
+now, so through a tempo line too; on any other anchor, that time counted on by the
+frames since the anchor that last jumped. The timer and the loop node say it on every
+anchor they send. An anchor made with three fields says none, a not-a-number, and a
+follower then counts B at T from beat 0. A follower that starts from an anchor counts
+its time on from it by frames, so a tempo changes how fast beats pass and never how
+fast time does; an LFO in milliseconds keeps its time so.
 
 | Kind | Meaning for a follower |
 | --- | --- |
@@ -131,6 +141,10 @@ Nothing is added up block by block, so timing does not depend on block size.
 | `setPosition(beat)` / `position()` | The timeline position in beats; safe beside `process()` |
 | `setTempo(tempo)` / `tempo()` | Beats per minute; safe beside `process()` |
 | `announce()` | Asks for a `Place` anchor at the next block; safe beside `process()` |
+
+Each anchor it sends says the time: a `PlayFrom` the time from beat 0 to its beat at the
+tempo, the beat times frames per beat over the sample rate, and every other anchor that
+time counted on by the frames since the last `PlayFrom`.
 
 - **When a call takes effect.** At the first frame of the next block, as
   `ManualTriggerNode::press()` does. The calls set what is wanted; the block compares
@@ -326,6 +340,14 @@ the timer, so there is no cycle and the kernel is unchanged.
 - **Off.** With no tempo line, or its line switched off, every anchor passes through
   unchanged, so a graph with the loop off renders the same bytes as the same graph
   without it.
+- **The time it says.** Every anchor it sends of its own, and every anchor it sends while
+  its tempo line plays, says the time as the line plays it: a `PlayFrom`, the timer's or
+  a wrap, says where its beat falls from beat 0, `framesToBeat` over the sample rate, and
+  any other anchor that time counted on by the frames since the last `PlayFrom` out. An
+  anchor passed on unchanged keeps the timer's. So Play at bar 9, a seek and each wrap
+  start an LFO in milliseconds where the song played from bar 1 would have it. A wrap's
+  time is worked out again only when the range's start, the line, its switch or the
+  timer's tempo changed.
 - **On.** When the position reaches the end, the node sends `PlayFrom` at the start, on
   the frame `F + round((end − B) × frames per beat)` for its last anchor out (F, B): the
   frame on which a clip would send a note at the end's beat. Each pass starts from the
@@ -370,7 +392,9 @@ the timer, so there is no cycle and the kernel is unchanged.
   it sends the timer's `Tempo`, `Stop` and `Place` anchors at the beat heard, at its own
   tempo for `Stop` and `Place`, as after a wrap. `framesToBeats(line, tempo, beats,
   sampleRate)` and `framesToBeat` walk the same steps from beat 0 on frame 0, for an
-  app's seconds and a song's length, once for beats in ascending order, no further
+  app's seconds, a song's length and the time a `PlayFrom` says, once for beats in
+  ascending order; `framesToBeat` allocates nothing, so a node may ask it while it
+  runs, no further
   than 2^30 frames, over six hours at 48 kHz, and not past a step that does not move
   the beat, so the walk ends whatever tempos a file holds.
 - **Edits.** The range, the switch, the tempo line and its switch are authored and set
@@ -1072,6 +1096,11 @@ that start together step on the same frames.
   do; stopped, it is the beat it stopped at. `frameOf(beat)` is the frame a clip would
   send a message at that beat: the anchor's frame plus the beats after it in frames,
   rounded.
+- **The time.** `secondsAt(frame)` is the time the anchor that last started the
+  follower says ([the transport message](#the-transport-message)), or its beat at its
+  tempo from beat 0 where it says none, plus the frames since over the sample rate. A
+  tempo anchor does not change it; stopped, it is the time it stopped at, and 0 before
+  any anchor.
 - **The grid.** Every millisecond's worth of frames, the sample rate's frames in a
   millisecond rounded (48 at 48 kHz, 44 at 44.1 kHz), counted from `startFrame()`, the
   frame of the last anchor that started the follower, or frame 0 before any.
@@ -1147,17 +1176,19 @@ automation are the DAW's, and the node knows nothing of what it feeds.
 
 ## Modulator nodes
 
-Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`);
+an LFO's length and phase, ticket 21 (`.scratch/automation/issues/21-an-lfos-length-and-phase.md`).
 
 Nodes that move a value by themselves, in `modular/nodes/ModulatorNodes.h`, both
-header-only: an LFO that follows the beat and an envelope follower that hears audio. An
+header-only: an LFO that follows the beat or keeps its own time, and an envelope
+follower that hears audio. An
 app wires one's output into whatever value it moves, such as an input of a sum after a
 value source; the DAW makes them a control's modulators
 ([daw.md](daw.md#modulators)). They know no DAW word.
 
 | Node | Ports | Behavior |
 | --- | --- | --- |
-| `LfoNode(graph, wave)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beat times the rate, times the depth |
+| `LfoNode(graph, wave, length, phase)` | `transport` event, `rate`, `depth` in; `out` | The wave at the beats, or the time, times the rate over the length, turned by the phase, times the depth |
 | `EnvelopeFollowerNode(graph, channels, attack, release)` | `transport` event, `in` audio, `depth` in; `out` | The envelope of the input's largest magnitude, times the depth |
 
 - **Following the transport.** Each keeps a [transport follower](#the-transport-follower)
@@ -1170,13 +1201,34 @@ value source; the DAW makes them a control's modulators
   writes 0, and while stopped it holds what it last wrote. Its output is its signal
   times its depth, written without the sign of a zero, so a modulator at depth 0 writes
   +0 alone and a sum it feeds passes its other inputs bit for bit.
-- **The LFO's phase**, in cycles, is the beat times its rate. At an anchor that starts
-  it following (Play, a seek, a loop's wrap) it takes the beat the anchor gives times
-  the rate it reads there; from there it moves on by the beats that pass times the rate
-  it reads, so a rate that steps changes the speed from its frame, not the place in the
-  wave. A passage played from the same beat at the same rates moves alike every time,
-  and with a rate that never steps the phase is the beat times the rate exactly. A
-  tempo anchor changes how fast beats pass, not the phase.
+- **The LFO's length**, a setting, is how long a cycle takes: `LfoNode::Length::beats(n)`,
+  from 1/16 to 64 beats, follows the beat; `Length::milliseconds(n)`, from 10 to 60000,
+  keeps its own time. One beat is the default. Its rate counts the cycles in each
+  length, so its **speed** is the rate over the length, cycles per beat, or the rate
+  times 1000 over the milliseconds, cycles per second: `LfoNode::speedOf(length, rate)`.
+- **The LFO's place**, in cycles, is the beats, or in milliseconds the time
+  ([the transport follower](#the-transport-follower)), times its speed. At an anchor
+  that starts it following (Play, a seek, a loop's wrap) it takes the beat, or the time,
+  the anchor gives times the speed it reads there; from there it moves on by the beats,
+  or the time, that pass times the speed it reads, so a rate or a length that changes
+  changes the speed from its frame, not the place in the wave, and a length switched
+  between beats and milliseconds goes on from the place reached. A passage played from
+  the same beat at the same speed moves alike every time, and with a speed that never
+  changes the place is the beat, or the time, times the speed exactly. A tempo anchor
+  changes how fast beats pass, and so how fast an LFO in beats moves; it changes neither
+  the time nor an LFO in milliseconds. Since an anchor's time is where its beat falls
+  from beat 0 as the timeline plays, Play, a seek and every pass of a loop start an LFO
+  in milliseconds where the timeline played from beat 0 would have it, through a tempo
+  line too.
+- **The LFO's phase**, a setting in degrees from 0 to 360, 0 by default, turns the wave
+  along its cycle: the signal at a place `x` is the wave's at `x + phase / 360`
+  (`LfoNode::signalAt`). A phase that changes moves the wave from the next block's
+  first frame. `setLength` and `setPhase` refuse what the LFO does not take, changing
+  nothing (`validLength`, `validPhase`). A window drawing the curve ahead works the
+  same: for an LFO at rate r, length L and phase φ, the signal at beat b is the wave's
+  at b · r / L + φ / 360 in beats, and at t · r · 1000 / L + φ / 360 in milliseconds,
+  where t is the time the timeline reaches b from beat 0, `framesToBeat` over the
+  sample rate.
 - **The LFO's waves**, at a phase `p` in the cycle (its fraction), from -1 to 1:
   `sine` is sin(2πp); `triangle` rises from 0 to 1 at a quarter, falls to -1 at three
   quarters and back to 0; `square` is 1 for the first half and -1 for the second;
@@ -1184,8 +1236,9 @@ value source; the DAW makes them a control's modulators
   a triangle and a square are at 0, 0 and 1, and the saws jump there. Sine is the
   default; the wave is a setting, `setWave` between blocks. `LfoNode::nameOf` and
   `waveNamed` spell the waves as the codec and the DAW do.
-- **The LFO's rate** is in cycles per beat, held from 1/64 to 16 (`LfoNode::kSlowest`
-  and `kFastest`); a non-number reads as 1.
+- **The LFO's rate** is in cycles a length, held from 1/64 to 16 (`LfoNode::kSlowest`
+  and `kFastest`); a non-number reads as 1. One beat long, as every LFO was before it
+  had a length, it is in cycles per beat, and the LFO moves to the bit as it did.
 - **The follower's envelope** follows the largest sample magnitude across the channels
   of `in`, a louder sample than 1 counting as 1 and a non-number as silence, so the
   signal runs from 0 to 1. Each frame moves it 1 - e^(-1 / (time in frames)) of the way
@@ -1199,8 +1252,9 @@ value source; the DAW makes them a control's modulators
   hears nor moves.
 - **Saving.** Their codecs are in `modulatorCodecs()`, outside `primitiveCodecs()` for
   the soundfont codec's reason; see
-  [graph-persistence.md](graph-persistence.md#modulator-representation). The phase,
-  the envelope and what they write are execution state and never saved.
+  [graph-persistence.md](graph-persistence.md#modulator-representation). The LFO's
+  wave, length and phase are saved; its place in the wave, the envelope and what they
+  write are execution state and never saved.
 
 ## Controller node
 
@@ -1254,6 +1308,130 @@ control's modulation through a [product](#value-nodes) with a depth
   soundfont codec's reason; see
   [graph-persistence.md](graph-persistence.md#controller-representation). What its
   controllers hold is execution state and never saved.
+
+## PluginNode
+
+Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
+node") for the end state: later tickets add the plugin list a project's plugins are
+found in, the saved form, a plugin's own window, the tail and offline mode.
+
+Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
+with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
+plugin of any format in process: VST3 plugin hosting is the only format built, behind
+a format seam (`modular/nodes/PluginFormat.h`) that a later format or a sandbox fills
+the same way. The node names no format's type; only `nodes/src/Vst3Format.cpp` reads
+the SDK.
+
+**Words.** A *plugin* is a class a *bundle* holds: VST3 lays a bundle out as a folder,
+`Synth.vst3/Contents/x86_64-win/Synth.vst3`. A *reference* names the class by what it
+is, never by where it is installed (ADR-0013): its format, its class id (VST3's 32
+hex digits), its bundle's file name, its name, vendor and version. A *resolver* finds
+where the class a reference names is installed; the apps pass the plugin list, tests
+one over the fixture folder (`tests/PluginFixtures.h`). A plugin's *state* is the
+bytes it saves of itself. A *missing* node holds a reference its resolver cannot find
+or load.
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults) and its param inputs. Throws for another width, a param named twice, or a missing plugin with no kind |
+| `reference()` | What a project saves: the installed class's own once loaded, the given one byte for byte while missing |
+| `kind()` / `channels()` / `loaded()` | Instrument or effect, the audio ports' width, and whether the plugin loaded |
+| `midiIn()`, `controlIn(control)` inputs | An instrument's: `midi`, `event<midi>`, then seven `value<float>` inputs, `sustain`, `mod-wheel`, `volume`, `pan`, `expression`, `pitch-bend`, `pressure`; `kNoPort` on an effect |
+| `audioIn()` input | An effect's: `in`, `audio<width>`; `kNoPort` on an instrument |
+| `out()` output | `out`, `audio<width>` |
+| `params()` | The automatable params in the plugin's order: id, name, default and whether it is the bypass; none while missing |
+| `paramValue(id)` / `paramText(id, value)` | A param's value, 0 to 1, and the plugin's own text for a value ("-6.0 dB") |
+| `setParam(id, value)` / `setValues()` | Edit-only: sets a param, clamped, and keeps the value; see Params |
+| `addParamInput(id)` / `paramInput(id)` / `paramOf(port)` / `paramInputs()` | Edit-only: a `value<float>` input for a param, named by it, after the others; `graph.removePort()` removes one |
+| `lastTouched()` / `bypassParam()` | The param the plugin's own window touched last, and the plugin's bypass param |
+| `onEdit(handler)` | Each edit the plugin's own window makes: a param's begin, values and end, and "changed" for a change that is no param |
+| `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
+| `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
+| `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
+| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
+| `warnings()` | Why it is missing or silent: see Missing and failing |
+
+**Ports.** An instrument has `midi`, its seven control inputs, then its param inputs,
+and `out`; an effect has `in`, its param inputs, and `out`. The node asks the plugin
+for its width on its main buses. A plugin that refuses takes what it will: a mono
+plugin hears the average of the node's channels and is heard on every one. A
+side-chain bus hears silence and has no port. An instrument's other outputs and any
+MIDI a plugin sends go unused, until buses exist.
+
+**Notes and controls.** Note-ons, note-offs and a key's pressure reach the plugin at
+their frames. Controllers, channel pressure, pitch bend and program changes in the
+MIDI are ignored: a controller reaches an instrument only by a way a lane can take, its
+control inputs. Each control input is in a soundfont's units
+([Control inputs](#control-inputs)) and reaches the plugin through its own MIDI mapping,
+as a step of the param it maps that MIDI controller to on any channel: the sustain as
+on (1) or off (0) from one half, 0 to 127 as that over 127, the bend's -8192 to 8191
+as 0 to 1 with its centre exactly 0.5. A non-number is the control's resting value. A
+plugin that maps a controller to nothing hears nothing of that control.
+
+**Params.** A param input carries the param's value, 0 to 1, clamped; a non-number is
+0. A step at frame k reaches a VST3 plugin as two points, the old value at k - 1 and the
+new at k, since VST3 reads a param's points as a line from each to the next
+(ADR-0012); a step at a block's first frame is the new value alone. A control or param
+input with nothing wired to it carries no value, so its param keeps the value it has,
+where a soundfont's unwired volume is silence. A param with no input keeps the value
+`setParam` gave it: the plugin's controls take it at once, its processor at the start
+of its next block, so a value set while no Engine runs is heard from the next run's
+first frame, and `state()` holds it only once a block has run. An edit in the plugin's
+own window reaches the processor the same way. Every run starts the same: the plugin
+is activated afresh and its first block sends each wired input's value at frame 0, so
+a second Engine on the graph renders what the first did.
+
+**State.** For VST3 the state is a `.vstpreset`: the processor's chunk and the
+controls' chunk under the class id, laid out by the SDK's preset file, so a preset
+file and a saved state are the same bytes. A state given at construction may carry
+the id of a class the installed one replaces. One the plugin refuses leaves the node
+missing, with the state kept, so nothing the user did is lost.
+
+**Latency and restarts.** `latencySamples()` is what the plugin said when it loaded,
+then when each run started. A plugin may know it only once set up for the rate: a run
+that finds another sets the restart request, so a client that compiled with the old
+one compiles again. A plugin asks for a restart itself when its latency, buses, params
+or MIDI mapping change; VST3's `restartComponent` sets the request. A client answers
+between blocks with `restart()`, which sets the plugin up again, running or not, and
+reads its latency and params afresh; it recompiles after. Test Delay's `Long` param
+asks for one from a Windows timer, as a plugin posting work to itself does.
+
+**Missing and failing.** A class its resolver cannot find makes a missing node, whose
+one warning names it: `cannot find Synth (Vendor 1.2)`. One that will not load is
+missing too: `cannot load Synth (Vendor 1.2): Synth.vst3 is not a plugin: it has no
+plugin factory`, or another reason in Modular's own words, never the SDK's or the
+system's, and never a folder. A missing node keeps its reference, its state and the
+ports it was given (a param input it could not name is `param <id>`), keeps the values
+`setParam` gives it, and is otherwise inert: a missing instrument plays silence and a
+missing effect passes its input through. A plugin that refuses the rate or block size,
+that fails while processing, or that is prepared on the wrong thread does the same for
+the rest of its run, with its own warning (`Test Synth failed while processing; it is
+silent`), and the run goes on; the next run tries it again. An installed version older
+than the reference's loads with a warning naming both (`Synth is version 1.1 here,
+older than the 1.2 it was saved with`); a newer one loads silently, and so does a
+class that replaces the saved one.
+
+**Threads.** Every call that reaches the plugin but `process()` is made on the thread
+that made the node: an Engine is built and released there, as the DAW's `Playback`
+does. A node prepared on another thread is silent with a warning. That thread also
+pumps its window messages between its other work, with `pumpPluginMessages()`, since
+plugins post work to themselves that way. `GraphExecution` still builds its Engine on
+its worker, so the graph editor cannot host plugins until its ticket changes that. A
+plugin that crashes takes the process with it: hosting in process cannot contain that.
+
+**Block size.** The node hands the plugin the Engine's blocks unchanged, so it is
+block-size invariant exactly when its plugin is. The fixtures are; the SDK's Note
+Expression Synth is not.
+
+**The fixture plugins** are Modular's own, built from the fetched SDK into the build
+folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
+Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
+the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
+a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
+gives each bundle hooks a test calls in place of a person at the plugin's own window.
+`plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
+64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
+`.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
 
 ## MainOutputNode
 

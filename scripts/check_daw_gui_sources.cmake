@@ -26,8 +26,10 @@ set(allowed_names
   modular::daw::TransportView modular::daw::idText modular::daw::kindWord
   # A lane's records and its value at a beat, which the window draws it with.
   modular::daw::LaneView modular::daw::LanePointView modular::daw::laneValueAt
-  # A control's modulators, which the window shows in rows under their tracks.
-  modular::daw::ModulatorView
+  # A control's modulators, which the window shows in rows under their tracks, and
+  # an LFO's signal and the second a beat is heard at, which it draws an LFO's curve
+  # with.
+  modular::daw::ModulatorView modular::daw::lfoSignalAt modular::daw::secondsAt
   modular::NodeId modular::kNoNode)
 
 file(GLOB_RECURSE sources "${GUI_ROOT}/apps/daw_gui/*.h" "${GUI_ROOT}/apps/daw_gui/*.cpp")

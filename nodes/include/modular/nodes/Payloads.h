@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -55,6 +56,15 @@ struct MidiMsg {
 // timeline is at `beat` and moves at `tempo`. A beat is one quarter note and
 // the tempo is beats per minute. Nothing is sent between anchors; a follower
 // works out every later frame from the last one (TimelineNodes.h).
+//
+// `seconds` is the timeline's time at the anchor: on a play-from, where `beat`
+// falls had the timeline played from beat 0 at the tempos it plays now, and
+// on any other anchor, that time counted on by the frames since the anchor
+// that last jumped. A follower that starts from an anchor counts its time on
+// from there by frames, so a tempo changes how fast beats pass and never how
+// fast time does (TransportFollower.h). Not a number where the sender does not
+// say, as an anchor made with three fields: a follower then takes `beat` at
+// `tempo` from beat 0.
 struct TransportAnchor {
   enum class Kind : std::uint8_t {
     PlayFrom, // the timeline jumped: release held notes, go on from `beat`
@@ -66,6 +76,8 @@ struct TransportAnchor {
   Kind kind = Kind::Stop;
   double beat = 0.0;
   double tempo = 0.0;
+  double seconds = std::numeric_limits<double>::quiet_NaN();
 };
+static_assert(sizeof(TransportAnchor) <= Event::kInlineBytes);
 
 } // namespace modular::nodes
