@@ -46,37 +46,41 @@ Implemented on `claude/plugin-05-windows`, 2026-12-21, stacked on ticket 01's br
 implement as well", relayed by the hub). The window code is
 `nodes/include/modular/nodes/PluginWindow.h` and `nodes/src/PluginWindowWin32.cpp`, built
 as `modular_plugin_window` inside the `MODULAR_VST3` block, so on Windows alone. Its tests
-are `tests/test_plugin_window.cpp` (`plugin_window_tests`, 13 cases); the quoted names
+are `tests/test_plugin_window.cpp` (`plugin_window_tests`, 14 cases); the quoted names
 below are its cases unless another file is named.
 
-- **One floating window per plugin, on its thread, named, resized as the plugin asks,
+- **A floating window per plugin, on its thread, named, resized as the plugin asks,
   closed without touching it:** "Test Synth's own window opens with its name and size,
   and closes leaving the plugin as it was" (a top-level window with no parent, titled
   `Test Synth`, 320 x 120 as the plugin says; closed at its close box, the plugin stays
   loaded with its state byte for byte); "Test Synth's own window grows as the plugin
   asks, and a person resizes it within the plugin's limits" (the plugin's own request
-  through `IPlugFrame::resizeView`, then a person's drag to 401 x 307 and to 151 x 61,
-  which the plugin takes as 200 x 100); "one window per plugin, on the thread that made
-  it, and none while missing" (a second window refused, then allowed once the first is
-  closed; two plugins with a window each; another thread refused; a missing node
-  refused).
+  through `IPlugFrame::resizeView`; the frame set to 401 x 307 and to 151 x 61, which the
+  plugin takes as 200 x 100; an edge dragged past the plugin's least width held there);
+  "one window of each kind per plugin, on the thread that made it, and none while
+  missing" (a second of a kind refused, also when an own window would fall back to an
+  open generic one; free again once closed; a plugin's own and generic windows side by
+  side, an edit in one shown in the other; another thread and a missing node refused).
 - **The generic window:** "the generic window lists every automatable param with the
   plugin's text" (Test Gain's `-6.0 dB`, a caller's title, a value set elsewhere shown);
   "the filter shows only the params whose names hold each word typed" (on Test Gain and
-  on Test Knobs' 1,800); "the generic window scrolls through 1,800 params with a handful
-  of windows" (three child windows in all; the scroll bar, the wheel and the End key; a
-  drag on Knob 1800). Plain Win32: the frame, a `STATIC`, an `EDIT` and one list class of
-  its own that draws its rows.
+  on Test Params' 1,800); "the generic window scrolls through 1,800 params with a
+  handful of windows" (three child windows in all; the scroll bar, the wheel and the End
+  key; a drag on Param 1800); "the generic window draws again within a tick when a value
+  it shows changes elsewhere" (its timer alone, paints held back). Plain Win32: the
+  frame, a `STATIC`, an `EDIT` and one list class of its own that draws its rows.
 - **Edits as events:** "a drag in Test Synth's own window gives one begin, its values
   and one end" and "a slider drag in the generic window gives one begin, its values and
   one end" (a repeated value sends nothing, a drag off the row goes on, past the end
   clamps to 1, a press outside every slider edits nothing); "Test Synth's own window
   reports a change that is no param" (`setDirty`); "closing a window mid-drag ends the
-  edit", in both windows. In `plugin_node_tests`: "an edit an app's window makes moves
-  the plugin as its own window's do" (clamped, in the controls at once, heard by the
+  edit", in the generic window and in Test Synth's own, which leaves its edit open when
+  removed, so the window ends it. In `plugin_node_tests`: "an edit an app's window makes
+  moves the plugin as its own window's do" (clamped, in the plugin at once, heard by the
   processor from the next block and between two blocks at frame 683, at the six block
-  sizes; `setValues()` untouched; refused for a param it lacks, a non-number and a
-  missing plugin).
+  sizes; `setValues()` untouched; not under way as a plugin's own; an end for any param
+  taken; refused for a begin or value of a param it lacks, a non-number and a missing
+  plugin).
 - **A window that fails, by name, with the generic one offered:** "a window that will
   not open is reported by name, and the generic window opens in its place"
   (`Test Synth's own window would not open: it refused the window it was given`, through
@@ -86,15 +90,20 @@ below are its cases unless another file is named.
 - **Nobody's saved state:** "whether a window is open is nothing the plugin or its node
   keeps" (each kind opened, pumped and closed: state, set values, param inputs, values
   and warnings unchanged, no edit).
-- **Red first.** The cases were written beside the code, so sixteen mutations stand in,
+- **Red first.** The cases were written beside the code, so fifteen mutations stand in,
   each turning at least one case red and then reverted: a repeated drag value sent (2
-  cases red); no end when a window closes mid-drag, from its close, its destruction or a
-  lost capture (1); the filter taking any word (1); no notice for a plugin with no window
-  (1); a second window allowed (1); the plugin's resize requests refused (1); the frame
-  not fitted to the size the plugin took (1); any thread allowed (1); an own window never
-  resizable (1); VST3's resize skipping `checkSizeConstraint` (1); a VST3 window failing
-  to attach read as none (1); `edit()` unclamped (1), skipping the plugin's controls
-  (1), never reaching the processor (2), never setting the last touched (2).
+  cases red); no end when a window closes mid-drag, with all three of its ends removed,
+  at its close, its destruction and a lost capture (1); the filter taking any word (1);
+  no notice for a plugin with no window (1); a second window allowed (1); the plugin's
+  resize requests refused (1); the frame not fitted to the size the plugin took (1); any
+  thread allowed (1); an own window never resizable (1); VST3's resize skipping
+  `checkSizeConstraint` (1); a VST3 window failing to attach read as none (1); `edit()`
+  unclamped (1), skipping the plugin's side of its params (1), never reaching the
+  processor (2), never setting the last touched (2). Five more, for the review's fixes,
+  turned red the same way: the refresh never drawing again (1), an edge drag not held
+  to the plugin's size (1), an edit a plugin left open still open when its window goes
+  (1), one window per plugin whatever its kind (5), and an end refused for a param the
+  plugin lacks (1, in `plugin_node_tests`).
 
 ## Decided here
 
@@ -104,21 +113,32 @@ Window policy the ticket leaves open, for the user's review:
   `PluginNode::onEdit()`, the handler an app already sets for a plugin's own edits: a
   plugin may edit itself with no window open, so the app needs that handler anyway, and
   one handler keeps the two windows alike. The generic window's sliders call a new
-  `PluginNode::edit()`, which the plugin takes as a knob of its own: its controls at
-  once, its processor at its next block, the last touched set, `setValues()` left as it
-  is, since a person's edit is no value set by a command until an app makes it one.
-- **Ticket 01's files changed:** `PluginNode.{h,cpp}` gain `edit()` and `thread()`; the
-  seam (`PluginFormat.h`) says a plugin's own window that would not open by throwing
-  `std::runtime_error`, apart from one it has none of (null), and gains
-  `PluginOwnWindow::resizable()`; `Vst3Format.cpp` implements both and offers a person's
-  size through `checkSizeConstraint` before `onSize`. Ticket 01 foresaw the last
-  (`Vst3Format.cpp`); none of the four is in this ticket's file list.
+  `PluginNode::edit()`, which the plugin takes as an edit in its own window: in the
+  plugin at once and its processor at its next block, the last touched set,
+  `setValues()` left as it is, since a person's edit is no value set by a command until
+  an app makes it one.
+- **Every begin gets its end.** A window closed mid-drag ends its edit; a plugin's own
+  window that goes ends each edit the plugin began and left open
+  (`PluginNode::editsUnderWay()`, the plugin's own begins without an end), since ticket
+  14 sends a `plugin state` line only once no param edit is under way. An end is never
+  refused, so a gesture whose param a restart took away still ends.
+- **Files outside the list.** Ticket 01's `PluginNode.{h,cpp}` gain `edit()`,
+  `editsUnderWay()` and `thread()`; its seam (`PluginFormat.h`) says a plugin's own
+  window that would not open by throwing `std::runtime_error`, apart from one it has none
+  of (null), and gains `PluginOwnWindow::resizable()`; `Vst3Format.cpp`, which ticket 01
+  foresaw, implements both and offers a person's size through `checkSizeConstraint`
+  before `onSize`. `tests/test_plugin_node.cpp` tests `edit()`; `CONTEXT.md`'s "Plugin
+  window" names the generic window; `docs/windows.md` lists the test. The hub authorized
+  the `Vst3Format.cpp` change; the rest follow from it and are recorded here for the
+  user's review, as the review asked.
 - **"Offered" is opened.** Asking for a plugin's own window gets the generic window in
   its place when the plugin has none or its own will not open, with a notice naming the
   plugin above the filter box and in `notice()`, so both apps show the same thing and
   the user always gets a window.
-- **The library keeps one window per node**, refusing a second while one is open, so no
-  app can open a plugin's view twice, which VST3 plugins rarely bear.
+- **One window of each kind per plugin**, refused beyond that: a plugin's own and its
+  generic window may stand side by side, as the Device tab offers a button for each
+  (ticket 14), while no app can open a plugin's view twice, which VST3 plugins rarely
+  bear.
 - **No owner window.** A plugin window is top-level and unowned: a window owned across
   threads joins the two threads' input, so a plugin window owned by `daw_gui`'s window
   would freeze it while a command runs (R2 Q7). The graph editor, whose plugins live on
@@ -126,38 +146,106 @@ Window policy the ticket leaves open, for the user's review:
 - **The title** is the plugin's name, or one the caller gives: two of one plugin on a
   track are `Reverb` and `Reverb 2` (N17), and a track's name may help.
 - **A person may resize a plugin's own window** when the plugin says it can be resized,
-  beyond the ticket's "as the plugin asks": many plugins rely on the host's frame for
-  it. The generic window is always resizable.
+  beyond the ticket's "as the plugin asks", since many plugins rely on the host's frame
+  for it: as the edge moves the plugin takes each size or the nearest it allows, and the
+  edge holds to that (`WM_SIZING`). The generic window is always resizable.
 - **The generic list draws its rows** rather than making a trackbar, a label and a text
   per param: 1,800 params would be 5,400 windows, against Windows' default quota of
   10,000 per process, and slow to open. So it has no UI Automation of its own yet.
 - **A slider** jumps to where it is pressed and follows the mouse; its value is
   continuous from 0 to 1, stepped params included, which the plugin rounds as VST3
   says. A repeated value sends nothing. A drag ends at the release, a lost capture, the
-  window's close, or an edit the node refuses (a param a restart took away). No keys
-  change a value, and a double click does nothing more than a click.
+  window's close, or a throw while it runs. The list scrolls by its bar, the wheel and
+  the arrow, page, Home and End keys once clicked; no key changes a value, and Tab does
+  not move between the filter box and the list, since the apps' message loops have no
+  dialog navigation.
 - **The filter** lists a param when its name holds each word typed, in Windows'
   invariant lower case, so `osc 2 lev` finds `Osc 2 Level`.
 - **The refresh** is a 100 ms timer on the window's thread: it reads the params again,
   keeping the filter, and draws again when a value shown changed elsewhere.
+- **Screens of another scale.** The generic window takes the size Windows suggests and
+  its font at the new scale; a plugin's own keeps the plugin's size.
+- **What tests read.** `rows()` and `sliderArea()`, and the control ids `kFilterBox`
+  and `kParamList`, are public so that a test, this ticket's or ticket 14's, reads the
+  generic window and drives it as a person does without its pixels.
 - **Words:** `Synth has no window of its own`; `Synth's own window would not open:
   <why>`, the why being `it does not draw in a Windows window`, `it was given no window
-  to open in` or `it refused the window it was given`; `plugin window: Synth has a window
-  open already`; `plugin window: Synth belongs to another thread, the one that made it`;
+  to open in`, `it refused the window it was given` or `it failed as it opened`;
+  `plugin window: Synth has its own window open already` (or `its generic window`);
+  `plugin window: Gain has no window of its own, and its generic window is open
+  already`; `plugin window: Synth belongs to another thread, the one that made it`;
   `plugin window: Synth (Vendor 1.2) is missing`. The filter's label is `Filter`; an
   empty list says `No params` or `No param's name holds that`.
 - **Fixtures.** Test Synth's own window is a 320 x 120 child window with three areas
-  (Level, Change, Grow), resizable down to 200 x 100, laid out in `TestSynth.cpp`; its
-  hook `ModularFixtureWindowFails` is exported by that bundle alone, so `Fixture.h`,
-  which other tickets share, is untouched. Test Knobs (`TestKnobs.cpp`) is new: 1,800
-  params and a pass-through, with class id 50 so the fixture numbers other tickets take
-  next do not collide.
+  (Level, Change, Grow), resizable down to 200 x 100, laid out in `TestSynth.cpp`; it
+  leaves an edit open when removed mid-drag, as a careless plugin may; its hook
+  `ModularFixtureWindowFails` is exported by that bundle alone, so `Fixture.h`, which
+  other tickets share, is untouched. Test Params (`TestParams.cpp`) is new: 1,800 params
+  and a pass-through, with class id 50 so the fixture numbers other tickets take next do
+  not collide.
 - **The tests** are labelled `desktop` and open their windows on a private desktop, as
   the editor's tests do, so hosted CI leaves them out. On that desktop, with no text
-  service, focusing a text box waits two seconds from the fifth window on (measured:
-  the call was `SetFocus` on the filter box, then `ShowWindow` with activation); the
-  test process turns its input method off, which makes the 13 cases take half a second
-  in all instead of 33.
+  service, focusing a text box waits two seconds from the fifth window on (measured: the
+  call was `SetFocus` on the filter box, before that `ShowWindow` with activation); the
+  test process turns its input method off, which makes the cases take half a second in
+  all instead of 33.
+
+## Review
+
+**2026-12-21, `/code-review`** over `git diff origin/claude/plugin-01-node...HEAD` at
+`9b22f6c`, Standards and Spec in parallel sub-agents, each reading only. Pinned to the
+stack's base rather than `origin/main`, which PR 128 has not reached: its diff would
+have been ticket 01's again, reviewed in its own PR.
+
+*Spec.* Fixed:
+- **An open edit.** Closing a plugin's own window mid-drag relied on the plugin to end
+  its edit. The node now keeps the edits a plugin began and left open, and the window
+  ends them; Test Synth now leaves its edit open, so the case tests the host.
+- **An end refused.** An end for a param a restart took away threw, so the caller had a
+  begin with no end. An end is never refused now, and a throw mid-drag ends the drag.
+- **One window per node** kept a plugin's own and generic windows from standing side by
+  side, which ticket 14's two buttons need. It is one of each kind now.
+- **The refresh was untested.** A case runs the timer alone and reads what is left to
+  draw.
+- **Counts.** Fifteen mutations, not sixteen; the mid-drag one removes all three ends.
+- **Recorded:** the public test surface, the files outside the list, the keys and the
+  scale handling.
+
+Declined: a thread check in `PluginNode::edit()`, since no node call checks its thread
+but `prepare()` and the window's constructor does; and redrawing on a param's new title,
+which `readParams()` already does by name.
+
+*Standards.* Fixed:
+- **A throw unwinding through Windows.** The window procedures caught only
+  `std::exception`; they catch everything now. Opening a plugin's own window took only
+  `std::runtime_error`; any other throw now reads `it failed as it opened`.
+- **A paint that threw** leaked its DC and bitmap and left its region dirty; a
+  `BufferedPaint` releases them however the paint ends.
+- **Re-entrancy.** An edit's handler that closes the window no longer leaves a begin
+  without an end or invalidates every window. The header says a handler must not close
+  or destroy its window. The generic window's state outlives its controls, so nothing
+  dangles.
+- **Resizing.** The plugin's request answers whether the frame took the size. A
+  person's drag is held to the plugin's size in `WM_SIZING`, not fought in `WM_SIZE`.
+- **Glossary.** No "controller" in VST3's sense, and no "knob" for a param: Test Knobs
+  is Test Params.
+- **Smells fixed:**
+  - `Impl` held both windows' state behind three stand-ins for which one was open. The
+    generic window is now its own class.
+  - One `checkedValue()` serves `setParam()` and `edit()`.
+  - `close()` only destroys, and `destroyed()` tears down.
+  - One `rowOf()`, one `frameAround()` and one `fit()`.
+  - Renames: `paramsRead_`, `dragValue_`, `claimed`, `headerHeight`, `message`.
+  - The dead `WS_TABSTOP` and `WM_GETDLGCODE` are gone.
+
+Declined:
+- **Stopping for the user on file scope.** The hub authorized `Vst3Format.cpp` and said
+  the user cannot answer while away; the other files follow from it and are recorded
+  above.
+- **The tests' copies of `PrivateDesktop` and `hook()`.** Moving them into
+  `tests/PluginFixtures.h`, which tickets 04 and 10 share, risks their merges for a few
+  lines.
+- **`rows()` and `sliderArea()` as feature envy.** They are the pimpl's forwarding.
 
 ## Left for later tickets
 
@@ -169,8 +257,8 @@ Window policy the ticket leaves open, for the user's review:
   window is not reopened.
 - **Not built:** telling a plugin a screen's scale (VST3's
   `IPlugViewContentScaleSupport`); passing keys to a plugin's view through
-  `IPlugView::onKeyDown` (its own child window gets them from Windows); UI Automation for
-  the generic list.
+  `IPlugView::onKeyDown` (its own child window gets them from Windows); Tab between the
+  generic window's controls; UI Automation for the generic list.
 
 ## Not checked
 
@@ -178,5 +266,9 @@ Window policy the ticket leaves open, for the user's review:
   their windows, their resizing and their scale get checked.
 - High-DPI and moving a window between screens of different scales: written for, not
   exercised; the tests run at 96 dpi.
+- A real edge drag: the case sends `WM_SIZING` as Windows does mid-drag, not a mouse on
+  the frame's edge.
+- A drag whose param a restart takes away: no fixture changes its params on a restart,
+  so only the never-refused end is tested.
 - `plugin_window_tests` in CI: it is labelled `desktop`, which the hosted runner leaves
   out; `modular_plugin_window` builds there.

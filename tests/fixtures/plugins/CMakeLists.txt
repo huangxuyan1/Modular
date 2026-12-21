@@ -10,7 +10,7 @@
 #                    reports, with a 480-frame tail and a param that changes both
 #   TestGain.vst3    Test Gain: an effect with a gain, a bypass and a side-chain input
 #   TestMono.vst3    Test Mono: an effect with mono buses only
-#   TestKnobs.vst3   Test Knobs: an effect passing its input through, with 1,800 params
+#   TestParams.vst3  Test Params: an effect passing its input through, with 1,800 params
 #   NotAPlugin.vst3  a DLL that exports nothing
 
 set(S "${MODULAR_PLUGIN_SDK}")
@@ -53,11 +53,11 @@ set_target_properties(NotAPlugin PROPERTIES SUFFIX ".vst3"
 add_dependencies(modular_plugin_fixtures NotAPlugin)
 
 # Plugin windows (ticket 05): many params for the generic window's filter and scroll.
-add_library(TestKnobs MODULE TestKnobs.cpp)
-target_link_libraries(TestKnobs PRIVATE modular_plugin_fixture_sdk)
-set_target_properties(TestKnobs PROPERTIES SUFFIX ".vst3"
+add_library(TestParams MODULE TestParams.cpp)
+target_link_libraries(TestParams PRIVATE modular_plugin_fixture_sdk)
+set_target_properties(TestParams PROPERTIES SUFFIX ".vst3"
   LIBRARY_OUTPUT_DIRECTORY
-    "${MODULAR_PLUGIN_FIXTURES}/TestKnobs.vst3/Contents/x86_64-win")
-add_dependencies(modular_plugin_fixtures TestKnobs)
+    "${MODULAR_PLUGIN_FIXTURES}/TestParams.vst3/Contents/x86_64-win")
+add_dependencies(modular_plugin_fixtures TestParams)
 
 unset(S)

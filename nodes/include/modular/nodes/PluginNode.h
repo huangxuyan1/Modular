@@ -154,9 +154,14 @@ public:
   // (PluginWindow.h), taken as an edit in the plugin's own window is: a value moves
   // the param, clamped, in the plugin's controls at once and its processor at its next
   // block, leaving setValues() as it is; a begin or a value makes the param the last
-  // touched; and each edit reaches onEdit()'s handler. Throws for a param the plugin
-  // lacks, a value that is no number, and while missing.
+  // touched; and each edit reaches onEdit()'s handler. Throws while missing, and for a
+  // begin or a value of a param the plugin lacks or a value that is no number; an end
+  // is never refused, so a gesture whose param a restart took away still ends.
   void edit(PluginEdit edit);
+  // The params whose edit the plugin itself began and nobody has ended, in the order
+  // they began: a gesture under way in its own window, which a window that closes
+  // ends for a plugin that leaves it open.
+  std::vector<PluginParamId> editsUnderWay() const;
   // The thread that made the node, and so its plugin.
   std::thread::id thread() const { return thread_; }
 
@@ -180,7 +185,8 @@ private:
 
   void load(const PluginResolver& resolver, const PluginSetup& setup);
   void readParams();
-  void edited(const PluginEdit& edit);
+  void edited(const PluginEdit& edit, bool byPlugin);
+  static double checkedValue(double value);
   void start(const PrepareInfo& info);
   void sizeBuffers(std::uint32_t frames);
   void forgetValues();
@@ -209,6 +215,9 @@ private:
   std::map<PluginParamId, double> setValues_;
   std::function<void(const PluginEdit&)> editHandler_;
   std::atomic<std::int64_t> touched_{-1}; // the last param touched, -1 for none
+  // A careless plugin may edit from another thread than its own.
+  mutable std::mutex underWayMutex_;
+  std::vector<PluginParamId> underWay_; // see editsUnderWay()
 
   std::unique_ptr<Host> host_;
   std::unique_ptr<Pending> pending_;

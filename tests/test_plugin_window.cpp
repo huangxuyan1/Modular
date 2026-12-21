@@ -22,7 +22,7 @@
 
 // The plugin windows (PluginWindow.h), tested on Modular's own fixture plugins
 // (tests/fixtures/plugins/): Test Synth's own window, laid out in TestSynth.cpp, and
-// the generic window of Test Gain, Test Synth and Test Knobs. Each case acts as a person
+// the generic window of Test Gain, Test Synth and Test Params. Each case acts as a person
 // does, by messages to the windows a person would press, type into or scroll, and
 // reads what reaches the node's edit handler. Everything runs on a private desktop, so
 // no window reaches the screen.
@@ -35,7 +35,7 @@ namespace {
 
 constexpr PluginParamId kLevel = 1;               // Test Synth's
 constexpr PluginParamId kGain = 1, kBypass = 2;   // Test Gain's
-constexpr int kKnobs = 1800;                      // Test Knobs', ids 1 to 1800
+constexpr int kParamCount = 1800;                 // Test Params', ids 1 to 1800
 constexpr wchar_t kSynthWindow[] = L"ModularTestSynthWindow";
 
 // A private Win32 desktop that is never the input desktop, as the editor's tests make:
@@ -321,6 +321,20 @@ TEST_CASE("Test Synth's own window grows as the plugin asks, and a person resize
   release(view, 97, 23);
   REQUIRE(rig.edits.size() == 3);
   checkEdit(rig.edits[1], PluginEdit::Kind::kValue, kLevel, synthLevelAt(97, 200));
+
+  // A person dragging the bottom left corner in and down, past the plugin's least
+  // width: the drag is held at what the plugin took, its right edge where it was.
+  RECT outer{};
+  GetWindowRect(frame, &outer);
+  RECT dragged = outer;
+  dragged.left += 37;
+  dragged.bottom += 53;
+  SendMessageW(frame, WM_SIZING, WMSZ_BOTTOMLEFT, reinterpret_cast<LPARAM>(&dragged));
+  CHECK(dragged.left == outer.left); // 200 wide already
+  CHECK(dragged.right == outer.right);
+  CHECK(dragged.top == outer.top);
+  CHECK(dragged.bottom == outer.bottom + 53); // the plugin took 200 x 153
+  CHECK(clientSize(view).cy == 153);
 }
 
 TEST_CASE("a plugin with no window of its own gets the generic window, and says so") {
@@ -410,7 +424,7 @@ TEST_CASE("a slider drag in the generic window gives one begin, its values and o
   checkEdit(rig.edits[3], PluginEdit::Kind::kValue, kGain, valueAt(*area, x3));
   checkEdit(rig.edits[4], PluginEdit::Kind::kValue, kGain, 1.0);
   checkEdit(rig.edits[5], PluginEdit::Kind::kEnd, kGain);
-  // The plugin took it as a knob of its own: its value, its text, the last touched.
+  // The plugin took it as its own window's: its value, its text, the last touched.
   CHECK(rig.node().paramValue(kGain) == 1.0);
   CHECK(window.rows()[0].value == 1.0);
   CHECK(window.rows()[0].text == "6.0 dB");
@@ -455,26 +469,26 @@ TEST_CASE("the filter shows only the params whose names hold each word typed") {
     CHECK(idsOf(window.rows()) == std::vector<PluginParamId>{kGain, kBypass});
     CHECK(rig.edits.empty());
   }
-  SUBCASE("Test Knobs") {
-    Rig rig("Test Knobs");
+  SUBCASE("Test Params") {
+    Rig rig("Test Params");
     PluginWindow window(rig.node(), PluginWindow::Kind::kGeneric);
     const HWND box = control(window, PluginWindow::kFilterBox);
     const auto holding = [](std::vector<std::string> words) {
       std::vector<PluginParamId> ids;
-      for (int knob = 1; knob <= kKnobs; ++knob) {
-        const auto name = "knob " + std::to_string(knob);
+      for (int param = 1; param <= kParamCount; ++param) {
+        const auto name = "param " + std::to_string(param);
         if (std::all_of(words.begin(), words.end(), [&](const std::string& word) {
               return name.find(word) != std::string::npos;
             }))
-          ids.push_back(static_cast<PluginParamId>(knob));
+          ids.push_back(static_cast<PluginParamId>(param));
       }
       return ids;
     };
     typeInto(box, L"17");
     CHECK(idsOf(window.rows()) == holding({"17"}));
     CHECK(window.rows().size() == 137); // among them 17, 170 to 179 and 1700 to 1799
-    typeInto(box, L"Knob 1 8");
-    CHECK(idsOf(window.rows()) == holding({"knob", "1", "8"}));
+    typeInto(box, L"Param 1 8");
+    CHECK(idsOf(window.rows()) == holding({"param", "1", "8"}));
     typeInto(box, L"1800");
     CHECK(idsOf(window.rows()) == std::vector<PluginParamId>{1800});
     CHECK(window.sliderArea(1800)); // the one row, in view
@@ -482,31 +496,32 @@ TEST_CASE("the filter shows only the params whose names hold each word typed") {
 }
 
 TEST_CASE("the generic window scrolls through 1,800 params with a handful of windows") {
-  Rig rig("Test Knobs");
+  Rig rig("Test Params");
   PluginWindow window(rig.node(), PluginWindow::Kind::kGeneric);
   const HWND list = control(window, PluginWindow::kParamList);
   REQUIRE(list != nullptr);
   const auto rows = window.rows();
-  REQUIRE(rows.size() == kKnobs);
-  CHECK(rows.front().name == "Knob 1");
-  CHECK(rows.back().name == "Knob 1800");
+  REQUIRE(rows.size() == kParamCount);
+  CHECK(rows.front().name == "Param 1");
+  CHECK(rows.back().name == "Param 1800");
   // The label, the filter box and the list: no window per param.
   CHECK(childWindows(frameOf(window)) == 3);
 
   CHECK(window.sliderArea(1));
-  CHECK_FALSE(window.sliderArea(kKnobs)); // far below the view
+  CHECK_FALSE(window.sliderArea(kParamCount)); // far below the view
 
   SendMessageW(list, WM_VSCROLL, SB_BOTTOM, 0); // the scroll bar, dragged to the end
   CHECK_FALSE(window.sliderArea(1));
-  const auto last = window.sliderArea(kKnobs);
+  const auto last = window.sliderArea(kParamCount);
   REQUIRE(last);
   press(list, last->left + 11, middle(*last));
   release(list, last->left + 11, middle(*last));
   REQUIRE(rig.edits.size() == 3);
-  checkEdit(rig.edits[0], PluginEdit::Kind::kBegin, kKnobs);
-  checkEdit(rig.edits[1], PluginEdit::Kind::kValue, kKnobs, valueAt(*last, last->left + 11));
-  checkEdit(rig.edits[2], PluginEdit::Kind::kEnd, kKnobs);
-  CHECK(rig.node().paramValue(kKnobs) == valueAt(*last, last->left + 11));
+  checkEdit(rig.edits[0], PluginEdit::Kind::kBegin, kParamCount);
+  checkEdit(rig.edits[1], PluginEdit::Kind::kValue, kParamCount,
+            valueAt(*last, last->left + 11));
+  checkEdit(rig.edits[2], PluginEdit::Kind::kEnd, kParamCount);
+  CHECK(rig.node().paramValue(kParamCount) == valueAt(*last, last->left + 11));
 
   // The wheel: up from the end, then down past the top's first rows.
   SendMessageW(list, WM_VSCROLL, SB_TOP, 0);
@@ -519,7 +534,35 @@ TEST_CASE("the generic window scrolls through 1,800 params with a handful of win
   CHECK(window.sliderArea(1));
   // The keyboard's End, in the list.
   SendMessageW(list, WM_KEYDOWN, VK_END, 0);
-  CHECK(window.sliderArea(kKnobs));
+  CHECK(window.sliderArea(kParamCount));
+}
+
+TEST_CASE("the generic window draws again within a tick when a value it shows "
+          "changes elsewhere") {
+  Rig rig("Test Gain");
+  PluginWindow window(rig.node(), PluginWindow::Kind::kGeneric);
+  const HWND list = control(window, PluginWindow::kParamList);
+  REQUIRE(list != nullptr);
+  // Its timer's ticks alone, with paints left waiting, for a fifth of a second.
+  const auto ticks = [] {
+    const auto until = GetTickCount64() + 200;
+    MSG message;
+    while (GetTickCount64() < until) {
+      while (PeekMessageW(&message, nullptr, WM_TIMER, WM_TIMER, PM_REMOVE))
+        DispatchMessageW(&message);
+      Sleep(10);
+    }
+  };
+  UpdateWindow(list); // drawn as it is
+  ticks();
+  CHECK_FALSE(GetUpdateRect(list, nullptr, FALSE)); // nothing changed, nothing to draw
+  rig.node().setParam(kGain, 0.125); // as a command would
+  ticks();
+  CHECK(GetUpdateRect(list, nullptr, FALSE));
+  UpdateWindow(list);
+  ticks();
+  CHECK_FALSE(GetUpdateRect(list, nullptr, FALSE));
+  CHECK(rig.edits.empty());
 }
 
 TEST_CASE("closing a window mid-drag ends the edit") {
@@ -534,42 +577,61 @@ TEST_CASE("closing a window mid-drag ends the edit") {
     REQUIRE(rig.edits.size() == 3);
     checkEdit(rig.edits[2], PluginEdit::Kind::kEnd, kGain);
   }
-  SUBCASE("Test Synth's own window") {
+  SUBCASE("Test Synth's own window, which leaves its edit open") {
     Rig rig("Test Synth");
     PluginWindow window(rig.node(), PluginWindow::Kind::kOwn);
     const HWND view = FindWindowExW(frameOf(window), nullptr, kSynthWindow, nullptr);
     REQUIRE(view != nullptr);
     press(view, 41, 17);
     REQUIRE(rig.edits.size() == 2);
+    CHECK(rig.node().editsUnderWay() == std::vector<PluginParamId>{kLevel});
     SendMessageW(frameOf(window), WM_CLOSE, 0, 0);
-    REQUIRE(rig.edits.size() == 3);
+    REQUIRE(rig.edits.size() == 3); // the window ended it
     checkEdit(rig.edits[2], PluginEdit::Kind::kEnd, kLevel);
+    CHECK(rig.node().editsUnderWay().empty());
   }
 }
 
-TEST_CASE("one window per plugin, on the thread that made it, and none while missing") {
+TEST_CASE("one window of each kind per plugin, on the thread that made it, and none "
+          "while missing") {
   Rig rig("Test Gain");
   {
     PluginWindow first(rig.node(), PluginWindow::Kind::kGeneric);
-    CHECK_THROWS_WITH_AS(PluginWindow(rig.node(), PluginWindow::Kind::kOwn),
-                         "plugin window: Test Gain has a window open already",
+    CHECK_THROWS_WITH_AS(PluginWindow(rig.node(), PluginWindow::Kind::kGeneric),
+                         "plugin window: Test Gain has its generic window open already",
                          std::invalid_argument);
-    CHECK(first.isOpen()); // the refused one touched it not
+    // Its own would be the generic one too, which is open.
+    CHECK_THROWS_WITH_AS(PluginWindow(rig.node(), PluginWindow::Kind::kOwn),
+                         "plugin window: Test Gain has no window of its own, and its "
+                         "generic window is open already",
+                         std::invalid_argument);
+    CHECK(first.isOpen()); // the refused ones touched it not
     SendMessageW(frameOf(first), WM_CLOSE, 0, 0);
-    PluginWindow second(rig.node(), PluginWindow::Kind::kGeneric); // closed, so free
+    PluginWindow second(rig.node(), PluginWindow::Kind::kOwn); // closed, so free
     CHECK(second.isOpen());
+    CHECK(second.kind() == PluginWindow::Kind::kGeneric);
   }
   PluginWindow third(rig.node(), PluginWindow::Kind::kGeneric);
   CHECK(third.isOpen());
   third.close();
 
-  // Two plugins have a window each.
+  // A plugin's own window and its generic one, side by side, and a second plugin's.
   Rig other("Test Synth");
-  PluginWindow gain(rig.node(), PluginWindow::Kind::kGeneric);
   PluginWindow synth(other.node(), PluginWindow::Kind::kOwn);
-  CHECK(gain.isOpen());
-  CHECK(synth.isOpen());
-  CHECK(frameOf(gain) != frameOf(synth));
+  PluginWindow synthParams(other.node(), PluginWindow::Kind::kGeneric);
+  PluginWindow gain(rig.node(), PluginWindow::Kind::kGeneric);
+  CHECK(synth.kind() == PluginWindow::Kind::kOwn);
+  CHECK(synthParams.kind() == PluginWindow::Kind::kGeneric);
+  CHECK(frameOf(synth) != frameOf(synthParams));
+  CHECK(frameOf(gain) != frameOf(synthParams));
+  CHECK_THROWS_WITH_AS(PluginWindow(other.node(), PluginWindow::Kind::kOwn),
+                       "plugin window: Test Synth has its own window open already",
+                       std::invalid_argument);
+  // An edit in one shows in the other.
+  const HWND view = FindWindowExW(frameOf(synth), nullptr, kSynthWindow, nullptr);
+  REQUIRE(view != nullptr);
+  click(view, 167, 23);
+  CHECK(synthParams.rows()[0].value == synthLevelAt(167, 320));
   gain.close();
 
   std::string refused;

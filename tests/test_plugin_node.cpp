@@ -708,6 +708,7 @@ TEST_CASE("the plugin's own edits are reported, the last touched kept and heard"
     CHECK(edits[1].kind == PluginEdit::Kind::kValue);
     CHECK(edits[1].value == 0.375);
     CHECK(edits[2].kind == PluginEdit::Kind::kEnd);
+    CHECK(rig.node().editsUnderWay().empty()); // begun and ended
     CHECK(rig.node().lastTouched() == kLevel);
     CHECK(rig.node().paramValue(kLevel) == 0.375);
     CHECK(rig.node().setValues().empty()); // the plugin's own, not set by the host
@@ -738,6 +739,7 @@ TEST_CASE("an edit an app's window makes moves the plugin as its own window's do
     // A slider of the generic window, dragged past its end and back to 0.375.
     rig.node().edit({PluginEdit::Kind::kBegin, kLevel, 0});
     CHECK(rig.node().lastTouched() == kLevel);
+    CHECK(rig.node().editsUnderWay().empty()); // the plugin's own alone, not an app's
     rig.node().edit({PluginEdit::Kind::kValue, kLevel, 1.5});
     CHECK(rig.node().paramValue(kLevel) == 1.0); // clamped, in its controls at once
     rig.node().edit({PluginEdit::Kind::kValue, kLevel, 0.375});
@@ -786,6 +788,13 @@ TEST_CASE("an edit an app's window makes moves the plugin as its own window's do
   CHECK(node.thread() == std::this_thread::get_id());
   CHECK_THROWS_WITH_AS(node.edit({PluginEdit::Kind::kBegin, 99, 0}),
                        "plugin: Test Gain has no param 99", std::invalid_argument);
+  CHECK_THROWS_AS(node.edit({PluginEdit::Kind::kValue, 99, 0.5}), std::invalid_argument);
+  // An end is never refused: a restart may have taken its param away mid-drag.
+  std::vector<PluginEdit> ends;
+  node.onEdit([&ends](const PluginEdit& edit) { ends.push_back(edit); });
+  CHECK_NOTHROW(node.edit({PluginEdit::Kind::kEnd, 99, 0}));
+  REQUIRE(ends.size() == 1);
+  CHECK(ends[0].param == 99);
   CHECK_THROWS_WITH_AS(node.edit({PluginEdit::Kind::kValue, kGain, std::nan("")}),
                        "plugin: a param's value is a number", std::invalid_argument);
   CHECK(node.paramValue(kGain) == 0.5);

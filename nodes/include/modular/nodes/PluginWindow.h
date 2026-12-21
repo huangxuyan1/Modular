@@ -16,14 +16,18 @@ namespace modular::nodes {
 
 // A floating window of its own for one plugin node: the plugin's own interface, or the
 // generic window, a slider per automatable param under a box that filters them by
-// name. It is made, used and destroyed on the thread that made the node, whose window
-// messages that thread pumps (pumpPluginMessages()), and is destroyed before the node.
+// name. A plugin has at most one of each open, side by side. A window is made, used
+// and destroyed on the thread that made the node, whose window messages that thread
+// pumps (pumpPluginMessages()), and is destroyed before the node.
 //
 // Edits. A person's edits reach the node's onEdit() handler, whichever window they are
 // made in: a param's begin, its values and its end, and "changed" for a change that is
 // no param. In the plugin's own window the plugin makes them; in the generic window a
-// slider drag makes them through PluginNode::edit(), so they move the plugin as a
-// knob of its own would. An app turns them into what it keeps, such as command lines.
+// slider drag makes them through PluginNode::edit(), so they move the plugin as its
+// own window would. Every begin gets its end: a window closed mid-drag ends the edit,
+// even for a plugin that leaves its own open. An app turns the edits into what it
+// keeps, such as command lines; its handler runs inside the window's message handling,
+// so it may queue work but must not close or destroy the window there.
 //
 // Nothing about a window is the project's: opening or closing one changes neither the
 // plugin's state nor its node, and closing it leaves the plugin loaded and as it was.
@@ -43,8 +47,8 @@ public:
   // name when that is empty. Asked for kOwn, a plugin with no window of its own, or
   // whose own will not open, gets the generic window in its place, and notice() says
   // why, naming the plugin. Throws std::invalid_argument on another thread than the
-  // node's, while the node is missing, and while the node has a window open already:
-  // one window per plugin.
+  // node's, while the node is missing, and while the plugin has the kind that would
+  // open open already; std::runtime_error when Windows will not make a window.
   PluginWindow(PluginNode& node, Kind kind, std::string title = {});
   // Closes the window if it is open.
   ~PluginWindow();

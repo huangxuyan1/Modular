@@ -1,10 +1,10 @@
-// Test Knobs: Modular's own test effect with many params, built as TestKnobs.vst3, for
-// the generic window's filter and scrolling (plugin-hosting ticket 05). It passes its
-// stereo input to its stereo output unchanged and has 1,800 automatable params,
-// "Knob 1" to "Knob 1800", whose ids are their numbers and whose defaults are 0; none
-// changes the sound. It has no window of its own.
+// Test Params: Modular's own test effect with many params, built as TestParams.vst3,
+// for the generic window's filter and scrolling (plugin-hosting ticket 05). It passes
+// its stereo input to its stereo output unchanged and has 1,800 automatable params,
+// "Param 1" to "Param 1800", whose ids are their numbers and whose defaults are 0;
+// none changes the sound. It has no window of its own.
 //
-// State: the processor's is "TKNB" alone; the controller has none of its own. It takes
+// State: the processor's is "TPRM" alone; the controller has none of its own. It takes
 // Fixture.h's hooks.
 
 #include <algorithm>
@@ -25,7 +25,7 @@ namespace {
 const FUID kProcessorUID = fixture::classId(50, 1);
 const FUID kControllerUID = fixture::classId(50, 2);
 
-constexpr int32 kKnobs = 1800;
+constexpr int32 kParams = 1800;
 
 class Processor : public AudioEffect {
 public:
@@ -48,13 +48,13 @@ public:
   tresult PLUGIN_API setState(IBStream* state) override {
     IBStreamer in(state, kLittleEndian);
     char tag[4] = {};
-    return in.readRaw(tag, 4) == 4 && std::memcmp(tag, "TKNB", 4) == 0 ? kResultOk
+    return in.readRaw(tag, 4) == 4 && std::memcmp(tag, "TPRM", 4) == 0 ? kResultOk
                                                                        : kResultFalse;
   }
 
   tresult PLUGIN_API getState(IBStream* state) override {
     IBStreamer out(state, kLittleEndian);
-    out.writeRaw("TKNB", 4);
+    out.writeRaw("TPRM", 4);
     return kResultOk;
   }
 
@@ -78,13 +78,13 @@ public:
   tresult PLUGIN_API initialize(FUnknown* context) override {
     const tresult result = EditController::initialize(context);
     if (result != kResultOk) return result;
-    for (int32 knob = 1; knob <= kKnobs; ++knob) {
-      const std::string ascii = "Knob " + std::to_string(knob);
+    for (int32 param = 1; param <= kParams; ++param) {
+      const std::string ascii = "Param " + std::to_string(param);
       String128 title{};
       for (std::size_t i = 0; i < ascii.size(); ++i)
         title[i] = static_cast<TChar>(ascii[i]);
       parameters.addParameter(title, nullptr, 0, 0, ParameterInfo::kCanAutomate,
-                              static_cast<ParamID>(knob));
+                              static_cast<ParamID>(param));
     }
     fixture::current = this;
     return kResultOk;
@@ -106,9 +106,9 @@ bool DeinitModule() { return true; }
 
 BEGIN_FACTORY_DEF("Modular Tests", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(kProcessorUID), PClassInfo::kManyInstances,
-           kVstAudioEffectClass, "Test Knobs", Vst::kDistributable, "Fx", "1.0.0",
+           kVstAudioEffectClass, "Test Params", Vst::kDistributable, "Fx", "1.0.0",
            kVstVersionString, Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(kControllerUID), PClassInfo::kManyInstances,
-           kVstComponentControllerClass, "Test Knobs Controller", 0, "", "1.0.0",
+           kVstComponentControllerClass, "Test Params Controller", 0, "", "1.0.0",
            kVstVersionString, Controller::create)
 END_FACTORY

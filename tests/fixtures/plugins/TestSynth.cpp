@@ -48,7 +48,8 @@
 //   Level   x 10 to w - 10, y 10 to 40. A press at x begins an edit of Level and sets
 //           it to (x - 10) / (w - 21), clamped to 0 to 1; each move while pressed sets
 //           it again when that changes it; the release ends the edit. So a drag is
-//           beginEdit, performEdit for each value and endEdit, as real knobs do.
+//           beginEdit, performEdit for each value and endEdit, as real plugins do.
+//           Removed mid-drag, it leaves the edit open, as a careless plugin may.
 //   Change  x 10 to w / 2 - 5, y 50 to 80. A click is a change that is no param, as a
 //           sample loaded: the controller says it is dirty (setDirty).
 //   Grow    x w / 2 + 5 to w - 10, y 50 to 80. A click asks the host for 40 more pixels
@@ -285,7 +286,10 @@ public:
   }
 
   tresult PLUGIN_API removed() override {
-    endDrag();
+    if (dragging_) { // the edit left open, for the host to end
+      dragging_ = false;
+      if (GetCapture() == hwnd_) ReleaseCapture();
+    }
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
     UnregisterClassW(kClass, module()); // fails, harmlessly, while another is open
