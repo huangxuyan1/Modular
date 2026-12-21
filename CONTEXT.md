@@ -231,8 +231,9 @@ _Avoid_: allocator, registry, id pool
 **Plugin**:
 Installed software in a plugin format, VST3 today, that a node hosts to make or change
 sound. A project names a plugin by what it is, never by where it is installed, and keeps
-its state as stored node content (ADR-0013). A plugin that cannot be found plays silence,
-says so, and keeps its state.
+its state as stored node content (ADR-0013). A plugin that cannot be found is missing: it
+says so and keeps its state, and is inert, a missing instrument playing silence and a
+missing effect passing its input through (ADR-0013 as amended 2026-12-18).
 _Avoid_: VST (one format's name, and a trademark), device (Modular's word for the sound
 card), linked file (a plugin is named, not linked)
 

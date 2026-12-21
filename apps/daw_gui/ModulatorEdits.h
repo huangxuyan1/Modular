@@ -223,6 +223,13 @@ double sliderValue(const SliderScale& scale, double value);
 std::string sliderWord(const SliderScale& scale, double value);
 // The same as the line it sends writes it, with the scale's unit: "0.25", "350ms".
 std::string sentWord(const SliderScale& scale, double value);
+// A value as the slider reads it, whatever gave it, unlike sliderWord() not rounded
+// to the drag's steps: as precisely as a drag's line writes a value, to the step's
+// decimals on a straight scale and three significant figures on a logarithmic one,
+// no finer than a thousandth, but a whole number whole, so a depth of 8192 on a
+// slider stepping by 100 reads "8192"; the ends as they are. Not for a scale of
+// stops, whose values read as their words.
+std::string sliderReading(const SliderScale& scale, double value);
 // What a slider reads: "depth 0.5", "depth -6 dB", "rate 0.25 per length",
 // "attack 10 ms".
 std::string sliderText(const std::string& what, const std::string& word,

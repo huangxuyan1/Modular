@@ -461,12 +461,16 @@ double sliderValue(const SliderScale& scale, double value) {
   return std::clamp(rounded, scale.low, scale.high) + 0.0;
 }
 
+std::string sliderReading(const SliderScale& scale, double value) {
+  // The ends exactly, however they round.
+  if (value == scale.low || value == scale.high) return exactText(value);
+  return decimalText(value, decimalsOf(scale, value));
+}
+
 std::string sliderWord(const SliderScale& scale, double value) {
   const double held = sliderValue(scale, value);
   if (!scale.stops.empty()) return nearestStop(scale, held).word;
-  // The ends exactly, however they round.
-  if (held == scale.low || held == scale.high) return exactText(held);
-  return decimalText(held, decimalsOf(scale, held));
+  return sliderReading(scale, held);
 }
 
 std::string sentWord(const SliderScale& scale, double value) {
