@@ -44,7 +44,8 @@ constexpr wchar_t kSynthWindow[] = L"ModularTestSynthWindow";
 class PrivateDesktop {
 public:
   PrivateDesktop() : original_(GetThreadDesktop(GetCurrentThreadId())) {
-    const auto name = L"ModularPluginWindowTest-" + std::to_wstring(GetCurrentProcessId());
+    const auto name =
+        L"ModularPluginWindowTest-" + std::to_wstring(GetCurrentProcessId());
     desktop_ = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     if (!desktop_) throw std::runtime_error("could not create a private test desktop");
     if (!SetThreadDesktop(desktop_)) {
@@ -155,9 +156,9 @@ void typeInto(HWND box, std::wstring_view text) {
 // A person dragging the frame's edge until its client area is this size.
 void dragFrameTo(HWND frame, int width, int height) {
   RECT outer{0, 0, width, height};
-  AdjustWindowRectExForDpi(&outer, static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_STYLE)),
-                           FALSE, static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_EXSTYLE)),
-                           GetDpiForWindow(frame));
+  const auto style = static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_STYLE));
+  const auto extended = static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_EXSTYLE));
+  AdjustWindowRectExForDpi(&outer, style, FALSE, extended, GetDpiForWindow(frame));
   SetWindowPos(frame, nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top,
                SWP_NOMOVE | SWP_NOZORDER);
 }
@@ -181,8 +182,8 @@ int childWindows(HWND frame) {
 }
 
 double valueAt(const PluginWindow::Area& area, int x) {
-  return std::clamp(static_cast<double>(x - area.left) / (area.right - 1 - area.left), 0.0,
-                    1.0);
+  const double span = area.right - 1 - area.left;
+  return std::clamp((x - area.left) / span, 0.0, 1.0);
 }
 
 int middle(const PluginWindow::Area& area) { return (area.top + area.bottom) / 2; }

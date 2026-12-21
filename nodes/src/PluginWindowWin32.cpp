@@ -89,9 +89,9 @@ std::set<std::pair<const PluginNode*, Kind>>& openWindows() {
 // The window rectangle a frame needs for a client area of this size.
 RECT frameAround(HWND frame, int width, int height, UINT dpi) {
   RECT outer{0, 0, width, height};
-  AdjustWindowRectExForDpi(&outer, static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_STYLE)),
-                           FALSE,
-                           static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_EXSTYLE)), dpi);
+  const auto style = static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_STYLE));
+  const auto extended = static_cast<DWORD>(GetWindowLongPtrW(frame, GWL_EXSTYLE));
+  AdjustWindowRectExForDpi(&outer, style, FALSE, extended, dpi);
   return outer;
 }
 
@@ -181,7 +181,8 @@ public:
       : node_(node), frame_(frame), notice_(std::move(notice)), dpi_(dpi) {
     if (!notice_.empty())
       noticeLabel_ = child(0, L"STATIC", wide(notice_), SS_LEFT | SS_NOPREFIX, 0);
-    filterLabel_ = child(0, L"STATIC", L"Filter", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE, 0);
+    filterLabel_ =
+        child(0, L"STATIC", L"Filter", SS_LEFT | SS_NOPREFIX | SS_CENTERIMAGE, 0);
     filterBox_ = child(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_AUTOHSCROLL,
                        PluginWindow::kFilterBox);
     list_ = CreateWindowExW(0, kListClass, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, 0, 0,
@@ -228,7 +229,8 @@ public:
     int top = margin;
     if (noticeLabel_) {
       const int height = noticeHeight(width);
-      MoveWindow(noticeLabel_, margin, top, std::max(width - 2 * margin, 0), height, TRUE);
+      MoveWindow(noticeLabel_, margin, top, std::max(width - 2 * margin, 0), height,
+                 TRUE);
       top += height + margin;
     }
     const int labelWidth = scaled(44);
@@ -337,9 +339,9 @@ public:
 private:
   HWND child(DWORD extended, const wchar_t* type, const std::wstring& text, DWORD style,
              int id) const {
-    return CreateWindowExW(extended, type, text.c_str(), WS_CHILD | WS_VISIBLE | style, 0,
-                           0, 0, 0, frame_, reinterpret_cast<HMENU>(INT_PTR{id}), module(),
-                           nullptr);
+    return CreateWindowExW(extended, type, text.c_str(), WS_CHILD | WS_VISIBLE | style,
+                           0, 0, 0, 0, frame_, reinterpret_cast<HMENU>(INT_PTR{id}),
+                           module(), nullptr);
   }
 
   int scaled(int pixels) const { return MulDiv(pixels, static_cast<int>(dpi_), 96); }
@@ -358,7 +360,8 @@ private:
   int noticeHeight(int width) const {
     RECT text{0, 0, std::max(width - 2 * scaled(8), scaled(100)), 0};
     HDC dc = GetDC(frame_);
-    const auto before = SelectObject(dc, font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT));
+    const auto before =
+        SelectObject(dc, font_ ? font_ : GetStockObject(DEFAULT_GUI_FONT));
     const auto shown = wide(notice_);
     DrawTextW(dc, shown.c_str(), static_cast<int>(shown.size()), &text,
               DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
@@ -384,7 +387,8 @@ private:
     ReleaseDC(frame_, dc);
     lineHeight_ = text.tmHeight;
     for (HWND control : {noticeLabel_, filterLabel_, filterBox_, list_})
-      if (control) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(made), TRUE);
+      if (control)
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(made), TRUE);
     if (font_) DeleteObject(font_); // only once no control holds it
     font_ = made;
   }
@@ -735,7 +739,8 @@ struct PluginWindow::Impl {
   }
 
   static bool same(PluginOwnWindow::Size size, int width, int height) {
-    return static_cast<int>(size.width) == width && static_cast<int>(size.height) == height;
+    return static_cast<int>(size.width) == width &&
+           static_cast<int>(size.height) == height;
   }
 
   // A person dragging a resizable own window's edge: the plugin takes the size the
@@ -873,8 +878,9 @@ PluginWindow::PluginWindow(PluginNode& node, Kind kind, std::string title) {
     throw std::invalid_argument("plugin window: " + describe(node.reference()) +
                                 " is missing");
   impl_ = std::make_unique<Impl>(node);
-  impl_->claim(kind, "plugin window: " + name + " has its " +
-                         (kind == Kind::kOwn ? "own" : "generic") + " window open already");
+  const char* which = kind == Kind::kOwn ? "own" : "generic";
+  impl_->claim(kind, "plugin window: " + name + " has its " + which +
+                         " window open already");
   impl_->open(kind, title);
 }
 
