@@ -48,9 +48,6 @@ public:
     for (auto& queued : queued_) queued.due = elapsed_;
   }
 
-  // How many events are queued and not yet sent.
-  std::size_t queued() const { return queued_.size(); }
-
   void prepare(const PrepareInfo&) override {
     queued_.clear();
     elapsed_ = 0;

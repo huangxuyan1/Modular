@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -92,10 +91,6 @@ public:
   // Whether the timeline runs: from start() until stop(), or until a failure
   // is reaped.
   bool playing() const { return playing_; }
-  // Whether the project's Engine is built: from the first start() or wake()
-  // until halt(), close() or a failure reaped. While the device is open it
-  // runs, block after block, playing or stopped.
-  bool running() const { return run_ != nullptr; }
 
   // Opens the device, when it is closed, and builds the project's Engine,
   // when there is none, so that it runs from the next block: what an
@@ -103,10 +98,15 @@ public:
   // one is opened, and this waits for that. Throws, building nothing, without
   // exactly one timer (transportNodes, Transport.h) and one main output,
   // without a sound device, when the device or the Engine cannot be made, or
-  // when no thread can be started to play on. `command` names the command in
-  // the message of the first two. From here until halt() the project changes
-  // only under hold(), each change followed by follow().
+  // when no thread can be started to play on; `command` begins the message.
+  // From here until halt() the project changes only under hold(), each change
+  // followed by follow().
   void wake(Workspace& project, const char* command);
+  // Builds the project's Engine when the device is open and there is none, as
+  // wake() does, so that it runs whenever the device is open: the session asks
+  // after each command, since the device opens on its own thread. A project
+  // the Engine cannot run is left without one; Play says why.
+  void runIfOpen(Workspace& project) noexcept;
   // Starts Play from the timer's position, as wake() first does, and returns
   // that beat. The song's first block goes to the device once it runs.
   // Throws, starting nothing, as wake() does. `afterBlock`, when given, runs
@@ -127,7 +127,8 @@ public:
   // runs. The next start() or wake() builds it again.
   void halt();
   // Ends an Engine that stopped running on a failure, as halt() does, and
-  // returns its message once. Returns nothing otherwise.
+  // returns its message once; also the message of one that halt() or wake()
+  // ended before it was reaped. Returns nothing otherwise.
   std::string reap();
   // When stepped by hand: runs one turn, one block, when the device is open,
   // playing or stopped. Returns whether the song still plays.
@@ -137,8 +138,9 @@ public:
   // first opens until close(), the Engine running in it. Off, Play and an
   // audition open it, and once stopped it closes as soon as the main output
   // has stayed quiet, below -80 dBFS, for kQuietToClose frames, or after
-  // kLongestRing frames stopped at most: the Engine keeps everything it holds
-  // for the next opening.
+  // kLongestRing frames stopped at most. The quiet waits the main output's path
+  // latency more, so a delayed sound is not cut. The Engine keeps everything it
+  // holds for the next opening.
   bool alwaysOn() const { return alwaysOn_.load(std::memory_order_acquire); }
   void setAlwaysOn(bool on);
   // Opens the device now, when it is always on and closed, without waiting:
@@ -160,8 +162,9 @@ public:
   // main output's path latency (Engine::pathLatency), in beats at the tempo
   // played there. While playing; and after Stop, while the device still
   // plays the song made before it, so the playhead goes on to where the
-  // timeline stopped rather than jump there. Nothing otherwise, when the
-  // timer's position is the beat heard. Only blocks made since start() or the
+  // timeline stopped rather than jump there. Nothing otherwise, nor once the
+  // device has closed or failed, when the timer's position is the beat heard.
+  // Only blocks made since start() or the
   // last afterSeek() count: until the device plays the first of them, it is
   // that block's beat, or nothing before it is made.
   std::optional<double> heard() const;
@@ -224,13 +227,13 @@ private:
   Block make();
   std::optional<Block> makeHeld();
   std::unique_ptr<SoundDevice> openNow(std::string& failure) const;
-  void build(Workspace& project, const char* command);
   void write(Block block);
   void serve();
-  void startThread();
+  void startThread(const char* command);
   void ensureOpen(const char* command);
   bool closeDue() const;
-  void halted();
+  Block closeNow();
+  void releaseEngine();
   void stopThread();
   void failDevice(std::string message);
 
@@ -243,6 +246,8 @@ private:
   std::uint64_t built_ = 0;
   // The Engine, built and released on the editing thread under block_.
   std::unique_ptr<Run> run_;
+  // The failure of an Engine released before reap() reported it.
+  std::string unreported_;
   bool playing_ = false; // the timeline runs; changed only under block_
 
   // The device, its thread and what they are asked. `device_` is set and
@@ -266,21 +271,23 @@ private:
   std::uint64_t ringing_ = 0;
 
   // The beat of the timeline at the start and at the end of each block
-  // written, by its number, so the beat heard is found from how many the
-  // device still queues and how far the main output lags. Read on the
-  // editing thread while the device's thread writes them: each is atomic.
-  // 1024 blocks of 512 frames hold more than the ten seconds a path latency
-  // may reach (Engine.h).
-  static constexpr std::size_t kBeats = 1024;
+  // written, by its number modulo `history_`, so the beat heard is found from
+  // how many the device still queues and how far the main output lags. Read
+  // on the editing thread while the device's thread writes them: each is
+  // atomic. They hold kHistorySeconds of blocks, at least 1024: more than the
+  // ten seconds a path latency may reach (Engine.h) and a device's queue.
+  static constexpr double kHistorySeconds = 11.0;
+  std::size_t history_;
+  std::unique_ptr<std::atomic<double>[]> starts_;
+  std::unique_ptr<std::atomic<double>[]> ends_;
   // How many blocks may be ahead of what is heard, stopped.
   static constexpr int kQuietBlocks = 3;
-  std::array<std::atomic<double>, kBeats> starts_{};
-  std::array<std::atomic<double>, kBeats> ends_{};
   std::atomic<std::uint64_t> written_{0}; // blocks handed to the device
   std::atomic<std::uint64_t> played_{0};  // blocks it no longer queues
   // The first block of this Play, or since the last seek while playing.
   std::atomic<std::uint64_t> songFrom_{0};
-  // The main output's path latency in the Engine, in frames.
+  // The main output's path latency in the Engine, in frames: set on the
+  // editing thread, read on both.
   std::atomic<std::uint64_t> latency_{0};
   // After Stop, the first block made stopped: until the frame heard reaches
   // it, the playhead is the beat heard. None once the playhead is the

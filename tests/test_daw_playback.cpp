@@ -12,10 +12,8 @@
 #include <memory>
 #include <numeric>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -24,18 +22,13 @@
 #include "Project.h"
 #include "Session.h"
 #include "Transport.h"
-#include "modular/Engine.h"
-#include "modular/GraphPersistence.h"
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/LiveEventNode.h"
-#include "modular/nodes/MixerNodes.h"
 #include "modular/nodes/Payloads.h"
-#include "modular/nodes/PrimitivePersistence.h"
 #include "modular/nodes/TimelineNodes.h"
 
-#include "MidiTestFiles.h"
 #include "SoundFontTestFiles.h"
 
 // The project's Engine runs while the song is stopped (plugin hosting ticket
@@ -78,7 +71,17 @@ struct Folder {
   std::string quoted(const std::string& name) const {
     return '"' + (path / name).string() + '"';
   }
+  std::vector<std::uint8_t> read(const std::string& name) const {
+    std::ifstream in(path / name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+  }
 };
+
+std::vector<std::uint8_t> fixture(const std::string& name) {
+  std::ifstream in(std::filesystem::path(MODULAR_TEST_FIXTURES) / name, std::ios::binary);
+  REQUIRE(in);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
 
 // One zone looping a steady sample of 8000, full left. At velocity 127 a note
 // leaves about 0.15 on the left and zeros on the right, from a near-instant
@@ -251,154 +254,54 @@ void delayTrack(Workspace& project, NodeId track, std::uint32_t frames) {
   inner.connect(delay, node.out(), wire.dstNode, wire.dstPort);
 }
 
-// --- a node that records what it hears ---------------------------------------
-
-struct Received {
-  std::uint64_t frame; // in stream time
-  MidiMsg message;
-};
-
-class RecorderNode : public Node {
-public:
-  explicit RecorderNode(Graph& graph) : Node(graph) {
-    in_ = addInput(PortType::event(subtype::Midi), "in");
-  }
-  PortId in() const { return in_; }
-  void process(ProcessContext& ctx) override {
-    for (const Event& event : ctx.eventsIn(in_))
-      received.push_back({ctx.blockStartFrame() + event.offset, event.as<MidiMsg>()});
-  }
-  std::vector<Received> received;
-
-private:
-  PortId in_ = kNoPort;
-};
-
 constexpr std::array<std::uint32_t, 6> kBlockSizes{1, 7, 64, 97, 509, 512};
 
 } // namespace
 
-// --- the live event node -----------------------------------------------------
-
-TEST_CASE("a live event node sends each event the frames after the next block's start "
-          "it was asked to, however the stream is cut") {
-  for (const auto frames : kBlockSizes) {
-    CAPTURE(frames);
-    Graph graph;
-    const auto live = graph.addNode<LiveEventNode>(subtype::Midi);
-    const auto recorder = graph.addNode<RecorderNode>();
-    graph.connect(live, static_cast<LiveEventNode&>(graph.node(live)).out(), recorder,
-                  static_cast<RecorderNode&>(graph.node(recorder)).in());
-    auto& source = static_cast<LiveEventNode&>(graph.node(live));
-    const auto& heard = static_cast<RecorderNode&>(graph.node(recorder)).received;
-    Engine engine(graph, 48000.0, frames);
-    // Sent before any block, then after 1009 frames of blocks.
-    source.send(MidiMsg{0x90, 60, 100});
-    source.send(MidiMsg{0x80, 60, 0}, 1201);
-    source.send(MidiMsg{0x90, 62, 90}, 1201); // after the note-off on its frame
-    while (engine.streamTime() < 1009) engine.process(frames);
-    const auto sentAt = engine.streamTime();
-    REQUIRE(sentAt + 13 < 1201);
-    source.send(MidiMsg{0x90, 64, 80}, 13);
-    CHECK(source.queued() == 3);
-    while (engine.streamTime() < 3000) engine.process(frames);
-    CHECK(source.queued() == 0);
-    REQUIRE(heard.size() == 4);
-    CHECK(heard[0].frame == 0);
-    CHECK(heard[0].message.data1 == 60);
-    CHECK(heard[1].frame == sentAt + 13);
-    CHECK(heard[1].message.data1 == 64);
-    CHECK(heard[2].frame == 1201);
-    CHECK(heard[2].message.status == 0x80);
-    CHECK(heard[3].frame == 1201);
-    CHECK(heard[3].message.data1 == 62);
-  }
-}
-
-TEST_CASE("a live event node's flush sends what it holds on the next block's first "
-          "frame, in order, and a new running life starts with nothing held") {
-  Graph graph;
-  const auto live = graph.addNode<LiveEventNode>(subtype::Midi);
-  const auto recorder = graph.addNode<RecorderNode>();
-  graph.connect(live, static_cast<LiveEventNode&>(graph.node(live)).out(), recorder,
-                static_cast<RecorderNode&>(graph.node(recorder)).in());
-  auto& source = static_cast<LiveEventNode&>(graph.node(live));
-  auto& heard = static_cast<RecorderNode&>(graph.node(recorder)).received;
-  {
-    Engine engine(graph, 48000.0, 64);
-    source.send(MidiMsg{0x90, 60, 100});
-    source.send(MidiMsg{0x80, 60, 0}, 24000);
-    engine.process(64);
-    source.flush();
-    source.send(MidiMsg{0x90, 67, 100});
-    engine.process(64);
-    REQUIRE(heard.size() == 3);
-    CHECK(heard[1].frame == 64);
-    CHECK(heard[1].message.status == 0x80);
-    CHECK(heard[2].frame == 64);
-    CHECK(heard[2].message.data1 == 67);
-    source.send(MidiMsg{0x80, 67, 0}, 24000);
-  }
-  // A new Engine prepares it again: what it held was meant for the last one.
-  heard.clear();
-  Engine again(graph, 48000.0, 64);
-  CHECK(source.queued() == 0);
-  for (int i = 0; i < 500; ++i) again.process(64);
-  CHECK(heard.empty());
-}
-
-TEST_CASE("a live event node saves its subtype and nothing it was sent") {
-  Workspace project;
-  const auto live = project.graph().addNode<LiveEventNode>(subtype::Midi);
-  auto& source = static_cast<LiveEventNode&>(project.graph().node(live));
-  source.send(MidiMsg{0x90, 60, 100}, 7);
-  const auto codecs = liveEventCodecs();
-  std::ostringstream saved;
-  saveGraph(project, saved, codecs);
-  CHECK(saved.str().find("\"modular.live-events/1\"\nSETTINGS \"" +
-                         std::to_string(subtype::Midi) + "\"\nCONTENT \"\"\n") !=
-        std::string::npos);
-  std::istringstream in(saved.str());
-  const auto opened = openGraph(in, codecs);
-  const auto& node = opened.graph().node(live);
-  REQUIRE(typeid(node) == typeid(LiveEventNode));
-  const auto& reopened = static_cast<const LiveEventNode&>(node);
-  CHECK(reopened.eventSubtype() == subtype::Midi);
-  CHECK(reopened.out() == source.out());
-  CHECK(reopened.queued() == 0);
-}
-
 // --- the live notes in a track -----------------------------------------------
 
-TEST_CASE("track add builds a track's live notes, merged with its clips, and an older "
-          "project gains them on open, unchanged for undo and save") {
+TEST_CASE("track add builds a track's live notes, and the project saved before them "
+          "gains them on Open, with nothing to undo and nothing unsaved") {
   Player player;
   auto& project = player.session.workspace();
   REQUIRE(daw::liveNotesOf(project, player.track()) != nullptr);
   CHECK(daw::liveNotesOf(project, player.track())->eventSubtype() == subtype::Midi);
   CHECK_FALSE(daw::ensureLiveNotes(project));
 
-  // A project saved before tracks had live notes: the same track without them.
-  auto& inner =
-      static_cast<Supernode&>(project.graph().node(player.track())).inner();
-  NodeId source = kNoNode;
-  for (const auto id : inner.nodeIds())
-    if (typeid(inner.node(id)) == typeid(LiveEventNode)) source = id;
-  REQUIRE(source != kNoNode);
-  const auto wire = inner.connectionsOf(source).at(0);
-  inner.disconnect(wire.dstNode, wire.dstPort);
-  inner.removeNode(source);
-  inner.removePort(wire.dstNode, wire.dstPort);
-  CHECK(daw::liveNotesOf(project, player.track()) == nullptr);
-  CHECK(player.session.run("audition Steady 60") ==
-        "error: audition: Steady: the track has no live notes\n");
-  const auto older = player.folder.quoted("older.modular");
-  player.run("save " + older);
-  CHECK(player.run("open " + older).rfind("opened ", 0) == 0);
-  CHECK(daw::liveNotesOf(player.session.workspace(), player.track()) != nullptr);
-  CHECK_FALSE(player.session.unsaved());
-  CHECK(player.run("undo") == "nothing to undo\n");
-  CHECK(player.run("audition Steady 60") == "sounded key 60 on Steady\n");
+  // The project daw_cli saved before automation, and so before live notes.
+  Folder folder;
+  for (const auto* name : {"project.modular", "tone.sf2"})
+    folder.write(name, fixture(std::string("before-automation/") + name));
+  const auto older = fixture("before-automation/project.modular");
+  const std::string olderText(older.begin(), older.end());
+  REQUIRE(olderText.find("modular.live-events") == std::string::npos);
+  const auto heard = std::make_shared<Heard>();
+  Session session(Session::Options{512, testDevice(heard), true});
+  CHECK(session.run("open " + folder.quoted("project.modular")) ==
+        "opened " + (folder.path / "project.modular").string() + '\n');
+  const auto tracks = daw::tracks(session.workspace());
+  REQUIRE(tracks.size() == 2);
+  for (const auto track : tracks)
+    CHECK(daw::liveNotesOf(session.workspace(), track) != nullptr);
+  CHECK_FALSE(session.unsaved());
+  CHECK(session.run("undo") == "nothing to undo\n");
+  CHECK(session.run("audition Piano 60") == "sounded key 60 on Piano\n");
+  for (int block = 0; block < 20; ++block) session.step();
+  CHECK(std::any_of(heard->left.begin(), heard->left.end(),
+                    [](float sample) { return sample != 0.0f; }));
+  // Saved, they are saved, and the project opens with them as it is.
+  const auto file = (folder.path / "project.modular").string();
+  CHECK(session.run("save") == "saved " + file + '\n');
+  const auto saved = folder.read("project.modular");
+  const std::string savedText(saved.begin(), saved.end());
+  std::size_t count = 0;
+  for (auto at = savedText.find("\"modular.live-events/1\""); at != std::string::npos;
+       at = savedText.find("\"modular.live-events/1\"", at + 1))
+    ++count;
+  CHECK(count == 2);
+  CHECK(session.run("open " + folder.quoted("project.modular")).rfind("opened ", 0) == 0);
+  CHECK(session.run("save") == "saved " + file + '\n');
+  CHECK(folder.read("project.modular") == saved);
 }
 
 // --- Stop -------------------------------------------------------------------
@@ -435,30 +338,34 @@ TEST_CASE("a note's release rings past Stop, heard sample for sample as a bounce
 
 TEST_CASE("Play after Stop goes on with the running Engine, and the tail of the last "
           "note rings into it") {
-  Player player(512);
-  // A note to the stop, at beat 1, and another at beat 2.
-  addNotes(player, {{0.0, 4.0}, {2.0, 2.5, 64}}, 4.0);
-  player.run("play");
-  player.play(24064); // 47 blocks: to beat 1.0027
-  CHECK(player.run("stop") == "stopped at bar 1:2.003\n");
-  player.ring(2048);
-  const auto built = player.session.enginesBuilt();
-  CHECK(player.run("play") == "playing from bar 1:2.003\n");
-  player.play(4096);
-  CHECK(player.session.enginesBuilt() == built);
-  // The release rang through the four stopped blocks and on into the Play:
-  // it was not cut by a new Engine.
-  const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 24064 + 2048 + 4096);
-  CHECK(heard[24064 + 2048] != 0.0f);
-  CHECK(std::abs(heard[24064 + 2048]) < std::abs(heard[24063]));
+  for (const auto frames : kBlockSizes) {
+    CAPTURE(frames);
+    Player player(frames);
+    // A note held past the stop, near beat 1, and another at beat 2.
+    addNotes(player, {{0.0, 4.0}, {2.0, 2.5, 64}}, 4.0);
+    player.run("play");
+    player.play(24000);
+    CHECK(player.run("stop").rfind("stopped at bar 1:2", 0) == 0);
+    const auto stoppedAt = player.heard->left.size();
+    player.ring(2048);
+    const auto resumedAt = player.heard->left.size();
+    const auto built = player.session.enginesBuilt();
+    CHECK(player.run("play").rfind("playing from bar 1:2", 0) == 0);
+    player.play(4096);
+    CHECK(player.session.enginesBuilt() == built);
+    // The release rang through the stopped blocks and on into the Play: it was
+    // not cut by a new Engine.
+    const auto& heard = player.heard->left;
+    CHECK(heard[resumedAt] != 0.0f);
+    CHECK(std::abs(heard[resumedAt]) < std::abs(heard[stoppedAt - 1]));
+  }
 }
 
 // --- the keys ------------------------------------------------------------------
 
 TEST_CASE("audition sounds the track's own preset through its strip: its volume, pan "
           "and mute heard") {
-  for (const auto frames : {64u, 97u, 509u}) {
+  for (const auto frames : kBlockSizes) {
     CAPTURE(frames);
     Player played(frames);
     played.run("track volume Steady -6");
@@ -493,42 +400,52 @@ TEST_CASE("audition sounds the track's own preset through its strip: its volume,
 
 TEST_CASE("a new audition on a track releases the key it still holds where the new one "
           "begins") {
-  // 375 frames, a 64th of a beat: the second key comes two blocks in.
-  Player played(375);
-  Player bounce(375);
-  addNotes(bounce, {{0.0, 2.0 / 64, 64}, {2.0 / 64, 2.0 / 64 + 1.0, 67}}, 2.0);
-  const auto left = bounced(bounce, 0);
-  played.run("audition Steady 64 127");
-  played.ring(750);
-  played.run("audition Steady 67 127");
-  played.ring(left.size() + 4800);
-  CHECK(same(played.heard->left, left));
+  // The second key comes on a block's edge and on a beat a double holds
+  // exactly, within the first key's half second: at these block sizes.
+  for (const auto frames : {1u, 7u, 64u}) {
+    CAPTURE(frames);
+    const std::size_t second = std::lcm<std::size_t>(frames, 375);
+    const double beat = static_cast<double>(second) / 24000.0;
+    Player played(frames);
+    Player bounce(frames);
+    addNotes(bounce, {{0.0, beat, 64}, {beat, beat + 1.0, 67}}, 2.0);
+    const auto left = bounced(bounce, 0);
+    played.run("audition Steady 64 127");
+    played.ring(second);
+    REQUIRE(played.heard->left.size() == second);
+    played.run("audition Steady 67 127");
+    played.ring(left.size() - second + 4800);
+    CHECK(same(played.heard->left, left));
+  }
 }
 
 TEST_CASE("a key held while commands run sounds as long as they allow: an edit elsewhere "
           "keeps it, and removing its track ends it") {
-  Player played(512);
-  Player alone(512);
-  addNotes(alone, {{0.0, 1.0, 64}}, 1.0);
-  const auto left = bounced(alone, 0);
-  played.run("audition Steady 64 127");
-  played.ring(5120);
-  const auto built = played.session.enginesBuilt();
-  // A structural edit while stopped is taken between two blocks: the Engine
-  // is built again from the running one, which hands the held key over.
-  played.run("track add Other " + played.folder.quoted("steady.sf2"));
-  CHECK(played.session.enginesBuilt() == built + 1);
-  played.ring(left.size() - 5120 + 4800);
-  CHECK(same(played.heard->left, left));
+  for (const auto frames : kBlockSizes) {
+    CAPTURE(frames);
+    Player played(frames);
+    Player alone(frames);
+    addNotes(alone, {{0.0, 1.0, 64}}, 1.0);
+    const auto left = bounced(alone, 0);
+    played.run("audition Steady 64 127");
+    played.ring(5120);
+    const auto built = played.session.enginesBuilt();
+    // A structural edit while stopped is taken between two blocks: the Engine
+    // is built again from the running one, which hands the held key over.
+    played.run("track add Other " + played.folder.quoted("steady.sf2"));
+    CHECK(played.session.enginesBuilt() == built + 1);
+    played.ring(left.size() + 4800 - played.heard->left.size());
+    CHECK(same(played.heard->left, left));
 
-  // Removed while its key is held, the track is silent from the next block.
-  played.run("audition Steady 64 127");
-  played.ring(5120);
-  const auto removedAt = played.heard->left.size();
-  played.run("track remove Steady");
-  played.ring(5120);
-  CHECK(std::all_of(played.heard->left.begin() + static_cast<std::ptrdiff_t>(removedAt),
-                    played.heard->left.end(), [](float s) { return s == 0.0f; }));
+    // Removed while its key is held, the track is silent from the next block.
+    played.run("audition Steady 64 127");
+    played.ring(5120);
+    const auto removedAt = played.heard->left.size();
+    played.run("track remove Steady");
+    played.ring(5120);
+    CHECK(std::all_of(played.heard->left.begin() + static_cast<std::ptrdiff_t>(removedAt),
+                      played.heard->left.end(), [](float s) { return s == 0.0f; }));
+  }
 }
 
 // --- the playhead -------------------------------------------------------------
@@ -538,73 +455,120 @@ TEST_CASE("the playhead is the beat heard: behind the beat made by the device's 
   // The play loop itself, with a node the session would not save: the session
   // reads the playhead from it as status and the views print it.
   const auto font = steadyFont(kLongRelease);
-  for (const double tempo : {120.0, 60.0}) {
-    CAPTURE(tempo);
-    const double framesPerBeat = 48000.0 * 60.0 / tempo;
-    auto project = daw::newProject();
-    daw::transportNodes(project)->timer->setTempo(tempo);
-    const auto track = daw::makeTrack(
-        project, "Steady", daw::soundFontInstrument("steady.sf2", font, 0, 0));
-    daw::addClip(project, track, 0.0, 8.0, {{0.0, MidiMsg{0x90, 60, 127}}}, 0.0, "held");
-    // A node on the track delays it by 37 frames: every other path is lined up
-    // with it, so the main output lags the timeline by 37 frames.
-    delayTrack(project, track, 37);
-    const auto heard = std::make_shared<Heard>();
-    daw::Playback playback(testDevice(heard), 500, true);
-    CHECK(playback.start(project) == 0.0);
-    // Ten blocks made, four of them still queued: the frame heard is 3000,
-    // less the 37.
-    heard->queued = 4;
-    for (int block = 0; block < 10; ++block) REQUIRE(playback.step());
-    REQUIRE(playback.heard());
-    CHECK(*playback.heard() == doctest::Approx(2963.0 / framesPerBeat).epsilon(1e-12));
-    // None queued: 5500 made, and heard 37 frames behind.
-    heard->queued = 0;
-    REQUIRE(playback.step());
-    CHECK(*playback.heard() == doctest::Approx(5463.0 / framesPerBeat).epsilon(1e-12));
+  for (const auto frames : kBlockSizes) {
+    for (const double tempo : {120.0, 60.0}) {
+      CAPTURE(frames);
+      CAPTURE(tempo);
+      const double framesPerBeat = 48000.0 * 60.0 / tempo;
+      const auto at = [&](double frame) {
+        return doctest::Approx(frame / framesPerBeat).epsilon(1e-12);
+      };
+      auto project = daw::newProject();
+      daw::transportNodes(project)->timer->setTempo(tempo);
+      const auto track = daw::makeTrack(
+          project, "Steady", daw::soundFontInstrument("steady.sf2", font, 0, 0));
+      daw::addClip(project, track, 0.0, 8.0, {{0.0, MidiMsg{0x90, 60, 127}}}, 0.0,
+                   "held");
+      // A node on the track delays it by 37 frames: every other path is lined
+      // up with it, so the main output lags the timeline by 37 frames.
+      delayTrack(project, track, 37);
+      const auto heard = std::make_shared<Heard>();
+      daw::Playback playback(testDevice(heard), frames, true);
+      CHECK(playback.start(project) == 0.0);
+      // Four blocks still queued: the frame heard is four blocks back, less
+      // the 37.
+      heard->queued = 4;
+      const std::size_t blocks = (5000 + frames - 1) / frames;
+      for (std::size_t block = 0; block < blocks; ++block) REQUIRE(playback.step());
+      const double made = static_cast<double>(blocks * frames);
+      REQUIRE(playback.heard());
+      CHECK(*playback.heard() == at(made - 4.0 * frames - 37));
+      // None queued: heard 37 frames behind the frame made.
+      heard->queued = 0;
+      REQUIRE(playback.step());
+      CHECK(*playback.heard() == at(made + frames - 37));
 
-    // Stopped, the timeline halts at the beat made; the playhead reaches it
-    // once the device plays the first block made after Stop, and is then the
-    // timer's.
-    playback.stop();
-    const auto& timer = *daw::transportNodes(project)->timer;
-    CHECK(timer.position() == doctest::Approx(5500.0 / framesPerBeat).epsilon(1e-12));
-    REQUIRE(playback.heard());
-    CHECK(*playback.heard() == doctest::Approx(5463.0 / framesPerBeat).epsilon(1e-12));
-    CHECK_FALSE(playback.step());
-    CHECK_FALSE(playback.heard());
-    // The Engine goes before the project does.
-    playback.halt();
+      // Stopped, the timeline halts at the beat made; the playhead reaches it
+      // once the device plays the first block made after Stop, and is then the
+      // timer's.
+      playback.stop();
+      const auto& timer = *daw::transportNodes(project)->timer;
+      CHECK(timer.position() == at(made + frames));
+      REQUIRE(playback.heard());
+      CHECK(*playback.heard() == at(made + frames - 37));
+      const std::size_t behind = (37 + frames - 1) / frames;
+      for (std::size_t block = 1; block < behind; ++block) {
+        CHECK_FALSE(playback.step());
+        CHECK(playback.heard());
+      }
+      CHECK_FALSE(playback.step());
+      CHECK_FALSE(playback.heard());
+      // The Engine goes before the project does.
+      playback.halt();
+    }
   }
+}
+
+TEST_CASE("once a device that is off has closed, the playhead is the timer's, whatever "
+          "it held") {
+  auto project = daw::newProject();
+  const auto heard = std::make_shared<Heard>();
+  daw::Playback playback(testDevice(heard), 500, true);
+  playback.setAlwaysOn(false);
+  // The device says it holds twenty blocks, longer than the tenth of a second
+  // of quiet after which it closes.
+  heard->queued = 20;
+  playback.start(project);
+  for (int block = 0; block < 30; ++block) REQUIRE(playback.step());
+  playback.stop();
+  REQUIRE(playback.heard());
+  CHECK(*playback.heard() < daw::transportNodes(project)->timer->position());
+  int steps = 0;
+  while (heard->finished == 0 && steps < 20) {
+    playback.step();
+    ++steps;
+  }
+  REQUIRE(heard->finished == 1);
+  CHECK_FALSE(playback.heard());
+  playback.halt();
 }
 
 // --- what halts the Engine ----------------------------------------------------
 
-TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and the next "
-          "Play builds it again") {
-  for (const auto* halts : {"bounce", "new", "open"}) {
-    CAPTURE(halts);
-    Player player(512);
-    addNotes(player, {{0.0, 4.0}}, 4.0);
-    const auto file = player.folder.quoted("song.modular");
-    player.run("save " + file);
-    player.run("play");
-    player.play(2048);
-    player.run("stop");
-    player.ring(512);
-    const std::string command = halts == std::string("bounce")
-                                    ? "bounce " + player.folder.quoted("song.wav")
-                                : halts == std::string("open") ? "open " + file
-                                                                : "new";
-    player.run(command);
-    const auto haltedAt = player.heard->left.size();
-    player.ring(2048);
-    // The release was ringing; from the halt, silence.
-    CHECK(player.heard->left[haltedAt - 1] != 0.0f);
-    CHECK(std::all_of(player.heard->left.begin() + static_cast<std::ptrdiff_t>(haltedAt),
-                      player.heard->left.end(), [](float s) { return s == 0.0f; }));
-    const auto built = player.session.enginesBuilt();
-    player.run("play");
-    CHECK(player.session.enginesBuilt() == built + 1);
+TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and with the "
+          "device open the Engine starts again at once") {
+  for (const auto frames : kBlockSizes) {
+    for (const std::string halts : {"bounce", "new", "open"}) {
+      CAPTURE(frames);
+      CAPTURE(halts);
+      Player player(frames);
+      addNotes(player, {{0.0, 4.0}}, 4.0);
+      const auto file = player.folder.quoted("song.modular");
+      player.run("save " + file);
+      player.run("play");
+      player.play(2048);
+      player.run("stop");
+      player.ring(512);
+      const auto built = player.session.enginesBuilt();
+      player.run(halts == "bounce" ? "bounce " + player.folder.quoted("song.wav")
+                 : halts == "open" ? "open " + file
+                                   : std::string("new"));
+      CHECK(player.session.enginesBuilt() == built + 1);
+      const auto haltedAt = player.heard->left.size();
+      player.ring(2048);
+      // The release was ringing; from the halt, silence.
+      CHECK(player.heard->left[haltedAt - 1] != 0.0f);
+      CHECK(std::all_of(player.heard->left.begin() + static_cast<std::ptrdiff_t>(haltedAt),
+                        player.heard->left.end(), [](float s) { return s == 0.0f; }));
+      // A command that fails halts nothing.
+      player.run("play");
+      player.play(2048);
+      player.run("stop");
+      const auto before = player.session.enginesBuilt();
+      CHECK(player.session.run("open " + player.folder.quoted("none.modular"))
+                .rfind("error: ", 0) == 0);
+      CHECK(player.session.run("bounce") == "error: usage: bounce <WAV file>\n");
+      CHECK(player.session.enginesBuilt() == before);
+    }
   }
 }

@@ -394,6 +394,13 @@ target_include_directories(controller_node_tests PRIVATE third_party/doctest)
 target_link_libraries(controller_node_tests PRIVATE modular_nodes modular_workspace
   modular_primitive_persistence)
 add_test(NAME controller_node_tests COMMAND controller_node_tests)
+# The live event node, which a client writes between blocks, and its codec, behind
+# liveEventCodecs().
+add_executable(live_event_node_tests tests/test_live_event_node.cpp)
+target_include_directories(live_event_node_tests PRIVATE third_party/doctest)
+target_link_libraries(live_event_node_tests PRIVATE modular_nodes modular_workspace
+  modular_primitive_persistence)
+add_test(NAME live_event_node_tests COMMAND live_event_node_tests)
 
 # The main output node and its codec, behind mainOutputCodecs().
 add_executable(main_output_tests tests/test_main_output.cpp)
@@ -458,9 +465,12 @@ add_test(NAME daw_tests COMMAND daw_tests)
 add_executable(daw_playback_tests tests/test_daw_playback.cpp)
 target_include_directories(daw_playback_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_playback_tests PRIVATE modular_daw)
+target_compile_definitions(daw_playback_tests PRIVATE
+  MODULAR_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 add_test(NAME daw_playback_tests COMMAND daw_playback_tests)
 if(EMSCRIPTEN)
-  # Under Node, as daw_tests: it bounces songs and writes files.
+  # Under Node, as daw_tests: it bounces songs, reads the older project and writes
+  # files.
   target_link_options(daw_playback_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
 endif()
 

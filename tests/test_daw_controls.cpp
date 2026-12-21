@@ -674,7 +674,17 @@ TEST_CASE("the project saved before automation opens here and bounces the bytes 
   CHECK(runOk(session, "notes Piano phrase").ends_with("5 other messages\n"));
   runOk(session, "bounce " + folder.quoted("again.wav"));
   CHECK(folder.read("again.wav") == fixture("before-automation/bounce.wav"));
-  // Saved again, it is the bytes it was.
+  // Saved again, it holds the live notes Open gave each track, so the keys sound
+  // on it (test_daw_playback.cpp), and is otherwise what it was: it reads and
+  // bounces the same, and saved once more it is the same bytes.
+  const auto view = runOk(session, "view");
   runOk(session, "save");
-  CHECK(folder.read("project.modular") == fixture("before-automation/project.modular"));
+  const auto saved = folder.read("project.modular");
+  CHECK(saved != fixture("before-automation/project.modular"));
+  runOk(session, "open " + folder.quoted("project.modular"));
+  CHECK(runOk(session, "view") == view);
+  runOk(session, "bounce " + folder.quoted("third.wav"));
+  CHECK(folder.read("third.wav") == fixture("before-automation/bounce.wav"));
+  runOk(session, "save");
+  CHECK(folder.read("project.modular") == saved);
 }

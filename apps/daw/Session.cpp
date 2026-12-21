@@ -885,10 +885,10 @@ std::string labelOf(const std::string& line) {
 
 // --- the timeline: play, stop, seek, status (docs/daw.md, "Play") ---------
 
-// What Play must stop for, and the Engine must halt for while stopped. new and
-// open replace the project the Engine is running, and bounce runs the same
-// nodes at another rate. Every other command runs while the Engine runs,
-// between two blocks (docs/daw.md, "Editing while playing").
+// What Play must stop for. new and open replace the project the Engine is
+// running, and bounce runs the same nodes at another rate: stopped, each halts
+// the Engine first. Every other command runs while the Engine runs, between two
+// blocks (docs/daw.md, "Editing while playing").
 bool stopsFirst(const std::string& command) {
   return command == "new" || command == "open" || command == "bounce";
 }
@@ -982,8 +982,10 @@ std::string Session::run(const std::string& line) {
     reply += problemLines(view());
   said += reply;
   // quit while playing: the sound stops, and the device closes, before the
-  // prompt ends.
+  // prompt ends. Otherwise the Engine runs whenever the device is open, which
+  // it may have done on its own thread since the last command.
   if (quitting_) playback_.close();
+  else playback_.runIfOpen(project_);
   return said;
 }
 
@@ -1032,14 +1034,14 @@ std::string Session::audition(const Words& words) {
   const auto velocity =
       words.size() == 4 ? parseInRange(words[3], 1, 127, "velocity") : 100;
   const auto name = nameOf(project_, {}, track);
-  if (!liveNotesOf(project_, track))
+  auto* notes = liveNotesOf(project_, track);
+  if (!notes)
     throw std::invalid_argument("audition: " + name + ": the track has no live notes");
   // The key goes through the running Engine into the track's own instrument,
   // stopped or playing, between two blocks.
   playback_.wake(project_, "audition");
   const auto held = playback_.hold();
-  auditionKey(project_, track, static_cast<std::uint8_t>(key),
-              static_cast<std::uint8_t>(velocity));
+  auditionKey(*notes, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(velocity));
   return "sounded key " + std::to_string(key) + " on " + name + '\n';
 }
 
@@ -1068,11 +1070,8 @@ std::string Session::command(const std::string& line) {
           throw std::invalid_argument("gesture: " + words[0] + " is not one step");
     }
     const auto& command = words[0];
-    if (stopsFirst(command)) {
-      if (playback_.playing()) throw std::invalid_argument("stop before editing");
-      // Stopped, the Engine still runs the project's nodes: it goes first.
-      playback_.halt();
-    }
+    if (playback_.playing() && stopsFirst(command))
+      throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
     // audition changes nothing: no batch.
@@ -1081,8 +1080,8 @@ std::string Session::command(const std::string& line) {
     // What the command reads and builds apart from the project comes first,
     // so the play loop is held for the change alone.
     const auto edit = walks ? Edit() : planned(project_, words);
-    // From here the play loop stands between two blocks. Stopped, the lock
-    // is free and following does nothing.
+    // From here the play loop stands between two blocks. With no Engine
+    // running, the lock is free and following does nothing.
     const auto held = playback_.hold();
     // Whatever the command does, the play loop gets the meters of the project
     // it leaves before it runs again.
@@ -1232,8 +1231,12 @@ std::string Session::batched(const Words& words) {
     return statusView(view());
   }
   if (command == "device") return device(words);
-  if (command == "bounce")
+  if (command == "bounce") {
+    // The Engine runs the nodes the bounce renders: it goes first, and what it
+    // rang with it.
+    if (words.size() == 2) playback_.halt();
     return problemLines(view()) + bounce(project_, words, options_.blockFrames);
+  }
   if (command == "help") return help(words);
   throw std::invalid_argument("unknown command: " + command);
 }

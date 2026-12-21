@@ -3,7 +3,7 @@
 #include <cstdint>
 
 #include "Playback.h"
-#include "modular/Workspace.h"
+#include "modular/nodes/LiveEventNode.h"
 
 // The piano roll's keyboard: a key sounded on a track's own instrument through
 // the project's running Engine, without changing the project. The key goes
@@ -19,13 +19,10 @@ namespace modular::daw {
 inline constexpr std::uint64_t kAuditionFrames =
     static_cast<std::uint64_t>(kPlayRate / 2);
 
-// Sounds the key on the track's instrument from the next block: first the
-// keys the track's live notes still hold are released, so a new key ends the
-// one before it, then the key's note-on on channel 1 at `velocity` goes, and
-// its note-off kAuditionFrames later. Made between two blocks, under
-// Playback::hold(). Throws, sending nothing, for a track without a live-notes
-// source.
-void auditionKey(Workspace& project, NodeId track, std::uint8_t key,
-                 std::uint8_t velocity);
+// Sounds the key through a track's live notes from the next block: first the
+// keys they still hold are released, so a new key ends the one before it, then
+// the key's note-on on channel 1 at `velocity` goes, and its note-off
+// kAuditionFrames later. Made between two blocks, under Playback::hold().
+void auditionKey(nodes::LiveEventNode& notes, std::uint8_t key, std::uint8_t velocity);
 
 } // namespace modular::daw

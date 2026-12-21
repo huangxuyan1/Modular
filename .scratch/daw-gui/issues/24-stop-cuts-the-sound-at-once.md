@@ -14,6 +14,13 @@ saw it.
 
 **Status:** done
 
+**2026-12-21, plugin-hosting ticket 06:** Stop no longer drops the device's queue. The
+project's Engine now runs while stopped, so a release or a tail rings after Stop, and it
+can only ring on from the last block made: Stop halts the timeline at the beat made and
+the device plays what it queued, about 100 ms on Windows, before the notes ring out. The
+playhead goes on with what is heard instead of jumping. A seek while playing still drops
+the queue. See that ticket's "Decided here", for the user's review.
+
 **Behaviour**
 
 - [x] Stop drops the song's blocks the device still queues, so the sound ends soon

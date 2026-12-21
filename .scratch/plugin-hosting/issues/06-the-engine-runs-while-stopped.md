@@ -27,10 +27,11 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
       clips, and instruments and effects keep processing. `new`, `open` and `bounce` still
       stop it first. With "always on" off, behaviour while stopped is the ticket's to
       choose and document, keeping today's promise that the device closes.
-      *`Playback` keeps the Engine from the first Play or audition until `halt()`; Stop
-      only halts the timer. `new`, `open` and `bounce` call `halt()` first. Off, the
-      device closes once the main output has been quiet for 0.1 s after Stop, 30 s at
-      most. See "Decided here".*
+      *`Playback` builds the Engine whenever the device is open (`runIfOpen`, after each
+      command, and at Play and audition) and keeps it until `halt()`; Stop only halts the
+      timer. `new`, `open` and `bounce` call `halt()` just before they replace or render
+      the project. Off, the device closes once the main output has been quiet for 0.1 s
+      and its path latency after Stop, 30 s at most. See "Decided here".*
 - [x] Each track gains a live-notes source merged with its clips: a media-neutral event
       source the session writes between blocks, with no saved content. `track add` builds
       it; an older project gains it on open, as older projects gained strips.
@@ -98,13 +99,18 @@ below is the ticket's, for the user's review.
   tempo heard" across tempo changes and the lane; a block that wrapped or jumped back
   reads as its first beat. 1024 blocks are kept (over 10 s at 512 frames, the path
   latency's bound); further back reads the oldest kept.
-- **The Engine starts at the first Play or audition**, not when the device opens as a
-  program starts: before either there is nothing for it to sound, and a program that
-  never plays builds none. From then it runs while the device is open, and `new`,
-  `open`, `bounce`, `quit` or a failure release it, on the session's thread.
+- **The Engine starts when the device is open**: at Play, at an audition, or, since the
+  device opens on its own thread, after the first command once it has opened. A first
+  version started it only at Play or an audition; the review pointed out that a plugin
+  played from its own window after Open (tickets 05 and 14) would then be silent.
+  `new`, `open`, `bounce`, `quit` or a failure release it, on the session's thread, and
+  it starts again for the project `new`, `open` or `bounce` leaves.
+- **`new`, `open` and `bounce` halt the Engine just before they replace or render the
+  project**, so one that fails (a missing file, a usage error) halts nothing.
 - **With "always on" off,** stopped, the device plays out what rings and closes once
-  the main output has stayed below -80 dBFS (the bounce's threshold) for 0.1 s, or
-  after 30 s of ringing (the spec's bounce bound). The Engine stays built while the
+  the main output has stayed below -80 dBFS (the bounce's threshold) for 0.1 s and the
+  main output's path latency more, so a delayed sound is not cut, or after 30 s of
+  ringing (the spec's bounce bound). Once it has closed, the playhead is the timer's. The Engine stays built while the
   device is closed and goes on from where it was at the next opening. Turned off while
   stopped, the device closes at once only if it is quiet.
 - **A key is held for half a second at 48 kHz**, a beat at 120 beats per minute, as the
@@ -119,10 +125,24 @@ below is the ticket's, for the user's review.
   a bounce hears nothing sent before it. It feeds the merge's first input and is added
   last in the track template, so earlier ids stay and a clip's id is three higher than
   before (`#164` became `#167` in the session tests' song).
-- **An older project gains live notes at Open**, through edit calls outside a batch on
-  the fresh workspace: nothing to undo and nothing unsaved, and Save writes them. A track
-  without exactly one MIDI merge is left without; an audition on it says
-  `the track has no live notes`.
+- **An older project gains live notes at Open**, as the ticket and the spec say, through
+  edit calls outside a batch on the fresh workspace: nothing to undo and nothing
+  unsaved, and Save writes them. This changes one earlier promise: the automation
+  spec's older-project test saved the project before automation again and found the
+  bytes it was; it now finds those bytes plus each track's live notes, the same `view`
+  and bounce, and the same bytes on a second save (`test_daw_controls.cpp`). The
+  alternative, gaining them at the first audition as strips are gained at the first
+  mixer command, would make that audition an undo step of its own, which an `undo`
+  meant for the user's last edit would take instead, and undoing it while a key is held
+  would leave the key sounding. A track without exactly one MIDI merge is left without;
+  an audition on it says `the track has no live notes`. In such a project the live notes
+  are on the merge's last input, not its first.
+- **`quit` plays out what the device queued** and closes it; it dropped the queue before,
+  as Stop did.
+- **A failure is never lost**: an Engine that failed and is released by `new`, `open`,
+  `bounce` or an audition before `reap()` saw it keeps its message for the next reply.
+- **The playhead's history** holds 11 s of blocks at the session's block size, at least
+  1024 blocks, so the 10 s a path latency may reach is covered at any block size.
 - **`audition` no longer checks for a soundfont**: any instrument takes the key, and a
   missing soundfont is silent, as it is when the song plays.
 - **Meters are read while the song plays only**, as before; a tail after Stop is not
@@ -132,12 +152,27 @@ below is the ticket's, for the user's review.
 - **The playhead proof runs on `Playback` itself.** The session snapshots the project
   through its codecs before every command, so a test-only delaying node cannot sit in a
   session's project; `status` prints what `heard()` gives, as the session tests check
-  with a queue. Ticket 07's fixture plugins will let a session test do it.
+  with a queue. No ticket checks the lag through `status` yet: ticket 08, whose effect
+  chains can hold the latent fixture plugin, is the place, and the hub is told so.
+- **Block sizes.** Every sound test in `daw_playback_tests` runs at 1, 7, 64, 97, 509
+  and 512 frames but one: a second key releasing the first runs at 1, 7 and 64, the
+  sizes at which it can begin on a block's edge, on a beat a double holds, within the
+  first key's half second. The playhead's own test runs on `Playback` at all six.
+- **For later tickets:** with the Engine running while stopped, an edit `follow()`
+  refuses is refused stopped too, and only when an Engine runs: before the device first
+  opens, as in a script before its first `play`, the same edit is taken. No command today
+  can be refused so (`docs/daw.md`); a ticket that adds one, such as a plugin that fails
+  to prepare, should make the refusal not depend on whether the Engine runs, or the
+  window's log may replay differently through `daw_cli --script` (ADR-0009).
 - **Files beyond the list**, each small: the codec in
   `nodes/{include/modular/nodes,src}/PrimitivePersistence.*`; the codec and the Open
   repair in `apps/daw/ProjectFile.{h,cpp}`; comments in `apps/daw/Session.h`; one test
   target in `CMakeLists.txt`; ids and codec lists in `tests/test_daw_rules.cpp` and
-  `tests/test_daw_controllers.cpp`; `docs/daw-gui.md` and `CONTEXT.md`. `Session.cpp`
-  changed beyond audition and status in three places: `new`, `open` and `bounce` halt
-  the Engine, a seek tells the play loop while stopped too, and the view reads the
-  playhead heard after Stop.
+  `tests/test_daw_controllers.cpp`, `tests/test_daw_mixer.cpp` (its audition steps the
+  device) and `tests/test_daw_controls.cpp` (the re-save above); a node test target and
+  `tests/test_live_event_node.cpp`; `apps/daw/ProjectCommands.cpp` (the halt before
+  `new` and `open`); `.scratch/daw-gui/issues/24-stop-cuts-the-sound-at-once.md` (a dated
+  line); `docs/daw-gui.md` and `CONTEXT.md`. `Session.cpp` changed beyond audition and
+  status in four places: `bounce` halts the Engine, a seek tells the play loop while
+  stopped too, the view reads the playhead heard after Stop, and each command ends by
+  starting the Engine if the device is open.

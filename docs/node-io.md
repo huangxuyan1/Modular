@@ -465,6 +465,7 @@ its client writes between blocks: each event goes out a chosen number of frames 
 the first frame of the next block. It never reads a payload, so it is medium-neutral and
 serves any event subtype. The DAW puts one in every track, merged with its clips, and
 sends a key's note-on and note-off through it ([daw.md](daw.md#notes)).
+`live_event_node_tests` (`tests/test_live_event_node.cpp`) covers it and its codec.
 
 | Surface | Behavior |
 | --- | --- |
@@ -473,7 +474,6 @@ sends a key's note-on and note-off through it ([daw.md](daw.md#notes)).
 | `eventSubtype()` | The subtype, fixed at construction |
 | `send(payload, after = 0)` | Between blocks only; queues the payload to go `after` frames from the next block's first frame |
 | `flush()` | Between blocks only; everything queued goes on the next block's first frame instead, in its order |
-| `queued()` | How many events are queued and not yet sent |
 
 - **Frames.** `after` counts the frames the node processes, from the first frame of the
   block after the call, so where an event lands does not depend on how the stream is cut

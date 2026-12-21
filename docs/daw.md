@@ -72,14 +72,16 @@ inside the instrument: MIDI in ──► soundfont node ──► level gain ─
   between its instrument and its audio output, and its solo flag goes through the
   solo node.
 - **A track's live notes** are a live event node (`LiveEventNode` in
-  [node-io.md](node-io.md)) on the merge's first input, beside its clips: what the
+  [node-io.md](node-io.md)) on an input of the merge, beside its clips (the first in a
+  track made with them, the last in one opened from before them): what the
   session sends there between blocks, an [audition](#notes)'s key, reaches the track's
   own instrument through the running Engine. It saves nothing it was sent, so a project
   with live notes saves the same bytes whatever was auditioned. `makeTrack` adds it last,
   so a clip's id is three more than it was before tracks had one. A project saved
-  before them gains them when it opens (`ensureLiveNotes`), as a project saved before
-  strips gains strips, with nothing to undo and nothing unsaved; a track without
-  exactly one MIDI merge is left without, and an audition on it says so.
+  before them gains them when it opens (`ensureLiveNotes`), with nothing to undo and
+  nothing unsaved, so the keys sound on every track; saved again, it saves them, and is
+  otherwise the bytes it was. A track without exactly one MIDI merge is left without,
+  and an audition on it says so.
 - **An instrument** is a supernode inside a track that declares the Instrument role,
   with one MIDI input and one audio output. The instrument is an argument of
   `makeTrack`: a template that builds it in the track's graph and returns its
@@ -1285,8 +1287,9 @@ rendered.
 
 `play` runs the project's own graph, unchanged, in step with the sound card, and gives
 the prompt back at once; the sound runs on the sound device's own thread. The project's
-Engine, once Play or an audition has started it, runs whenever the device is open,
-playing or stopped: Play and Stop start and halt the timeline, and every instrument and
+Engine runs whenever the device is open, playing or stopped: it starts at Play, at an
+audition, or after the first command once the device has opened on its own thread, and
+Play and Stop only start and halt the timeline. Every instrument and
 effect goes on running, so a note's release and an effect's tail ring after Stop and a
 key auditioned sounds through its track. Each turn of the device's thread makes one
 block, the Engine run for it, or silence before there is one, and copies it into a
@@ -1339,8 +1342,9 @@ bar 10:2.375, tempo 140, stopped
   made from it.
 - Every command runs while playing but `new`, `open` and `bounce`: see
   [Editing while playing](#editing-while-playing). Stopped, those three halt the Engine
-  first, as they replace or render the nodes it runs, so what still rang stops; the next
-  Play or audition starts it again. `quit` stops the sound before the program ends.
+  just before they replace or render the nodes it runs, so what still rang stops, and it
+  starts again for the project they leave; one that fails halts nothing. `quit` stops
+  the sound, plays out what the device queued, and ends the program.
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has
   nothing to print it with while it waits for a line, so the next command's reply
@@ -1373,7 +1377,8 @@ sound device opens at play, closed
   for it.
 - **Always on off.** `play` and `audition` open the device. Once stopped, it plays out
   what it queued and what rings, and closes as soon as the main output has stayed below
-  -80 dBFS for a tenth of a second, or after 30 seconds of ringing at most, so a tail is
+  -80 dBFS for a tenth of a second and its path latency more, so a delayed sound is not
+  cut, or after 30 seconds of ringing at most, so a tail is
   heard whole and the device still closes: each Play pays for the open again. The Engine
   keeps what it holds for the next opening. Turned off while stopped and quiet, the
   device closes at once; turned on, it opens at once.
@@ -1756,23 +1761,26 @@ where the two do not overlap; the device is opened once across Play, Stop and
 auditions, and with the setting off an audition opens it and it closes once the key has
 rung out.
 
-`daw_playback_tests` (`tests/test_daw_playback.cpp`) covers the Engine while stopped. A
-note held past Stop is released there and rings on, heard sample for sample as the
-bounce of the same note ending there, at block sizes 1, 7, 64, 97, 509 and 512, with the
-device holding blocks and nothing dropped; a Play after Stop goes on with the same
-Engine, the release ringing into it; an audition on a track with its volume and pan set
-is heard sample for sample as the bounce of a one-beat note on that track, and not at
-all once it is muted; a second key on a track releases the first where it begins, as
-the bounce of the two notes; a key held while a track is added sounds on whole, and a
-track removed while its key is held is silent from the next block; with a node delaying
-one track by 37 frames, the playhead is the beat 37 frames behind the beat made, also
-with the device holding blocks and at another tempo, and after Stop reaches the beat
-made once the device plays it; `new`, `open` and `bounce` halt what rings and the next
-Play builds the Engine again. The live event node itself sends each event on the frame
-it was asked for at every block size, sends what it holds at once when flushed, holds
-nothing from a running life before, and saves only its subtype; `track add` builds a
-track's live notes and a project saved before them gains them on Open, with nothing to
-undo or save.
+`daw_playback_tests` (`tests/test_daw_playback.cpp`) covers the Engine while stopped, at
+block sizes 1, 7, 64, 97, 509 and 512. A note held past Stop is released there and rings
+on, heard sample for sample as the bounce of the same note ending there, with the device
+holding blocks and nothing dropped; a Play after Stop goes on with the same Engine, the
+release ringing into it; an audition on a track with its volume and pan set is heard
+sample for sample as the bounce of a one-beat note on that track, and not at all once it
+is muted; a second key on a track releases the first where it begins, as the bounce of
+the two notes (at 1, 7 and 64 frames, where it begins on a beat a double holds within
+the first key's hold); a key held while a track is added sounds on whole, and a track
+removed while its key is held is silent from the next block; with a node delaying one
+track by 37 frames, the playhead is the beat 37 frames behind the frame heard, with the
+device holding blocks and without, at two tempos, and after Stop reaches the beat made
+once the device plays it; once a device that is off has closed, the playhead is the
+timer's; `new`, `open` and `bounce` halt what rings and the Engine starts again at once,
+while one that fails halts nothing. `track add` builds a track's live notes, and the
+project saved before automation gains them on Open, with nothing to undo or save, sounds
+an audition, and saves them. `live_event_node_tests` (`tests/test_live_event_node.cpp`)
+covers the live event node: each event on the frame it was asked for at every block
+size, what it holds sent at once when flushed, nothing held from a running life before,
+and its codec saving only its subtype and refusing anything else.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also

@@ -46,15 +46,20 @@ std::string Session::projectCommand(const std::vector<std::string>& words,
                : "notice: unsaved changes; repeat " + command + " to discard them\n";
   }
 
+  // The Engine runs the project being replaced: it goes first, and what it rang
+  // with it.
   if (command == "new") {
+    playback_.halt();
     project_ = newProject();
     file_.clear();
     saved_ = projectSnapshot(project_);
     return "new project\n";
   }
   if (command == "open") {
-    // Open builds a separate workspace, so a failure keeps the project.
+    // Open builds a separate workspace, so a failure keeps the project, and
+    // what rings in it.
     auto opened = openProject(std::filesystem::u8path(words[1]));
+    playback_.halt();
     project_ = std::move(opened);
     file_ = words[1];
     saved_ = projectSnapshot(project_);
