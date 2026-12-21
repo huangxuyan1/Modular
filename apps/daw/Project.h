@@ -13,6 +13,7 @@
 #include "modular/Supernode.h"
 #include "modular/Workspace.h"
 #include "modular/nodes/SoundFont.h"
+#include "modular/nodes/LiveEventNode.h"
 #include "modular/nodes/MidiFile.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -26,7 +27,7 @@
 //                           +-> Keys -+
 //   inside the transport: timer --> loop node --> transport out (Transport.h)
 //   inside a track:      transport in -+-> clip -+-> merge --> instrument --> strip
-//                                                                  --> audio out
+//                                    live notes -+                 --> audio out
 //                        (and the instrument's controls, InstrumentControls.h)
 //   inside an instrument: MIDI in --> soundfont node --> level gain --> audio out
 //                     sustain ... pressure --^               ^
@@ -149,6 +150,19 @@ std::vector<NodeId> clipsOf(const Workspace& project, NodeId track);
 
 // The supernode inside the track that declares the Instrument role, if any.
 std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
+
+// The track's live-notes source: a live event node of the MIDI subtype that
+// feeds the track's one MIDI merge directly, beside its clips, so what the
+// session sends it between blocks reaches the track's own instrument
+// (Audition.h). Every track makeTrack builds has one. It saves nothing it was
+// sent. Null for a track without one.
+nodes::LiveEventNode* liveNotesOf(Workspace& project, NodeId track);
+
+// Gives every track without a live-notes source one, on a new input of its
+// MIDI merge, through the workspace's edit calls, as Open does for a project
+// saved before tracks had them. A track without exactly one MIDI merge is left
+// without. Returns whether it changed anything.
+bool ensureLiveNotes(Workspace& project);
 
 // Where the soundfont node inside the track's instrument is: the path of the
 // instrument's graph and the node's id there. The first such node, if any.

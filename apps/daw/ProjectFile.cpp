@@ -9,6 +9,7 @@
 #include <typeinfo>
 #include <vector>
 
+#include "Project.h"
 #include "modular/GraphPersistence.h"
 #include "modular/nodes/PrimitivePersistence.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -35,6 +36,9 @@ std::vector<NodeCodec> codecsWith(std::span<const NodeCodec> soundFonts) {
   // The controller node a controller modulation follows (Modulators.h).
   const auto controllers = nodes::controllerCodecs();
   codecs.insert(codecs.end(), controllers.begin(), controllers.end());
+  // A track's live-notes source (Project.h).
+  const auto live = nodes::liveEventCodecs();
+  codecs.insert(codecs.end(), live.begin(), live.end());
   return codecs;
 }
 
@@ -74,7 +78,12 @@ void saveProject(const Workspace& project, const std::filesystem::path& file) {
 }
 
 Workspace openProject(const std::filesystem::path& file) {
-  return openGraphFile(file, projectCodecs(file));
+  auto project = openGraphFile(file, projectCodecs(file));
+  // A project saved before tracks had live notes gains them, as a new track
+  // has them, so the keys sound through every track. The journal is empty, so
+  // nothing is lost by making the edits outside a batch.
+  ensureLiveNotes(project);
+  return project;
 }
 
 std::string projectSnapshot(const Workspace& project) {

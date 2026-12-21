@@ -112,8 +112,10 @@ a bar of 2/2. While the loop plays,
 it is the beat heard, so at the loop's end it jumps back to its start with the sound
 ([daw.md](daw.md#the-transport-and-the-loop)). While the song plays, the position and
 the playhead are the beat the sound device plays now, not the beat made ahead of it.
-**Stop** leaves the playhead there, and the counter then shows where it stopped: the
-sound ends at the press, and the next Play starts from it ([daw.md](daw.md#play)). The
+**Stop** halts the song at the beat made, a little ahead of the beat heard: the playhead
+goes on with what the device still plays, about a tenth of a second on Windows, stops
+there, and the next Play starts from it. What the notes fed rings out after Stop
+([daw.md](daw.md#play)). The
 window opens the sound device as it starts and keeps it on, so Play starts at once
 ([daw.md](daw.md#the-sound-device)). The tempo field shows the tempo; a tempo typed
 there is sent as `tempo <bpm>` when Enter or a click elsewhere ends the typing, and an
@@ -707,10 +709,10 @@ project.
   while no note is selected; a velocity typed, from 1 to 127, is set on every
   selected note.
 - **The keyboard** sends `audition` once for each press, for the clip's track, and
-  shows the key held. The session adds it to what the sound device already plays,
-  stopped or playing, so it is heard at once; only a soundfont track can be
-  auditioned. `audition` changes nothing, so it is no
-  step of undo.
+  shows the key held. The session sends the key into the track's own instrument
+  through the running Engine, stopped or playing, so it is heard at once through the
+  track's strip, whatever instrument the track has ([daw.md](daw.md#notes)).
+  `audition` changes nothing, so it is no step of undo.
 - **Dragging.** As in the arrangement, a press becomes a drag once the pointer has
   moved 4 pixels. While dragging, moved or resized notes are drawn as an outline
   where they are and whole where they would land, a drawn note whole, and a box as

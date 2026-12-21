@@ -454,6 +454,44 @@ reads a payload, so it is medium-neutral and merges any event subtype.
   soundfont node. See
   [graph-persistence.md](graph-persistence.md#owned-event-merge-representation).
 
+## LiveEventNode
+
+Status: plugin-hosting ticket 06
+(`.scratch/plugin-hosting/issues/06-the-engine-runs-while-stopped.md`), which holds the
+decisions.
+
+Include `modular/nodes/LiveEventNode.h`; the node is header-only. It is an event source
+its client writes between blocks: each event goes out a chosen number of frames after
+the first frame of the next block. It never reads a payload, so it is medium-neutral and
+serves any event subtype. The DAW puts one in every track, merged with its clips, and
+sends a key's note-on and note-off through it ([daw.md](daw.md#notes)).
+
+| Surface | Behavior |
+| --- | --- |
+| Construction | `LiveEventNode(graph, subtype)` |
+| `out()` output | `out`, `event<subtype>`: what was sent, each on its frame |
+| `eventSubtype()` | The subtype, fixed at construction |
+| `send(payload, after = 0)` | Between blocks only; queues the payload to go `after` frames from the next block's first frame |
+| `flush()` | Between blocks only; everything queued goes on the next block's first frame instead, in its order |
+| `queued()` | How many events are queued and not yet sent |
+
+- **Frames.** `after` counts the frames the node processes, from the first frame of the
+  block after the call, so where an event lands does not depend on how the stream is cut
+  into blocks. Events due on one frame leave in the order they were sent. An event due
+  past a block waits for the block that holds its frame.
+- **Allocation.** The queue grows where `send()` is called, between blocks, never in
+  `process()`, which only takes the events due from its front.
+- **Execution state.** What it holds is never authored content: a new running life
+  (`prepare()`) starts with nothing queued, since what was sent for an earlier life was
+  meant for nodes that have since been prepared again. So a bounce, which prepares every
+  node afresh, hears nothing a client sent before it.
+- **Saving.** Codec `modular.live-events/1`, from `liveEventCodecs()` in
+  `modular_primitive_persistence`, which a client passes beside `primitiveCodecs()`. It
+  keeps the subtype in SETTINGS and the output through the saved port list, and stores
+  nothing: a node is saved the same whatever it was sent. The Windows editor has no
+  presentation for the node and passes only `primitiveCodecs()`, so its Open refuses a
+  graph holding one, as it refuses a merge.
+
 ## SoundFontNode
 
 Status: soundfont-node ticket 01, the tracer, ticket 02, loops and the piano's tone,

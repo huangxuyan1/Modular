@@ -70,16 +70,19 @@ public:
 
   // Opens the sound device now, in the background, when it is always on
   // (`device`): a program calls it as it starts, so the first Play finds the
-  // device running. A device that fails to open is opened again at Play.
+  // device running. A device that fails to open is opened again at Play. The
+  // project's Engine starts in it at the first Play or audition.
   void openDevice() { playback_.openDevice(); }
 
   // For a session made with stepByHand: runs one turn of the play loop, one
-  // block. Returns whether it still plays.
+  // block, while the sound device is open, playing or stopped, as the device's
+  // thread would. Returns whether the song still plays.
   bool step() { return playback_.step(); }
 
-  // How many Engines Play has built since the session began: one at each
-  // Play, and one at each structural edit made while playing. A value change
-  // builds none. For tests: nothing heard tells the two apart.
+  // How many Engines have been built since the session began: one each time
+  // the Engine starts (a Play or an audition with none running), and one at
+  // each structural edit made while it runs, playing or stopped. A value
+  // change builds none. For tests: nothing heard tells the two apart.
   std::uint64_t enginesBuilt() const { return playback_.enginesBuilt(); }
 
   // The structured view data of the project as it is now (ViewData.h): what

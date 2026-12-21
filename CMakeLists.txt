@@ -453,6 +453,17 @@ target_include_directories(daw_tests PRIVATE third_party/doctest)
 target_link_libraries(daw_tests PRIVATE modular_daw)
 add_test(NAME daw_tests COMMAND daw_tests)
 
+# The project's Engine while the song is stopped: what rings after Stop, the keys
+# through a track's own instrument, and the playhead heard.
+add_executable(daw_playback_tests tests/test_daw_playback.cpp)
+target_include_directories(daw_playback_tests PRIVATE third_party/doctest)
+target_link_libraries(daw_playback_tests PRIVATE modular_daw)
+add_test(NAME daw_playback_tests COMMAND daw_playback_tests)
+if(EMSCRIPTEN)
+  # Under Node, as daw_tests: it bounces songs and writes files.
+  target_link_options(daw_playback_tests PRIVATE -sALLOW_MEMORY_GROWTH=1 -sNODERAWFS=1)
+endif()
+
 # A clip's controllers by command.
 add_executable(daw_controller_tests tests/test_daw_controllers.cpp)
 target_include_directories(daw_controller_tests PRIVATE third_party/doctest)

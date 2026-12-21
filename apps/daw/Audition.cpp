@@ -1,26 +1,22 @@
 #include "Audition.h"
 
-#include <filesystem>
 #include <stdexcept>
 
-#include "Notes.h"
 #include "Project.h"
+#include "modular/nodes/Payloads.h"
 
 namespace modular::daw {
 
-Rendering renderKey(const nodes::SoundFontNode& font, float gain, std::uint8_t key,
-                    std::uint8_t velocity) {
-  if (!font.ready()) throw std::invalid_argument("audition: its soundfont is not loaded");
-  // A private project at a new project's tempo, never seen by the session.
-  auto song = newProject();
-  const auto file = font.linked() ? font.linkedFile() : std::filesystem::path("key.sf2");
-  const auto track =
-      makeTrack(song, "key",
-                soundFontInstrument(file, font.soundFont(), font.bank(), font.program(),
-                                    gain));
-  const auto clip = addClip(song, track, 0.0, kAuditionBeats, {}, 0.0, "key");
-  addNote(song, track, clip, Note{0.0, kAuditionBeats, key, velocity, 1});
-  return renderSong(song);
+void auditionKey(Workspace& project, NodeId track, std::uint8_t key,
+                 std::uint8_t velocity) {
+  auto* notes = liveNotesOf(project, track);
+  if (!notes)
+    throw std::invalid_argument("audition: " + nameOf(project, {}, track) +
+                                ": the track has no live notes");
+  // A key still held ends where the new one begins, and is not held twice.
+  notes->flush();
+  notes->send(nodes::MidiMsg{0x90, key, velocity});
+  notes->send(nodes::MidiMsg{0x80, key, 0}, kAuditionFrames);
 }
 
 } // namespace modular::daw

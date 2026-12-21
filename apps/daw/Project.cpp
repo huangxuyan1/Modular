@@ -17,6 +17,7 @@
 #include "Wiring.h"
 #include "modular/Supernode.h"
 #include "modular/nodes/BasicNodes.h"
+#include "modular/nodes/LiveEventNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/SoundFontNode.h"
 #include "modular/nodes/TimelineNodes.h"
@@ -28,6 +29,7 @@ using nodes::ClipNode;
 using nodes::ConstFloatNode;
 using nodes::EventMergeNode;
 using nodes::GainNode;
+using nodes::LiveEventNode;
 using nodes::MainOutputNode;
 using nodes::MixNode;
 using nodes::SoundFontNode;
@@ -139,6 +141,25 @@ void levelStageWith(Edit& edit, NodeId font, PortId fontOut, NodeId audio,
   edit.connect(stage, stageNode.out(), audio, audioPort);
 }
 
+// The track's live-notes source, made through `edit` and wired into `input`,
+// a free input of its MIDI merge.
+template <class Edit>
+void liveNotesWith(Edit& edit, NodeId merge, PortId input) {
+  const auto source = edit.template add<LiveEventNode>(subtype::Midi);
+  const auto out = static_cast<const LiveEventNode&>(edit.graph().node(source)).out();
+  edit.connect(source, out, merge, input);
+}
+
+// The track's MIDI merge nodes.
+std::vector<NodeId> midiMergesOf(const Graph& inner) {
+  std::vector<NodeId> merges;
+  for (const auto id : nodesOf<EventMergeNode>(inner))
+    if (static_cast<const EventMergeNode&>(inner.node(id)).eventSubtype() ==
+        subtype::Midi)
+      merges.push_back(id);
+  return merges;
+}
+
 // The instrument's one stereo audio output, if it has exactly one.
 std::optional<NodeId> audioOutOf(const Graph& instrument) {
   const auto found =
@@ -241,6 +262,11 @@ BuiltTrack buildTrack(const Workspace& project, const std::string& name,
   const auto audioPort = static_cast<BoundaryNode&>(inner.node(audio)).port();
   buildStrip(inner, ports.node, ports.audioOut, audio, audioPort);
   const auto transportPort = static_cast<BoundaryNode&>(inner.node(transport)).port();
+  // The live-notes source comes last, so the ids above are those a track had
+  // before it.
+  const auto liveInput = static_cast<EventMergeNode&>(inner.node(merge)).appendInput();
+  PlainEdit plain{inner};
+  liveNotesWith(plain, merge, liveInput);
 
   long long order = 0;
   for (const auto other : tracks(project))
@@ -291,11 +317,7 @@ NodeId placeClip(Workspace& project, NodeId track,
   auto& inner = supernode(project.graph(), track).inner();
   const auto transports = boundaries(inner, BoundaryDirection::Input,
                                      PortType::event(subtype::Transport));
-  std::vector<NodeId> merges;
-  for (const auto id : nodesOf<EventMergeNode>(inner))
-    if (static_cast<const EventMergeNode&>(inner.node(id)).eventSubtype() ==
-        subtype::Midi)
-      merges.push_back(id);
+  const auto merges = midiMergesOf(inner);
   if (transports.size() != 1 || merges.size() != 1)
     throw std::invalid_argument(
         "clip: the track needs exactly one transport input and one MIDI merge");
@@ -373,6 +395,53 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track) {
   for (const auto id : nodesOf<Supernode>(inner))
     if (project.annotation({track}, id, kNoPort, kRoleKey) == kInstrumentRole) return id;
   return std::nullopt;
+}
+
+namespace {
+
+// The track's one MIDI merge and the live-notes source feeding it directly, if
+// it has one.
+struct LiveNotesPlace {
+  std::optional<NodeId> merge;
+  std::optional<NodeId> source;
+};
+
+LiveNotesPlace liveNotesPlaceOf(const Graph& inner) {
+  const auto merges = midiMergesOf(inner);
+  if (merges.size() != 1) return {};
+  for (const auto& wire : inner.connectionsOf(merges[0])) {
+    if (wire.dstNode != merges[0]) continue;
+    const auto* source = dynamic_cast<const LiveEventNode*>(&inner.node(wire.srcNode));
+    if (source && source->eventSubtype() == subtype::Midi) return {merges[0], wire.srcNode};
+  }
+  return {merges[0], std::nullopt};
+}
+
+} // namespace
+
+LiveEventNode* liveNotesOf(Workspace& project, NodeId track) {
+  auto& inner = supernode(project.graph(), track).inner();
+  const auto place = liveNotesPlaceOf(inner);
+  if (!place.source) return nullptr;
+  return &static_cast<LiveEventNode&>(inner.node(*place.source));
+}
+
+bool ensureLiveNotes(Workspace& project) {
+  bool changed = false;
+  for (const auto track : tracks(project)) {
+    const auto place = liveNotesPlaceOf(supernode(project.graph(), track).inner());
+    // A track without exactly one MIDI merge has nothing to merge its keys
+    // with; it is left as it is, and an audition on it says so.
+    if (!place.merge || place.source) continue;
+    const GraphPath path{track};
+    const auto input = project.addPorts(path, *place.merge, [](Graph& graph, NodeId node) {
+      static_cast<EventMergeNode&>(graph.node(node)).appendInput();
+    }).at(0);
+    JournalEdit edit{project, path};
+    liveNotesWith(edit, *place.merge, input);
+    changed = true;
+  }
+  return changed;
 }
 
 std::optional<SoundFontPlace> soundFontPlaceOf(const Workspace& project, NodeId track) {
