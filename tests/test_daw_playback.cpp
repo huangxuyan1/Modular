@@ -260,8 +260,8 @@ constexpr std::array<std::uint32_t, 6> kBlockSizes{1, 7, 64, 97, 509, 512};
 
 // --- the live notes in a track -----------------------------------------------
 
-TEST_CASE("track add builds a track's live notes, and the project saved before them "
-          "gains them on Open, with nothing to undo and nothing unsaved") {
+TEST_CASE("track add builds a track's live notes; a project saved before them saves the "
+          "bytes it was, and gains them at its first audition as one step of undo") {
   Player player;
   auto& project = player.session.workspace();
   REQUIRE(daw::liveNotesOf(project, player.track()) != nullptr);
@@ -277,31 +277,40 @@ TEST_CASE("track add builds a track's live notes, and the project saved before t
   REQUIRE(olderText.find("modular.live-events") == std::string::npos);
   const auto heard = std::make_shared<Heard>();
   Session session(Session::Options{512, testDevice(heard), true});
+  const auto file = (folder.path / "project.modular").string();
   CHECK(session.run("open " + folder.quoted("project.modular")) ==
-        "opened " + (folder.path / "project.modular").string() + '\n');
+        "opened " + file + '\n');
   const auto tracks = daw::tracks(session.workspace());
   REQUIRE(tracks.size() == 2);
   for (const auto track : tracks)
-    CHECK(daw::liveNotesOf(session.workspace(), track) != nullptr);
-  CHECK_FALSE(session.unsaved());
-  CHECK(session.run("undo") == "nothing to undo\n");
+    CHECK(daw::liveNotesOf(session.workspace(), track) == nullptr);
+  CHECK(session.run("save") == "saved " + file + '\n');
+  CHECK(folder.read("project.modular") == older);
+
+  // The first audition gives every track its live notes, as its own step.
   CHECK(session.run("audition Piano 60") == "sounded key 60 on Piano\n");
+  for (const auto track : tracks)
+    CHECK(daw::liveNotesOf(session.workspace(), track) != nullptr);
+  CHECK(session.unsaved());
   for (int block = 0; block < 20; ++block) session.step();
-  CHECK(std::any_of(heard->left.begin(), heard->left.end(),
-                    [](float sample) { return sample != 0.0f; }));
-  // Saved, they are saved, and the project opens with them as it is.
-  const auto file = (folder.path / "project.modular").string();
-  CHECK(session.run("save") == "saved " + file + '\n');
-  const auto saved = folder.read("project.modular");
-  const std::string savedText(saved.begin(), saved.end());
-  std::size_t count = 0;
-  for (auto at = savedText.find("\"modular.live-events/1\""); at != std::string::npos;
-       at = savedText.find("\"modular.live-events/1\"", at + 1))
-    ++count;
-  CHECK(count == 2);
-  CHECK(session.run("open " + folder.quoted("project.modular")).rfind("opened ", 0) == 0);
-  CHECK(session.run("save") == "saved " + file + '\n');
-  CHECK(folder.read("project.modular") == saved);
+  const auto sounding = [&](std::size_t from) {
+    return std::any_of(heard->left.begin() + static_cast<std::ptrdiff_t>(from),
+                       heard->left.end(), [](float sample) { return sample != 0.0f; });
+  };
+  CHECK(sounding(0));
+  // Undone while the key is held, the key is released: the tone font rings
+  // out for half a second, then nothing.
+  CHECK(session.run("undo") == "undid audition Piano 60\n");
+  for (const auto track : tracks)
+    CHECK(daw::liveNotesOf(session.workspace(), track) == nullptr);
+  CHECK_FALSE(session.unsaved());
+  for (int block = 0; block < 100; ++block) session.step();
+  const auto rung = heard->left.size();
+  for (int block = 0; block < 100; ++block) session.step();
+  CHECK_FALSE(sounding(rung));
+  CHECK(session.run("redo") == "redid audition Piano 60\n");
+  CHECK(session.run("audition Pad 64") == "sounded key 64 on Pad\n");
+  CHECK(session.run("undo") == "undid audition Piano 60\n");
 }
 
 // --- Stop -------------------------------------------------------------------

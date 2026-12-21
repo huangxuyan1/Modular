@@ -1031,19 +1031,39 @@ std::string Session::device(const Words& words) {
   return said + '\n';
 }
 
-std::string Session::audition(const Words& words) {
+std::string Session::audition(const Words& words, const std::string& label,
+                              const std::string& mergeKey) {
   expect(words, 3, 4, kAuditionUsage);
   const auto track = findTrack(project_, words[1]);
   const auto key = parseInRange(words[2], 0, 127, "key");
   const auto velocity =
       words.size() == 4 ? parseInRange(words[3], 1, 127, "velocity") : 100;
   const auto name = nameOf(project_, {}, track);
-  auto* notes = liveNotesOf(project_, track);
-  if (!notes)
-    throw std::invalid_argument("audition: " + name + ": the track has no live notes");
   // The key goes through the running Engine into the track's own instrument,
-  // stopped or playing, between two blocks.
+  // stopped or playing, between two blocks. The device is opened first, so a
+  // session without one changes nothing.
   playback_.wake(project_, "audition");
+  if (!liveNotesOf(project_, track)) {
+    // A project saved before tracks had live notes gains them now, on every
+    // track, as this line's step of undo, as strips are gained at the first
+    // mixer command: until then it saves the bytes it was opened with.
+    const auto held = playback_.hold();
+    project_.beginBatch(label, mergeKey);
+    try {
+      ensureLiveNotes(project_);
+      if (!liveNotesOf(project_, track))
+        throw std::invalid_argument("audition: " + name +
+                                    ": the track has no live notes");
+      playback_.follow(project_);
+      project_.commitBatch();
+    } catch (...) {
+      rollBack();
+      playback_.settle(project_);
+      throw;
+    }
+    findMeters();
+  }
+  auto* notes = liveNotesOf(project_, track);
   const auto held = playback_.hold();
   auditionKey(*notes, static_cast<std::uint8_t>(key),
               static_cast<std::uint8_t>(velocity));
@@ -1079,8 +1099,9 @@ std::string Session::command(const std::string& line) {
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
-    // audition changes nothing: no batch.
-    if (command == "audition") return audition(words);
+    // audition changes nothing but in a project saved before live notes: no
+    // batch but for that.
+    if (command == "audition") return audition(words, label, mergeKey);
     const bool walks = command == "undo" || command == "redo";
     // What the command reads and builds apart from the project comes first,
     // so the play loop is held for the change alone.

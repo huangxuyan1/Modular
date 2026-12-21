@@ -73,15 +73,15 @@ inside the instrument: MIDI in ──► soundfont node ──► level gain ─
   solo node.
 - **A track's live notes** are a live event node (`LiveEventNode` in
   [node-io.md](node-io.md)) on an input of the merge, beside its clips (the first in a
-  track made with them, the last in one opened from before them): what the
+  track made with them, the last in one given them later): what the
   session sends there between blocks, an [audition](#notes)'s key, reaches the track's
   own instrument through the running Engine. It saves nothing it was sent, so a project
   with live notes saves the same bytes whatever was auditioned. `makeTrack` adds it last,
   so a clip's id is three more than it was before tracks had one. A project saved
-  before them gains them when it opens (`ensureLiveNotes`), with nothing to undo and
-  nothing unsaved, so the keys sound on every track; saved again, it saves them, and is
-  otherwise the bytes it was. A track without exactly one MIDI merge is left without,
-  and an audition on it says so.
+  before them opens without them, plays as it did and saves the bytes it was; its first
+  `audition` gives every track its live notes (`ensureLiveNotes`) as that line's step of
+  undo, as the first mixer command gives a project saved before strips its strips. A
+  track without exactly one MIDI merge is left without, and an audition on it says so.
 - **An instrument** is a supernode inside a track that declares the Instrument role,
   with one MIDI input and one audio output. The instrument is an argument of
   `makeTrack`: a template that builds it in the track's graph and returns its
@@ -322,7 +322,10 @@ resized note 3 of riff on Bass
 
 **Audition.** `audition <track> <key> [velocity]` sounds one key on the track's
 instrument, for the piano roll's keyboard, and changes nothing: it is no batch, no step
-of undo and no change a save would hold, and it runs stopped or playing. The key goes
+of undo and no change a save would hold, and it runs stopped or playing. The one
+exception is the first audition in a project saved before tracks had
+[live notes](#the-projects-shape), which gives every track its live notes as its own
+step of undo; an `undo` of it while the key is held releases the key. The key goes
 through the project's own Engine (`Audition.h`), which runs whenever the sound device is
 open (see [The sound device](#the-sound-device)): the session sends its note-on, on
 channel 1, into the track's [live notes](#the-projects-shape) between two blocks, and its
@@ -1820,8 +1823,9 @@ device holding blocks and without, at two tempos, and after Stop reaches the bea
 once the device plays it; once a device that is off has closed, the playhead is the
 timer's; `new`, `open` and `bounce` halt what rings and the Engine starts again at once,
 while one that fails halts nothing. `track add` builds a track's live notes, and the
-project saved before automation gains them on Open, with nothing to undo or save, sounds
-an audition, and saves them. `live_event_node_tests` (`tests/test_live_event_node.cpp`)
+project saved before automation opens without them and saves the bytes it was, gains
+them at its first audition as one step of undo, and an undo of that step while the key
+is held releases the key. `live_event_node_tests` (`tests/test_live_event_node.cpp`)
 covers the live event node: each event on the frame it was asked for at every block
 size, what it holds sent at once when flushed, nothing held from a running life before,
 and its codec saving only its subtype and refusing anything else.

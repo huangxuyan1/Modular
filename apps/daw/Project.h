@@ -155,9 +155,10 @@ std::optional<NodeId> instrumentOf(const Workspace& project, NodeId track);
 nodes::LiveEventNode* liveNotesOf(Workspace& project, NodeId track);
 
 // Gives every track without a live-notes source one, on a new input of its
-// MIDI merge, through the workspace's edit calls, as Open does for a project
-// saved before tracks had them. A track without exactly one MIDI merge is left
-// without. Returns whether it changed anything.
+// MIDI merge, through the workspace's edit calls, so inside a batch it is one
+// step of undo: what the first audition in a project saved before tracks had
+// them does. A track without exactly one MIDI merge is left without. Returns
+// whether it changed anything.
 bool ensureLiveNotes(Workspace& project);
 
 // Where the soundfont node inside the track's instrument is: the path of the

@@ -498,6 +498,7 @@ sends a key's note-on and note-off through it ([daw.md](daw.md#notes)).
 | `eventSubtype()` | The subtype, fixed at construction |
 | `send(payload, after = 0)` | Between blocks only; queues the payload to go `after` frames from the next block's first frame |
 | `flush()` | Between blocks only; everything queued goes on the next block's first frame instead, in its order |
+| `pending()` | Between blocks only; what is queued and not yet sent, in its order, for whoever takes the node away and must finish what it began |
 
 - **Frames.** `after` counts the frames the node processes, from the first frame of the
   block after the call, so where an event lands does not depend on how the stream is cut

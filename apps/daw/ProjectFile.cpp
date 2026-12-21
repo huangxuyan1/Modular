@@ -9,7 +9,6 @@
 #include <typeinfo>
 #include <vector>
 
-#include "Project.h"
 #include "modular/GraphPersistence.h"
 #include "modular/nodes/PrimitivePersistence.h"
 #include "modular/nodes/SoundFontNode.h"
@@ -78,12 +77,7 @@ void saveProject(const Workspace& project, const std::filesystem::path& file) {
 }
 
 Workspace openProject(const std::filesystem::path& file) {
-  auto project = openGraphFile(file, projectCodecs(file));
-  // A project saved before tracks had live notes gains them, as a new track
-  // has them, so the keys sound through every track. The journal is empty, so
-  // nothing is lost by making the edits outside a batch.
-  ensureLiveNotes(project);
-  return project;
+  return openGraphFile(file, projectCodecs(file));
 }
 
 std::string projectSnapshot(const Workspace& project) {

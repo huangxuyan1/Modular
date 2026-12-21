@@ -113,8 +113,11 @@ private:
   std::string play(const std::vector<std::string>& words);
   std::string stop(const std::vector<std::string>& words);
   std::string device(const std::vector<std::string>& words);
-  // Sounds a key on a track: no batch, no change (Audition.h).
-  std::string audition(const std::vector<std::string>& words);
+  // Sounds a key on a track (Audition.h): no batch and no change, but in a
+  // project saved before tracks had live notes, which this line gives them as
+  // its batch, labelled and merged as the line asks.
+  std::string audition(const std::vector<std::string>& words, const std::string& label,
+                       const std::string& mergeKey);
 
   Options options_;
   Workspace project_;

@@ -24,6 +24,7 @@ namespace modular::daw {
 
 using nodes::ClipNode;
 using nodes::EventMergeNode;
+using nodes::LiveEventNode;
 using nodes::LoopNode;
 using nodes::MainOutputNode;
 using nodes::MidiMsg;
@@ -53,23 +54,40 @@ Ends endsOf(Workspace& project, const char* command) {
           &static_cast<const MainOutputNode&>(project.graph().node(*output))};
 }
 
-// A clip and the MIDI merge it feeds. Should the clip leave the graph while
-// it holds notes, the merge is where they are released.
+// A clip, or a track's live notes, and the MIDI merge it feeds. Should the
+// source leave the graph while it holds notes, the merge is where they are
+// released.
 struct Feed {
   const ClipNode* clip;
   EventMergeNode* merge;
 };
+struct LiveFeed {
+  LiveEventNode* notes;
+  EventMergeNode* merge;
+};
 
-void feedsOf(Graph& graph, std::vector<Feed>& feeds) {
+EventMergeNode* midiMerge(Graph& graph, NodeId source, PortId out) {
+  for (const auto& wire : graph.connectionsOf(source, out))
+    if (auto* merge = dynamic_cast<EventMergeNode*>(&graph.node(wire.dstNode));
+        merge && merge->eventSubtype() == nodes::subtype::Midi)
+      return merge;
+  return nullptr;
+}
+
+void feedsOf(Graph& graph, std::vector<Feed>& feeds, std::vector<LiveFeed>& live) {
   for (const auto id : graph.nodeIds()) {
     auto& node = graph.node(id);
     if (auto* supernode = dynamic_cast<Supernode*>(&node)) {
-      feedsOf(supernode->inner(), feeds);
+      feedsOf(supernode->inner(), feeds, live);
     } else if (const auto* clip = dynamic_cast<const ClipNode*>(&node)) {
       for (const auto& wire : graph.connectionsOf(id, clip->midi()))
         if (auto* merge = dynamic_cast<EventMergeNode*>(&graph.node(wire.dstNode));
             merge && merge->eventSubtype() == nodes::subtype::Midi)
           feeds.push_back({clip, merge});
+    } else if (auto* notes = dynamic_cast<LiveEventNode*>(&node);
+               notes && notes->eventSubtype() == nodes::subtype::Midi) {
+      if (auto* merge = midiMerge(graph, id, notes->out()))
+        live.push_back({notes, merge});
     }
   }
 }
@@ -109,7 +127,8 @@ struct Playback::Run {
   void compiledFor(Workspace& project) {
     shape.emplace(project.graph());
     feeds.clear();
-    feedsOf(project.graph(), feeds);
+    live.clear();
+    feedsOf(project.graph(), feeds, live);
   }
 
   // The beat that is made: the loop node's where there is one.
@@ -125,6 +144,7 @@ struct Playback::Run {
   // failed, when the next follow() must recompile whatever the shape.
   std::optional<GraphShape> shape;
   std::vector<Feed> feeds;
+  std::vector<LiveFeed> live;
   std::function<void()> afterBlock; // while the song plays
   std::atomic<bool> done{false};
   std::string failure; // written by the loop before `done`
@@ -621,6 +641,14 @@ void Playback::follow(Workspace& project) {
     if (!shape.holds(feed.clip) && shape.holds(feed.merge))
       for (const MidiMsg& message : feed.clip->releases())
         releases.emplace_back(feed.merge, message);
+  // Live notes taken away keep a key held by an audition: its note-off still
+  // waits in them, and goes through the merge instead. A key not yet begun is
+  // not begun.
+  for (const LiveFeed& feed : run.live)
+    if (!shape.holds(feed.notes) && shape.holds(feed.merge))
+      for (const Event& event : feed.notes->pending())
+        if (const auto message = event.as<MidiMsg>(); message.isNoteOff())
+          releases.emplace_back(feed.merge, message);
 
   // While playing, a timer the edit replaced hands over now, while the Engine
   // still keeps it alive: the recompile releases it, and the journal may not

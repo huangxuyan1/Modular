@@ -48,6 +48,16 @@ public:
     for (auto& queued : queued_) queued.due = elapsed_;
   }
 
+  // Between blocks only. Everything queued and not yet sent, in its order,
+  // each at offset 0: for whoever takes the node away while it runs and has to
+  // finish what it began (ADR-0011).
+  std::vector<Event> pending() const {
+    std::vector<Event> events;
+    events.reserve(queued_.size());
+    for (const auto& queued : queued_) events.push_back(queued.event);
+    return events;
+  }
+
   void prepare(const PrepareInfo&) override {
     queued_.clear();
     elapsed_ = 0;

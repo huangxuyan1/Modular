@@ -17,9 +17,7 @@ void saveProject(const Workspace& project, const std::filesystem::path& file);
 
 // Reads the project at `file` into a new workspace; the caller's project is
 // untouched. A soundfont that is missing or unreadable opens as a silent node
-// with a warning. A track saved before tracks had live notes gains them
-// (ensureLiveNotes, Project.h), with nothing to undo. Throws on a file that
-// cannot be read or is not a project.
+// with a warning. Throws on a file that cannot be read or is not a project.
 Workspace openProject(const std::filesystem::path& file);
 
 // What a save would hold, wherever it went: equal text means equal projects,

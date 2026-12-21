@@ -36,8 +36,8 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
       source the session writes between blocks, with no saved content. `track add` builds
       it; an older project gains it on open, as older projects gained strips.
       *`LiveEventNode` (`nodes/include/modular/nodes/LiveEventNode.h`), codec
-      `modular.live-events/1`; `buildTrack` adds it on the merge's first input;
-      `openProject` calls `ensureLiveNotes`.*
+      `modular.live-events/1`; `buildTrack` adds it on the merge's first input. An
+      older project gains it at its first audition, not at Open: see "Decided here".*
 - [x] `audition <track> <key> [velocity]` sends its note, and its release, through that
       source into the track's own instrument, for any instrument; the private soundfont
       render goes. A key held while a command runs sounds as long as the command allows.
@@ -125,18 +125,21 @@ below is the ticket's, for the user's review.
   a bounce hears nothing sent before it. It feeds the merge's first input and is added
   last in the track template, so earlier ids stay and a clip's id is three higher than
   before (`#164` became `#167` in the session tests' song).
-- **An older project gains live notes at Open**, as the ticket and the spec say, through
-  edit calls outside a batch on the fresh workspace: nothing to undo and nothing
-  unsaved, and Save writes them. This changes one earlier promise: the automation
-  spec's older-project test saved the project before automation again and found the
-  bytes it was; it now finds those bytes plus each track's live notes, the same `view`
-  and bounce, and the same bytes on a second save (`test_daw_controls.cpp`). The
-  alternative, gaining them at the first audition as strips are gained at the first
-  mixer command, would make that audition an undo step of its own, which an `undo`
-  meant for the user's last edit would take instead, and undoing it while a key is held
-  would leave the key sounding. A track without exactly one MIDI merge is left without;
-  an audition on it says `the track has no live notes`. In such a project the live notes
-  are on the merge's last input, not its first.
+- **An older project gains live notes at its first audition, not at Open.** The ticket
+  and the spec say "on open, as older projects gained strips", but strips are gained at
+  the first mixer command, not at Open, and two accepted tests hold that a project saved
+  before a feature opens, bounces and saves the bytes it was: automation's
+  (`test_daw_controls.cpp`) and, merged during this ticket, automation 21's
+  (`test_daw_modulators.cpp`). Gaining them at Open broke both (a first version did).
+  So `ensureLiveNotes` runs in the first audition's own batch, labelled with its line:
+  one step of undo, and the project then reads as changed, as with strips. The cost: in
+  such a project an `undo` just after that first audition takes the live notes back
+  instead of the user's last edit; a second `undo` reaches that. An `undo` while the key
+  is held releases it: `follow()` sends the note-offs that live notes taken away still
+  hold through their merge, as it does a removed clip's held notes. A track without
+  exactly one MIDI merge is left without; an audition on it says
+  `the track has no live notes`, and changes nothing. **For the user's review**, since
+  it departs from the ticket's words.
 - **`quit` plays out what the device queued** and closes it; it dropped the queue before,
   as Stop did.
 - **A failure is never lost**: an Engine that failed and is released by `new`, `open`,
@@ -165,11 +168,12 @@ below is the ticket's, for the user's review.
   to prepare, should make the refusal not depend on whether the Engine runs, or the
   window's log may replay differently through `daw_cli --script` (ADR-0009).
 - **Files beyond the list**, each small: the codec in
-  `nodes/{include/modular/nodes,src}/PrimitivePersistence.*`; the codec and the Open
-  repair in `apps/daw/ProjectFile.{h,cpp}`; comments in `apps/daw/Session.h`; one test
+  `nodes/{include/modular/nodes,src}/PrimitivePersistence.*`; the codec in
+  `apps/daw/ProjectFile.cpp`; `audition`'s signature and comments in
+  `apps/daw/Session.h`; one test
   target in `CMakeLists.txt`; ids and codec lists in `tests/test_daw_rules.cpp` and
   `tests/test_daw_controllers.cpp`, `tests/test_daw_mixer.cpp` (its audition steps the
-  device) and `tests/test_daw_controls.cpp` (the re-save above); a node test target and
+  device); a node test target and
   `tests/test_live_event_node.cpp`; `apps/daw/ProjectCommands.cpp` (the halt before
   `new` and `open`); `.scratch/daw-gui/issues/24-stop-cuts-the-sound-at-once.md` (a dated
   line); `docs/daw-gui.md` and `CONTEXT.md`. `Session.cpp` changed beyond audition and
