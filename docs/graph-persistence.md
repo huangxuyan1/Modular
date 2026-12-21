@@ -103,6 +103,12 @@ END
   malformed bytes, duplicate identities, IDs outside the reserved history and
   mismatched port declarations are errors. Every version limits encoded files to
   256 MiB and bounds parsed counts by the available file size.
+- Save past the limit fails naming the node whose record takes the most of the
+  file, by its id and the supernodes holding it, innermost first, with that
+  record's size: `save: graph exceeds 256 MiB format limit; its largest node is
+  node 3 in supernode 4, at 200.0 MiB`. A client can name the node in its own
+  words. Save counts each record before writing it and, once the file would pass
+  the limit, only counts the rest, so such a graph is never encoded whole.
 
 ### Supernodes and boundary nodes
 
@@ -293,7 +299,9 @@ The mixer nodes' codecs are behind `mixerCodecs()`; see
 [Mixer representation](#mixer-representation). The other nodes' are each behind an
 accessor of their own too, described in its own section below: `timelineCodecs()`,
 `mainOutputCodecs()`, `valueCodecs()`, `lineCodecs()`, `modulatorCodecs()` and
-`controllerCodecs()`.
+`controllerCodecs()`. The plugin node's codec is in a library of its own,
+`modular_plugin_persistence`, built per Save or Open with the way to find installed
+plugins: `pluginCodecs(resolver)`; see [Plugin representation](#plugin-representation).
 
 ### Recorder settings
 
@@ -401,7 +409,8 @@ and key.
 
 **A size limit follows.** CONTENT is hex, two characters per byte, and the
 container caps an encoded file at 256 MiB, so a soundfont over about 128 MiB cannot be saved
-in a graph: Save fails with `save: graph exceeds 256 MiB format limit`. The node
+in a graph: Save fails with `save: graph exceeds 256 MiB format limit`, naming the
+largest node (see [Representation](#representation-modular_graph-3)). The node
 itself sets no limit. A denser
 encoding, or sharing one soundfont between nodes, would be a container decision.
 
@@ -731,6 +740,103 @@ exact concrete type.
 The codec is outside `primitiveCodecs()` for the soundfont codec's reason; a client that
 saves controller nodes passes `controllerCodecs()` beside the others, as the DAW does.
 
+### Plugin representation
+
+Status: plugin-hosting ticket 04
+(`.scratch/plugin-hosting/issues/04-the-saved-form-the-sound-sheet-and-missing-plugins.md`).
+
+`pluginCodecs(resolver)`, in `modular_plugin_persistence`
+(`modular/nodes/PluginPersistence.h`), holds the codec of the plugin node (see
+[PluginNode](node-io.md#pluginnode)), `modular.plugin/1`. A plugin is named, not linked
+(ADR-0013): the record holds what the plugin is and what the user did with it, and
+never where it is installed.
+
+| Settings | CONTENT |
+| --- | --- |
+| The reference, the state's size, the param inputs, the values set by hand and the sound sheet, one line each | The plugin's state, byte for byte: for VST3 a `.vstpreset` |
+
+The settings of Test Synth with its `Level` set to 0.25 and given an input, as
+`tests/fixtures/plugin-project.modular` holds them, before the container quotes them:
+
+```text
+plugin "VST3" "6D6F6475546573740000000100000001" "TestSynth.vst3" "Test Synth" "Modular Tests" "1.0.0"
+state 192
+inputs 1 1
+values 1 1 0.25
+preset ""
+moved 1
+param 1 "Level" 0.25 "0.2500"
+```
+
+- `plugin`: the reference, each field quoted: the format, the class id (VST3's 32 hex
+  digits), the bundle's file name, the name, the vendor and the version.
+- `state`: how many bytes the state is; CONTENT holds exactly that many.
+- `inputs`: how many params have a value input, then each one's id, in the order of
+  their ports. Each port's name and id are in the saved port list.
+- `values`: how many params were set by hand (`setParam`), then each one's id and value,
+  in id order. They are saved beside the state because a plugin's state holds a value
+  set while no Engine runs only once a block has run. Each is the value the plugin
+  holds for the param at Save, so a knob turned in its own window or a state set after
+  the value is what reopens; a missing node writes what it was given.
+- `preset` and `moved`: the [sound sheet](../CONTEXT.md), what a person can read of the
+  sound without the plugin: the preset's name the plugin reports, empty for none, then
+  how many params are moved from their defaults, and a `param` line for each, with its
+  id, name, value and the plugin's own text for it.
+
+Values are 0 to 1 with 17 significant digits; numbers are classic-locale decimal and
+text is `std::quoted`. The node's kind and width are read from the saved ports: an
+instrument's inputs start with `midi` (`event<midi>`) and the seven control inputs, an
+effect's with `in` (`audio<1>` or `audio<2>`); the param inputs, `value<float>` each,
+follow, and the one output is `out`, as wide as the node.
+
+**Save** asks each plugin for its state and works its sound sheet out from the plugin
+as it is now, so a knob turned in the plugin's own window, which no value set records,
+is still saved as it is. A missing node writes back what it was opened with: its
+reference, state, ports, values and sheet, byte for byte.
+
+**Open** builds each node through the resolver, as a link codec reads files through its
+loader. An installed class, or one that replaces the saved id, loads with the saved
+state, then the saved values; a value for a param the installed plugin no longer has is
+dropped with the param. A class the resolver cannot find, one that will not load and
+one that refuses its state open as a missing node with its warning (`cannot find Test
+Synth (Modular Tests 1.0.0)`), so the rest of the graph opens and plays: a missing
+instrument is silent and a missing effect passes its input through. Installing the
+plugin repairs the project at the next Open. A build with no format, such as the `web`
+build, opens every plugin as missing and saves each back unchanged.
+
+**Formats.** The saved form knows its formats by name, whether or not the build can load
+them: VST3, whose class ids are 32 hex digits. A later format adds its name and the
+shape of its ids here.
+
+Open fails, and the caller's graph stays as it was, on:
+
+- settings that are malformed, missing a line or followed by anything:
+  `open: invalid plugin settings`;
+- a format the saved form does not know: `open: unknown plugin format CLAP`;
+- a class id that is not 32 hex digits: `open: a VST3 class id is 32 hex digits`;
+- stored bytes of another size than `state` gives:
+  `open: a plugin's state is not the size its record gives`;
+- a param given two inputs, two values, or two lines on the sheet:
+  `open: a plugin param has one value input at most`,
+  `open: a plugin param has one value set at most`,
+  `open: a plugin's sound sheet names a param twice`;
+- a value outside 0 to 1, `nan` included: `open: a plugin param's value is from 0 to 1`;
+- ports that are neither an instrument's nor an effect's with as many param inputs as
+  `inputs` gives, or an output that is not one or two channels wide:
+  `open: a plugin node's ports are not an instrument's or an effect's`.
+
+Save refuses a node whose ports are not its own (`save: a plugin node's ports are not
+its own`) and a reference the saved form cannot name, with the same words as Open but
+`save:`. The codec matches the exact concrete type. It is outside `primitiveCodecs()`
+for the soundfont codec's reason, and holds the resolver, so a client builds it for
+each Open, keeps the resolver alive while Open runs and passes it beside the others.
+
+**Size.** CONTENT is hex, so the file's 256 MiB holds about 128 MiB of plugin state in
+all. Save past it names the node whose record takes the most, as
+[the container](#representation-modular_graph-3) does for any node, and a client that
+knows the node names its plugin. The SDK's example plugins keep a few hundred bytes;
+a real plugin's state of tens of MiB would reopen how state is stored.
+
 ## Edit calls and the journal
 
 `Workspace` is also how an app changes a project (ADR-0010). Its edit calls cover
@@ -903,3 +1009,21 @@ with their ports, and that malformed content fails Open and keeps the caller's g
 all but the line node's, which compares its points, also check that a reopened node
 plays as the authored one. The timeline's tests check which version a timer and a loop
 node save, and that version 1 of the timer, the clip and the loop node still opens.
+
+Plugin coverage, `plugin_persistence_tests`, runs in every build. With no format it
+checks a missing node's exact record and its byte-for-byte round trip, opens
+`tests/fixtures/plugin-project.modular`, a project a build with Test Synth saved, where
+the synth is not installed: the synth is missing, silent and says so, keeps its inputs,
+values and sheet, the sibling plays on at six block sizes, and Save writes the file's
+bytes again. A missing effect reopens as an effect and passes its input through. Every
+Open refusal above is checked by its message, before the resolver is asked for the
+plugin, and so are Save's. With the VST3 format, on Modular's fixture plugins, it checks
+that this Save writes that fixture's bytes; that Test Synth with a value set and an
+input, and another fed by a value's steps, and Test Delay with its delay set, reopen and
+play their documented output at six block sizes; that Test Gain set by hand, then moved
+by a knob in its own window or by a state, reopens at the later value; that the received project saves back
+unchanged and, opened again where Test Synth is installed, sounds as before; the sound
+sheet of Test Gain after a value set and after a knob turned in its own window, and Test
+Big State's preset; and the size limit with Test Big State, 10 MiB at the top, 120 MiB
+inside a supernode and 1 MiB after, which names the node inside, neither the first nor
+the last.

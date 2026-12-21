@@ -35,6 +35,7 @@
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -512,6 +513,42 @@ public:
 
   void setParamValue(PluginParamId id, double value) override {
     controller_->setParamNormalized(id, value);
+  }
+
+  // VST3's way for a plugin to say its preset (IUnitInfo): the root unit names a
+  // program list, and the root unit's program change param picks a program in it.
+  std::string presetName() override {
+    auto units = Steinberg::U::cast<sv::IUnitInfo>(controller_);
+    if (!units) return {};
+    sv::ProgramListID list = sv::kNoProgramListId;
+    for (int32 i = 0; i < units->getUnitCount(); ++i) {
+      sv::UnitInfo unit{};
+      if (units->getUnitInfo(i, unit) == kResultOk && unit.id == sv::kRootUnitId)
+        list = unit.programListId;
+    }
+    int32 programs = 0;
+    for (int32 i = 0; i < units->getProgramListCount(); ++i) {
+      sv::ProgramListInfo info{};
+      if (units->getProgramListInfo(i, info) == kResultOk && info.id == list)
+        programs = info.programCount;
+    }
+    if (list == sv::kNoProgramListId || programs < 1) return {};
+    for (int32 i = 0; i < controller_->getParameterCount(); ++i) {
+      sv::ParameterInfo info{};
+      if (controller_->getParameterInfo(i, info) != kResultOk ||
+          !(info.flags & sv::ParameterInfo::kIsProgramChange) ||
+          info.unitId != sv::kRootUnitId)
+        continue;
+      // A discrete param's step from its value, as VST3 reads one: its steps, or one
+      // per program where it gives none.
+      const int32 steps = info.stepCount > 0 ? info.stepCount : programs - 1;
+      const double value = controller_->getParamNormalized(info.id);
+      const auto program = std::min(steps, static_cast<int32>(value * (steps + 1)));
+      sv::String128 name{};
+      if (units->getProgramName(list, program, name) != kResultOk) return {};
+      return utf8(name);
+    }
+    return {};
   }
 
   std::vector<std::uint8_t> state() override {
