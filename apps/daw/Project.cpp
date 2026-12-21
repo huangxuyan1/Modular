@@ -412,7 +412,8 @@ LiveNotesPlace liveNotesPlaceOf(const Graph& inner) {
   for (const auto& wire : inner.connectionsOf(merges[0])) {
     if (wire.dstNode != merges[0]) continue;
     const auto* source = dynamic_cast<const LiveEventNode*>(&inner.node(wire.srcNode));
-    if (source && source->eventSubtype() == subtype::Midi) return {merges[0], wire.srcNode};
+    if (source && source->eventSubtype() == subtype::Midi)
+      return {merges[0], wire.srcNode};
   }
   return {merges[0], std::nullopt};
 }
@@ -434,9 +435,10 @@ bool ensureLiveNotes(Workspace& project) {
     // with; it is left as it is, and an audition on it says so.
     if (!place.merge || place.source) continue;
     const GraphPath path{track};
-    const auto input = project.addPorts(path, *place.merge, [](Graph& graph, NodeId node) {
+    const auto grow = [](Graph& graph, NodeId node) {
       static_cast<EventMergeNode&>(graph.node(node)).appendInput();
-    }).at(0);
+    };
+    const auto input = project.addPorts(path, *place.merge, grow).at(0);
     JournalEdit edit{project, path};
     liveNotesWith(edit, *place.merge, input);
     changed = true;

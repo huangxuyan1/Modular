@@ -68,7 +68,8 @@ struct Folder {
     std::error_code error;
     std::filesystem::remove_all(path, error);
   }
-  std::string write(const std::string& name, const std::vector<std::uint8_t>& bytes) const {
+  std::string write(const std::string& name,
+                    const std::vector<std::uint8_t>& bytes) const {
     std::ofstream out(path / name, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()),
               static_cast<std::streamsize>(bytes.size()));
@@ -147,7 +148,8 @@ struct Player {
     for (std::size_t made = 0; made < count; made += frames) REQUIRE(session.step());
   }
   void ring(std::size_t count) {
-    for (std::size_t made = 0; made < count; made += frames) REQUIRE_FALSE(session.step());
+    for (std::size_t made = 0; made < count; made += frames)
+      REQUIRE_FALSE(session.step());
   }
   NodeId track() { return daw::tracks(session.workspace()).at(0); }
 
@@ -313,8 +315,8 @@ TEST_CASE("a live event node sends each event the frames after the next block's 
   }
 }
 
-TEST_CASE("a live event node's flush sends what it holds on the next block's first frame, "
-          "in order, and a new running life starts with nothing held") {
+TEST_CASE("a live event node's flush sends what it holds on the next block's first "
+          "frame, in order, and a new running life starts with nothing held") {
   Graph graph;
   const auto live = graph.addNode<LiveEventNode>(subtype::Midi);
   const auto recorder = graph.addNode<RecorderNode>();

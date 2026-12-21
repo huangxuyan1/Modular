@@ -1785,7 +1785,8 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   REQUIRE(left.size() > 165000);
   CHECK(sounding(player.heard->left, 100, 12000));
   const auto& heard = *player.heard;
-  for (const auto& [played, song] : {std::pair{&heard.left, &left}, {&heard.right, &right}}) {
+  for (const auto& [played, song] :
+       {std::pair{&heard.left, &left}, {&heard.right, &right}}) {
     CHECK(std::equal(played->begin(), played->begin() + 65000, song->begin()));
     CHECK(silent(*played, 65000, 65500));
     CHECK(std::equal(played->begin() + 65500, played->end(), song->begin() + 65000));

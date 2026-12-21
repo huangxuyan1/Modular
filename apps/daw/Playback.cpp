@@ -138,7 +138,8 @@ Playback::~Playback() { close(); }
 
 void Playback::wake(Workspace& project, const char* command) {
   const auto ends = endsOf(project, command);
-  if (!open_) throw std::invalid_argument(std::string(command) + ": there is no sound device");
+  if (!open_)
+    throw std::invalid_argument(std::string(command) + ": there is no sound device");
   if (blockFrames_ == 0)
     throw std::invalid_argument(std::string(command) + ": block size must be positive");
   const auto held = hold();
@@ -275,13 +276,17 @@ Playback::Block Playback::make() {
   ends_[number % kBeats].store(run ? run->made() : from, std::memory_order_relaxed);
   written_.store(number + 1, std::memory_order_release);
 
-  if (playing_ && sounded) return Block::Song;
+  if (playing_) {
+    quiet_ = 0;
+    // A song that waits for the device to run is paced as a stopped one.
+    return sounded ? Block::Song : Block::Stopped;
+  }
   // Stopped: how long the main output has been quiet, and how long it rang.
   const auto loud = [](float sample) { return !(std::abs(sample) < kQuietLevel); };
   const bool quiet = std::none_of(left_.begin(), left_.end(), loud) &&
                      std::none_of(right_.begin(), right_.end(), loud);
   quiet_ = quiet ? quiet_ + blockFrames_ : 0;
-  if (!playing_) ringing_ += blockFrames_;
+  ringing_ += blockFrames_;
   return Block::Stopped;
 }
 
@@ -555,7 +560,8 @@ std::optional<double> Playback::heard() const {
   if (!playing_ && frame >= *stoppedFrom_ * frames) return std::nullopt;
   auto block = frame / frames;
   auto offset = frame % frames;
-  if (block >= written) return ends_[(written - 1) % kBeats].load(std::memory_order_relaxed);
+  if (block >= written)
+    return ends_[(written - 1) % kBeats].load(std::memory_order_relaxed);
   const auto oldest = written - std::min<std::uint64_t>(written, kBeats - 1);
   if (block < oldest) {
     block = oldest;
@@ -566,7 +572,8 @@ std::optional<double> Playback::heard() const {
   // Within a block the beat moves on evenly; a block that wrapped or jumped
   // back is its first beat throughout.
   if (end < start) return start;
-  return start + (end - start) * static_cast<double>(offset) / static_cast<double>(frames);
+  return start +
+         (end - start) * static_cast<double>(offset) / static_cast<double>(frames);
 }
 
 std::unique_lock<std::recursive_mutex> Playback::hold() {
