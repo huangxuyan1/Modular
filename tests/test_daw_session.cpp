@@ -1978,8 +1978,7 @@ TEST_CASE("the sound device stays on: Play and Stop neither open nor close it") 
   CHECK(player.heard->finished == 1);
 }
 
-TEST_CASE("a sound device set to open at play opens at each Play and closes once quiet "
-          "after Stop") {
+TEST_CASE("a sound device set to open at play opens at each Play and closes at Stop") {
   Player player;
   player.song(notes(8));
   CHECK(player.run("device always-on off") == "sound device opens at play, closed\n");
@@ -1990,13 +1989,7 @@ TEST_CASE("a sound device set to open at play opens at each Play and closes once
   CHECK(player.run("device") == "sound device opens at play, open\n");
   player.steps(4);
   player.run("stop");
-  // The held note is released at the next block and rings for a millisecond;
-  // once the main output has been quiet for a tenth of a second, ten blocks
-  // after that one, the device closes.
-  CHECK(player.run("device") == "sound device opens at play, open\n");
-  CHECK(stepsUntilClosed(player) == 12);
   CHECK(player.heard->finished == 1);
-  CHECK(player.heard->left.size() == 2000 + 11 * 500);
   CHECK(player.run("device") == "sound device opens at play, closed\n");
   player.run("play");
   player.steps(4);
@@ -2004,10 +1997,9 @@ TEST_CASE("a sound device set to open at play opens at each Play and closes once
   // Turned on while playing, it stays open at Stop.
   CHECK(player.run("device always-on on") == "sound device always on, open\n");
   player.run("stop");
-  CHECK(stepsUntilClosed(player) == 20);
   CHECK(player.heard->finished == 1);
   CHECK(player.run("device") == "sound device always on, open\n");
-  // Turned off while stopped and quiet, it closes at once; on again, it opens.
+  // Turned off while stopped, it closes at once; on again, it opens.
   CHECK(player.run("device always-on off") == "sound device opens at play, closed\n");
   CHECK(player.heard->finished == 2);
   CHECK(player.run("device always-on on") == "sound device always on, open\n");
@@ -2049,26 +2041,15 @@ TEST_CASE("while playing, the playhead is the beat heard, behind the device's qu
   // seventh, which began 3000 frames in, an eighth of a beat.
   CHECK(player.run("status") == "bar 1:1.125, tempo 120, playing\n");
   CHECK(player.session.view().transport.position == 0.125);
-  // Stop halts the timeline at the beat made. The device plays out what it
-  // holds, the song up to that beat, and the playhead goes on with it.
-  CHECK(player.run("stop") == "stopped at bar 1:1.208\n");
+  // Stop ends at the beat heard, not the beat made: the playhead stays.
+  CHECK(player.run("stop") == "stopped at bar 1:1.125\n");
   CHECK(player.run("status") == "bar 1:1.125, tempo 120, stopped\n");
   CHECK(player.session.view().transport.position == 0.125);
-  CHECK_FALSE(player.session.view().transport.playing);
-  player.stoppedSteps(1);
-  CHECK(player.run("status") == "bar 1:1.146, tempo 120, stopped\n");
-  // Once the device plays a block made after Stop, the playhead is where the
-  // timeline stopped, and stays.
-  player.stoppedSteps(3);
-  CHECK(player.run("status") == "bar 1:1.208, tempo 120, stopped\n");
-  player.stoppedSteps(3);
-  CHECK(player.run("status") == "bar 1:1.208, tempo 120, stopped\n");
-  CHECK(player.heard->dropped == 0);
   // With nothing queued, the beat heard is the beat made.
   player.heard->queued = 0;
-  CHECK(player.run("play") == "playing from bar 1:1.208\n");
+  player.run("play");
   player.steps(2);
-  CHECK(player.run("status") == "bar 1:1.25, tempo 120, playing\n");
+  CHECK(player.run("status") == "bar 1:1.167, tempo 120, playing\n");
 }
 
 TEST_CASE("a seek while playing drops what the device holds: the beat sought is heard "
@@ -2102,30 +2083,19 @@ TEST_CASE("a seek while playing drops what the device holds: the beat sought is 
   CHECK(std::equal(heard.begin(), heard.begin() + 3000, left.begin()));
   CHECK(std::equal(heard.begin() + 3000 + 100, heard.end(),
                    left.begin() + 4 * 24000 + 100));
-  // Stop halts the timeline at the beat made, and drops nothing more.
-  CHECK(player.run("stop") == "stopped at bar 2:1.958\n");
-  CHECK(player.heard->dropped == 1);
-  // Stopped before the first block after a seek is heard, the playhead is the
-  // beat sought until the device plays it, then goes on to where the timeline
-  // stopped.
+  // Stop keeps the beat heard.
+  CHECK(player.run("stop") == "stopped at bar 2:1.875\n");
+  // Stopped before the first block after a seek is heard, it stops at the
+  // beat sought.
   player.run("play");
   player.steps(10);
   player.run("seek 3");
   player.steps(2);
-  CHECK(player.run("stop") == "stopped at bar 3:1.042\n");
-  CHECK(player.run("status") == "bar 3:1, tempo 120, stopped\n");
-  player.stoppedSteps(4);
-  CHECK(player.run("status") == "bar 3:1.042, tempo 120, stopped\n");
-  // A seek while stopped moves the playhead at once, whatever the device holds.
-  player.run("play");
-  player.steps(10);
-  player.run("stop");
-  CHECK(player.run("seek 5") == "at bar 5:1\n");
-  CHECK(player.run("status") == "bar 5:1, tempo 120, stopped\n");
+  CHECK(player.run("stop") == "stopped at bar 3:1\n");
 }
 
-TEST_CASE("stop plays out what the device holds, and the next play starts at the beat "
-          "made") {
+TEST_CASE("stop drops what the device holds, and the next play starts at the beat "
+          "heard") {
   Player player;
   player.song(notes(8));
   const auto left = bounced(player.session, 0);
@@ -2135,41 +2105,33 @@ TEST_CASE("stop plays out what the device holds, and the next play starts at the
   // at beat 1, on the second note.
   player.steps(52);
   CHECK(player.run("status") == "bar 1:2, tempo 120, playing\n");
-  // The timeline stops at the beat made, 26000 frames in. What the device
-  // holds is the song up to there: nothing is dropped, and the playhead goes
-  // on with what is heard.
-  CHECK(player.run("stop") == "stopped at bar 1:2.083\n");
+  CHECK(player.run("stop") == "stopped at bar 1:2\n");
   CHECK(player.run("status") == "bar 1:2, tempo 120, stopped\n");
-  CHECK(player.heard->dropped == 0);
+  CHECK(player.heard->dropped == 1);
   CHECK(player.heard->finished == 0);
   CHECK(player.run("device") == "sound device always on, open\n");
-  player.stoppedSteps(4);
-  CHECK(player.run("status") == "bar 1:2.083, tempo 120, stopped\n");
+  // Stopped, the device plays a fresh Engine: nothing of the song.
+  CHECK_FALSE(player.session.step());
 
-  // The song to the stop, then the second note's release, which rings out
-  // within a millisecond.
+  // What the device held is gone: the song to beat 1, and nothing after it.
   const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 28000);
-  CHECK(std::equal(heard.begin(), heard.begin() + 26000, left.begin()));
-  CHECK(sounding(heard, 26000, 26010));
-  CHECK(silent(heard, 26100, 28000));
+  REQUIRE(heard.size() == 24000 + 500);
+  CHECK(std::equal(heard.begin(), heard.begin() + 24000, left.begin()));
+  CHECK(silent(heard, 24000, 24500));
 
-  // The next Play starts at the beat made: the second note began before it,
-  // so nothing sounds until the third, heard as the bounce plays it.
+  // The next Play starts at the beat heard: the second note, which the device
+  // dropped, is heard whole.
   player.heard->queued = 0;
-  CHECK(player.run("play") == "playing from bar 1:2.083\n");
-  player.steps(50);
-  REQUIRE(heard.size() == 28000 + 25000);
-  CHECK(silent(heard, 28000, 50000));
-  CHECK(std::equal(heard.begin() + 50000, heard.end(), left.begin() + 48000));
-  CHECK(sounding(heard, 50100, 53000));
+  CHECK(player.run("play") == "playing from bar 1:2\n");
+  player.steps(30);
+  REQUIRE(heard.size() == 24500 + 15000);
+  CHECK(std::equal(heard.begin() + 24500, heard.end(), left.begin() + 24000));
+  CHECK(sounding(heard, 24600, 30500));
 }
 
-TEST_CASE("with the loop on, stop halts on the lap the beat made is on, and the playhead "
-          "goes round the wrap with what is heard") {
+TEST_CASE("with the loop on, stop keeps the beat heard on the lap before the wrap") {
   Player player;
   player.song(notes(8));
-  const auto left = bounced(player.session, 0);
   CHECK(player.run("loop 1 2 on") == "loop bar 1:1 to bar 2:1, on\n");
   player.heard->queued = 4;
   player.run("play");
@@ -2177,49 +2139,44 @@ TEST_CASE("with the loop on, stop halts on the lap the beat made is on, and the 
   // 0.042, but the device plays the 191st, at beat 3.958.
   player.steps(194);
   CHECK(player.run("status") == "bar 1:4.958, tempo 120, playing\n");
-  CHECK(player.run("stop") == "stopped at bar 1:1.042\n");
+  CHECK(player.run("stop") == "stopped at bar 1:4.958\n");
   CHECK(player.run("status") == "bar 1:4.958, tempo 120, stopped\n");
-  player.stoppedSteps(2);
-  CHECK(player.run("status") == "bar 1:1, tempo 120, stopped\n");
-  player.stoppedSteps(2);
-  CHECK(player.run("status") == "bar 1:1.042, tempo 120, stopped\n");
-  // Everything made was heard: the lap, the wrap, then the first note's
-  // release.
+  // The wrap the device held was dropped with the rest.
   const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 99000);
-  CHECK(std::equal(heard.begin(), heard.begin() + 96000, left.begin()));
-  CHECK(std::equal(heard.begin() + 96000, heard.begin() + 97000, left.begin()));
-  CHECK(sounding(heard, 97000, 97010));
-  CHECK(silent(heard, 97100, 99000));
+  REQUIRE(heard.size() == 95000);
 
-  // The next Play goes on from the new lap.
+  // The next Play goes on from the old lap, round the wrap, as the bounce's
+  // passages laid end to end.
   player.heard->queued = 0;
-  CHECK(player.run("play") == "playing from bar 1:1.042\n");
+  CHECK(player.run("play") == "playing from bar 1:4.958\n");
   player.steps(4);
-  CHECK(player.run("status") == "bar 1:1.125, tempo 120, playing\n");
+  CHECK(player.run("status") == "bar 1:1.042, tempo 120, playing\n");
+  const auto left = bounced(player.session, 0);
+  REQUIRE(heard.size() == 95000 + 2000);
+  CHECK(std::equal(heard.begin() + 95000, heard.begin() + 96000, left.begin() + 95000));
+  CHECK(std::equal(heard.begin() + 96000, heard.end(), left.begin()));
+  CHECK(sounding(heard, 96100, 97000));
 }
 
-TEST_CASE("off, the device plays out the song and what rings after Stop, then closes") {
+TEST_CASE("off, the device closes after Stop without playing out the song") {
   Player player;
   player.song(notes(8));
   player.run("device always-on off");
   player.heard->queued = 4;
   player.run("play");
   player.steps(52);
-  CHECK(player.run("stop") == "stopped at bar 1:2.083\n");
-  CHECK(player.heard->dropped == 0);
-  CHECK(player.run("device") == "sound device opens at play, open\n");
-  // The release, then a tenth of a second of quiet.
-  CHECK(stepsUntilClosed(player) == 12);
+  CHECK(player.run("stop") == "stopped at bar 1:2\n");
+  // It dropped what it held, and closed.
+  CHECK(player.heard->dropped == 1);
   CHECK(player.heard->finished == 1);
   CHECK(player.run("device") == "sound device opens at play, closed\n");
-  CHECK(player.heard->left.size() == 26000 + 11 * 500);
-  // The next Play opens it again and starts at the beat made.
-  CHECK(player.run("play") == "playing from bar 1:2.083\n");
+  CHECK(player.heard->left.size() == 24000);
+  // The next Play opens it again and starts at the beat heard.
+  CHECK(player.run("play") == "playing from bar 1:2\n");
   CHECK(player.heard->opened == 2);
 }
 
-TEST_CASE("a key auditioned while playing is no clip's: it sounds on after Stop") {
+TEST_CASE("a key auditioned while playing is cut with the song at Stop") {
   Player player;
   player.song(notes(8));
   player.heard->queued = 4;
@@ -2229,13 +2186,16 @@ TEST_CASE("a key auditioned while playing is no clip's: it sounds on after Stop"
   player.steps(2);
   // The key is in the last two blocks, between the first two notes.
   CHECK(sounding(player.heard->left, 19100, 20000));
-  CHECK(player.run("stop") == "stopped at bar 1:1.833\n");
-  // Held for half a second from frame 19000, then released.
-  player.stoppedSteps(50);
+  CHECK(player.run("stop") == "stopped at bar 1:1.75\n");
   const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 45000);
-  CHECK(sounding(heard, 19100, 43000));
-  CHECK(silent(heard, 43100, 45000));
+  REQUIRE(heard.size() == 18000);
+  CHECK(silent(heard, 13000, 18000));
+  // The rest of the key is not heard after Stop, nor in the next Play.
+  player.heard->queued = 0;
+  CHECK(player.run("play") == "playing from bar 1:1.75\n");
+  player.steps(10);
+  REQUIRE(heard.size() == 18000 + 5000);
+  CHECK(silent(heard, 18000, 23000));
 }
 
 TEST_CASE("bounce leaves the playhead where Stop left it") {
@@ -2351,9 +2311,8 @@ TEST_CASE("on a real play thread, commands answer while the device's write waits
   shared->held = false;
 
   CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
-  // The block it was writing is the song's; then the song's last note and the
-  // key auditioned ring out, the key once its half second is held, and after
-  // them, only silence.
+  // The block it was writing is the song's; the key auditioned is cut with
+  // the song, and after it, only silence.
   const std::size_t stopped = shared->blocks;
   REQUIRE(waitFor([&] { return shared->blocks >= stopped + 300; }));
   shared->quiet = true;
@@ -2409,8 +2368,8 @@ struct QueueDevice : daw::SoundDevice {
   std::shared_ptr<Shared> shared;
 };
 
-TEST_CASE("on a real play thread, Stop plays out what the device holds, then the ring, "
-          "then only silence") {
+TEST_CASE("on a real play thread, Stop keeps the beat heard and drops what the device "
+          "holds: after it, only silence") {
 #ifdef __EMSCRIPTEN__
   return; // no threads to play on
 #endif
@@ -2444,34 +2403,28 @@ TEST_CASE("on a real play thread, Stop plays out what the device holds, then the
   REQUIRE(waitFor([&] { return played() >= 40; }));
 
   // Held in its write, the device plays nothing more: the beat heard stands
-  // still. Stop halts the timeline at the beat made, which is ahead of it by
-  // what the device holds.
+  // still, and Stop sets the playhead to it.
   shared->gate = true;
   REQUIRE(waitFor([&] { return shared->waiting.load(); }));
   const auto status = session.run("status");
   REQUIRE(status.ends_with(", tempo 120, playing\n"));
-  CHECK(session.run("stop").rfind("stopped at bar ", 0) == 0);
-  CHECK(session.run("status").ends_with(", tempo 120, stopped\n"));
-  const std::size_t atStop = played();
+  CHECK(session.run("stop") == "stopped at " + status.substr(0, status.find(',')) + '\n');
   shared->gate = false;
 
-  REQUIRE(waitFor([&] { return played() >= atStop + 40; }));
+  REQUIRE(waitFor([&] { return shared->drops >= 1; }));
+  const std::size_t from = [&] {
+    const std::lock_guard<std::mutex> lock(shared->mutex);
+    return shared->playedAtDrop;
+  }();
+  REQUIRE(waitFor([&] { return played() >= from + 20; }));
   const std::lock_guard<std::mutex> lock(shared->mutex);
-  CHECK(shared->drops == 0);
+  CHECK(shared->drops == 1);
   const auto& blocks = shared->played;
-  // After Stop the device plays what it held and the block it was writing,
-  // all the song's; then the note's release, which ends within its block;
-  // then only silence.
+  // Up to the drop, the song; after it, silence.
   const auto zero = [](float sample) { return sample == 0.0f; };
-  REQUIRE(atStop >= 40);
-  std::size_t release = atStop;
-  while (release < blocks.size() && std::none_of(blocks[release].begin(),
-                                                 blocks[release].end(), zero))
-    ++release;
-  REQUIRE(release < blocks.size());
-  CHECK(release >= atStop + 9);
-  CHECK(blocks[release].front() != 0.0f);
-  for (std::size_t i = release + 1; i < blocks.size(); ++i) {
+  REQUIRE(from >= 40);
+  CHECK(std::none_of(blocks[from - 1].begin(), blocks[from - 1].end(), zero));
+  for (std::size_t i = from; i < blocks.size(); ++i) {
     CAPTURE(i);
     CHECK(std::all_of(blocks[i].begin(), blocks[i].end(), zero));
   }
@@ -2855,23 +2808,27 @@ TEST_CASE("a value change while playing builds no Engine, and a structural edit 
   // A command that fails changes nothing and builds nothing.
   CHECK(player.session.run("clip remove Lead 9") == "error: clip: Lead has no clip 9\n");
   CHECK(player.session.enginesBuilt() == built);
-  // Stopped, the Engine runs on and follows edits the same way.
+  // Stop releases the Engine with all the song left sounding, and a fresh one
+  // runs on in the open device, following edits the same way.
   player.run("stop");
+  CHECK(player.session.enginesBuilt() == ++built);
   player.run("tempo 100");
   player.stoppedSteps(1);
   CHECK(player.session.enginesBuilt() == built);
   player.run("track add Third " + font);
   player.stoppedSteps(1);
   CHECK(player.session.enginesBuilt() == ++built);
-  // Play goes on with the running Engine.
+  // Play goes on with it.
   player.run("play");
   player.steps(1);
   CHECK(player.session.enginesBuilt() == built);
   player.run("stop");
-  // bounce halts it; the next Play builds another.
-  player.run("bounce " + player.folder.quoted("song.wav"));
-  player.run("play");
   CHECK(player.session.enginesBuilt() == ++built);
+  // bounce halts it, and with the device open another starts at once.
+  player.run("bounce " + player.folder.quoted("song.wav"));
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.run("play");
+  CHECK(player.session.enginesBuilt() == built);
 }
 
 namespace {
@@ -3869,18 +3826,23 @@ TEST_CASE("with the device off, an audition opens it and it closes once the key 
   REQUIRE(heard.size() == 59 * 500);
   CHECK(sounding(heard, 100, 24000));
   CHECK(silent(heard, 24100, heard.size()));
-  // While playing, it is the open device's. A key still held at Stop is held
-  // on, and the device closes once it has rung out.
+  // While playing, it is the open device's, and Stop closes it as before.
   line.run("play");
   line.steps(2);
   line.run("audition Steady 62");
   line.steps(2);
   CHECK(line.heard->opened == 2);
+  const auto before = line.heard->left.size();
   line.run("stop");
-  // From frame 1000 the key is held to 25000: 46 blocks after Stop, the
-  // release in the 47th, and ten quiet.
-  CHECK(stepsUntilClosed(line, 100) == 58);
+  // The key still sounding is cut with the song, and the device closes.
   CHECK(line.heard->finished == 2);
+  CHECK(line.heard->left.size() == before);
+  // Nothing of it is left for the device's next opening.
+  line.run("play");
+  line.steps(1);
+  line.run("stop");
+  CHECK(line.heard->finished == 3);
+  CHECK(silent(line.heard->left, before, line.heard->left.size()));
 }
 
 TEST_CASE("an audition on a device that does not run yet waits, and does not hang") {

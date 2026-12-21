@@ -14,12 +14,11 @@ saw it.
 
 **Status:** done
 
-**2026-12-21, plugin-hosting ticket 06:** Stop no longer drops the device's queue. The
-project's Engine now runs while stopped, so a release or a tail rings after Stop, and it
-can only ring on from the last block made: Stop halts the timeline at the beat made and
-the device plays what it queued, about 100 ms on Windows, before the notes ring out. The
-playhead goes on with what is heard instead of jumping. A seek while playing still drops
-the queue. See that ticket's "Decided here", for the user's review.
+**2026-12-21, plugin-hosting ticket 06:** kept. The project's Engine now runs while
+stopped, for the keys, and Stop still drops the device's queue, keeps the playhead where
+it was pressed, and releases the Engine, so no release or tail of the song rings after
+it. A first draft of that ticket played the queue out so tails could ring; the hub held
+to this ticket, the user's by-hand finding.
 
 **Behaviour**
 

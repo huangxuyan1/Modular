@@ -163,33 +163,38 @@ Playback::Playback(OpenDevice open, std::uint32_t blockFrames, bool stepByHand)
 Playback::~Playback() { close(); }
 
 void Playback::wake(Workspace& project, const char* command) {
-  const auto ends = endsOf(project, command);
+  // Checked first, so a project that cannot run opens no device.
+  endsOf(project, command);
   if (!open_)
     throw std::invalid_argument(std::string(command) + ": there is no sound device");
   if (blockFrames_ == 0)
     throw std::invalid_argument(std::string(command) + ": block size must be positive");
   const auto held = hold();
   ensureOpen(command);
-  // An Engine that failed is gone before another is built; reap() still
-  // reports it.
-  if (run_ && run_->done.load(std::memory_order_acquire)) halt();
-  if (!run_) {
-    run_ = std::make_unique<Run>(project, ends, blockFrames_);
-    ++built_;
-    latency_.store(run_->engine->pathLatency(*run_->output), std::memory_order_release);
-  }
+  build(project, command);
   // A reason to sound: a device that is off stays open until it is quiet.
+  awake_ = true;
   quiet_ = 0;
   ringing_ = 0;
+}
+
+// Under hold(): builds the Engine when there is none. An Engine that failed
+// goes first; reap() still reports it.
+void Playback::build(Workspace& project, const char* command) {
+  if (run_ && run_->done.load(std::memory_order_acquire)) halt();
+  if (run_) return;
+  run_ = std::make_unique<Run>(project, endsOf(project, command), blockFrames_);
+  ++built_;
+  latency_.store(run_->engine->pathLatency(*run_->output), std::memory_order_release);
 }
 
 void Playback::runIfOpen(Workspace& project) noexcept {
   if (run_ || !device().open) return;
   try {
-    wake(project, "play");
+    const auto held = hold();
+    build(project, "play");
   } catch (...) {
-    // A project the Engine cannot run, or a device that closed meanwhile:
-    // Play says why when asked.
+    // A project the Engine cannot run: Play says why when asked.
   }
 }
 
@@ -204,7 +209,6 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (run_->loop) run_->loop->setPosition(from);
   timer.play();
   songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
-  stoppedFrom_.reset();
   playing_ = true;
   return from;
 }
@@ -273,11 +277,12 @@ void Playback::stopThread() {
   thread_.join();
 }
 
-// Under block_: whether a device that is off closes now, the song stopped.
-// The quiet waits the path latency more: a sound on a delayed path is still
-// on its way.
+// Under block_: whether a device that is off closes now, the song stopped:
+// at once unless an audition since the song stopped may still sound, and then
+// once quiet. The quiet waits the path latency more: a sound on a delayed path
+// is still on its way.
 bool Playback::closeDue() const {
-  const bool sounding = run_ && !run_->done.load(std::memory_order_acquire);
+  const bool sounding = awake_ && run_ && !run_->done.load(std::memory_order_acquire);
   const auto latency = latency_.load(std::memory_order_acquire);
   return !sounding || quiet_ >= kQuietToClose + latency || ringing_ >= kLongestRing;
 }
@@ -452,23 +457,38 @@ void Playback::serve() {
 void Playback::stop() {
   if (!playing_) return;
   const auto held = hold();
-  playing_ = false;
-  if (!run_) return;
-  // The beat made: where the last block made ended, on the loop's lap where
-  // there is a loop node, or where Play or the seek put the timeline before
-  // any. The next block makes nothing past it; the device plays what it
-  // queued up to it, and the playhead follows that until it is heard.
-  auto& timer = *run_->timer;
+  // The beat heard, read now, where the views last drew the playhead: the
+  // next Play goes on from there, so nothing the device drops is skipped. A
+  // failed Engine made no beats after its failure, and the beat it made
+  // stands; its failure is kept for reap().
+  const bool failed = run_->done.load(std::memory_order_acquire);
+  if (failed) unreported_ = run_->failure;
   const auto written = written_.load(std::memory_order_acquire);
   const auto last = (written + history_ - 1) % history_;
-  const double beat = written > songFrom_.load(std::memory_order_acquire)
+  const double made = written > songFrom_.load(std::memory_order_acquire)
                           ? ends_[last].load(std::memory_order_relaxed)
                           : run_->made();
+  const double beat = failed ? run_->made() : heard().value_or(made);
+  playing_ = false;
+  auto& timer = *run_->timer;
+  // The Engine goes, and every voice and tail the song left with it: nothing
+  // of the song is heard after Stop. The session starts a fresh one in the
+  // open device for the keys (runIfOpen).
+  releaseEngine();
   timer.stop();
   timer.setPosition(beat);
-  run_->afterBlock = {};
-  stoppedFrom_ = written_.load(std::memory_order_acquire);
-  ringing_ = 0;
+  // The device drops what it queued, so the sound ends at the press: at the
+  // device thread's next turn, or now when stepped by hand, and a device that
+  // is off then closes.
+  if (!stepByHand_) {
+    cut_ = true;
+  } else if (device_) {
+    write(Block::Cut);
+    if (!alwaysOn()) {
+      closeNow();
+      write(Block::None);
+    }
+  }
 }
 
 void Playback::halt() {
@@ -488,11 +508,11 @@ void Playback::halt() {
   releaseEngine();
 }
 
-// Under block_: the Engine goes, released on this thread, and the playhead is
-// the timer's.
+// Under block_: the Engine goes, released on this thread, with what it would
+// have sounded.
 void Playback::releaseEngine() {
   run_.reset();
-  stoppedFrom_.reset();
+  awake_ = false;
   latency_.store(0, std::memory_order_release);
 }
 
@@ -560,11 +580,11 @@ Playback::DeviceState Playback::device() const {
 }
 
 void Playback::close() {
-  stopThread();
-  // The thread has ended, so nothing else uses the device or the Engine. A
-  // seek's drop it had not carried out yet is carried out here.
-  if (std::exchange(cut_, false) && device_ && !closing_) write(Block::Cut);
   halt();
+  stopThread();
+  // The thread has ended, so nothing else uses the device. A drop it had not
+  // carried out yet, a Stop's or a seek's, is carried out here.
+  if (std::exchange(cut_, false) && device_ && !closing_) write(Block::Cut);
   if (device_ && !closing_) device_->finish();
   const std::lock_guard<std::mutex> state(state_);
   device_.reset();
@@ -573,8 +593,6 @@ void Playback::close() {
 }
 
 void Playback::afterSeek() {
-  // Stopped, the playhead is the timer's at once.
-  stoppedFrom_.reset();
   if (!playing_) return;
   songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
   if (!stepByHand_) cut_ = true;
@@ -582,8 +600,7 @@ void Playback::afterSeek() {
 }
 
 std::optional<double> Playback::heard() const {
-  // Stopped, once the device has closed or failed nothing more is heard.
-  if (!playing_ && (!stoppedFrom_ || !device().open)) return std::nullopt;
+  if (!playing_) return std::nullopt;
   const auto written = written_.load(std::memory_order_acquire);
   const auto played = std::min(played_.load(std::memory_order_acquire), written);
   const auto from = songFrom_.load(std::memory_order_acquire);
@@ -599,9 +616,6 @@ std::optional<double> Playback::heard() const {
   if (made < latency || made - latency < from * frames)
     return starts_[from % history_].load(std::memory_order_relaxed);
   const auto frame = made - latency;
-  // Stopped, once the device plays what was made after Stop, the timer's
-  // position is the beat heard.
-  if (!playing_ && frame >= *stoppedFrom_ * frames) return std::nullopt;
   auto block = frame / frames;
   auto offset = frame % frames;
   if (block >= written)

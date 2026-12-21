@@ -104,10 +104,13 @@ constexpr int kLongRelease = -2400;
 
 // --- a device the test reads -------------------------------------------------
 
+// What a test's device was given. It says it still holds the last `queued`
+// blocks, and dropping them takes them out of what was heard.
 struct Heard {
   std::vector<float> left, right;
   std::size_t opened = 0, finished = 0, dropped = 0;
   std::size_t queued = 0; // blocks it says it still holds
+  std::uint32_t block = 0;
 };
 
 class TestDevice : public daw::SoundDevice {
@@ -120,15 +123,21 @@ public:
   }
   void finish() override { ++heard_->finished; }
   std::size_t queued() const override { return heard_->queued; }
-  void drop() override { ++heard_->dropped; }
+  void drop() override {
+    const auto frames = std::min(heard_->queued * heard_->block, heard_->left.size());
+    heard_->left.resize(heard_->left.size() - frames);
+    heard_->right.resize(heard_->right.size() - frames);
+    ++heard_->dropped;
+  }
 
 private:
   std::shared_ptr<Heard> heard_;
 };
 
 daw::OpenDevice testDevice(const std::shared_ptr<Heard>& heard) {
-  return [heard](double, std::uint32_t) -> std::unique_ptr<daw::SoundDevice> {
+  return [heard](double, std::uint32_t block) -> std::unique_ptr<daw::SoundDevice> {
     ++heard->opened;
+    heard->block = block;
     return std::make_unique<TestDevice>(heard);
   };
 }
@@ -315,58 +324,45 @@ TEST_CASE("track add builds a track's live notes; a project saved before them sa
 
 // --- Stop -------------------------------------------------------------------
 
-TEST_CASE("a note's release rings past Stop, heard sample for sample as a bounce of "
-          "the same note stopped there, at every block size") {
+TEST_CASE("Stop cuts the song at once, at every block size: what the device held is "
+          "dropped, nothing of the song sounds after it, and a key auditioned after "
+          "Stop rings out as its bounce") {
   for (const auto frames : kBlockSizes) {
     CAPTURE(frames);
-    // The stop falls on a block's edge and on a beat a double holds exactly:
-    // a whole number of 64ths of a beat, each 375 frames at tempo 120.
-    const std::size_t stop = std::lcm<std::size_t>(frames, 375);
-    const double stopBeat = static_cast<double>(stop) / 24000.0;
     Player played(frames);
     addNotes(played, {{0.0, 10.0}}, 10.0);
-    Player stopped(frames);
-    addNotes(stopped, {{0.0, stopBeat}}, stopBeat);
-    const auto left = bounced(stopped, 0), right = bounced(stopped, 1);
-    // The bounce rings on past the stop for most of a second.
-    REQUIRE(left.size() > stop + 4000);
+    Player song(frames);
+    addNotes(song, {{0.0, 10.0}}, 10.0);
+    const auto left = bounced(song, 0);
+    Player key(frames);
+    addNotes(key, {{0.0, 1.0, 64}}, 1.0);
+    const auto keyLeft = bounced(key, 0);
 
     played.heard->queued = 4;
     played.run("play");
-    played.play(stop);
-    REQUIRE(played.heard->left.size() == stop);
+    played.play(24000);
+    const auto made = played.heard->left.size();
     played.run("stop");
-    played.ring(left.size() - stop + 2400);
-    CHECK(same(played.heard->left, left));
-    CHECK(same(played.heard->right, right));
-    // Nothing the device held was dropped, and it is open still.
-    CHECK(played.heard->dropped == 0);
-    CHECK(played.heard->finished == 0);
-  }
-}
-
-TEST_CASE("Play after Stop goes on with the running Engine, and the tail of the last "
-          "note rings into it") {
-  for (const auto frames : kBlockSizes) {
-    CAPTURE(frames);
-    Player player(frames);
-    // A note held past the stop, near beat 1, and another at beat 2.
-    addNotes(player, {{0.0, 4.0}, {2.0, 2.5, 64}}, 4.0);
-    player.run("play");
-    player.play(24000);
-    CHECK(player.run("stop").rfind("stopped at bar 1:2", 0) == 0);
-    const auto stoppedAt = player.heard->left.size();
-    player.ring(2048);
-    const auto resumedAt = player.heard->left.size();
-    const auto built = player.session.enginesBuilt();
-    CHECK(player.run("play").rfind("playing from bar 1:2", 0) == 0);
-    player.play(4096);
-    CHECK(player.session.enginesBuilt() == built);
-    // The release rang through the stopped blocks and on into the Play: it was
-    // not cut by a new Engine.
-    const auto& heard = player.heard->left;
-    CHECK(heard[resumedAt] != 0.0f);
-    CHECK(std::abs(heard[resumedAt]) < std::abs(heard[stoppedAt - 1]));
+    // The four blocks the device held are dropped: what was heard is the song
+    // to the beat heard, where the timer now is.
+    const auto& heard = played.heard->left;
+    REQUIRE(heard.size() == made - 4 * frames);
+    CHECK(std::equal(heard.begin(), heard.end(), left.begin()));
+    CHECK(played.heard->dropped == 1);
+    // The held note is not released into a tail: the Engine went with it, and
+    // a fresh one runs on, silent.
+    played.heard->queued = 0;
+    played.ring(4800);
+    const auto stoppedAt = made - 4 * frames;
+    CHECK(std::all_of(heard.begin() + static_cast<std::ptrdiff_t>(stoppedAt), heard.end(),
+                      [](float sample) { return sample == 0.0f; }));
+    // A key after Stop sounds through the fresh Engine and rings out whole.
+    const auto keyFrom = heard.size();
+    played.run("audition Steady 64 127");
+    played.ring(keyLeft.size() + 4800);
+    const std::vector<float> after(heard.begin() + static_cast<std::ptrdiff_t>(keyFrom),
+                                   heard.end());
+    CHECK(same(after, keyLeft));
   }
 }
 
@@ -497,49 +493,14 @@ TEST_CASE("the playhead is the beat heard: behind the beat made by the device's 
       REQUIRE(playback.step());
       CHECK(*playback.heard() == at(made + frames - 37));
 
-      // Stopped, the timeline halts at the beat made; the playhead reaches it
-      // once the device plays the first block made after Stop, and is then the
-      // timer's.
+      // Stop sets the timer to the beat heard, so the playhead stays there.
       playback.stop();
       const auto& timer = *daw::transportNodes(project)->timer;
-      CHECK(timer.position() == at(made + frames));
-      REQUIRE(playback.heard());
-      CHECK(*playback.heard() == at(made + frames - 37));
-      const std::size_t behind = (37 + frames - 1) / frames;
-      for (std::size_t block = 1; block < behind; ++block) {
-        CHECK_FALSE(playback.step());
-        CHECK(playback.heard());
-      }
-      CHECK_FALSE(playback.step());
+      CHECK(timer.position() == at(made + frames - 37));
       CHECK_FALSE(playback.heard());
-      // The Engine goes before the project does.
       playback.halt();
     }
   }
-}
-
-TEST_CASE("once a device that is off has closed, the playhead is the timer's, whatever "
-          "it held") {
-  auto project = daw::newProject();
-  const auto heard = std::make_shared<Heard>();
-  daw::Playback playback(testDevice(heard), 500, true);
-  playback.setAlwaysOn(false);
-  // The device says it holds twenty blocks, longer than the tenth of a second
-  // of quiet after which it closes.
-  heard->queued = 20;
-  playback.start(project);
-  for (int block = 0; block < 30; ++block) REQUIRE(playback.step());
-  playback.stop();
-  REQUIRE(playback.heard());
-  CHECK(*playback.heard() < daw::transportNodes(project)->timer->position());
-  int steps = 0;
-  while (heard->finished == 0 && steps < 20) {
-    playback.step();
-    ++steps;
-  }
-  REQUIRE(heard->finished == 1);
-  CHECK_FALSE(playback.heard());
-  playback.halt();
 }
 
 // --- what halts the Engine ----------------------------------------------------
@@ -557,6 +518,8 @@ TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and with
       player.run("play");
       player.play(2048);
       player.run("stop");
+      // A key rings after Stop.
+      player.run("audition Steady 60 127");
       player.ring(512);
       const auto built = player.session.enginesBuilt();
       player.run(halts == "bounce" ? "bounce " + player.folder.quoted("song.wav")
@@ -566,7 +529,7 @@ TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and with
       const auto& heard = player.heard->left;
       const auto haltedAt = heard.size();
       player.ring(2048);
-      // The release was ringing; from the halt, silence.
+      // The key was ringing; from the halt, silence.
       CHECK(heard[haltedAt - 1] != 0.0f);
       const auto from = heard.begin() + static_cast<std::ptrdiff_t>(haltedAt);
       CHECK(std::all_of(from, heard.end(), [](float s) { return s == 0.0f; }));

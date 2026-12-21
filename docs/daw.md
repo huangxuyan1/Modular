@@ -334,10 +334,10 @@ plays it, through whatever instrument the track has, its controls as they are, a
 mixer strip: volume, pan and mute. A key on a muted track is not heard. Stopped, the
 first audition opens the device if it is closed and starts the Engine. A new key on a
 track releases the one that track still holds, where the new one begins; keys on other
-tracks go on. A key is no clip's, so Stop does not end it: it is held for its half second
-and rings out as the instrument rings. It sounds while commands run, for as long as they
-allow: an edit elsewhere carries the instrument over and the key with it, while removing
-the track, `track sound`, or `new`, `open` and `bounce`, which halt the Engine, end it.
+tracks go on. A key is held for its half second and rings out as the instrument rings.
+It sounds while commands run, for as long as they allow: an edit elsewhere carries the
+instrument over and the key with it, while removing the track, `track sound`, Stop, or
+`new`, `open` and `bounce`, which release the Engine, end it.
 The key is heard after what the device has queued: under three blocks stopped, so about
 40 ms from the command, and Play's queue while playing, about 100 ms. A bounce hears
 nothing of it. A track without live notes answers
@@ -1334,10 +1334,9 @@ rendered.
 `play` runs the project's own graph, unchanged, in step with the sound card, and gives
 the prompt back at once; the sound runs on the sound device's own thread. The project's
 Engine runs whenever the device is open, playing or stopped: it starts at Play, at an
-audition, or after the first command once the device has opened on its own thread, and
-Play and Stop only start and halt the timeline. Every instrument and
-effect goes on running, so a note's release and an effect's tail ring after Stop and a
-key auditioned sounds through its track. Each turn of the device's thread makes one
+audition, or after the first command once the device has opened on its own thread, so a
+key auditioned sounds through its track at any time. Stop cuts the song at once and
+starts a fresh Engine (below). Each turn of the device's thread makes one
 block, the Engine run for it, or silence before there is one, and copies it into a
 private graph of the app's own: a source node that hands on that block, wired into the
 existing Windows audio output node. That graph's Engine waits while the device's queue
@@ -1359,38 +1358,35 @@ bar 10:2.375, tempo 140, stopped
 ```
 
 - Play starts from the timer's position, once the device plays what it is given, so the
-  note at the playhead is heard whole. A Play after Stop goes on with the running Engine,
-  so what still rings from before rings on into it.
-- Stop halts the timeline at the next block, at the beat made: `stopped at` prints it,
-  the timer is set to it, on the loop's lap where the loop is on, and the next `play`
-  continues from there. The clips release their notes on that block's first frame and
-  everything they fed rings out: what is heard after Stop is, sample for sample, what a
-  bounce of the same notes stopped there rings out. What the device still queued, the
-  song up to that beat, is played, not dropped, since a tail can only ring on from what
-  was heard: the notes end about 100 ms after the command on Windows, the queue's
-  length, and ring from there (see [The sound device](#the-sound-device)).
+  note at the playhead is heard whole. Stop ends Play at once and sets the timer to the
+  beat heard at the command, where the views last drew the playhead, so it does not
+  move: `stopped at` prints it, and the next `play` continues from there, so nothing the
+  device dropped is skipped. The blocks the device still queued are dropped, so the
+  sound ends within about two blocks of the command, about 20 ms on Windows, and the
+  project's Engine is released with every voice and tail the song left, so nothing of
+  the song is heard after Stop, as a by-hand try asked (daw-gui ticket 24). A fresh
+  Engine runs on in the device, for the keys (see [The sound device](#the-sound-device)).
 - The playhead, in `status` and the views, is the beat heard: the timeline's beat at the
   frame the device plays now, which is the frame made less the blocks the device still
   queues, less the main output's path latency, the delay every path is lined up to when
   a node on one of them delays (`Engine::pathLatency`), in beats at the tempo played
-  there. While playing it goes on behind the beat made; after Stop it goes on with what
-  the device plays out until it reaches the beat the timeline stopped at, and so does not
-  jump; once there, and after a seek while stopped, it is the timer's. With the loop on,
-  the beat heard is the loop node's, not the timer's, so the playhead goes round a wrap
-  when the device plays it (see
-  [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
+  there, so it goes on behind the beat made. With the loop on, the beat heard is the loop
+  node's, not the timer's, and Stop sets the timer to it, also on the lap before a wrap
+  the device has not played yet (see
+  [The transport and the loop](#the-transport-and-the-loop)). Stopped, the playhead is
+  the timer's. A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)). A seek while playing drops the blocks the device still
   queues, as Stop does (see [The sound device](#the-sound-device)), so the beat
   sought is heard next and the sound and the playhead move together. The playhead is
   the beat sought at once, and stays there until the device plays the first block
-  made from it.
+  made from it, and Stop before then stops at the beat sought.
 - Every command runs while playing but `new`, `open` and `bounce`: see
   [Editing while playing](#editing-while-playing). Stopped, those three halt the Engine
-  just before they replace or render the nodes it runs, so what still rang stops, and it
-  starts again for the project they leave; one that fails halts nothing. `quit` stops
-  the sound, plays out what the device queued, and ends the program.
+  just before they replace or render the nodes it runs, so a key still ringing stops,
+  and it starts again for the project they leave; one that fails halts nothing. `quit`
+  stops the sound before the program ends.
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has
   nothing to print it with while it waits for a line, so the next command's reply
@@ -1403,7 +1399,7 @@ bar 10:2.375, tempo 140, stopped
 ### The sound device
 
 The sound device stays on, as most DAWs keep theirs: once open it plays the project's
-Engine while stopped, or silence before Play or an audition starts it, so Play and Stop
+Engine while stopped, silent but for the keys, so Play and Stop
 never open or close it. Opening a Windows output takes about
 50 milliseconds on a quiet machine and over a second on a busy one, and a device just
 opened can take a while to start; neither now falls on Play. Its one setting is the
@@ -1421,13 +1417,11 @@ sound device opens at play, closed
   background, so the first `play` finds it running. A script, which runs unattended,
   opens it only when it plays. A `play` that finds it closed, or still opening, waits
   for it.
-- **Always on off.** `play` and `audition` open the device. Once stopped, it plays out
-  what it queued and what rings, and closes as soon as the main output has stayed below
-  -80 dBFS for a tenth of a second and its path latency more, so a delayed sound is not
-  cut, or after 30 seconds of ringing at most, so a tail is
-  heard whole and the device still closes: each Play pays for the open again. The Engine
-  keeps what it holds for the next opening. Turned off while stopped and quiet, the
-  device closes at once; turned on, it opens at once.
+- **Always on off.** `play` opens the device and Stop drops its queue and closes it:
+  each Play pays for the open again. An `audition` while stopped opens it too, and it
+  closes once the main output has stayed below -80 dBFS for a tenth of a second and its
+  path latency more, so a delayed sound is not cut, or after 30 seconds at most. Turned
+  off while stopped and quiet, the device closes at once; turned on, it opens at once.
 - **The song waits for the device.** A device just opened plays the blocks it is given
   only after a moment: the play loop hands it silence until it has played one block
   back, and only then runs the song, so its first block is the note at the playhead.
@@ -1435,24 +1429,26 @@ sound device opens at play, closed
   why. While playing, Play stops and the next reply says so; the next `play`, or turning
   the setting on, opens it again. A change of the Windows default output is followed
   when the device next opens: turn the setting off and on, or restart.
-- **Stop plays the queue out.** The blocks the device still queues at Stop are the song
-  up to the beat the timeline stopped at, and the device plays them, then what rings.
-  Stop once dropped them, so the sound ended 11 to 23 ms after the command; but the
-  Engine has made them already, and a release or a tail can only ring on from the last
-  block made, so a drop would cut the song and then ring on from a beat never heard. The
-  notes end about 100 ms after the command on Windows, the queue's length, and the
-  playhead goes on to that beat with them.
-- **A seek while playing drops the queue.** The device's thread drops the song's blocks
-  the device still queues at its next turn, after the block it is writing. On Windows
-  the drop is `waveOutReset`, which takes about 10 ms, and the device plays again about
-  30 ms after the reset. The sound is cut, not faded: a fade written after the drop would
-  be heard alone after that gap. The song goes on from the beat sought after that gap,
-  and a key still held sounds on.
-- **`quit`** stops Play, halts the Engine, plays out what the device queued and closes
-  it.
+- **Stop drops the queue.** The device's thread drops the song's blocks the device
+  still queues at its next turn, after the block it is writing, and goes on with what a
+  fresh Engine makes: silence, but for a key auditioned after Stop. On Windows the drop
+  is `waveOutReset`, which takes about 10 ms, so the song is gone from the device 11 to
+  23 ms after the command where it went on for about 100 ms before; the device plays
+  again about 30 ms after the reset. The sound is cut, not faded: a fade written after
+  the drop would be heard alone after that gap. The Engine the song ran in is released
+  at Stop, so no release or tail of the song, and no key still held, rings after it. A
+  seek while playing drops the queue the same way, and the song goes on from the beat
+  sought after that gap; a key still held sounds on.
+- **A tail after Stop is not built.** The plugin-hosting spec asks for tails to ring
+  after Stop (its user story 51); the user's by-hand finding of daw-gui ticket 24 asks
+  for the sound to end at the press, and wins. Ringing after Stop would mean playing the
+  queue out, so the notes ending about 100 ms late, or ringing on from a beat never
+  heard. It is left as an option for the user: a setting, off by default.
+- **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
 - **Audition** sounds through the same device and the same Engine, into the track's own
   instrument (see [Notes](#notes)). With the setting off, an audition opens the device,
-  as Play does, and it closes once the key has rung out and nothing plays.
+  as Play does, and it closes once the key has rung out and nothing plays. A key still
+  sounding is cut with the song at Stop.
 - **Stopped, the queue stays short.** A block is made only as the device needs it,
   never more than three blocks ahead, so a key is heard soon and Play's first block
   follows little of what was made stopped.
@@ -1809,19 +1805,18 @@ auditions, and with the setting off an audition opens it and it closes once the 
 rung out.
 
 `daw_playback_tests` (`tests/test_daw_playback.cpp`) covers the Engine while stopped, at
-block sizes 1, 7, 64, 97, 509 and 512. A note held past Stop is released there and rings
-on, heard sample for sample as the bounce of the same note ending there, with the device
-holding blocks and nothing dropped; a Play after Stop goes on with the same Engine, the
-release ringing into it; an audition on a track with its volume and pan set is heard
+block sizes 1, 7, 64, 97, 509 and 512. Stop drops the blocks the device held, so what is
+heard is the song to the beat heard, sample for sample as its bounce, and nothing of the
+song after it, the held note included; a key auditioned after Stop is heard sample for
+sample as its bounce; an audition on a track with its volume and pan set is heard
 sample for sample as the bounce of a one-beat note on that track, and not at all once it
 is muted; a second key on a track releases the first where it begins, as the bounce of
 the two notes (at 1, 7 and 64 frames, where it begins on a beat a double holds within
 the first key's hold); a key held while a track is added sounds on whole, and a track
 removed while its key is held is silent from the next block; with a node delaying one
 track by 37 frames, the playhead is the beat 37 frames behind the frame heard, with the
-device holding blocks and without, at two tempos, and after Stop reaches the beat made
-once the device plays it; once a device that is off has closed, the playhead is the
-timer's; `new`, `open` and `bounce` halt what rings and the Engine starts again at once,
+device holding blocks and without, at two tempos, and Stop leaves it there; `new`,
+`open` and `bounce` halt what rings and the Engine starts again at once,
 while one that fails halts nothing. `track add` builds a track's live notes, and the
 project saved before automation opens without them and saves the bytes it was, gains
 them at its first audition as one step of undo, and an undo of that step while the key
@@ -1878,23 +1873,21 @@ device plays it; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. The device's setting is tested the same way: always on, Play and Stop open
-it once and never close it; off, each Play opens it and the device closes once what
-rings after Stop has been quiet for a tenth of a second; a device that is not yet
-running holds the song back, which then starts with its first sample; the playhead
-while playing is the beat of the block the device plays now, and after Stop goes on
-with what the device plays out to the beat the timeline stopped at; and a failed device
-closes and opens again at the next Play. Stop, with a test device that holds the last
-blocks it was given, halts the timeline at the beat made and drops nothing: the song to
-there is heard, then the held note's release; the next Play starts at that beat; with
-the loop on, the timeline stops on the lap the beat made is on and the playhead goes
-round the wrap with what is heard; off, the device plays all of it out and then closes;
-and a key auditioned while playing sounds on after Stop. On the device's thread, a
-command answers while the device's write is held, and after Stop and what rings the
-device hears only silence; with a device that queues, Stop plays out what it holds and
-the block it was writing, then the note's release, then only silence, and nothing is
-dropped; and a seek made while the device's write is held gives the beat sought in
-`status` before the device's thread has dropped anything, and after the drop the device
-hears the new place. One test plays on the worker thread, unpaced, while the session reads
+it once and never close it; off, each Play opens it and each Stop drops its queue and
+closes it; a device that is not yet running holds the song back, which then starts
+with its first sample; the playhead while playing is the beat of the block the device
+plays now; and a failed device closes and opens again at the next Play. Stop, with a
+test device that holds the last blocks it was given, sets the playhead to the beat of
+the block the device plays and drops the rest, so nothing more of the song is heard;
+the next Play starts at that beat and is the bounce from there; with the loop on, the
+beat is kept on the lap before the wrap and the next Play goes round it; off, the
+device closes without playing them; and a key still sounding is cut with the song. On
+the device's thread, a command answers while the device's write is held, and after
+Stop the device hears only silence; with a device that queues, the beat printed at
+Stop is the one `status` printed with the device's write held, and after the drop
+every block is silence; and a seek made while the device's write is held gives the beat
+sought in `status` before the device's thread has dropped anything, and after the drop
+the device hears the new place. One test plays on the worker thread, unpaced, while the session reads
 `status`, `tracks`, `mixer` and `arrangement` hundreds of times, so the play loop's
 meters and the views read beside each other. Real sound is checked by hand (walking-skeleton ticket 12).
 

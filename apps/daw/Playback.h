@@ -21,13 +21,14 @@
 //
 // The device has a thread of its own and, by default, stays on: once open it
 // plays the project whether or not the song plays (docs/daw.md, "The sound
-// device"). The Engine, once built, runs whenever the device is open: Play
-// and Stop start and halt the timeline, and every instrument and effect goes
-// on running, so a note's release and an effect's tail ring after Stop, and a
-// key auditioned sounds through its track's own instrument (Audition.h). Each
-// turn the thread takes one block of the Engine, or silence while there is
-// none, and writes it to the device, which sets the pace. A seek while playing
-// drops the blocks the device still queues, so the beat sought is heard next.
+// device"). The Engine runs whenever the device is open, so a key auditioned
+// sounds through its track's own instrument (Audition.h), stopped or playing.
+// Play starts the timeline; Stop cuts the song at once, as a by-hand try asked
+// (daw-gui ticket 24): it drops what the device queued and releases the Engine
+// with every voice and tail the song left, and a fresh one runs on. Each turn
+// the thread takes one block of the Engine, or silence while there is none,
+// and writes it to the device, which sets the pace. A seek while playing drops
+// the blocks the device still queues, so the beat sought is heard next.
 //
 // The project may be edited while the Engine runs, playing or not (ADR-0011).
 // The device's thread and whoever edits share one lock: the thread holds it
@@ -102,10 +103,10 @@ public:
   // From here until halt() the project changes only under hold(), each change
   // followed by follow().
   void wake(Workspace& project, const char* command);
-  // Builds the project's Engine when the device is open and there is none, as
-  // wake() does, so that it runs whenever the device is open: the session asks
-  // after each command, since the device opens on its own thread. A project
-  // the Engine cannot run is left without one; Play says why.
+  // Builds the project's Engine when the device is open and there is none, so
+  // that it runs whenever the device is open: the session asks after each
+  // command, since the device opens on its own thread and Stop releases the
+  // Engine. A project the Engine cannot run is left without one; Play says why.
   void runIfOpen(Workspace& project) noexcept;
   // Starts Play from the timer's position, as wake() first does, and returns
   // that beat. The song's first block goes to the device once it runs.
@@ -113,13 +114,16 @@ public:
   // after each block of the song on the device's thread, between blocks, as a
   // meter is read; never after Stop.
   double start(Workspace& project, std::function<void()> afterBlock = {});
-  // Halts the timeline at the beat made: the timer is set to it, on the
-  // loop's lap where there is a loop node, so the next Play continues from
-  // there. The Engine runs on, so the clips release their notes at the next
-  // block and everything they fed rings out as a bounce rings out. What the
-  // device still queues is not dropped: it is the song up to that beat, and
-  // the playhead shows it as it is heard (heard()). A device that is off
-  // closes once what follows is quiet (setAlwaysOn).
+  // Ends Play at the beat heard: the timer is set to what heard() gives at the
+  // call, the playhead the views last drew, on the loop's lap where there is a
+  // loop node, so the next Play continues from what was heard and nothing
+  // dropped is skipped; a failed Engine keeps the beat it made. The song's
+  // blocks the device still queues are dropped, so the sound ends within about
+  // a block, and the Engine is released, so no voice or tail the song left
+  // sounds after Stop: a key still held is cut with it. The device's thread
+  // drops them at its next turn, and a device that is off then closes; stepped
+  // by hand, at once. With the device open, the session then starts a fresh
+  // Engine (runIfOpen), for the keys.
   void stop();
   // Stops the timeline, as stop() does, and releases the project's Engine:
   // every instrument and effect falls silent from the next block. new, open
@@ -136,11 +140,10 @@ public:
 
   // The device's setting. Always on, the default, it stays open from when it
   // first opens until close(), the Engine running in it. Off, Play and an
-  // audition open it, and once stopped it closes as soon as the main output
-  // has stayed quiet, below -80 dBFS, for kQuietToClose frames, or after
-  // kLongestRing frames stopped at most. The quiet waits the main output's path
-  // latency more, so a delayed sound is not cut. The Engine keeps everything it
-  // holds for the next opening.
+  // audition open it, and Stop closes it. An audition while stopped keeps it
+  // open until the main output has stayed quiet, below -80 dBFS, for
+  // kQuietToClose frames, or kLongestRing frames at most; the quiet waits the
+  // main output's path latency more, so a delayed sound is not cut.
   bool alwaysOn() const { return alwaysOn_.load(std::memory_order_acquire); }
   void setAlwaysOn(bool on);
   // Opens the device now, when it is always on and closed, without waiting:
@@ -152,29 +155,26 @@ public:
     std::string failure; // why it last failed to open or play, if it did
   };
   DeviceState device() const;
-  // Halts, as halt() does, then plays out what the device queued and closes
-  // it. The next Play, or openDevice(), opens it again. It may wait for the
-  // device.
+  // Halts, as halt() does, Stop dropping the song's queue, then plays out what
+  // the device still queued and closes it. The next Play, or openDevice(), opens
+  // it again. It may wait for the device.
   void close();
 
-  // The beat the device plays now: the beat of the timeline at the frame
-  // heard, which is the frame made less what the device still queues less the
-  // main output's path latency (Engine::pathLatency), in beats at the tempo
-  // played there. While playing; and after Stop, while the device still
-  // plays the song made before it, so the playhead goes on to where the
-  // timeline stopped rather than jump there. Nothing otherwise, nor once the
-  // device has closed or failed, when the timer's position is the beat heard.
-  // Only blocks made since start() or the
-  // last afterSeek() count: until the device plays the first of them, it is
-  // that block's beat, or nothing before it is made.
+  // While playing, the beat the device plays now: the beat of the timeline at
+  // the frame heard, which is the frame made less what the device still queues
+  // less the main output's path latency (Engine::pathLatency), in beats at the
+  // tempo played there. Nothing when stopped, when the timer's position is the
+  // beat heard. Only blocks made since start() or the last afterSeek() count:
+  // until the device plays the first of them, it is that block's beat, or
+  // nothing before it is made.
   std::optional<double> heard() const;
-  // After a seek, made under hold(). While playing: the song's blocks the
-  // device still queues from before the seek are dropped, at the device
+  // After a seek while playing, made under hold(): the song's blocks the device
+  // still queues from before the seek are dropped, as at stop(), at the device
   // thread's next turn (stepped by hand, at once), so the beat sought is heard
-  // next, and the beat heard starts again at the next block, the first made
-  // from the beat sought, as it does at start(): the views show the beat
-  // sought from the seek on. Stopped: the playhead is the beat sought at once,
-  // whatever the device still plays.
+  // next. The beat heard starts again at the next block, the first made from
+  // the beat sought, as it does at start(): the views show the beat sought from
+  // the seek on, and Stop before that block is heard stops there. Stopped, it
+  // does nothing.
   void afterSeek();
 
   // Keeps the play loop between two blocks for as long as the result lives:
@@ -211,8 +211,9 @@ public:
   // followed. A value change builds none.
   std::uint64_t enginesBuilt() const { return built_; }
 
-  // Once stopped, how long the main output stays quiet before a device that
-  // is off closes, and the longest it rings before it closes anyway.
+  // After an audition while stopped, how long the main output stays quiet
+  // before a device that is off closes, and the longest it rings before it
+  // closes anyway.
   static constexpr std::uint64_t kQuietToClose =
       static_cast<std::uint64_t>(kPlayRate / 10);
   static constexpr std::uint64_t kLongestRing =
@@ -233,6 +234,7 @@ private:
   void ensureOpen(const char* command);
   bool closeDue() const;
   Block closeNow();
+  void build(Workspace& project, const char* command);
   void releaseEngine();
   void stopThread();
   void failDevice(std::string message);
@@ -248,6 +250,9 @@ private:
   std::unique_ptr<Run> run_;
   // The failure of an Engine released before reap() reported it.
   std::string unreported_;
+  // A Play or an audition since the Engine was built: a device that is off
+  // waits for what they sound before it closes.
+  bool awake_ = false;
   bool playing_ = false; // the timeline runs; changed only under block_
 
   // The device, its thread and what they are asked. `device_` is set and
@@ -289,10 +294,6 @@ private:
   // The main output's path latency in the Engine, in frames: set on the
   // editing thread, read on both.
   std::atomic<std::uint64_t> latency_{0};
-  // After Stop, the first block made stopped: until the frame heard reaches
-  // it, the playhead is the beat heard. None once the playhead is the
-  // timer's again. Read and written on the editing thread.
-  std::optional<std::uint64_t> stoppedFrom_;
 };
 
 } // namespace modular::daw
