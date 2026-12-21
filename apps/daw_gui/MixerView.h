@@ -33,6 +33,11 @@ public:
   // The mixer pane, from the toolkit's cursor to the end of the space left: a
   // strip for each track, then the song's meter.
   void drawPane(std::optional<double> playhead);
+  // One track's controls at `at`, lying as a header's are, in the toolkit window
+  // being drawn: the Device tab's mixer strip. The same buttons and faders as in a
+  // header, with the same lines, typing and menus.
+  void drawControls(const modular::daw::TrackView& track, const MixerControls& at,
+                    std::optional<double> playhead);
 
   // Whether a fader's drag has a line it has not sent yet, so the window draws
   // the next frame, which sends it, without waiting for input.
