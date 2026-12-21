@@ -579,17 +579,22 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   wave or a unit chosen shows that wave or unit meanwhile.
 - **A number typed.** A double click on a slider, a depth, a rate, an attack, a
   release, an LFO's length or its phase, opens it for typing, as it does
-  [a fader](#the-mixer), with the number it reads selected, and changes nothing by
-  itself. Enter, or a click elsewhere, sends what
-  was typed as it was typed, without the spaces around it, in one line, so a pitch
-  bend's depth goes back to exactly `8192`; a number out of range, or what is no number,
-  such as `0,5`, is the session's `error:` and changes nothing. Escape, a field left as
-  it opened and an empty one send nothing, as does a slider that leaves the view while
-  it is open. Until its line has run the slider reads the number typed. Typed over a
-  lane that plays, it overrides the lane, as any hand does. A fader or another slider
-  pressed to end the typing stays where it is, as [there](#the-mixer). An LFO's length
-  takes what `mod length` takes, `1/2.`, `16t` or `350ms`, and in time a plain number
-  is milliseconds: `350` typed sends `350ms`.
+  [a fader](#the-mixer), with the value the project holds selected, to six significant
+  figures and no finer than a millionth, a whole number in full, or a length as it
+  reads, and changes nothing by itself. Enter, or a click elsewhere, sends what was
+  typed as it was typed, without the spaces around it, in one line, so a pitch bend's
+  depth goes back to exactly `8192`. A number may be typed with the unit the slider
+  reads with, in either case, with spaces before it or none, `-6 dB` in a volume's
+  depth, `20ms` in an attack or `90 degrees` in a phase, and the line holds the number
+  alone, as a volume fader's does. A number out of range, or what is no number, such as
+  `0,5` or `0.5 dB` in a pan's depth, which has no unit, is the session's `error:` and
+  changes nothing. Escape, a field left as it opened and an empty one send nothing, as
+  does a slider that leaves the view while it is open. Until its line has run the
+  slider reads the number typed, as precisely as a drag sends (below), and a length as
+  it was typed. Typed over a lane that plays, it overrides the lane, as any hand does.
+  A fader or another slider pressed to end the typing stays where it is, as
+  [there](#the-mixer). An LFO's length takes what `mod length` takes, `1/2.`, `16t` or
+  `350ms`, and in time a plain number is milliseconds: `350` typed sends `350ms`.
 - **Values.** A depth's slider spans either side of 0 as far as the control it
   modulates runs in its lane, `-2` to `2` for a pan, `-66` to `66` decibels for a
   volume, `-127` to `127` for an instrument's controller, or further when the depth is
@@ -601,12 +606,19 @@ row's header or on the row away from its depth and rate, names it and holds **Re
   (`1/8t`) to a dotted sixteen beats (`16.`), on a logarithmic scale, so dragged right a
   sway gets slower; in time it runs from 10 to 60000 milliseconds on a logarithmic
   scale, by three significant figures. Its phase runs from 0 to 360 by whole degrees.
-  Those steps are the drag's alone. A slider nobody drags reads the value the project holds, its lane's while
-  the lane plays, to six significant figures and no finer than a millionth, with a whole
-  number in full: a pitch bend's depth of 8192 reads `depth 8192`, though its slider
-  sends hundreds, and a volume's depth typed as -6.04 reads `depth -6.04 dB`.
-  Dragged, a slider reads the value it sends, until the project has been read after the
-  last; pressed, with nothing sent or to send, it still reads the project's.
+  Those steps are the drag's alone. A slider nobody drags reads the value the project
+  holds, its lane's while the lane plays and a number typed while its line waits, as
+  precisely as a drag of it sends, without rounding it to the drag's steps: a volume's
+  depth to a tenth of a decibel, a pan's to a hundredth, a depth on an instrument's
+  controller in whole numbers, a rate and a follower's time to three significant
+  figures, a phase in whole degrees, a whole number whole, and its ends exactly. So its
+  digits do not run on while a lane moves it; a pitch bend's depth of 8192 reads `depth
+  8192`, though its slider sends hundreds; and a volume's depth typed as -6.04 reads
+  `depth -6 dB`, as a fader at -6.04 reads `-6.0 dB`, and opens for typing as `-6.04`.
+  An LFO's length reads as `mod length` writes it, `length 1/2.` or `length 350ms`,
+  which is already exact. Dragged, a slider reads the value it sends, until the project
+  has been read after the last; pressed, with nothing sent or to send, it still reads
+  the project's.
 - **A depth's or a rate's own lane and modulators.** A depth and a rate are controls:
   the right button on either opens its control's menu, so it takes a lane and
   modulators of its own, as any control does, and its slider shows its lane's value at
@@ -965,10 +977,13 @@ sound goes:
   control's slider spans its range, 0 to 127, or -8192 to 8191 for the pitch bend, and a
   drag sends whole numbers, a pitch bend's in tens, as its lane takes them; a depth's
   slider spans as a modulator's depth does. Nobody dragging, a slider reads the value
-  the project holds.
+  the project holds, its lane's while the lane plays, as precisely as its drag sends, as
+  a modulator's slider does: a control in whole numbers, so `volume 63.7` reads
+  `volume 64`.
 - **A number typed** goes out as it was typed, in one line, as into a modulator's slider:
-  a double click opens the slider with what it reads, and Enter or a click elsewhere
-  sends it. What is out of range is the session's `error:` and changes nothing.
+  a double click opens the slider with the value the project holds, and Enter or a click
+  elsewhere sends it, without the unit the slider reads with if it was typed with one.
+  What is out of range is the session's `error:` and changes nothing.
 - **Menus.** The right button on a control, its slider or the **sustain** button, or on
   a depth, opens that control's menu, the one its lane's header opens
   ([lanes](#lanes)): **Add lane** draws its lane under the track, and **Add LFO**,
@@ -1399,9 +1414,9 @@ in CTest beside the purity check, on every platform.
   fader showing the project's value until it has one to send; what a fader opens for
   typing with, off its steps and at silence, and the word its line takes for what was
   typed, a volume with its unit, each side of a pan, its centre and each hundredth back
-  again; a meter's level, fill and readout while playing and at rest; which tracks are
-  heard under mute and solo; and where the controls lie in a header and a strip, and
-  where a volume is typed.
+  again; any number typed with the unit it is read in, in either case; a meter's level,
+  fill and readout while playing and at rest; which tracks are heard under mute and
+  solo; and where the controls lie in a header and a strip, and where a volume is typed.
   The ruler (`tests/test_daw_gui_loop.cpp`): the `loop` lines, and that the session
   takes them, a range keeping the switch; the loop shown, a bare timer's included;
   the band and handles in the loop strip at several scrolls and zooms; a press and
@@ -1472,8 +1487,9 @@ in CTest beside the purity check, on every platform.
   rests; the modulation range from LFOs, followers and controllers, negative depths, a
   depth's lane and a depth's own modulators, held to the range, at silence and for a
   control the DAW cannot read; the band across a lying and a standing fader; the
-  depth's, rate's and time's scales and words; what a slider reads, the value the
-  project holds, off its steps too, and its drag's value only once that has one to send;
+  depth's, rate's and time's scales and words; what a slider reads, as precisely as its
+  drag sends and off its steps too, each drag's word read as sent, and its drag's value
+  only once that has one to send; what its field opens with, the value the project holds;
   a slider's drag sending its lines under one key, none for a move that rounds to the
   value sent, the value let go last, a new key for the next drag and nothing for a press
   let go where it stood; and a depth's drag in a real session as one step of undo.
@@ -1701,18 +1717,22 @@ in CTest beside the purity check, on every platform.
   menu; a modulator removed from its menu with its depth's lane; and Ctrl+Z taking each
   back in turn. A pitch bend's depth typed off its slider's steps reading as typed, also
   while pressed where it stands, then the value its drag sends and the typed one again
-  after an undo, and a volume's depth reading what was typed and what its lane holds. A
-  press away from a slider's grab moving nothing, its grab drawn where it was and nothing
-  sent, until the pointer is dragged. A double click on a depth, a rate, an attack and a
-  release opening each for typing and sending nothing itself; the number sent as typed in
-  one line, on Enter, on a click elsewhere and on a press on a header's fader, one step
-  of undo, read by the slider while its line waits, and overriding a depth's lane; the
-  number it read typed again sent too; Escape, an empty field and one left as it opened
-  sending nothing; what is no number, a `%` in it too, and a rate out of range refused
-  and changing nothing; a depth near a float's largest; and a modulator removed while its
-  slider is open taking the field with it. With a stepped device, a volume fader showing
-  its lane's value at the song's start and past the lane's next point while playing, an
-  LFO's range drawn across
+  after an undo, and a volume's depth reading what was typed and what its lane holds,
+  each to a tenth of a decibel. A press away from a slider's grab moving nothing, its
+  grab drawn where it was and nothing sent, until the pointer is dragged. A double click
+  on a depth, a rate, an attack and a release opening each for typing and sending
+  nothing itself; the number sent as typed in one line, on Enter, on a click elsewhere
+  and on a press on a header's fader, one step of undo, read by the slider while its line
+  waits, and overriding a depth's lane; a volume's depth and an attack typed with their
+  units, and a pan's depth typed with one refused; a volume's depth reading to a tenth
+  and opening with the value it holds; the number it read typed again sent too; Escape,
+  an empty field and one left as it opened sending nothing; what is no number, a `%` in
+  it too, and a rate out of range refused and changing nothing; a depth near a float's
+  largest; and a modulator removed while its slider is open taking the field with it.
+  An LFO's length typed in time with its unit, `250 ms`, and its phase typed off its
+  whole degrees, reading in them and opening as typed, then typed with its unit,
+  `90 degrees`. With a stepped device, a volume fader showing its lane's value at the
+  song's start and past the lane's next point while playing, an LFO's range drawn across
   it, a hand overriding the lane and the fader then showing its hand-set value, and the
   **M** of a mute lane holding it on sending `off`. And a session of modulator gestures
   on a new project whose console log, run by the real `daw_cli --script`, saves and
@@ -1734,7 +1754,8 @@ in CTest beside the purity check, on every platform.
   when selected while another tab showed, until the track is removed, all sending
   nothing; a control and a depth dragged, each drag's lines under one `chain-` key,
   nothing sent by a press alone, and the drag undone in one step; a control and a depth
-  typed, and a pan out of range refused; the **sustain** button on and off, lit while
+  typed, each then reading in whole numbers and the depth opening with the value it
+  holds, and a pan out of range refused; the **sustain** button on and off, lit while
   on; **Add lane** from a control's, a depth's and the pedal's menus, the control then
   reading its lane at the playhead, its mark in the lanes' colour, grey once a typed
   value overrides it, and **Re-enable lane**; an LFO from a control's menu, its row in

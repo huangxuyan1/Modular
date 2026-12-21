@@ -45,6 +45,18 @@ std::string trimmed(const std::string& text) {
   return text.substr(first, text.find_last_not_of(' ') - first + 1);
 }
 
+std::string lowerCase(std::string text) {
+  for (char& letter : text)
+    if (letter >= 'A' && letter <= 'Z') letter += 'a' - 'A';
+  return text;
+}
+
+std::string withoutUnit(const std::string& typed, const std::string& unit) {
+  if (unit.empty() || !lowerCase(typed).ends_with(lowerCase(unit))) return typed;
+  const std::string number = trimmed(typed.substr(0, typed.size() - unit.size()));
+  return number.empty() ? typed : number;
+}
+
 std::optional<double> numberIn(const std::string& word) {
   if (word == "-inf") return -std::numeric_limits<double>::infinity();
   double value = 0;
