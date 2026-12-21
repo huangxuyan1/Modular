@@ -164,6 +164,8 @@ and nothing is escaped, so a Windows path reads as typed.
 | `mod add <track> <control> lfo\|follower\|controller <controller>` | Adds an LFO, an envelope follower or a clip's controller to the control, at depth 0 (see [Modulators](#modulators)) |
 | `mod remove <track> <control> <modulators>` | Removes the control's modulators and what is on their controls |
 | `mod wave <track> <control> <modulator> <wave>` | Sets an LFO's wave: sine, triangle, square, rising-saw or falling-saw |
+| `mod length <track> <control> <modulator> <length>` | Sets an LFO's length: 1/8 to 16 beats, straight, dotted (`1/2.`) or triplet (`1/2t`), or milliseconds (`350ms`) |
+| `mod phase <track> <control> <modulator> <degrees>` | Sets where an LFO's wave starts, from 0 to 360 degrees |
 | `mod attack <track> <control> <modulator> <milliseconds>` | Sets a follower's attack, from 0 to 10000 milliseconds |
 | `mod release <track> <control> <modulator> <milliseconds>` | Sets a follower's release, from 0 to 10000 milliseconds |
 | `gesture <key> <command>` | Runs the command as one undo step with the others of its key (see [Gestures](#gestures)) |
@@ -625,7 +627,7 @@ nothing else in the DAW knows a control by kind.
 | The soundfont's pitch bend | `instrument.pitch-bend` | -8192 to 8191 | 0 | the instrument's `pitch-bend` | none |
 | The soundfont's channel pressure | `instrument.pressure` | 0 to 127 | 0 | the instrument's `pressure` | none |
 | A modulator's depth | `<control>.mod<n>.depth` | the modulated control's units, any finite number | 0 | the modulator's `depth` | none |
-| An LFO's rate | `<control>.mod<n>.rate` | cycles per beat (`per beat`), 1/64 to 16 | 1 | the LFO's `rate` | none |
+| An LFO's rate | `<control>.mod<n>.rate` | cycles in each of the LFO's lengths (`per length`), 1/64 to 16 | 1 | the LFO's `rate` | none |
 
 The last two rows are not in the code's table: a modulator's controls are read through
 their modulator (see [Modulators](#modulators)).
@@ -665,8 +667,8 @@ The `...` here and below stands for the
   gives every track without one a strip, as the mixer commands do, in the command's
   one step of undo.
   It moves a modulator's depth or rate as it moves any control: `set Keys
-  pan.mod1.depth 0.5`. A depth takes any finite number a float holds, and a rate
-  1/64 to 16.
+  pan.mod1.depth 0.5`. A depth takes any finite number a float holds, and an LFO's
+  rate 1/64 to 16 cycles in each of its lengths.
   It replies with what the control now holds, as `track volume` does. `track volume`,
   `track pan` and `track mute` move the same controls the same way, and `set` lines
   under one `gesture` key are one step of undo. Moving a control that has a lane
@@ -861,10 +863,10 @@ daw> points Keys volume
 
 ## Modulators
 
-Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`).
+Status: automation ticket 07 (`.scratch/automation/issues/07-modulators-the-lfo-and-the-envelope-follower.md`); an LFO's length and phase, ticket 21 (`.scratch/automation/issues/21-an-lfos-length-and-phase.md`).
 
-A **modulator** moves a control by itself: an **LFO**, which follows the beat, an
-**envelope follower**, which follows the track's own playing, or a **controller** in
+A **modulator** moves a control by itself: an **LFO**, which follows the beat or keeps
+its own time, an **envelope follower**, which follows the track's own playing, or a **controller** in
 the track's clips (automation ticket 09). It is a node in the control's track whose
 output feeds one input of the control's sum beside the base, so what it writes is added
 to the hand-set value ([node-io.md](node-io.md#modulator-nodes), `apps/daw/Modulators.h`).
@@ -875,8 +877,10 @@ daw> mod add Keys pan lfo
 added lfo pan.mod1 to Keys
 daw> set Keys pan.mod1.depth 0.5
 Keys pan.mod1.depth 0.5
-daw> set Keys pan.mod1.rate 0.25
-Keys pan.mod1.rate 0.25 per beat
+daw> mod length Keys pan 1 1/2.
+Keys pan.mod1 length 1/2. beat
+daw> mod phase Keys pan 1 270
+Keys pan.mod1 phase 270 degrees
 daw> mod wave Keys pan 1 square
 Keys pan.mod1 wave square
 daw> mod add Keys volume follower
@@ -884,9 +888,9 @@ added follower volume.mod1 to Keys
 daw> controls Keys
 volume: 0 dB, lane none, modulators mod1 follower attack 10 ms release 150 ms
 volume.mod1.depth: 0 dB, lane none, modulators none
-pan: 0, lane none, modulators mod1 lfo square
+pan: 0, lane none, modulators mod1 lfo square length 1/2. beat phase 270 degrees
 pan.mod1.depth: 0.5, lane none, modulators none
-pan.mod1.rate: 0.25 per beat, lane none, modulators none
+pan.mod1.rate: 1 per length, lane none, modulators none
 mute: off, lane none, modulators none
 ...
 ```
@@ -896,7 +900,8 @@ mute: off, lane none, modulators none
   `follower` alone, `controller` with the controller it follows, named as the clip
   commands name it, `cc0` to `cc127`, `pitch-bend` or `pressure`. It builds the
   control's chain in the same step if the control has none. A new modulator's depth is
-  0, and a new LFO is a sine at 1 cycle a beat, so nothing heard changes. On a track
+  0, and a new LFO is a sine one beat long at phase 0 and rate 1, so nothing heard
+  changes. On a track
   without a strip it gives every track without one a strip, as `set` does.
 - **Numbers.** A modulator is numbered among its control's modulators from 1, in the
   order the sum's inputs run, which is the order they were added: a new one is last,
@@ -909,21 +914,36 @@ mute: off, lane none, modulators none
   down, and `mod add Keys pan.mod1.depth lfo` makes it swell.
 - **Depth.** A depth is typed in the modulated control's units: decibels for a volume
   (`dB`), -1 to 1 for a pan, and a plain number for a mute, whose sum is set from 0.5;
-  a depth of a rate is in cycles per beat. It may be any finite number a float holds,
+  a depth of a rate is in cycles in each length (`per length`). It may be any finite number a float holds,
   and `set` refuses another: `must be a number a float holds`. The sum adds
   each modulator's output before the unit node, so a volume's depth adds decibels and
   the DAW converts nothing. What the sum makes is held to the control's range by the
   node that reads it: a pan past full right stays full right, a volume above +6 dB
   stays at +6 dB, and the LFO holds its rate from 1/64 to 16.
-- **The LFO** follows the track's transport input. Its phase is the beat times its
-  rate: at Play, a seek or a loop's wrap it starts from the beat there, and from there
-  it moves on at the rate it reads, so a rate that steps changes the speed without a
-  jump in the wave, and a passage played from the same beat sways alike every time,
-  each pass of a loop included. Its waves are `sine` (the default), `triangle`,
-  `square`, `rising-saw` and `falling-saw`, from -1 to 1; at the start of each cycle a
-  sine, a triangle and a square are at 0, 0 and 1, and the saws jump there. It steps
-  every millisecond, so a square's edge is heard on the first millisecond of the grid
-  at or after its beat.
+- **The LFO** follows the track's transport input. Its **length** is how long a cycle
+  takes, and the user chooses whether it follows the beat or keeps its own time:
+  - *In beats* it is one of a musician's lengths, 1/8, 1/4, 1/2, 1, 2, 4, 8 or 16
+    beats, each straight, dotted, half as long again, or triplet, two thirds as long.
+    A beat is a quarter note, so `1/2.`, a dotted half beat, is three quarters of a
+    beat, and `1t`, a triplet beat, two thirds. It stays on the beat through every
+    tempo, the tempo lane's included.
+  - *In milliseconds* it is a number of milliseconds from 10 to 60000, and keeps its
+    own time: no tempo alters it.
+
+  Its **rate** counts its cycles in each length: 1, the default, is one cycle a
+  length, 2 two. Its place in its wave is the beats, or in milliseconds the time, since
+  beat 0 times the rate over the length: at Play, a seek or a loop's wrap it starts
+  from the beat there, or in milliseconds the time the song takes to reach that beat
+  from bar 1 at its tempo and through its tempo lane, and from there it moves on at
+  the rate and length it reads. So Play at bar 9, a seek, every pass of a loop and the
+  bounce agree on where the wave is; a rate or a length that changes changes the speed
+  without a jump in the wave, until the next Play, seek or wrap starts it again from
+  the beat. Its **phase**, 0 to 360 degrees, moves the wave along its cycle: 270 starts
+  a sine at its lowest, so a sway on the pan starts from the left. Its waves are `sine`
+  (the default), `triangle`, `square`, `rising-saw` and `falling-saw`, from -1 to 1; at
+  the start of each cycle a sine, a triangle and a square are at 0, 0 and 1, and the
+  saws jump there. It steps every millisecond, so a square's edge is heard on the first
+  millisecond of the grid at or after its place.
 - **The envelope follower** hears the track's instrument output before the strip, so a
   follower on the track's volume never hears its own result. Its signal, from 0 to 1,
   full scale being 1, rises with an attack of 10 ms and falls with a release of 150 ms;
@@ -962,6 +982,23 @@ mute: off, lane none, modulators none
   hand-set value bit for bit.
 - **`mod wave <track> <control> <modulator> <wave>`** sets an LFO's wave, and is
   refused for a follower or a controller, which have none.
+- **`mod length <track> <control> <modulator> <length>`** sets an LFO's length: in
+  beats, `1/8`, `1/4`, `1/2`, `1`, `2`, `4`, `8` or `16`, with `.` after it for dotted
+  or `t` for triplet, `1/2.`, `16t`; in milliseconds, a plain decimal and `ms`,
+  `350ms`. A length in the other unit switches the LFO between the beat and time, and
+  the wave goes on from where it was. It replies `Keys pan.mod1 length 1/2. beat` or
+  `Keys pan.mod1 length 350 ms`, and refuses any other word, saying what it takes:
+  `error: mod: a length is 1/8, 1/4, 1/2, 1, 2, 4, 8 or 16 beats, straight, dotted
+  (1/2.) or triplet (1/2t), or 10 to 60000 milliseconds (350ms): 1/3`.
+- **`mod phase <track> <control> <modulator> <degrees>`** sets an LFO's phase, a plain
+  decimal from 0 to 360, and replies `Keys pan.mod1 phase 270 degrees`.
+- An LFO's length and phase, like its wave, are settings of the node, not controls:
+  they take no lane and no modulator. A lane or a modulator on its rate speeds it up or
+  slows it down by that many cycles in each length, alike in beats and in time, so a
+  lane holds across a switch between them: one held at 2 doubles a dotted half beat's
+  speed, or 350 ms's. `mod length` and `mod phase` are refused for a follower or a
+  controller, which have neither: `error: mod: Keys pan.mod2 is a follower, which has
+  no length`.
 - **`mod attack <track> <control> <modulator> <milliseconds>`** and **`mod release ...`**
   set a follower's attack and release, from 0 to 10000 milliseconds, 0 taking the
   envelope to each sample at once: `mod attack Keys volume 1 2` replies `Keys
@@ -972,13 +1009,16 @@ mute: off, lane none, modulators none
   a wave takes none, and `controls` and `view` print them with the follower.
 - Each command is one step of undo, refuses what it cannot do and changes nothing then,
   and is no step of undo when it changes nothing, as a wave the LFO already has or a
-  time the follower already holds. While playing, a depth, a rate, a wave, an attack and
-  a release are value changes and build no Engine; adding or
+  time the follower already holds. While playing, a depth, a rate, a wave, a length, a
+  phase, an attack and a release are value changes and build no Engine; adding or
   removing a modulator is a structural edit, and the next Engine carries the running
   nodes over, the new modulator starting from the timer's place anchor
   ([Editing while playing](#editing-while-playing)).
-- **Saved and not.** A modulator's wiring, depth, rate, wave, attack and release are
-  saved; what it writes never is. Modulators are found by node types and wires, so a
+- **Saved and not.** A modulator's wiring, depth, rate, wave, length, phase, attack and
+  release are saved; what it writes never is. An LFO one beat long at phase 0 saves
+  the bytes it saved before it had a length, so a project saved before opens with each
+  LFO one beat long, its rate then in cycles a beat and now in cycles a length of one
+  beat, and bounces the bytes it did (`tests/fixtures/before-lfo-length/`). Modulators are found by node types and wires, so a
   project with every annotation stripped finds them and bounces the same bytes.
 
 ## Save, Open and linked files
@@ -1156,8 +1196,9 @@ track with its id, number, name, instrument description, volume, pan, mute and s
 its [controls](#controls), each with its name, units, hand-set value and range (the
 values a hand may set it to) and its [lane](#lanes), if any: whether a hand overrides it, its floor and its points, each with
 its number, beat, value, shape and tension; and its [modulators](#modulators), each with
-its number, kind, settings (an LFO's wave, a follower's attack and release, the
-controller a controller modulation follows) and the names of its own controls, which
+its number, kind, settings (an LFO's wave, its length's unit, amount and word and its
+phase, a follower's attack and release, the controller a controller modulation
+follows) and the names of its own controls, which
 follow it among the track's controls; and
 below it each clip with its id, number, name and window: its start, length and offset in
 beats, its notes, each with its number, start in the content's beats, length, key,
@@ -1203,9 +1244,9 @@ track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volum
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
   control name "volume" units "dB" value 0 low -inf high 6
   control name "pan" units "" value 0 low -1 high 1
-    modulator number 1 kind lfo wave square depth "pan.mod1.depth" rate "pan.mod1.rate"
+    modulator number 1 kind lfo wave square depth "pan.mod1.depth" rate "pan.mod1.rate" length "1/2." unit beats amount 0.75 phase 270
   control name "pan.mod1.depth" units "" value 0.5 low -3.4028234663852886e+38 high 3.4028234663852886e+38
-  control name "pan.mod1.rate" units "per beat" value 0.25 low 0.015625 high 16
+  control name "pan.mod1.rate" units "per length" value 1 low 0.015625 high 16
   control name "mute" units "flag" value off low off high on
   ...
   clip #164 number 1 name "chorus" start 18 length 6 offset 0 others 0
@@ -1229,7 +1270,9 @@ the value a point at `-inf` counts as inside a ramp; the lane's points follow it
 number, each indented by six spaces, a flag's value as `on` or `off`. A control's
 modulators follow its lane, by number, each indented by four spaces: `kind lfo wave
 square`, `kind follower attack 10 release 150` (milliseconds) or `kind controller
-controller cc64`, then `depth` and an LFO's `rate`, the names of its own controls. A clip's
+controller cc64`, then `depth` and an LFO's `rate`, the names of its own controls, and
+an LFO's `length`, the word `mod length` takes, its `unit`, `beats` or `ms`, its
+`amount` in that unit and its `phase` in degrees. A clip's
 notes follow its line, by number, each indented by four spaces, and then its controller
 messages, in `controllers`' order, as `controller` records:
 `    controller name cc64 number 1 beat 0 value 127 channel 1`. Each record is
@@ -1446,11 +1489,12 @@ undid track add Pad sounds/pad.sf2
   so adding one changes no sample. A lane's points edited, or its override switched,
   are set between two blocks and build no Engine; the lane works its value out again
   at its next block, from the anchor it follows.
-- **Modulators.** `set` on a depth or a rate, `mod wave`, `mod attack` and `mod release`
-  are value changes, taken at the next block. `mod add` and `mod remove` are
-  structural edits; a new modulator starts following at the timer's place anchor, an
-  LFO at the beat there times its rate and a follower at rest, and steps on a grid
-  counted from that anchor.
+- **Modulators.** `set` on a depth or a rate, `mod wave`, `mod length`, `mod phase`,
+  `mod attack` and `mod release` are value changes, taken at the next block. `mod add`
+  and `mod remove` are structural edits; a new modulator starts following at the
+  timer's place anchor, an LFO at the beat there, or in milliseconds the time the
+  followers already running count, times its rate over its length, and a follower at
+  rest, and steps on a grid counted from that anchor.
 - **The tempo lane.** Its points edited, its override switched, or the lane added or
   removed, are set between two blocks and build no Engine; the loop node finds the tempo
   again at its next block, sending a tempo anchor at the beat heard where the tempo
@@ -1875,7 +1919,16 @@ edit none.
 follower: a new one changing no sample; an LFO heard on the frames its phase works out
 to; a follower hearing the instrument before the strip; modulators and lanes on depths
 and rates; every pass of a loop alike; attack and release; `mod remove`; refusals, undo,
-save and reopen; and edits while playing.
+save and reopen; and edits while playing. For an LFO's length and phase (ticket 21) it
+covers `mod length` with every length of the list and milliseconds, and `mod phase`,
+as `controls` and `view` print them; their refusals and undo; a square on the mute
+heard on the grid frames the test works out, in beats through a tempo lane and in
+milliseconds unmoved by it; Play at a later bar, a seek and every pass of a loop
+swaying as the bounce sways there; the same bytes at every block size, over a tempo
+lane, after save and reopen and with every annotation stripped; a lane on the rate
+holding across a switch to milliseconds; both as value changes while playing; and the
+project saved before ticket 21, which opens, bounces the bytes it did and saves them
+again.
 `daw_instrument_controls_tests` (`tests/test_daw_instrument_controls.cpp`) covers the
 instrument's controls: each of the seven carrying its controller; the pedal holding
 notes; a clip's controller heard as the same value set by hand and as a lane on the

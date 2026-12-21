@@ -1,6 +1,8 @@
 #include "Modulators.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -37,8 +39,29 @@ const T& nodeAs(const Graph& graph, NodeId node) {
   return static_cast<const T&>(graph.node(node));
 }
 
-const ControlKind kRate{"rate", "per beat", LfoNode::kSlowest, LfoNode::kFastest, 1.0,
-                        false, UnitNode::None, nullptr};
+const ControlKind kRate{"rate", "per length", LfoNode::kSlowest, LfoNode::kFastest,
+                        1.0, false, UnitNode::None, nullptr};
+
+// A musician's lengths in beats as `mod length` spells them: each of eight
+// straight, then dotted, half as long again, and triplet, two thirds as long.
+struct ListedLength {
+  std::string word;
+  double beats;
+};
+const std::vector<ListedLength>& listedLengths() {
+  static const std::vector<ListedLength> lengths = [] {
+    std::vector<ListedLength> made;
+    for (const auto& [beats, word] : std::array<std::pair<double, const char*>, 8>{{
+             {0.125, "1/8"}, {0.25, "1/4"}, {0.5, "1/2"}, {1.0, "1"},
+             {2.0, "2"}, {4.0, "4"}, {8.0, "8"}, {16.0, "16"}}}) {
+      made.push_back({word, beats});
+      made.push_back({std::string(word) + '.', beats * 1.5});
+      made.push_back({std::string(word) + 't', beats * 2.0 / 3.0});
+    }
+    return made;
+  }();
+  return lengths;
+}
 
 // A depth row for every units a control may have: each row of the table's
 // (a flag's as a plain number) and the rate's. Made once; never changed.
@@ -158,6 +181,41 @@ const Modulator& numbered(const Workspace& project, NodeId track, const Control&
   return modulators[number - 1];
 }
 
+// The LFO numbered so among the control's modulators, refusing any other
+// kind as having no `what`.
+const Modulator& lfoNumbered(const Workspace& project, NodeId track,
+                             const Control& control,
+                             const std::vector<Modulator>& modulators,
+                             std::size_t number, const char* what) {
+  const auto& modulator = numbered(project, track, control, modulators, number);
+  if (modulator.kind != ModulatorKind::Lfo)
+    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
+                                modulatorName(control, number) + " is a " +
+                                modulatorKindName(modulator.kind) + ", which has no " +
+                                what);
+  return modulator;
+}
+
+// Sets one setting of the control's LFO numbered so, `what`, held in the
+// modulator's `held` and set on the node by `set`: a value change, through
+// the workspace's edit calls, and nothing when it holds the value already.
+template <class T, class Setter>
+bool setLfoSetting(Workspace& project, NodeId track, const Control& control,
+                   std::size_t number, const char* what, T Modulator::*held, T value,
+                   Setter set) {
+  const auto modulators = modulatorsOf(project, control);
+  const auto& modulator = lfoNumbered(project, track, control, modulators, number, what);
+  if (modulator.*held == value) return false;
+  const auto step = [set](T to) {
+    return [set, to](Graph& graph, NodeId node) {
+      (static_cast<LfoNode&>(graph.node(node)).*set)(to);
+    };
+  };
+  project.changeSetting(control.input.path, modulator.node, step(value),
+                        step(modulator.*held));
+  return true;
+}
+
 } // namespace
 
 std::string modulatorName(const Control& control, std::size_t number) {
@@ -220,7 +278,10 @@ std::vector<Modulator> modulatorsOf(const Workspace& project, const Control& con
     modulator.node = wire->srcNode;
     modulator.sumInput = sum.in(i);
     if (*kind == ModulatorKind::Lfo) {
-      modulator.wave = nodeAs<LfoNode>(graph, wire->srcNode).wave();
+      const auto& lfo = nodeAs<LfoNode>(graph, wire->srcNode);
+      modulator.wave = lfo.wave();
+      modulator.length = lfo.length();
+      modulator.phase = lfo.phase();
     } else if (*kind == ModulatorKind::Controller) {
       const auto from = controllerWireInto(graph, wire->srcNode);
       modulator.controller =
@@ -466,22 +527,50 @@ void removeModulators(Workspace& project, NodeId track, const Control& control,
 
 bool setWave(Workspace& project, NodeId track, const Control& control,
              std::size_t number, LfoNode::Wave wave) {
-  const auto modulators = modulatorsOf(project, control);
-  const auto& modulator = numbered(project, track, control, modulators, number);
-  if (modulator.kind != ModulatorKind::Lfo)
-    throw std::invalid_argument("mod: " + nameOf(project, {}, track) + ' ' +
-                                modulatorName(control, number) + " is a " +
-                                modulatorKindName(modulator.kind) +
-                                ", which has no wave");
-  if (modulator.wave == wave) return false;
-  const auto step = [](LfoNode::Wave to) {
-    return [to](Graph& graph, NodeId node) {
-      static_cast<LfoNode&>(graph.node(node)).setWave(to);
-    };
-  };
-  project.changeSetting(control.input.path, modulator.node, step(wave),
-                        step(modulator.wave));
-  return true;
+  return setLfoSetting(project, track, control, number, "wave", &Modulator::wave, wave,
+                       &LfoNode::setWave);
+}
+
+std::optional<LfoNode::Length> lfoLengthNamed(std::string_view word) {
+  for (const auto& listed : listedLengths())
+    if (word == listed.word) return LfoNode::Length::beats(listed.beats);
+  if (!word.ends_with("ms")) return std::nullopt;
+  const auto milliseconds = plainDecimal(word.substr(0, word.size() - 2));
+  if (!milliseconds) return std::nullopt;
+  const auto length = LfoNode::Length::milliseconds(*milliseconds);
+  if (!LfoNode::validLength(length)) return std::nullopt;
+  return length;
+}
+
+std::string lfoLengthWord(const LfoNode::Length& length) {
+  if (length.unit == LfoNode::Length::Unit::Milliseconds)
+    return formatNumber(length.amount) + "ms";
+  for (const auto& listed : listedLengths())
+    if (listed.beats == length.amount) return listed.word;
+  return formatNumber(length.amount);
+}
+
+std::string lfoLengthText(const LfoNode::Length& length) {
+  if (length.unit == LfoNode::Length::Unit::Milliseconds)
+    return formatNumber(length.amount) + " ms";
+  return lfoLengthWord(length) + (length.amount > 1.0 ? " beats" : " beat");
+}
+
+bool setLfoLength(Workspace& project, NodeId track, const Control& control,
+                  std::size_t number, const LfoNode::Length& length) {
+  if (!LfoNode::validLength(length))
+    throw std::invalid_argument("mod: " + std::string(kLfoLengths) + ": " +
+                                lfoLengthWord(length));
+  return setLfoSetting(project, track, control, number, "length", &Modulator::length,
+                       length, &LfoNode::setLength);
+}
+
+bool setLfoPhase(Workspace& project, NodeId track, const Control& control,
+                 std::size_t number, double degrees) {
+  if (!LfoNode::validPhase(degrees))
+    throw std::invalid_argument("mod: a phase is from 0 to 360 degrees");
+  return setLfoSetting(project, track, control, number, "phase", &Modulator::phase,
+                       degrees, &LfoNode::setPhase);
 }
 
 const char* followerTimeName(FollowerTime time) {

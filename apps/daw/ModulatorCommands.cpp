@@ -30,6 +30,14 @@ Control controlFor(const Workspace& project, NodeId track, const std::string& na
   return std::move(*control);
 }
 
+// The modulator number a command names, or a refusal.
+std::size_t modulatorNumber(const std::string& word) {
+  const auto number = wholeNumber<std::size_t>(word);
+  if (!number)
+    throw std::invalid_argument("mod: a modulator is a number such as 2: " + word);
+  return *number;
+}
+
 // Modulator numbers as `controls` counts them: "3", "1,4" or "2-5", and any
 // mix of them, "1,3-5". Each must name one of the control's `count`
 // modulators, once.
@@ -118,16 +126,44 @@ std::string modWave(Workspace& project, const std::vector<std::string>& words,
   const auto track = findTrack(words[2]);
   const auto control = controlFor(project, track, words[3]);
   const auto name = nameOf(project, {}, track);
-  const auto number = wholeNumber<std::size_t>(words[4]);
-  if (!number)
-    throw std::invalid_argument("mod: a modulator is a number such as 2: " + words[4]);
+  const auto number = modulatorNumber(words[4]);
   const auto wave = LfoNode::waveNamed(words[5]);
   if (!wave)
     throw std::invalid_argument(
         "mod: a wave is sine, triangle, square, rising-saw or falling-saw: " + words[5]);
-  setWave(project, track, control, *number, *wave);
-  return name + ' ' + modulatorName(control, *number) + " wave " +
+  setWave(project, track, control, number, *wave);
+  return name + ' ' + modulatorName(control, number) + " wave " +
          LfoNode::nameOf(*wave) + '\n';
+}
+
+std::string modLength(Workspace& project, const std::vector<std::string>& words,
+                      const TrackFinder& findTrack) {
+  expect(words, 6, kModLengthUsage);
+  const auto track = findTrack(words[2]);
+  const auto control = controlFor(project, track, words[3]);
+  const auto name = nameOf(project, {}, track);
+  const auto number = modulatorNumber(words[4]);
+  const auto length = lfoLengthNamed(words[5]);
+  if (!length)
+    throw std::invalid_argument(std::string("mod: ") + kLfoLengths + ": " + words[5]);
+  setLfoLength(project, track, control, number, *length);
+  return name + ' ' + modulatorName(control, number) + " length " +
+         lfoLengthText(*length) + '\n';
+}
+
+std::string modPhase(Workspace& project, const std::vector<std::string>& words,
+                     const TrackFinder& findTrack) {
+  expect(words, 6, kModPhaseUsage);
+  const auto track = findTrack(words[2]);
+  const auto control = controlFor(project, track, words[3]);
+  const auto name = nameOf(project, {}, track);
+  const auto number = modulatorNumber(words[4]);
+  const auto degrees = plainDecimal(words[5]);
+  if (!degrees || !LfoNode::validPhase(*degrees))
+    throw std::invalid_argument("mod: a phase is from 0 to 360 degrees: " + words[5]);
+  setLfoPhase(project, track, control, number, *degrees);
+  return name + ' ' + modulatorName(control, number) + " phase " +
+         formatNumber(*degrees) + " degrees\n";
 }
 
 // `mod attack` and `mod release`: a follower's time in milliseconds.
@@ -137,26 +173,16 @@ std::string modTime(Workspace& project, const std::vector<std::string>& words,
   const auto track = findTrack(words[2]);
   const auto control = controlFor(project, track, words[3]);
   const auto name = nameOf(project, {}, track);
-  const auto number = wholeNumber<std::size_t>(words[4]);
-  if (!number)
-    throw std::invalid_argument("mod: a modulator is a number such as 2: " + words[4]);
+  const auto number = modulatorNumber(words[4]);
   const std::string what = followerTimeName(time);
-  // A plain decimal and nothing else: digits first and no exponent, so no
-  // "nan", "inf", "+1" or "1e3", and none too large for a double.
-  const auto& text = words[5];
-  double milliseconds = 0;
-  const auto end = text.data() + text.size();
-  const auto read =
-      std::from_chars(text.data(), end, milliseconds, std::chars_format::fixed);
-  const bool isNumber = !text.empty() && text[0] >= '0' && text[0] <= '9' &&
-                        read.ec == std::errc{} && read.ptr == end;
-  if (!isNumber || !EnvelopeFollowerNode::validTime(milliseconds))
+  const auto milliseconds = plainDecimal(words[5]);
+  if (!milliseconds || !EnvelopeFollowerNode::validTime(*milliseconds))
     throw std::invalid_argument("mod: " + what + " is from 0 to " +
                                 formatNumber(EnvelopeFollowerNode::kLongest) +
-                                " ms: " + text);
-  setFollowerTime(project, track, control, *number, time, milliseconds);
-  return name + ' ' + modulatorName(control, *number) + ' ' + what + ' ' +
-         formatNumber(milliseconds) + " ms\n";
+                                " ms: " + words[5]);
+  setFollowerTime(project, track, control, number, time, *milliseconds);
+  return name + ' ' + modulatorName(control, number) + ' ' + what + ' ' +
+         formatNumber(*milliseconds) + " ms\n";
 }
 
 } // namespace
@@ -167,6 +193,8 @@ std::string modCommand(Workspace& project, const std::vector<std::string>& words
   if (sub == "add") return modAdd(project, words, findTrack);
   if (sub == "remove") return modRemove(project, words, findTrack);
   if (sub == "wave") return modWave(project, words, findTrack);
+  if (sub == "length") return modLength(project, words, findTrack);
+  if (sub == "phase") return modPhase(project, words, findTrack);
   if (sub == "attack") return modTime(project, words, findTrack, FollowerTime::Attack);
   if (sub == "release") return modTime(project, words, findTrack, FollowerTime::Release);
   throw std::invalid_argument(std::string("usage: ") + kModUsage);

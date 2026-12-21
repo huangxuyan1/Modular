@@ -22,6 +22,12 @@ std::string projectWord(double value);
 
 // The text without the spaces around it.
 std::string trimmed(const std::string& text);
+// The text with its letters A to Z in lower case.
+std::string lowerCase(std::string text);
+// What was typed without `unit` at its end, in letters of either case, nor the spaces
+// before it: "-6" for "-6 dB" or "-6db". Without the unit, with no unit to drop, or
+// with nothing but the unit, it is as typed.
+std::string withoutUnit(const std::string& typed, const std::string& unit);
 // The number a word is, when the whole word is one. "-inf", a volume's silence, is
 // one; no other infinity is.
 std::optional<double> numberIn(const std::string& word);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
@@ -327,8 +328,8 @@ TEST_CASE("the controller each instrument control is built with has no row; what
                              "instrument.pitch-bend.mod1.depth.mod1"});
 }
 
-TEST_CASE("a modulator's row lies under its control's lane, or under the track, and the "
-          "rows after it move down") {
+TEST_CASE("a modulator's row lies under its control's row, which a control with an LFO "
+          "has without a lane, and the rows after it move down") {
   ViewData data;
   TrackView first;
   first.id = 4;
@@ -350,21 +351,23 @@ TEST_CASE("a modulator's row lies under its control's lane, or under the track, 
   const float short_ = view.frame.modulatorHeight;
   REQUIRE(short_ > 0);
   CHECK(short_ < tall);
-  // Under Bass: the volume's lane, pan's LFO, the mute's lane, then its two
-  // modulators; then the second track.
+  // Under Bass: the volume's lane, the pan's row, which its LFO gives it, and the
+  // LFO's own, the mute's lane, then its two modulators; then the second track.
   const float top = daw_gui::rowArea(view, 0).y;
   CHECK(daw_gui::laneRowArea(view, 0, 0).y == doctest::Approx(top + tall));
+  CHECK(daw_gui::laneRowArea(view, 0, 1).y == doctest::Approx(top + 2 * tall));
+  CHECK(daw_gui::laneRowArea(view, 0, 1).height == doctest::Approx(tall));
   const auto lfo = daw_gui::modulatorRowArea(view, 0, 0);
-  CHECK(lfo.y == doctest::Approx(top + 2 * tall));
+  CHECK(lfo.y == doctest::Approx(top + 3 * tall));
   CHECK(lfo.height == doctest::Approx(short_));
   CHECK(lfo.x == view.frame.lanes.x);
   CHECK(lfo.width == view.frame.lanes.width);
-  CHECK(daw_gui::laneRowArea(view, 0, 1).y == doctest::Approx(top + 2 * tall + short_));
+  CHECK(daw_gui::laneRowArea(view, 0, 2).y == doctest::Approx(top + 3 * tall + short_));
   CHECK(daw_gui::modulatorRowArea(view, 0, 1).y ==
-        doctest::Approx(top + 3 * tall + short_));
+        doctest::Approx(top + 4 * tall + short_));
   CHECK(daw_gui::modulatorRowArea(view, 0, 2).y ==
-        doctest::Approx(top + 3 * tall + 2 * short_));
-  CHECK(daw_gui::rowArea(view, 1).y == doctest::Approx(top + 3 * tall + 3 * short_));
+        doctest::Approx(top + 4 * tall + 2 * short_));
+  CHECK(daw_gui::rowArea(view, 1).y == doctest::Approx(top + 4 * tall + 3 * short_));
 
   // What lies under the pointer in a modulator's row, beside the headers and in
   // them: the modulator, as its track's row.
@@ -378,12 +381,15 @@ TEST_CASE("a modulator's row lies under its control's lane, or under the track, 
     CHECK(hit.modulatorRow == 2);
   }
   CHECK(daw_gui::rowAt(view, middle(second_)) == 0);
-  // The mute's lane between them is still a lane, and the second track a track.
-  const auto laneHit = daw_gui::hitTest(view, data, view.frame.lanes.x + 50,
-                                        middle(daw_gui::laneRowArea(view, 0, 1)));
-  CHECK(laneHit.kind == daw_gui::Hit::Kind::Automation);
-  CHECK(laneHit.control == 2);
-  CHECK(laneHit.laneRow == 1);
+  // The pan's row and the mute's lane between them are a control's rows, and the
+  // second track a track.
+  for (const std::size_t row : {std::size_t{1}, std::size_t{2}}) {
+    const auto laneHit = daw_gui::hitTest(view, data, view.frame.lanes.x + 50,
+                                          middle(daw_gui::laneRowArea(view, 0, row)));
+    CHECK(laneHit.kind == daw_gui::Hit::Kind::Automation);
+    CHECK(laneHit.control == row);
+    CHECK(laneHit.laneRow == row);
+  }
   const auto trackHit = daw_gui::hitTest(view, data, view.frame.lanes.x + 50,
                                          middle(daw_gui::rowArea(view, 1)));
   CHECK(trackHit.kind == daw_gui::Hit::Kind::Lane);
@@ -399,12 +405,12 @@ TEST_CASE("a modulator's row lies under its control's lane, or under the track, 
   // them and the row after them.
   daw_gui::scrollRows(view, 1e6f, 3);
   CHECK(view.rowScroll ==
-        doctest::Approx(std::max(0.0f, 5 * tall + 3 * short_ - view.frame.lanes.height)));
+        doctest::Approx(std::max(0.0f, 6 * tall + 3 * short_ - view.frame.lanes.height)));
   view.frame.lanes.height = 100;
   daw_gui::scrollRows(view, 1e6f, 3);
-  CHECK(view.rowScroll == doctest::Approx(5 * tall + 3 * short_ - 100));
+  CHECK(view.rowScroll == doctest::Approx(6 * tall + 3 * short_ - 100));
   CHECK(daw_gui::rowArea(view, 1).y ==
-        doctest::Approx(view.frame.lanes.y - view.rowScroll + 3 * tall + 3 * short_));
+        doctest::Approx(view.frame.lanes.y - view.rowScroll + 4 * tall + 3 * short_));
 }
 
 TEST_CASE("a control shows its lane's value at the playhead while the lane plays, its "
@@ -685,7 +691,54 @@ TEST_CASE("a slider's drag is one gesture: its lines share one key, the value le
   CHECK(drag.holds(depthOf));
 }
 
-TEST_CASE("a slider nobody drags reads the value the project holds, not its own steps") {
+TEST_CASE("a slider reads its value to the decimals its drag sends, not rounded to its "
+          "steps") {
+  using daw_gui::sliderReading;
+  // A pan's depth by hundredths, a volume's by tenths of a decibel: a lane's value at
+  // the playhead reads no finer, nor does a float the project holds.
+  auto scale = daw_gui::depthScale(pan(), depth("pan.mod1.depth", 0));
+  CHECK(sliderReading(scale, 0.123456) == "0.12");
+  CHECK(sliderReading(scale, 1.2000004f) == "1.2");
+  CHECK(sliderReading(scale, -0.75) == "-0.75");
+  CHECK(sliderReading(scale, -0.001) == "0");
+  scale = daw_gui::depthScale(volume(), depth("volume.mod1.depth", 0, "dB"));
+  CHECK(sliderReading(scale, -4.73958) == "-4.7");
+  CHECK(sliderReading(scale, -6.04f) == "-6");
+  CHECK(sliderReading(scale, 12.36) == "12.4");
+  // A depth on a control 0 to 127 in whole numbers; on a pitch bend, whose slider steps
+  // by 100, whole numbers too, so 8192 is 8192.
+  scale = daw_gui::depthScale(control("instrument.mod-wheel", "", 0, 127),
+                              depth("instrument.mod-wheel.mod1.depth", 127));
+  CHECK(sliderReading(scale, 63.7) == "64");
+  scale = daw_gui::depthScale(control("instrument.pitch-bend", "", -8192, 8191),
+                              depth("instrument.pitch-bend.mod1.depth", 8192));
+  CHECK(scale.step == 100);
+  CHECK(sliderReading(scale, 8192) == "8192");
+  CHECK(sliderReading(scale, 8190.4) == "8190");
+  // A rate and a follower's time to three significant figures, a whole number whole,
+  // and the ends as they are.
+  scale = daw_gui::rateScale(control("pan.mod1.rate", "per length", 1.0 / 64, 16, 1));
+  CHECK(sliderReading(scale, 1.0 / 64) == "0.015625");
+  CHECK(sliderReading(scale, 0.333333) == "0.333");
+  CHECK(sliderReading(scale, 1.23456) == "1.23");
+  CHECK(sliderReading(scale, 16) == "16");
+  scale = daw_gui::timeScale();
+  CHECK(sliderReading(scale, 12.345) == "12.3");
+  CHECK(sliderReading(scale, 1234.4) == "1234");
+  CHECK(sliderReading(scale, 0.5) == "0.5");
+
+  // What a drag sends reads as it is written in its line.
+  for (const auto& made : {daw_gui::depthScale(pan(), depth("pan.mod1.depth", 0)),
+                           daw_gui::depthScale(volume(),
+                                               depth("volume.mod1.depth", 0, "dB")),
+                           daw_gui::timeScale()})
+    for (double value = made.low; value <= made.high;
+         value += (made.high - made.low) / 97)
+      CHECK(sliderReading(made, daw_gui::sliderValue(made, value)) ==
+            daw_gui::sliderWord(made, value));
+}
+
+TEST_CASE("a slider's field opens with the value the project holds, not its own steps") {
   // Off a slider's step: the pitch bend's controller depth, whose slider steps
   // by 100, and a depth typed between two tenths of a decibel, held as a float.
   CHECK(daw_gui::projectWord(8192) == "8192");
@@ -786,4 +839,197 @@ TEST_CASE("a modulator's kind as its row names it") {
   CHECK(daw_gui::modulatorKindLabel(modulator(1, "controller", "pan", "cc74")) == "cc74");
   CHECK(daw_gui::waveLabel("rising-saw") == "Rising saw");
   CHECK(daw_gui::waveLabel("odd") == "odd");
+}
+
+// --- an LFO's length and phase (automation ticket 22) ----------------------------------
+
+TEST_CASE("an LFO's length and phase are set by lines the session takes, and its "
+          "lengths in beats are the session's list, shortest first") {
+  CHECK(daw_gui::modLengthLine({4, "pan", 1}, "1/2.") == "mod length #4 pan 1 1/2.");
+  CHECK(daw_gui::modPhaseLine({4, "pan", 1}, "90") == "mod phase #4 pan 1 90");
+  CHECK(daw_gui::sliderLine({Target::Kind::Length, 4, "pan", 1}, "350ms") ==
+        "mod length #4 pan 1 350ms");
+  CHECK(daw_gui::sliderLine({Target::Kind::Phase, 4, "pan", 1}, "270") ==
+        "mod phase #4 pan 1 270");
+
+  Song song;
+  const daw_gui::ModulatorKey lfo{song.track(), "pan", 1};
+  song.run(daw_gui::modAddLine(song.track(), "pan", "lfo"));
+  const auto& lengths = daw_gui::lfoLengths();
+  CHECK(lengths.size() == 24);
+  double before = 0;
+  for (const auto& listed : lengths) {
+    CAPTURE(listed.word);
+    CHECK(listed.value > before);
+    before = listed.value;
+    song.run(daw_gui::modLengthLine(lfo, listed.word));
+    const ModulatorView shown = song.controlNamed("pan").modulators.at(0);
+    CHECK(shown.lengthUnit == "beats");
+    CHECK(shown.length == listed.value);
+    CHECK(shown.lengthWord == listed.word);
+  }
+  CHECK(std::string(lengths.front().word) == "1/8t");
+  CHECK(std::string(lengths.back().word) == "16.");
+  song.run(daw_gui::modLengthLine(lfo, "352ms"));
+  song.run(daw_gui::modPhaseLine(lfo, "270"));
+  const ModulatorView shown = song.controlNamed("pan").modulators.at(0);
+  CHECK(daw_gui::lengthOf(shown) == daw_gui::LfoLength{true, 352});
+  CHECK(shown.lengthWord == "352ms");
+  CHECK(shown.phase == 270);
+}
+
+TEST_CASE("a length's word names it, in beats from the list or in milliseconds") {
+  using Length = daw_gui::LfoLength;
+  CHECK(daw_gui::lengthNamed("1/2.") == Length{false, 0.75});
+  CHECK(daw_gui::lengthNamed("1") == Length{false, 1});
+  CHECK(daw_gui::lengthNamed("16t") == Length{false, 16 * 2.0 / 3.0});
+  CHECK(daw_gui::lengthNamed("350ms") == Length{true, 350});
+  CHECK(daw_gui::lengthNamed("12.5ms") == Length{true, 12.5});
+  CHECK(daw_gui::lengthNamed("10ms") == Length{true, 10});
+  CHECK(daw_gui::lengthNamed("60000ms") == Length{true, 60000});
+  for (const char* refused :
+       {"1/3", "3", "0.75", "5ms", "70000ms", "ms", "350 ms", "-20ms", "1e3ms", ""})
+    CHECK_MESSAGE(!daw_gui::lengthNamed(refused), refused);
+  CHECK(daw_gui::lengthWord({false, 0.75}) == "1/2.");
+  CHECK(daw_gui::lengthWord({true, 350}) == "350ms");
+  // A length in beats off the list, which only a file written elsewhere holds.
+  CHECK(daw_gui::lengthWord({false, 0.3}) == "0.3");
+}
+
+TEST_CASE("beats or time chosen keeps a length as long at the tempo") {
+  using Length = daw_gui::LfoLength;
+  CHECK(daw_gui::otherUnit({false, 1}, 120) == Length{true, 500});
+  // 351.5625 milliseconds, to three figures as the slider sends them.
+  CHECK(daw_gui::otherUnit({false, 0.75}, 128) == Length{true, 352});
+  CHECK(daw_gui::otherUnit({false, 24}, 30) == Length{true, 48000});
+  CHECK(daw_gui::otherUnit({false, 16}, 1) == Length{true, 60000});
+  CHECK(daw_gui::otherUnit({true, 500}, 120) == Length{false, 1});
+  // 0.7 of a beat: nearer a triplet beat than a dotted half on the slider's
+  // spacing.
+  CHECK(daw_gui::otherUnit({true, 350}, 120) == Length{false, 2.0 / 3.0});
+  CHECK(daw_gui::otherUnit({true, 60000}, 120) == Length{false, 24});
+  CHECK(daw_gui::otherUnit({true, 10}, 60) == Length{false, 0.125 * 2.0 / 3.0});
+}
+
+TEST_CASE("an LFO's length's slider snaps to the listed lengths in beats and runs "
+          "through milliseconds by three figures; its phase's by whole degrees") {
+  const auto beats = daw_gui::lengthScale(false);
+  CHECK(beats.logarithmic);
+  CHECK(beats.low == 0.125 * 2.0 / 3.0);
+  CHECK(beats.high == 24);
+  CHECK(daw_gui::sliderValue(beats, 0.7) == 2.0 / 3.0);
+  CHECK(daw_gui::sliderWord(beats, 0.7) == "1t");
+  CHECK(daw_gui::sentWord(beats, 0.8) == "1/2.");
+  CHECK(daw_gui::sentWord(beats, 100) == "16.");
+  CHECK(daw_gui::sentWord(beats, 0.001) == "1/8t");
+
+  const auto time = daw_gui::lengthScale(true);
+  CHECK(time.logarithmic);
+  CHECK(time.low == 10);
+  CHECK(time.high == 60000);
+  CHECK(daw_gui::sliderValue(time, 351.5625) == 352);
+  CHECK(daw_gui::sliderWord(time, 351.5625) == "352");
+  CHECK(daw_gui::sentWord(time, 351.5625) == "352ms");
+  CHECK(daw_gui::sentWord(time, 12345) == "12300ms");
+  CHECK(daw_gui::sentWord(time, 90000) == "60000ms");
+  CHECK(daw_gui::sentWord(time, 2) == "10ms");
+
+  const auto phase = daw_gui::phaseScale();
+  CHECK_FALSE(phase.logarithmic);
+  CHECK(daw_gui::sentWord(phase, 89.6) == "90");
+  CHECK(daw_gui::sentWord(phase, 360.4) == "360");
+  CHECK(daw_gui::sentWord(phase, -1) == "0");
+
+  // A drag of each is one gesture, its lines the words the session takes.
+  daw_gui::SliderDrag drag;
+  const Target length{Target::Kind::Length, 4, "pan", 1};
+  REQUIRE(drag.press(length, time, 500));
+  drag.move(351.5625);
+  CHECK(drag.take() == "gesture mod-4-1 mod length #4 pan 1 352ms");
+  drag.release();
+  drag.settle();
+  REQUIRE(drag.press(length, beats, 1));
+  drag.move(0.8);
+  CHECK(drag.take() == "gesture mod-4-2 mod length #4 pan 1 1/2.");
+  drag.release();
+  drag.settle();
+  REQUIRE(drag.press({Target::Kind::Phase, 4, "pan", 1}, phase, 0));
+  drag.move(271.2);
+  CHECK(drag.take() == "gesture mod-4-3 mod phase #4 pan 1 271");
+}
+
+TEST_CASE("a line sent is drawn as it will leave the track until the project is read "
+          "after it") {
+  TrackView track;
+  track.id = 4;
+  track.controls = {pan(0), depth("pan.mod1.depth", 0.5), volume(-6)};
+  track.controls[0].modulators = {modulator(1, "lfo", "pan")};
+  track.controls[0].modulators[0].lengthUnit = "beats";
+  track.controls[0].modulators[0].length = 1;
+  track.controls[0].modulators[0].lengthWord = "1";
+  track.controls[1].lane = LaneView{false, -FLT_MAX, {point(1, 0, 0.25)}};
+  track.controls[2].modulators = {modulator(1, "follower", "volume")};
+
+  // A depth set by hand overrides its lane.
+  daw_gui::applyWord(track, {Target::Kind::Control, 4, "pan.mod1.depth"}, "0.75");
+  CHECK(*track.controls[1].value == 0.75);
+  CHECK(track.controls[1].lane->overridden);
+  // An LFO's length in either unit, and its phase.
+  const Target length{Target::Kind::Length, 4, "pan", 1};
+  daw_gui::applyWord(track, length, "350ms");
+  ModulatorView& lfo = track.controls[0].modulators[0];
+  CHECK(lfo.lengthUnit == "ms");
+  CHECK(lfo.length == 350);
+  CHECK(lfo.lengthWord == "350ms");
+  daw_gui::applyWord(track, length, "1/2.");
+  CHECK(lfo.lengthUnit == "beats");
+  CHECK(lfo.length == 0.75);
+  CHECK(lfo.lengthWord == "1/2.");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 1}, "270");
+  CHECK(lfo.phase == 270);
+  // A follower's time.
+  daw_gui::applyWord(track, {Target::Kind::Attack, 4, "volume", 1}, "20");
+  CHECK(track.controls[2].modulators[0].attack == 20);
+
+  // What the session refuses, and what the track does not have, change nothing.
+  const TrackView before = track;
+  daw_gui::applyWord(track, length, "1/3");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 1}, "-5");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 1}, "400");
+  daw_gui::applyWord(track, {Target::Kind::Control, 4, "pan"}, "2");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 4, "pan", 2}, "90");
+  daw_gui::applyWord(track, {Target::Kind::Phase, 7, "pan", 1}, "90");
+  daw_gui::applyWord(track, {Target::Kind::Control, 4, "pan.mod1.depth"}, "0,5");
+  CHECK(track.controls[0].modulators[0].phase == before.controls[0].modulators[0].phase);
+  CHECK(track.controls[0].modulators[0].lengthWord == "1/2.");
+  CHECK(*track.controls[1].value == 0.75);
+  CHECK(*track.controls[0].value == 0);
+  CHECK(daw_gui::modulatorOf(track, {4, "pan", 2}) == nullptr);
+  CHECK(daw_gui::modulatorOf(track, {4, "pan", 1}) == &track.controls[0].modulators[0]);
+
+  // The value a word on a slider's line is.
+  CHECK(daw_gui::wordValue(length, "1/2.") == 0.75);
+  CHECK(daw_gui::wordValue(length, "350ms") == 350);
+  CHECK_FALSE(daw_gui::wordValue(length, "350"));
+  CHECK(daw_gui::wordValue({Target::Kind::Phase, 4, "pan", 1}, "90") == 90);
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Phase, 4, "pan", 1}, "400"));
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Attack, 4, "volume", 1}, "20000"));
+  CHECK_FALSE(daw_gui::wordValue({Target::Kind::Release, 4, "volume", 1}, "1e3"));
+  CHECK(daw_gui::wordValue({Target::Kind::Control, 4, "volume"}, "-inf") ==
+        -std::numeric_limits<double>::infinity());
+}
+
+TEST_CASE("an LFO's row holds its unit, length and phase after its wave, in a line") {
+  const daw_gui::Area row{100, 50, 3000, 28};
+  const auto at = daw_gui::modulatorControls(row, 20);
+  const daw_gui::Area* order[] = {&at.depth, &at.rate,   &at.wave,
+                                  &at.unit,  &at.length, &at.phase};
+  for (std::size_t i = 0; i < std::size(order); ++i) {
+    CHECK(order[i]->y == at.depth.y);
+    CHECK(order[i]->height == 20);
+    CHECK(order[i]->width > 0);
+    if (i > 0) CHECK(order[i]->x > order[i - 1]->x + order[i - 1]->width);
+  }
+  CHECK(at.length.width == at.rate.width);
+  CHECK(at.phase.width == at.rate.width);
 }

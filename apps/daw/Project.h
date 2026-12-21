@@ -7,6 +7,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "Bars.h"
@@ -222,6 +224,19 @@ inline std::optional<double> decimalNumber(const std::string& text) {
   const auto end = text.data() + text.size();
   const auto result = std::from_chars(text.data(), end, value);
   if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  return value;
+}
+
+// A plain decimal number with nothing else in the text: digits first, then
+// perhaps a point and more digits, so no minus, no exponent, no "nan" or
+// "inf", and none too large for a double. A time in milliseconds, a phase in
+// degrees.
+inline std::optional<double> plainDecimal(std::string_view text) {
+  if (text.empty() || text[0] < '0' || text[0] > '9') return std::nullopt;
+  double value = 0;
+  const auto end = text.data() + text.size();
+  const auto read = std::from_chars(text.data(), end, value, std::chars_format::fixed);
+  if (read.ec != std::errc{} || read.ptr != end) return std::nullopt;
   return value;
 }
 

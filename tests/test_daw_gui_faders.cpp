@@ -171,6 +171,24 @@ TEST_CASE("a volume typed with its unit, as a header reads it, goes out as its n
   CHECK(typedWord(Fader::Pan, "0.5 dB") == "0.5 dB");
 }
 
+TEST_CASE("a number typed with the unit it is read in is the number alone") {
+  using daw_gui::withoutUnit;
+  CHECK(withoutUnit("-6 dB", "dB") == "-6");
+  CHECK(withoutUnit("-6dB", "dB") == "-6");
+  CHECK(withoutUnit("-6   DB", "dB") == "-6");
+  CHECK(withoutUnit("-inf db", "dB") == "-inf");
+  CHECK(withoutUnit("20 ms", "ms") == "20");
+  CHECK(withoutUnit("20MS", "ms") == "20");
+  CHECK(withoutUnit("0.5 per length", "per length") == "0.5");
+  CHECK(withoutUnit("0.5 Per Length", "per length") == "0.5");
+  // Another unit, none, and the unit alone are as typed.
+  CHECK(withoutUnit("-6 dB", "ms") == "-6 dB");
+  CHECK(withoutUnit("0.5 dB", "") == "0.5 dB");
+  CHECK(withoutUnit("dB", "dB") == "dB");
+  CHECK(withoutUnit("-6", "dB") == "-6");
+  CHECK(withoutUnit("", "dB").empty());
+}
+
 TEST_CASE("a word typed is a number when the whole of it is one") {
   CHECK(daw_gui::trimmed("  -6.5 ") == "-6.5");
   CHECK(daw_gui::trimmed("   ").empty());
