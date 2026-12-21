@@ -181,6 +181,13 @@ void MixerView::drawHeaders(const ArrangementView& arrangement,
   ImGui::PopID();
 }
 
+void MixerView::drawControls(const TrackView& track, const MixerControls& at,
+                             std::optional<double> playhead) {
+  playhead_ = playhead;
+  pump();
+  controls(console_.view(), track, at, false);
+}
+
 void MixerView::drawPane(std::optional<double> playhead) {
   playhead_ = playhead;
   pump();
