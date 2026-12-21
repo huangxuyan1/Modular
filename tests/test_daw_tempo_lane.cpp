@@ -855,8 +855,9 @@ TEST_CASE("while playing, the tempo lane and its points are value changes: they 
   player.steps(3);
   player.run("lane remove tempo");
   player.steps(3);
-  player.run("stop");
   CHECK(player.session.enginesBuilt() == built);
+  // Stop releases the Engine, and a fresh one runs on (test_daw_playback.cpp).
+  player.run("stop");
 }
 
 // --- projects saved before the tempo lane ---------------------------------------------

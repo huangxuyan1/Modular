@@ -171,7 +171,7 @@ struct Part {
     std::vector<NodeCodec> codecs;
     for (const auto list : {primitiveCodecs(), eventMergeCodecs(), timelineCodecs(),
                             mainOutputCodecs(), mixerCodecs(), valueCodecs(),
-                            modulatorCodecs(), controllerCodecs()})
+                            modulatorCodecs(), controllerCodecs(), liveEventCodecs()})
       codecs.insert(codecs.end(), list.begin(), list.end());
     const auto links = soundFontLinkCodecs(linkedFilesBeside(folder.path / "song.mg"));
     codecs.insert(codecs.end(), links.begin(), links.end());

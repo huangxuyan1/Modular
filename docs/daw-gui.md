@@ -800,10 +800,10 @@ project.
   while no note is selected; a velocity typed, from 1 to 127, is set on every
   selected note.
 - **The keyboard** sends `audition` once for each press, for the clip's track, and
-  shows the key held. The session adds it to what the sound device already plays,
-  stopped or playing, so it is heard at once; only a soundfont track can be
-  auditioned. `audition` changes nothing, so it is no
-  step of undo.
+  shows the key held. The session sends the key into the track's own instrument
+  through the running Engine, stopped or playing, so it is heard at once through the
+  track's strip, whatever instrument the track has ([daw.md](daw.md#notes)).
+  `audition` changes nothing, so it is no step of undo.
 - **Dragging.** As in the arrangement, a press becomes a drag once the pointer has
   moved 4 pixels. While dragging, moved or resized notes are drawn as an outline
   where they are and whole where they would land, a drawn note whole, and a box as

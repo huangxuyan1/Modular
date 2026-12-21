@@ -325,7 +325,9 @@ TEST_CASE("track add makes a supernode with a transport input, a merge, an instr
     CHECK(boundaries(inner, BoundaryDirection::Output).size() == 2);
     const auto& merge = static_cast<const EventMergeNode&>(inner.node(merges[0]));
     CHECK(merge.eventSubtype() == subtype::Midi);
-    CHECK(merge.inputCount() == nodesOf<ClipNode>(inner).size());
+    // An input for each clip, and the first for the live notes
+    // (test_daw_playback.cpp).
+    CHECK(merge.inputCount() == nodesOf<ClipNode>(inner).size() + 1);
 
     // The instrument: a supernode declaring its role, one MIDI input, its seven
     // control inputs and one audio output, around one linked soundfont node
@@ -376,11 +378,12 @@ TEST_CASE("clip import adds one named clip inside the track, transport input to 
       static_cast<const BoundaryNode&>(inner.node(transport)).port();
   const auto merge = nodesOf<EventMergeNode>(inner).at(0);
   const auto& mergeNode = static_cast<const EventMergeNode&>(inner.node(merge));
-  REQUIRE(mergeNode.inputCount() == 2);
+  // The first input is the live notes' (test_daw_playback.cpp).
+  REQUIRE(mergeNode.inputCount() == 3);
   for (std::uint32_t i = 0; i < 2; ++i) {
     const auto& clip = static_cast<const ClipNode&>(inner.node(clips[i]));
     CHECK(wired(inner, transport, transportPort, clips[i], clip.transport()));
-    CHECK(wired(inner, clips[i], clip.midi(), merge, mergeNode.in(i)));
+    CHECK(wired(inner, clips[i], clip.midi(), merge, mergeNode.in(i + 1)));
     CHECK(workspace.annotation({bass}, clips[i], kNoPort, "daw.name") == "riff");
     CHECK(clip.length() == 16.0);
     CHECK(clip.entries().size() == 32);
@@ -412,10 +415,10 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #164 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #168 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "   1. #167 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #171 riff: bar 9:1 at 15.000 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #167 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   song.run("track add Empty " + song.font);
   CHECK(song.run("arrangement").ends_with("3. #15 Empty: soundfont tone.sf2, preset 0:0\n"
                                           "   no clips\n"));
@@ -426,11 +429,11 @@ TEST_CASE("arrangement prints the tempo, each track and each clip with its start
 TEST_CASE("a clip at bar 9 reads 15 seconds at tempo 128 and 30 at tempo 64, and no clip "
           "data changes") {
   Song song;
-  CHECK(song.run("arrangement").find("   2. #168 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #171 riff: bar 9:1 at 15.000 s, 4 bars\n") !=
         std::string::npos);
   const auto before = fingerprint(song.session);
   CHECK(song.run("tempo 64") == "tempo 64\n");
-  CHECK(song.run("arrangement").find("   2. #168 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
+  CHECK(song.run("arrangement").find("   2. #171 riff: bar 9:1 at 30.000 s, 4 bars\n") !=
         std::string::npos);
   CHECK(song.run("tempo 128") == "tempo 128\n");
   CHECK(fingerprint(song.session) == before);
@@ -501,11 +504,11 @@ TEST_CASE("a position is a bar or bar:beat, counted from 1, the beat with a frac
   song.run("clip import Keys " + song.hook + " \"12:4.25\"");
   CHECK(song.run("arrangement").ends_with(
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #168 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
-        "   2. #172 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
-        "   3. #176 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
-        "   4. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
-        "   5. #180 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
+        "   1. #171 hook: bar 1:1 at 0.000 s, 1.5 bars\n"
+        "   2. #175 hook: bar 2:4 at 3.281 s, 1.5 bars\n"
+        "   3. #179 hook: bar 3:1.5 at 3.984 s, 1.5 bars\n"
+        "   4. #167 chorus: bar 5:3 at 8.438 s, 1.5 bars\n"
+        "   5. #183 hook: bar 12:4.25 at 22.148 s, 1.5 bars\n"));
   const auto before = fingerprint(song.session);
   for (const auto* bad :
        {"0", "-1", "2:0", "2:", ":3", "x", "1.5", "2:1:1", "nan"}) {
@@ -772,7 +775,7 @@ std::string saved(Song& song) {
   std::vector<NodeCodec> codecs;
   for (const auto list : {primitiveCodecs(), eventMergeCodecs(), timelineCodecs(),
                           mainOutputCodecs(), mixerCodecs(), valueCodecs(),
-                          modulatorCodecs(), controllerCodecs()})
+                          modulatorCodecs(), controllerCodecs(), liveEventCodecs()})
     codecs.insert(codecs.end(), list.begin(), list.end());
   const auto links = soundFontLinkCodecs(linkedFilesBeside(song.folder.path / "song.mg"));
   codecs.insert(codecs.end(), links.begin(), links.end());
@@ -866,6 +869,10 @@ struct Player {
   void steps(std::size_t count) {
     for (std::size_t i = 0; i < count; ++i) REQUIRE(session.step());
   }
+  // Steps while stopped: the device's thread runs the project on.
+  void stoppedSteps(std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) REQUIRE_FALSE(session.step());
+  }
   // One track on a steady font that releases within a millisecond, playing
   // the MIDI file as one clip at bar 1.
   void song(const std::vector<std::uint8_t>& midi) {
@@ -873,6 +880,19 @@ struct Player {
     run("clip import Steady " + folder.write("song.mid", midi));
   }
 };
+
+// Steps a stopped session until its device closes, `most` steps at most, and
+// returns how many it took: the last, which finds the device closing, makes
+// no block.
+std::size_t stepsUntilClosed(Player& player, std::size_t most = 20) {
+  const auto closed = player.heard->finished;
+  std::size_t steps = 0;
+  while (steps < most && player.heard->finished == closed) {
+    player.session.step();
+    ++steps;
+  }
+  return steps;
+}
 
 // A bounce's rendering of the session's song, one channel.
 std::vector<float> bounced(Session& session, int channel) {
@@ -1039,10 +1059,10 @@ TEST_CASE("clip move changes the clip's start and nothing else") {
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #164 riff: bar 1:1 at 0.000 s, 4 bars\n"
-        "   2. #168 riff: bar 3:2 at 4.219 s, 4 bars\n"
+        "   1. #167 riff: bar 1:1 at 0.000 s, 4 bars\n"
+        "   2. #171 riff: bar 3:2 at 4.219 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #167 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
   CHECK(song.run("clip move Keys chorus 1") == "moved clip chorus on Keys to 1:1\n");
   CHECK(song.run("clip move Keys 1 5:3") == "moved clip chorus on Keys to 5:3\n");
   CHECK(song.run("clip move Bass 2 9") == "moved clip riff on Bass to 9:1\n");
@@ -1061,20 +1081,20 @@ TEST_CASE("clip remove takes the clip node, its wires, its merge input and its "
   CHECK(nodesOf<ClipNode>(inner).size() == 1);
   const auto mergeId = nodesOf<EventMergeNode>(inner).at(0);
   const auto& merge = static_cast<const EventMergeNode&>(inner.node(mergeId));
-  CHECK(merge.inputCount() == 1);
-  // In to the clip, the clip to the merge, the merge to the instrument, and
-  // the strip's twelve from the instrument to the outputs; then the
+  CHECK(merge.inputCount() == 2); // the other is the live notes'
+  // In to the clip, the clip and the live notes to the merge, the merge to the
+  // instrument, and the strip's twelve from the instrument to the outputs; then the
   // instrument's seven controls, each its value source to a select to a sum to
   // the instrument, and a product of its controller and its depth into the
   // sum, and the controller node's two inputs (test_daw_instrument_controls.cpp).
-  CHECK(inner.connections().size() == 15 + 7 * 6 + 2);
+  CHECK(inner.connections().size() == 16 + 7 * 6 + 2);
   CHECK(annotationsOf(song.session).size() == 11); // the transport, 5 a track
   CHECK(song.run("arrangement") ==
         "tempo 128\n"
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #168 riff: bar 9:1 at 15.000 s, 4 bars\n"
+        "   1. #171 riff: bar 9:1 at 15.000 s, 4 bars\n"
         "2. #12 Keys: soundfont tone.sf2, preset 0:0\n"
-        "   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
+        "   1. #167 chorus: bar 5:3 at 8.438 s, 1.5 bars\n");
 
   // It sounds as a song that never had the clip.
   Song without;
@@ -1748,7 +1768,8 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   CHECK(player.run("stop") == "stopped at bar 1:3.708\n");
   // The device stays on: Stop does not close it, nor Play open it again.
   CHECK(player.heard->finished == 0);
-  // Stopped, nothing more is heard.
+  // Stopped, the project runs on and the song does not: nothing rings, so a
+  // block of silence is heard.
   CHECK_FALSE(player.session.step());
   CHECK(player.run("status") == "bar 1:3.708, tempo 120, stopped\n");
   // The position after Stop is where the next Play starts.
@@ -1760,12 +1781,16 @@ TEST_CASE("play, stop and play again sound as the bounce of the same passages") 
   CHECK(player.heard->opened == 1);
 
   const auto left = bounced(player.session, 0), right = bounced(player.session, 1);
-  REQUIRE(player.heard->left.size() == 165000);
+  REQUIRE(player.heard->left.size() == 165500);
   REQUIRE(left.size() > 165000);
   CHECK(sounding(player.heard->left, 100, 12000));
   const auto& heard = *player.heard;
-  CHECK(std::equal(heard.left.begin(), heard.left.end(), left.begin()));
-  CHECK(std::equal(heard.right.begin(), heard.right.end(), right.begin()));
+  for (const auto& [played, song] :
+       {std::pair{&heard.left, &left}, {&heard.right, &right}}) {
+    CHECK(std::equal(played->begin(), played->begin() + 65000, song->begin()));
+    CHECK(silent(*played, 65000, 65500));
+    CHECK(std::equal(played->begin() + 65500, played->end(), song->begin() + 65000));
+  }
 }
 
 TEST_CASE("a seek while playing releases the held note and plays on from the new beat") {
@@ -2073,6 +2098,7 @@ TEST_CASE("stop drops what the device holds, and the next play starts at the bea
           "heard") {
   Player player;
   player.song(notes(8));
+  const auto left = bounced(player.session, 0);
   player.heard->queued = 4;
   CHECK(player.run("play") == "playing from bar 1:1\n");
   // 52 blocks made, four still held: the device plays the 49th, which begins
@@ -2084,22 +2110,23 @@ TEST_CASE("stop drops what the device holds, and the next play starts at the bea
   CHECK(player.heard->dropped == 1);
   CHECK(player.heard->finished == 0);
   CHECK(player.run("device") == "sound device always on, open\n");
+  // Stopped, the device plays a fresh Engine: nothing of the song.
   CHECK_FALSE(player.session.step());
 
   // What the device held is gone: the song to beat 1, and nothing after it.
-  const auto left = bounced(player.session, 0);
   const auto& heard = player.heard->left;
-  REQUIRE(heard.size() == 24000);
-  CHECK(std::equal(heard.begin(), heard.end(), left.begin()));
+  REQUIRE(heard.size() == 24000 + 500);
+  CHECK(std::equal(heard.begin(), heard.begin() + 24000, left.begin()));
+  CHECK(silent(heard, 24000, 24500));
 
   // The next Play starts at the beat heard: the second note, which the device
   // dropped, is heard whole.
   player.heard->queued = 0;
   CHECK(player.run("play") == "playing from bar 1:2\n");
   player.steps(30);
-  REQUIRE(heard.size() == 24000 + 15000);
-  CHECK(std::equal(heard.begin() + 24000, heard.end(), left.begin() + 24000));
-  CHECK(sounding(heard, 24100, 30000));
+  REQUIRE(heard.size() == 24500 + 15000);
+  CHECK(std::equal(heard.begin() + 24500, heard.end(), left.begin() + 24000));
+  CHECK(sounding(heard, 24600, 30500));
 }
 
 TEST_CASE("with the loop on, stop keeps the beat heard on the lap before the wrap") {
@@ -2755,7 +2782,7 @@ TEST_CASE("a value change while playing builds no Engine, and a structural edit 
   player.song(notes(8));
   const auto font = player.folder.quoted("steady.sf2");
   const auto midi = player.folder.quoted("song.mid");
-  CHECK(player.session.enginesBuilt() == 0); // stopped, nothing runs
+  CHECK(player.session.enginesBuilt() == 0); // never played: no Engine yet
   player.run("play");
   player.steps(3);
   auto built = player.session.enginesBuilt();
@@ -2781,8 +2808,26 @@ TEST_CASE("a value change while playing builds no Engine, and a structural edit 
   // A command that fails changes nothing and builds nothing.
   CHECK(player.session.run("clip remove Lead 9") == "error: clip: Lead has no clip 9\n");
   CHECK(player.session.enginesBuilt() == built);
+  // Stop releases the Engine with all the song left sounding, and a fresh one
+  // runs on in the open device, following edits the same way.
   player.run("stop");
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.run("tempo 100");
+  player.stoppedSteps(1);
+  CHECK(player.session.enginesBuilt() == built);
   player.run("track add Third " + font);
+  player.stoppedSteps(1);
+  CHECK(player.session.enginesBuilt() == ++built);
+  // Play goes on with it.
+  player.run("play");
+  player.steps(1);
+  CHECK(player.session.enginesBuilt() == built);
+  player.run("stop");
+  CHECK(player.session.enginesBuilt() == ++built);
+  // bounce halts it, and with the device open another starts at once.
+  player.run("bounce " + player.folder.quoted("song.wav"));
+  CHECK(player.session.enginesBuilt() == ++built);
+  player.run("play");
   CHECK(player.session.enginesBuilt() == built);
 }
 
@@ -3309,10 +3354,10 @@ TEST_CASE("clip split cuts a clip in two that sound as the one, but for a note "
   REQUIRE(bass.clips.size() == 3);
   CHECK(trackLines(song, "1. ") ==
         "1. #7 Bass: soundfont tone.sf2, preset 0:33\n"
-        "   1. #164 riff: bar 1:1 at 0.000 s, 2 bars\n"
+        "   1. #167 riff: bar 1:1 at 0.000 s, 2 bars\n"
         "   2. " + daw::idText(bass.clips[1].id) +
             " riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1\n"
-        "   3. #168 riff: bar 9:1 at 15.000 s, 4 bars\n");
+        "   3. #171 riff: bar 9:1 at 15.000 s, 4 bars\n");
   CHECK(bounced(song, "split.wav") == whole);
   CHECK(reopenedView(song) == song.run("view"));
 
@@ -3673,13 +3718,6 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   line.run("note add Steady line 2 1 60 127");
   const auto before = fingerprint(line.session);
   const auto view = line.run("view");
-  CHECK(line.run("audition Steady 64 127") == "sounded key 64 on Steady\n");
-  CHECK(line.heard->rate == 48000);
-  // Through the device Play uses, which stays on.
-  CHECK(line.heard->opened == 1);
-  CHECK(line.heard->finished == 0);
-  CHECK(fingerprint(line.session) == before);
-  CHECK(line.run("view") == view);
   // It sounds as a song of that one key, a beat long at tempo 120.
   Line key;
   key.run("clip remove Steady line");
@@ -3687,12 +3725,20 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
   key.run("note add Steady key 1 1 64 127");
   const auto expected = bounced(key.session, 0);
   REQUIRE(expected.size() > 24000);
-  // Stopped, the key plays out at once, the device's last block filled out
-  // with silence.
+  CHECK(line.run("audition Steady 64 127") == "sounded key 64 on Steady\n");
+  CHECK(line.heard->rate == 48000);
+  // Through the device Play uses, which stays on.
+  CHECK(line.heard->opened == 1);
+  CHECK(line.heard->finished == 0);
+  CHECK(fingerprint(line.session) == before);
+  CHECK(line.run("view") == view);
+  // Stopped, the device runs the project on, and the key sounds from its next
+  // block through the track's own instrument.
+  line.stoppedSteps((expected.size() + 499) / 500);
   const auto& heard = line.heard->left;
-  REQUIRE(heard.size() == (expected.size() + 499) / 500 * 500);
   CHECK(std::equal(expected.begin(), expected.end(), heard.begin()));
-  CHECK(silent(heard, expected.size(), heard.size()));
+  CHECK(std::all_of(heard.begin() + static_cast<std::ptrdiff_t>(expected.size()),
+                    heard.end(), [](float sample) { return std::abs(sample) < 1e-4f; }));
   // It is no step of undo and drops nothing that could be redone.
   CHECK(line.run("undo") == "undid note add Steady line 2 1 60 127\n");
   line.run("audition Steady 60");
@@ -3727,8 +3773,8 @@ TEST_CASE("audition sounds a key on a track as a one-note bounce, and changes no
         "error: audition: there is no sound device\n");
 }
 
-TEST_CASE("an audition while playing is added to the song at the device, which plays "
-          "the song as before") {
+TEST_CASE("an audition while playing sounds through the track from the next block, and "
+          "the song plays as before") {
   Line line;
   line.run("note add Steady line 2 2 60 127");
   const auto song = bounced(line.session, 0);
@@ -3750,52 +3796,36 @@ TEST_CASE("an audition while playing is added to the song at the device, which p
   REQUIRE(song.size() >= 110000);
   // The song's note, at bar 2, is in what was heard.
   CHECK(sounding(heard, 96100, 108000));
-  // Each sample is the song's, with the key's added from block eleven.
+  // Each sample is the song's, with the key's from block eleven: the two never
+  // sound at once, so the instrument plays each as it plays it alone.
   for (std::size_t i = 0; i < heard.size(); ++i) {
     const float added = i >= 5000 && i - 5000 < alone.size() ? alone[i - 5000] : 0.0f;
+    // The key's release goes on below -80 dBFS, where the bounce cuts it.
+    if (i >= 5000 + alone.size() && song[i] == 0.0f) {
+      REQUIRE_MESSAGE(std::abs(heard[i]) < 1e-4f, "sample " << i);
+      continue;
+    }
     REQUIRE_MESSAGE(heard[i] == song[i] + added, "sample " << i);
   }
   CHECK(sounding(heard, 5100, 20000));
   CHECK(line.heard->opened == 1);
 }
 
-TEST_CASE("a new audition cuts the one still sounding") {
-  Line line;
-  line.run("note add Steady line 2 2 60 127");
-  line.run("play");
-  line.steps(2);
-  line.run("audition Steady 64");
-  line.steps(4);
-  line.run("audition Steady 67");
-  line.steps(220);
-  line.run("stop");
-  Line first, second;
-  for (auto* key : {&first, &second}) key->run("clip remove Steady line");
-  first.run("clip new Steady 1 0.25 key");
-  first.run("note add Steady key 1 1 64 100");
-  second.run("clip new Steady 1 0.25 key");
-  second.run("note add Steady key 1 1 67 100");
-  Line plain;
-  plain.run("note add Steady line 2 2 60 127");
-  const auto song = bounced(plain.session, 0);
-  const auto one = bounced(first.session, 0), two = bounced(second.session, 0);
-  const auto& heard = line.heard->left;
-  for (std::size_t i = 0; i < heard.size(); ++i) {
-    float added = 0.0f;
-    if (i >= 1000 && i < 3000) added = one[i - 1000];
-    if (i >= 3000 && i - 3000 < two.size()) added = two[i - 3000];
-    REQUIRE_MESSAGE(heard[i] == song[i] + added, "sample " << i);
-  }
-}
-
-TEST_CASE("with the device off, an audition opens it and it closes after the key") {
+TEST_CASE("with the device off, an audition opens it and it closes once the key has rung "
+          "out") {
   Line line;
   CHECK(line.run("device always-on off") == "sound device opens at play, closed\n");
   line.run("audition Steady 60");
   CHECK(line.heard->opened == 1);
+  CHECK(line.run("device") == "sound device opens at play, open\n");
+  // Held for 48 blocks, released in the 49th, then a tenth of a second quiet.
+  CHECK(stepsUntilClosed(line, 100) == 60);
   CHECK(line.heard->finished == 1);
   CHECK(line.run("device") == "sound device opens at play, closed\n");
-  CHECK(line.heard->left.size() > 24000);
+  const auto& heard = line.heard->left;
+  REQUIRE(heard.size() == 59 * 500);
+  CHECK(sounding(heard, 100, 24000));
+  CHECK(silent(heard, 24100, heard.size()));
   // While playing, it is the open device's, and Stop closes it as before.
   line.run("play");
   line.steps(2);
@@ -3812,17 +3842,19 @@ TEST_CASE("with the device off, an audition opens it and it closes after the key
   line.steps(1);
   line.run("stop");
   CHECK(line.heard->finished == 3);
+  CHECK(silent(line.heard->left, before, line.heard->left.size()));
 }
 
 TEST_CASE("an audition on a device that does not run yet waits, and does not hang") {
   Line line;
   line.heard->running = false;
   CHECK(line.run("audition Steady 60") == "sounded key 60 on Steady\n");
-  // One block of silence went out; the key waits for the device.
+  // A block of silence goes out; the key waits for the device.
+  line.stoppedSteps(1);
   CHECK(line.heard->left.size() == 500);
   CHECK(silent(line.heard->left, 0, 500));
   line.heard->running = true;
-  line.run("audition Steady 60");
+  line.stoppedSteps(24);
   CHECK(sounding(line.heard->left, 600, 12000));
 }
 

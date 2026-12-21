@@ -22,6 +22,7 @@
 #include "modular/nodes/BasicNodes.h"
 #include "modular/nodes/ControllerNode.h"
 #include "modular/nodes/LineNode.h"
+#include "modular/nodes/LiveEventNode.h"
 #include "modular/nodes/MainOutputNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/MixerNodes.h"
@@ -696,6 +697,29 @@ std::span<const NodeCodec> eventMergeCodecs() {
      [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
        return g.restoreNode<EventMergeNode>(id, ports, setting<std::uint32_t>(content),
            static_cast<std::uint32_t>(ports.inputs.size()));
+     }},
+  };
+  return codecs;
+}
+
+std::span<const NodeCodec> liveEventCodecs() {
+  // SETTINGS is the subtype in decimal. What the node was sent is execution
+  // state: nothing is stored.
+  static const NodeCodec codecs[]{
+    {"modular.live-events/1",
+     [](const Node& n) { return typeid(n) == typeid(LiveEventNode); },
+     [](const Node& n) {
+       const auto& node = static_cast<const LiveEventNode&>(n);
+       const std::array outputs{PortType::event(node.eventSubtype())};
+       requirePorts(node, {}, outputs);
+       return NodeContent{std::to_string(node.eventSubtype()), {}};
+     },
+     [](Graph& g, NodeId id, const NodePorts& ports, const NodeContent& content) {
+       const auto subtypeId = setting<std::uint32_t>(content);
+       if (!ports.inputs.empty() || ports.outputs.size() != 1 ||
+           ports.outputs[0].type != PortType::event(subtypeId))
+         throw std::invalid_argument("open: live events: unexpected ports");
+       return g.restoreNode<LiveEventNode>(id, ports, subtypeId);
      }},
   };
   return codecs;

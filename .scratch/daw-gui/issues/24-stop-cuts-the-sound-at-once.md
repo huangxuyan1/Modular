@@ -14,6 +14,12 @@ saw it.
 
 **Status:** done
 
+**2026-12-21, plugin-hosting ticket 06:** kept. The project's Engine now runs while
+stopped, for the keys, and Stop still drops the device's queue, keeps the playhead where
+it was pressed, and releases the Engine, so no release or tail of the song rings after
+it. A first draft of that ticket played the queue out so tails could ring; the hub held
+to this ticket, the user's by-hand finding.
+
 **Behaviour**
 
 - [x] Stop drops the song's blocks the device still queues, so the sound ends soon

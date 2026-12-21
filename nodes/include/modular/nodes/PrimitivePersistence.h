@@ -65,6 +65,12 @@ std::vector<NodeCodec> soundFontLinkCodecs(LinkedFiles files);
 // soundfont codec's reason: the Windows editor has no presentation for the node.
 std::span<const NodeCodec> eventMergeCodecs();
 
+// The live event node's codec (LiveEventNode.h), modular.live-events/1: its
+// subtype, and its one output through the saved port list. Nothing it was
+// sent is saved. It stays out of primitiveCodecs() for the soundfont codec's
+// reason: the Windows editor has no presentation for the node.
+std::span<const NodeCodec> liveEventCodecs();
+
 // The timeline nodes' codecs (TimelineNodes.h). modular.timer/1 saves the
 // timer's tempo and not its position, which is where the user is;
 // modular.timer/2 saves its time signatures too. A timer in 4/4 alone still

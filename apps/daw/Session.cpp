@@ -889,10 +889,10 @@ std::string labelOf(const std::string& line) {
 
 // --- the timeline: play, stop, seek, status (docs/daw.md, "Play") ---------
 
-// What Play must stop for. new and open replace the project the play loop is
-// running, and bounce runs the same nodes at another rate. Every other
-// command runs while playing, between two blocks (docs/daw.md, "Editing while
-// playing").
+// What Play must stop for. new and open replace the project the Engine is
+// running, and bounce runs the same nodes at another rate: stopped, each halts
+// the Engine first. Every other command runs while the Engine runs, between two
+// blocks (docs/daw.md, "Editing while playing").
 bool stopsFirst(const std::string& command) {
   return command == "new" || command == "open" || command == "bounce";
 }
@@ -961,10 +961,11 @@ Session::Session(Options options)
 
 ViewData Session::view() const {
   auto view = readView(project_, playback_.playing(), pathOf(file_));
+  // The beat the device plays now, behind the beat made by its queue and the
+  // main output's path latency, also while it plays out the song after Stop.
+  if (const auto heard = playback_.heard(); heard && view.transport.position)
+    view.transport.position = *heard;
   if (view.transport.playing) {
-    // The beat the device plays now, behind the beat made by its queue.
-    if (const auto heard = playback_.heard(); heard && view.transport.position)
-      view.transport.position = *heard;
     const auto levels = meters_.read();
     view.transport.level = levels.song;
     for (const auto& meter : levels.tracks)
@@ -985,8 +986,10 @@ std::string Session::run(const std::string& line) {
     reply += problemLines(view());
   said += reply;
   // quit while playing: the sound stops, and the device closes, before the
-  // prompt ends.
+  // prompt ends. Otherwise the Engine runs whenever the device is open, which
+  // it may have done on its own thread since the last command.
   if (quitting_) playback_.close();
+  else playback_.runIfOpen(project_);
   return said;
 }
 
@@ -1028,28 +1031,42 @@ std::string Session::device(const Words& words) {
   return said + '\n';
 }
 
-std::string Session::audition(const Words& words) {
+std::string Session::audition(const Words& words, const std::string& label,
+                              const std::string& mergeKey) {
   expect(words, 3, 4, kAuditionUsage);
   const auto track = findTrack(project_, words[1]);
   const auto key = parseInRange(words[2], 0, 127, "key");
   const auto velocity =
       words.size() == 4 ? parseInRange(words[3], 1, 127, "velocity") : 100;
-  const auto* font = soundFontOf(project_, track);
-  if (!font) throw std::invalid_argument("track: its instrument holds no soundfont node");
   const auto name = nameOf(project_, {}, track);
-  if (!font->ready())
-    throw std::invalid_argument("audition: " + name + ": its soundfont is not loaded");
-  // Rendered here, on the session's thread, which alone reads the project;
-  // the device adds it to what it plays, stopped or playing.
-  const auto rendering =
-      renderKey(*font, instrumentGainOf(project_, track), static_cast<std::uint8_t>(key),
-                static_cast<std::uint8_t>(velocity));
-  std::vector<float> left(rendering.frames), right(rendering.frames);
-  for (std::size_t i = 0; i < rendering.frames; ++i) {
-    left[i] = rendering.interleaved[2 * i];
-    right[i] = rendering.interleaved[2 * i + 1];
+  // The key goes through the running Engine into the track's own instrument,
+  // stopped or playing, between two blocks. The device is opened first, so a
+  // session without one changes nothing.
+  playback_.wake(project_, "audition");
+  if (!liveNotesOf(project_, track)) {
+    // A project saved before tracks had live notes gains them now, on every
+    // track, as this line's step of undo, as strips are gained at the first
+    // mixer command: until then it saves the bytes it was opened with.
+    const auto held = playback_.hold();
+    project_.beginBatch(label, mergeKey);
+    try {
+      ensureLiveNotes(project_);
+      if (!liveNotesOf(project_, track))
+        throw std::invalid_argument("audition: " + name +
+                                    ": the track has no live notes");
+      playback_.follow(project_);
+      project_.commitBatch();
+    } catch (...) {
+      rollBack();
+      playback_.settle(project_);
+      throw;
+    }
+    findMeters();
   }
-  playback_.sound(std::move(left), std::move(right));
+  auto* notes = liveNotesOf(project_, track);
+  const auto held = playback_.hold();
+  auditionKey(*notes, static_cast<std::uint8_t>(key),
+              static_cast<std::uint8_t>(velocity));
   return "sounded key " + std::to_string(key) + " on " + name + '\n';
 }
 
@@ -1082,15 +1099,15 @@ std::string Session::command(const std::string& line) {
       throw std::invalid_argument("stop before editing");
     if (command == "new" || command == "open" || command == "save" || command == "quit")
       return projectCommand(words, armed);
-    // audition changes nothing: no batch, and the play loop is not held
-    // while the key renders.
-    if (command == "audition") return audition(words);
+    // audition changes nothing but in a project saved before live notes: no
+    // batch but for that.
+    if (command == "audition") return audition(words, label, mergeKey);
     const bool walks = command == "undo" || command == "redo";
     // What the command reads and builds apart from the project comes first,
     // so the play loop is held for the change alone.
     const auto edit = walks ? Edit() : planned(project_, words);
-    // From here the play loop stands between two blocks. Stopped, the lock
-    // is free and following does nothing.
+    // From here the play loop stands between two blocks. With no Engine
+    // running, the lock is free and following does nothing.
     const auto held = playback_.hold();
     // Whatever the command does, the play loop gets the meters of the project
     // it leaves before it runs again.
@@ -1224,7 +1241,7 @@ std::string Session::batched(const Words& words) {
   if (command == "stop") return stop(words);
   if (command == "seek") {
     auto reply = seek(project_, words, playback_.playing());
-    if (playback_.playing()) playback_.afterSeek();
+    playback_.afterSeek();
     return reply;
   }
   if (command == "loop") {
@@ -1240,8 +1257,12 @@ std::string Session::batched(const Words& words) {
     return statusView(view());
   }
   if (command == "device") return device(words);
-  if (command == "bounce")
+  if (command == "bounce") {
+    // The Engine runs the nodes the bounce renders: it goes first, and what it
+    // rang with it.
+    if (words.size() == 2) playback_.halt();
     return problemLines(view()) + bounce(project_, words, options_.blockFrames);
+  }
   if (command == "help") return help(words);
   throw std::invalid_argument("unknown command: " + command);
 }

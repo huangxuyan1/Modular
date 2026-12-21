@@ -45,8 +45,8 @@ top level:   transport ─┬─► Bass ─┬─► mix ──► main output
 inside the transport: timer ──► loop node ──► transport out
 
 inside Bass: transport in ─┬─► clip ─┬─► merge ─┬─► instrument ──► strip ──► audio out
-                           └─► clip ─┘          │    ▲ sustain ... pressure
-                                                └─► controller node ──► (their chains)
+                           └─► clip ─┤          │    ▲ sustain ... pressure
+                         live notes ─┘          └─► controller node ──► (their chains)
 
 inside the instrument: MIDI in ──► soundfont node ──► level gain ──► audio out
                 sustain ... pressure ──┘                  ▲
@@ -71,6 +71,17 @@ inside the instrument: MIDI in ──► soundfont node ──► level gain ─
   order is one more than the highest. A new track holds a [mixer strip](#the-mixer)
   between its instrument and its audio output, and its solo flag goes through the
   solo node.
+- **A track's live notes** are a live event node (`LiveEventNode` in
+  [node-io.md](node-io.md)) on an input of the merge, beside its clips (the first in a
+  track made with them, the last in one given them later): what the
+  session sends there between blocks, an [audition](#notes)'s key, reaches the track's
+  own instrument through the running Engine. It saves nothing it was sent, so a project
+  with live notes saves the same bytes whatever was auditioned. `makeTrack` adds it last,
+  so a clip's id is three more than it was before tracks had one. A project saved
+  before them opens without them, plays as it did and saves the bytes it was; its first
+  `audition` gives every track its live notes (`ensureLiveNotes`) as that line's step of
+  undo, as the first mixer command gives a project saved before strips its strips. A
+  track without exactly one MIDI merge is left without, and an audition on it says so.
 - **An instrument** is a supernode inside a track that declares the Instrument role,
   with one MIDI input and one audio output. The instrument is an argument of
   `makeTrack`: a template that builds it in the track's graph and returns its
@@ -210,7 +221,7 @@ A track is named by its id, its name, or the number the views print. A clip is n
 the same way within its track: by its id, its name, or its number in the arrangement.
 An **id** is the node id the graph minted, written with a leading `#`: `#7` is the track
 whose supernode is node 7 at the top level, and a clip's id is its node's id inside its
-track's graph, so `clip move #7 #168 3` names clip 168 of track 7. The views print both.
+track's graph, so `clip move #7 #171 3` names clip 171 of track 7. The views print both.
 An id never shifts when other tracks or clips are added, renamed, moved or removed, and
 it survives save and open; a removed node's id is never minted again, except that an
 undo also takes back the ids its command minted (see [Undo and redo](#undo-and-redo)).
@@ -311,22 +322,27 @@ resized note 3 of riff on Bass
 
 **Audition.** `audition <track> <key> [velocity]` sounds one key on the track's
 instrument, for the piano roll's keyboard, and changes nothing: it is no batch, no step
-of undo and no change, and it runs while playing. The key is rendered apart from the
-project (`Audition.h`): a private project holding a track with the same soundfont,
-shared rather than parsed again, and preset plays one note of the key, held for a beat
-at 120 beats per minute (half a second), and rings out by the bounce's rule. Its
-samples are added to what the sound device plays, from its next block: silence while
-stopped, the song's blocks while playing (see [The sound device](#the-sound-device)).
-The song, and what Play makes of it, is the same with an audition or without. A new
-key cuts the one still sounding, and Stop cuts it with the song. The key is rendered on the session's thread before
-the play loop is held, which it is only to hand the samples over: with a 236 MB
-soundfont, about 8 ms. The key is then heard after what the device has queued: under
-three blocks stopped, so about 40 ms from the command, and Play's queue while playing,
-about 100 ms. Only a
-soundfont instrument can be auditioned, and only one whose file is loaded. It does not
-pass through the track's mixer strip, nor follow the instrument's controls, which are
-at rest. Without a sound device it answers
-`error: audition: there is no sound device`.
+of undo and no change a save would hold, and it runs stopped or playing. The one
+exception is the first audition in a project saved before tracks had
+[live notes](#the-projects-shape), which gives every track its live notes as its own
+step of undo; an `undo` of it while the key is held releases the key. The key goes
+through the project's own Engine (`Audition.h`), which runs whenever the sound device is
+open (see [The sound device](#the-sound-device)): the session sends its note-on, on
+channel 1, into the track's [live notes](#the-projects-shape) between two blocks, and its
+note-off half a second later, a beat at 120 beats per minute. So it is heard as the track
+plays it, through whatever instrument the track has, its controls as they are, and its
+mixer strip: volume, pan and mute. A key on a muted track is not heard. Stopped, the
+first audition opens the device if it is closed and starts the Engine. A new key on a
+track releases the one that track still holds, where the new one begins; keys on other
+tracks go on. A key is held for its half second and rings out as the instrument rings.
+It sounds while commands run, for as long as they allow: an edit elsewhere carries the
+instrument over and the key with it, while removing the track, `track sound`, Stop, or
+`new`, `open` and `bounce`, which release the Engine, end it.
+The key is heard after what the device has queued: under three blocks stopped, so about
+40 ms from the command, and Play's queue while playing, about 100 ms. A bounce hears
+nothing of it. A track without live notes answers
+`error: audition: <track>: the track has no live notes`; without a sound device it
+answers `error: audition: there is no sound device`.
 
 ### Controllers
 
@@ -586,9 +602,8 @@ unchanged; level is a gain node's job.
 - **The fader** still runs from silence to +6 dB, and its 0 dB is the instrument's
   level. Nothing names the level in the views; it is the stage's setting, saved with
   the project.
-- **An audition** plays through a level stage at its track's gain, with the
-  instrument's controls at rest, so a key sounds as the track plays it before any of
-  them is moved.
+- **An audition** plays through the track's own instrument, its level stage
+  included, so a key sounds as the track plays it.
 - **Found by its wires**: the gain node the soundfont node alone feeds, which feeds the
   instrument's audio output, with a value source on its gain input. The rules check
   only the instrument's ports, so the stage breaks none.
@@ -1153,10 +1168,10 @@ daw> tracks
 daw> arrangement
 tempo 128
 1. #7 Bass: soundfont bass.sf2, preset 0:33
-   1. #164 riff: bar 1:1 at 0.000 s, 4 bars
-   2. #168 riff: bar 9:1 at 15.000 s, 4 bars
+   1. #167 riff: bar 1:1 at 0.000 s, 4 bars
+   2. #171 riff: bar 9:1 at 15.000 s, 4 bars
 2. #12 Keys: soundfont keys.sf2, preset 0:0
-   1. #164 chorus: bar 5:3 at 8.438 s, 1.5 bars
+   1. #167 chorus: bar 5:3 at 8.438 s, 1.5 bars
 ```
 
 Each track and clip prints its number, then its id, then its name. A clip's id is
@@ -1181,7 +1196,7 @@ current tempo, to the millisecond, through the [tempo lane](#the-tempo-lane) whi
 plays; its length prints in bars. So a clip at bar 9 reads 15 seconds at tempo
 128 and 30 at tempo 64, with no clip changed. A clip whose window does not begin at the
 start of its content says where it begins, counted in the content from 1:1:
-`2. #172 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this
+`2. #175 riff: bar 3:1 at 3.750 s, 2 bars, content from 3:1`. `daw_tests` holds this
 layout character by character. Bars are read through the
 [time signatures](#time-signatures): a length in bars as the ruler counts them from the
 clip's start, and the content's bars as if the content began at bar 1.
@@ -1236,10 +1251,10 @@ track #7 number 1 name "Bass" instrument "soundfont bass.sf2, preset 0:33" volum
   control name "pan" units "" value 0 low -1 high 1
   control name "mute" units "flag" value off low off high on
   ...
-  clip #164 number 1 name "riff" start 0 length 16 offset 0 others 0
+  clip #167 number 1 name "riff" start 0 length 16 offset 0 others 0
     note number 1 start 0 length 0.5 key 40 velocity 100 channel 1
     note number 2 start 1 length 0.5 key 40 velocity 100 channel 1
-  clip #168 number 2 name "riff" start 32 length 16 offset 0 others 2
+  clip #171 number 2 name "riff" start 32 length 16 offset 0 others 2
     note number 1 start 0 length 1 key 45 velocity 80 channel 1
 track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volume 0 pan 0 mute off solo off
   control name "volume" units "dB" value 0 low -inf high 6
@@ -1249,7 +1264,7 @@ track #12 number 2 name "Keys" instrument "soundfont keys.sf2, preset 0:0" volum
   control name "pan.mod1.rate" units "per length" value 1 low 0.015625 high 16
   control name "mute" units "flag" value off low off high on
   ...
-  clip #164 number 1 name "chorus" start 18 length 6 offset 0 others 0
+  clip #167 number 1 name "chorus" start 18 length 6 offset 0 others 0
 other #15 kind clip name "stray"
 violation text "clip stray: outside any track"
 ```
@@ -1317,13 +1332,17 @@ rendered.
 ## Play
 
 `play` runs the project's own graph, unchanged, in step with the sound card, and gives
-the prompt back at once; the sound runs on the sound device's own thread. Each turn of
-that thread makes one block, the project's Engine run for it while playing or silence
-while stopped, and copies it into a private graph of the app's own: a source node that
-hands on that block, wired into the existing Windows audio output node. That graph's
-Engine waits while the device's queue is full, and so sets the pace. The project graph
-gains no device node, and the private graph is never authored, never saved and holds
-nothing about the project. Play runs at 48,000 Hz in 512-frame blocks.
+the prompt back at once; the sound runs on the sound device's own thread. The project's
+Engine runs whenever the device is open, playing or stopped: it starts at Play, at an
+audition, or after the first command once the device has opened on its own thread, so a
+key auditioned sounds through its track at any time. Stop cuts the song at once and
+starts a fresh Engine (below). Each turn of the device's thread makes one
+block, the Engine run for it, or silence before there is one, and copies it into a
+private graph of the app's own: a source node that hands on that block, wired into the
+existing Windows audio output node. That graph's Engine waits while the device's queue
+is full, and so sets the pace. The project graph gains no device node, and the private
+graph is never authored, never saved and holds nothing about the project. Play runs at
+48,000 Hz in 512-frame blocks.
 
 ```
 daw> play
@@ -1339,17 +1358,23 @@ bar 10:2.375, tempo 140, stopped
 ```
 
 - Play starts from the timer's position, once the device plays what it is given, so the
-  note at the playhead is heard whole. Stop ends the loop at once and sets the timer to
-  the beat heard at the command, where the views last drew the playhead, so it does not
+  note at the playhead is heard whole. Stop ends Play at once and sets the timer to the
+  beat heard at the command, where the views last drew the playhead, so it does not
   move: `stopped at` prints it, and the next `play` continues from there, so nothing the
   device dropped is skipped. The blocks the device still queued are dropped, so the
-  sound ends within about two blocks of the command, about 20 ms on Windows, and
-  silence follows (see [The sound device](#the-sound-device)).
-- While playing, the playhead, in `status` and the views, is the beat the device plays
-  now: the beat the play loop has made, less the blocks the device still queues. With
-  the loop on, the beat heard is the loop node's, not the timer's, and Stop sets the
-  timer to it, also on the lap before a wrap the device has not played yet (see
-  [The transport and the loop](#the-transport-and-the-loop)). A seek while playing
+  sound ends within about two blocks of the command, about 20 ms on Windows, and the
+  project's Engine is released with every voice and tail the song left, so nothing of
+  the song is heard after Stop, as a by-hand try asked (daw-gui ticket 24). A fresh
+  Engine runs on in the device, for the keys (see [The sound device](#the-sound-device)).
+- The playhead, in `status` and the views, is the beat heard: the timeline's beat at the
+  frame the device plays now, which is the frame made less the blocks the device still
+  queues, less the main output's path latency, the delay every path is lined up to when
+  a node on one of them delays (`Engine::pathLatency`), in beats at the tempo played
+  there, so it goes on behind the beat made. With the loop on, the beat heard is the loop
+  node's, not the timer's, and Stop sets the timer to it, also on the lap before a wrap
+  the device has not played yet (see
+  [The transport and the loop](#the-transport-and-the-loop)). Stopped, the playhead is
+  the timer's. A seek while playing
   releases held notes and plays on from the new beat; a tempo change while playing moves later notes and cuts
   no held note. Both act at the start of the next block (see the timer in
   [node-io.md](node-io.md)). A seek while playing drops the blocks the device still
@@ -1358,8 +1383,10 @@ bar 10:2.375, tempo 140, stopped
   the beat sought at once, and stays there until the device plays the first block
   made from it, and Stop before then stops at the beat sought.
 - Every command runs while playing but `new`, `open` and `bounce`: see
-  [Editing while playing](#editing-while-playing). `quit` stops the sound before the
-  program ends.
+  [Editing while playing](#editing-while-playing). Stopped, those three halt the Engine
+  just before they replace or render the nodes it runs, so a key still ringing stops,
+  and it starts again for the project they leave; one that fails halts nothing. `quit`
+  stops the sound before the program ends.
 - Without exactly one timer and one main output, `play` does not start and says so.
 - A device failure, or a node failure in the project, stops playback. The prompt has
   nothing to print it with while it waits for a line, so the next command's reply
@@ -1371,8 +1398,9 @@ bar 10:2.375, tempo 140, stopped
 
 ### The sound device
 
-The sound device stays on, as most DAWs keep theirs: once open it plays silence while
-stopped, so Play and Stop never open or close it. Opening a Windows output takes about
+The sound device stays on, as most DAWs keep theirs: once open it plays the project's
+Engine while stopped, silent but for the keys, so Play and Stop
+never open or close it. Opening a Windows output takes about
 50 milliseconds on a quiet machine and over a second on a busy one, and a device just
 opened can take a while to start; neither now falls on Play. Its one setting is the
 session's, not the project's: it is not saved, starts on in each program, and `undo`
@@ -1390,8 +1418,10 @@ sound device opens at play, closed
   opens it only when it plays. A `play` that finds it closed, or still opening, waits
   for it.
 - **Always on off.** `play` opens the device and Stop drops its queue and closes it:
-  each Play pays for the open again. Turned off
-  while stopped, the device closes at once; turned on, it opens at once.
+  each Play pays for the open again. An `audition` while stopped opens it too, and it
+  closes once the main output has stayed below -80 dBFS for a tenth of a second and its
+  path latency more, so a delayed sound is not cut, or after 30 seconds at most. Turned
+  off while stopped and quiet, the device closes at once; turned on, it opens at once.
 - **The song waits for the device.** A device just opened plays the blocks it is given
   only after a moment: the play loop hands it silence until it has played one block
   back, and only then runs the song, so its first block is the note at the playhead.
@@ -1400,21 +1430,28 @@ sound device opens at play, closed
   the setting on, opens it again. A change of the Windows default output is followed
   when the device next opens: turn the setting off and on, or restart.
 - **Stop drops the queue.** The device's thread drops the song's blocks the device
-  still queues at its next turn, after the block it is writing, and goes on with
-  silence. On Windows the drop is `waveOutReset`, which takes about 10 ms, so the song
-  is gone from the device 11 to 23 ms after the command where it went on for about
-  100 ms before; the device plays again about 30 ms after the reset. The sound is cut,
-  not faded: a fade written after the drop would be heard alone after that gap. A key
-  auditioned and still sounding is cut with the song. A seek while playing drops the
-  queue the same way, cutting a key still sounding, and the song goes on from the beat
-  sought after that gap.
+  still queues at its next turn, after the block it is writing, and goes on with what a
+  fresh Engine makes: silence, but for a key auditioned after Stop. On Windows the drop
+  is `waveOutReset`, which takes about 10 ms, so the song is gone from the device 11 to
+  23 ms after the command where it went on for about 100 ms before; the device plays
+  again about 30 ms after the reset. The sound is cut, not faded: a fade written after
+  the drop would be heard alone after that gap. The Engine the song ran in is released
+  at Stop, so no release or tail of the song, and no key still held, rings after it. A
+  seek while playing drops the queue the same way, and the song goes on from the beat
+  sought after that gap; a key still held sounds on.
+- **A tail after Stop is not built.** The plugin-hosting spec asks for tails to ring
+  after Stop (its user story 51); the user's by-hand finding of daw-gui ticket 24 asks
+  for the sound to end at the press, and wins. Ringing after Stop would mean playing the
+  queue out, so the notes ending about 100 ms late, or ringing on from a beat never
+  heard. It is left as an option for the user: a setting, off by default.
 - **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
-- **Audition** sounds through the same device, added to what it plays. With the
-  setting off, an audition opens the device, as Play does, and it closes once the key
-  has played out and nothing plays.
-- **Stopped, the queue stays short.** Silence is made only as the device needs it,
-  never more than three blocks ahead, so a sound added to it is heard soon and Play's
-  first block follows little silence.
+- **Audition** sounds through the same device and the same Engine, into the track's own
+  instrument (see [Notes](#notes)). With the setting off, an audition opens the device,
+  as Play does, and it closes once the key has rung out and nothing plays. A key still
+  sounding is cut with the song at Stop.
+- **Stopped, the queue stays short.** A block is made only as the device needs it,
+  never more than three blocks ahead, so a key is heard soon and Play's first block
+  follows little of what was made stopped.
 - **Commands wait for a block, not for the device.** The device's thread holds the
   play loop's lock while it makes a block and lets it go before it hands the block to
   the device, which may wait while its queue is full. A command while playing waits at
@@ -1426,7 +1463,9 @@ Every command runs while the song plays, `undo` and `redo` included, and the son
 not restarted ([ADR-0011](adr/0011-a-recompile-carries-running-nodes-over.md)). Three
 commands still answer `error: stop before editing` and change nothing: `new` and `open`
 replace the project the play loop is running, and `bounce` runs the same nodes at
-another rate.
+another rate. Since the Engine runs while stopped too, an edit while stopped is taken
+the same way, between two blocks, and what rings is not cut by an edit elsewhere; all
+that follows holds stopped as it does playing, but for what the timeline plays.
 
 ```
 daw> play
@@ -1760,9 +1799,31 @@ that every message that is not a note stays in place through each note command; 
 the content and the window grow; that each refusal changes nothing; undo and redo of
 each; and that `audition` sounds a one-note bounce of the key on the test's device,
 changes nothing, is no step of undo and runs while playing. While playing, what the
-device hears is the song's blocks with the key added, sample for sample, and a new key
-cuts the last; the device is opened once across Play, Stop and auditions, and with the
-setting off an audition opens it and it closes after the key.
+device hears is the song's blocks with the key from the next block, sample for sample,
+where the two do not overlap; the device is opened once across Play, Stop and
+auditions, and with the setting off an audition opens it and it closes once the key has
+rung out.
+
+`daw_playback_tests` (`tests/test_daw_playback.cpp`) covers the Engine while stopped, at
+block sizes 1, 7, 64, 97, 509 and 512. Stop drops the blocks the device held, so what is
+heard is the song to the beat heard, sample for sample as its bounce, and nothing of the
+song after it, the held note included; a key auditioned after Stop is heard sample for
+sample as its bounce; an audition on a track with its volume and pan set is heard
+sample for sample as the bounce of a one-beat note on that track, and not at all once it
+is muted; a second key on a track releases the first where it begins, as the bounce of
+the two notes (at 1, 7 and 64 frames, where it begins on a beat a double holds within
+the first key's hold); a key held while a track is added sounds on whole, and a track
+removed while its key is held is silent from the next block; with a node delaying one
+track by 37 frames, the playhead is the beat 37 frames behind the frame heard, with the
+device holding blocks and without, at two tempos, and Stop leaves it there; `new`,
+`open` and `bounce` halt what rings and the Engine starts again at once,
+while one that fails halts nothing. `track add` builds a track's live notes, and the
+project saved before automation opens without them and saves the bytes it was, gains
+them at its first audition as one step of undo, and an undo of that step while the key
+is held releases the key. `live_event_node_tests` (`tests/test_live_event_node.cpp`)
+covers the live event node: each event on the frame it was asked for at every block
+size, what it holds sent at once when flushed, nothing held from a running life before,
+and its codec saving only its subtype and refusing anything else.
 `daw_cli_tests` (`tests/test_daw_cli.cpp`, native builds only) runs the real program
 with a script that builds a song of three tracks and bounces it, and checks the exit
 status, the WAV and that the program prints and bounces what the session does. It also
@@ -1808,7 +1869,7 @@ and step the play loop by hand, one block at a time. Play, Stop and Play again m
 bounce of the same passages sample for sample; a seek while playing falls silent and
 plays the new beat as the bounce does, drops what the device held so the beat sought is
 heard next, as the bounce plays it, and keeps the playhead at the beat sought until the
-device plays it, so Stop before then stops there; a tempo change lands the next note on the frame
+device plays it; a tempo change lands the next note on the frame
 the timer's anchor gives; each command that runs while playing, and each refusal, is
 checked, as are `quit` while playing, a failing device and the worker thread's start
 and stop. The device's setting is tested the same way: always on, Play and Stop open

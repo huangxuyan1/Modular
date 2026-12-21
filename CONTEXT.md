@@ -442,8 +442,15 @@ of messages)
 
 **Audition**:
 Sounding one key on a track's instrument so the user hears it, as the piano roll's
-keyboard does. It changes nothing in the project and is no step of undo.
+keyboard does. It changes nothing in the project and is no step of undo. The key goes
+through the track's live notes into its own instrument and strip.
 _Avoid_: preview (the GUI's word for what a drag shows until its command has run)
+
+**Live notes**:
+A track's source of notes that come from no clip: a live event node merged with its
+clips, which the DAW session writes between blocks, as an audition does. It saves
+nothing it was sent.
+_Avoid_: input track, MIDI input (recording's words, for notes that come from a device)
 
 **DAW session**:
 One open project together with what runs DAW commands on it, given as text. The command
