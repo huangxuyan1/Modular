@@ -13,6 +13,7 @@
 #   TestMono.vst3    Test Mono: an effect with mono buses only
 #   TestBigState.vst3  Test Big State: an effect whose state is as big as a test
 #                    chooses, and which names its preset
+#   TestParams.vst3  Test Params: an effect passing its input through, with 1,800 params
 #   NotAPlugin.vst3  a DLL that exports nothing
 #
 # The scan's own fixtures, Crashes on scan and Hangs on scan, are built apart: below.
@@ -55,6 +56,14 @@ set_target_properties(NotAPlugin PROPERTIES SUFFIX ".vst3"
   LIBRARY_OUTPUT_DIRECTORY
     "${MODULAR_PLUGIN_FIXTURES}/NotAPlugin.vst3/Contents/x86_64-win")
 add_dependencies(modular_plugin_fixtures NotAPlugin)
+
+# Plugin windows (ticket 05): many params for the generic window's filter and scroll.
+add_library(TestParams MODULE TestParams.cpp)
+target_link_libraries(TestParams PRIVATE modular_plugin_fixture_sdk)
+set_target_properties(TestParams PROPERTIES SUFFIX ".vst3"
+  LIBRARY_OUTPUT_DIRECTORY
+    "${MODULAR_PLUGIN_FIXTURES}/TestParams.vst3/Contents/x86_64-win")
+add_dependencies(modular_plugin_fixtures TestParams)
 
 # Test Gain's moduleinfo.json, where a VST3 bundle lists its classes, says Test Gain
 # replaces the class id an older Test Gain had, as the plugin list reads it.

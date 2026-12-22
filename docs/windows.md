@@ -32,8 +32,9 @@ the workspace (`kernel_purity`, with its self-test `purity_check`), the check th
 DAW window's sources use only the session (`daw_gui_sources`, with its self-test
 `daw_gui_check`) and the soundfont
 node's portable-maths check (`soundfont_portable_maths`). The `desktop` label
-covers the graph-editor app check (`graph_editor_app`) and the focused gesture
-regression (`graph_editor_gesture`). The extract tool's test runs
+covers the graph-editor app check (`graph_editor_app`), the focused gesture
+regression (`graph_editor_gesture`) and, with plugin hosting, the plugin windows'
+tests (`plugin_window_tests`). The extract tool's test runs
 `scripts/soundfont_extract.py` with the Python 3 (3.8 or later) that CMake finds
 when it configures; with none found, that test fails and says so. The portable-maths
 check, like the purity check, reads the source: it fails when a soundfont node source other than
@@ -43,8 +44,11 @@ Any failed step stops the script. The execution-policy option applies only to
 this PowerShell process; it allows the local script without changing the
 machine's policy.
 
-The `desktop` tests launch the real editor on a private Win32 desktop that the
-test creates. The editor's window, file choosers and dialogs open there, so
+The `desktop` tests open real windows on a private Win32 desktop that the
+test creates: the editor's tests launch the real editor there, and
+`plugin_window_tests` opens the plugin windows in its own process, with the input
+method off, since on a desktop with no text service focusing a text box waits two
+seconds. The editor's window, file choosers and dialogs open there, so
 nothing appears on the screen or takes focus, and the editor is killed with the
 test, even when a CTest timeout ends it. They add about 20 seconds per
 configuration. Append `-ExcludeDesktop` to run only the headless tests.
@@ -114,9 +118,14 @@ The build adds:
   rights (`tests/fixtures/plugins/`);
 - the scan's own fixtures, Crashes on scan and Hangs on scan, apart under
   `build/windows/tests/fixtures/plugins/scan/<config>/`;
+- `modular_plugin_window`, the [plugin windows](node-io.md#plugin-windows) both apps
+  open;
 - `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run,
-  and the fixture cases of `plugin_persistence_tests`. `plugin_list_tests` takes about
-  11 s, 10 of them waiting out Hangs on scan.
+  the fixture cases of `plugin_persistence_tests`, and `plugin_window_tests`, which
+  opens the plugin windows on a private Win32 desktop of its own, so nothing reaches
+  the screen. `plugin_list_tests` takes about 11 s, 10 of them waiting out Hangs on
+  scan. `plugin_window_tests` is labelled `desktop`, so hosted CI and `-ExcludeDesktop`
+  leave it out; it takes about a second.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:

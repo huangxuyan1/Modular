@@ -116,7 +116,10 @@ public:
   };
   virtual ~PluginOwnWindow() = default;
   virtual Size size() const = 0;
-  // Tells the plugin its window was resized; false if it keeps its own size.
+  // Whether a person may resize it, as the plugin says.
+  virtual bool resizable() const = 0;
+  // Offers the plugin a size a person dragged its window to. It may take one near it
+  // that it allows, which size() then reads; false if it keeps its own size.
   virtual bool resize(Size size) = 0;
   // Called when the plugin asks for another size; the handler answers whether its
   // window took it. With none set the plugin's request is refused.
@@ -185,7 +188,9 @@ public:
   // Whether the plugin has a window of its own that openOwnWindow() can open here.
   virtual bool hasOwnWindow() = 0;
   // Opens the plugin's own window into `parent`, a native window handle (an HWND on
-  // Windows); null when the plugin has none or it would not open there.
+  // Windows); null when the plugin has none. Throws std::runtime_error, with a reason
+  // that names neither the plugin nor a folder, when it has one that would not open
+  // there.
   virtual std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent) = 0;
 };
 

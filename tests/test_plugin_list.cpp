@@ -183,7 +183,8 @@ TEST_CASE("a start lists every class of the fixtures with its fields") {
     CHECK(entry.plugin.kind == expected[i].kind);
     CHECK(entry.bundle == machine.plugins() / expected[i].bundle);
   }
-  // Test Synth gains a window of its own with ticket 05, whose test checks this flag.
+  // Of the fixtures only Test Synth has a window of its own (plugin-hosting 05).
+  CHECK(entryNamed(list, "Test Synth").ownWindow);
   for (const auto* name : {"Test Delay", "Test Gain", "Test Mono"})
     CHECK_FALSE(entryNamed(list, name).ownWindow);
 }

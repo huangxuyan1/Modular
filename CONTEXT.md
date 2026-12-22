@@ -246,7 +246,10 @@ _Avoid_: preset (a plugin's own saved state), patch notes
 
 **Plugin window** (GUI app):
 A plugin's own interface, opened by an app in a floating window of its own, one per
-plugin. Whether it is open is where the user is looking, not part of the project.
+plugin. A plugin with none, or whose own will not open, or any plugin on request, gets
+the **generic window** in its place: a slider per automatable param, in the plugin's own
+words, under a box that filters them by name. Whether either is open is where the user
+is looking, not part of the project.
 _Avoid_: editor (VST3's word for the interface), plugin GUI
 
 **Param**:
