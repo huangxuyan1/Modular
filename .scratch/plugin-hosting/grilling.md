@@ -230,6 +230,10 @@ Q13 and Q14 are read as **accepted**, as above.
 13. [Modular / GUI app] Bounce range: `bounce <file> [<start> <end>]`, starting as Play
     from `start` does; the tail rings out after the end unless `exact` cuts there; the
     window's Bounce offers the whole song or the loop range.
+    **Changed by the user on 2026-12-31:** a range ends exactly at its end, and `tail`
+    asks for the ring-out: "for bouncing within the range, you typically cut it off right
+    there instead of adding the tail", with Ableton Live as the reference. A whole-song
+    bounce still rings out. The spec's "Bounce" says it as it now stands.
 14. [GUI app] A generic window, a slider per listed param, for a plugin with no window of
     its own, and on request for any plugin.
 15. [GUI app] Plugins in the graph editor wait for a later claim. **Rejected by the user:**
