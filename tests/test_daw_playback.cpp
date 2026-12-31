@@ -178,7 +178,8 @@ struct Held {
   double from, to;
   std::uint8_t key = 60;
 };
-void addNotes(Player& player, std::vector<Held> notes, double length) {
+void addNotes(Player& player, std::vector<Held> notes, double length,
+              NodeId track = kNoNode) {
   std::vector<ClipNode::Entry> entries;
   for (const auto& note : notes) {
     entries.push_back({note.from, MidiMsg{0x90, note.key, 127}});
@@ -188,7 +189,8 @@ void addNotes(Player& player, std::vector<Held> notes, double length) {
                    [](const auto& a, const auto& b) { return a.beat < b.beat; });
   auto& project = player.session.workspace();
   project.beginBatch("notes");
-  daw::addClip(project, player.track(), 0.0, length, std::move(entries), 0.0, "notes");
+  daw::addClip(project, track == kNoNode ? player.track() : track, 0.0, length,
+               std::move(entries), 0.0, "notes");
   project.commitBatch();
 }
 
@@ -324,45 +326,68 @@ TEST_CASE("track add builds a track's live notes; a project saved before them sa
 
 // --- Stop -------------------------------------------------------------------
 
-TEST_CASE("Stop drops what the device held, and the note's release rings on after it, "
-          "faded in, as a bounce of the note stopped there rings out, at every block "
-          "size") {
+TEST_CASE("Stop: no note from the beat heard on is heard but for the release of one "
+          "the dropped blocks began, and a note held across Stop rings out, faded in, as "
+          "a bounce of the notes stopped there, at every block size") {
   constexpr auto fade = daw::Playback::kStopFadeFrames;
   for (const auto frames : kBlockSizes) {
     CAPTURE(frames);
     // The beat made at Stop falls on a block's edge and on a beat a double holds
-    // exactly: a whole number of 64ths of a beat, each 375 frames at tempo 120.
-    const std::size_t stop = std::lcm<std::size_t>(frames, 375);
+    // exactly: a whole number of 64ths of a beat, each 375 frames at tempo 120,
+    // and far enough in for what follows.
+    const std::size_t step = std::lcm<std::size_t>(frames, 375);
+    const std::size_t stop = (1500 + step - 1) / step * step;
     const double stopBeat = static_cast<double>(stop) / 24000.0;
+    // A second note, on a track of its own with a release of a millisecond,
+    // begins a 64th of a beat before the beat made: after the beat heard, in
+    // the blocks the device still holds at Stop.
+    const double lateBeat = stopBeat - 1.0 / 64;
+    const std::size_t held = (375 + frames) / frames; // blocks: past its start
+    const auto twoTracks = [&](Player& player) {
+      player.run("track add Late " + player.folder.write("late.sf2", steadyFont(-12000)));
+      return daw::tracks(player.session.workspace()).at(1);
+    };
     Player played(frames);
     addNotes(played, {{0.0, 10.0}}, 10.0);
-    Player stopped(frames);
-    addNotes(stopped, {{0.0, stopBeat}}, stopBeat);
-    const auto left = bounced(stopped, 0), right = bounced(stopped, 1);
-    // The bounce rings on past the stop for most of a second.
+    addNotes(played, {{lateBeat, 10.0, 64}}, 10.0, twoTracks(played));
+    // The bounce of both notes stopped at the beat made, and of the held note
+    // alone.
+    Player both(frames);
+    addNotes(both, {{0.0, stopBeat}}, stopBeat);
+    addNotes(both, {{lateBeat, stopBeat, 64}}, stopBeat, twoTracks(both));
+    Player first(frames);
+    addNotes(first, {{0.0, stopBeat}}, stopBeat);
+    const auto left = bounced(both, 0), right = bounced(both, 1);
+    const auto alone = bounced(first, 0);
     REQUIRE(left.size() > stop + 4000);
+    // In a bounce the second note sounds from its start.
+    CHECK_FALSE(std::equal(left.begin() + static_cast<std::ptrdiff_t>(stop - 375),
+                           left.begin() + static_cast<std::ptrdiff_t>(stop),
+                           alone.begin() + static_cast<std::ptrdiff_t>(stop - 375)));
 
-    played.heard->queued = 4;
+    played.heard->queued = held;
     played.run("play");
     played.play(stop);
     REQUIRE(played.heard->left.size() == stop);
     played.run("stop");
-    // The four blocks the device held are dropped: the song ends at the beat
-    // heard, four blocks before the beat made, and the playhead stays there.
-    const auto heardTo = stop - 4 * frames;
+    // The blocks the device held are dropped: the song ends at the beat heard,
+    // before the second note began, and the playhead stays there.
+    const auto heardTo = stop - held * frames;
+    REQUIRE(heardTo < stop - 375);
     REQUIRE(played.heard->left.size() == heardTo);
     CHECK(played.heard->dropped == 1);
     CHECK(played.session.view().transport.position ==
           doctest::Approx(static_cast<double>(heardTo) / 24000.0).epsilon(1e-12));
     played.heard->queued = 0;
     played.ring(left.size() - stop + 2400);
-    // Then the note's release from the beat made, where the Engine had got to,
-    // as the bounce of the note stopped there plays it, its first frames fading
-    // in.
     for (const auto& [heard, bounce] :
          {std::pair{&played.heard->left, &left}, {&played.heard->right, &right}}) {
+      // The song to the beat heard, as the bounce plays it.
       const auto songEnd = heard->begin() + static_cast<std::ptrdiff_t>(heardTo);
       CHECK(std::equal(heard->begin(), songEnd, bounce->begin()));
+      // Then what the Engine sounded at the beat made, its first frames fading
+      // in: the held note's release, ringing on, and of the second note, whose
+      // start the device had already been given, only its release.
       bool matches = true;
       for (std::size_t k = 0; k < bounce->size() - stop; ++k) {
         float expected = (*bounce)[stop + k];
@@ -373,7 +398,23 @@ TEST_CASE("Stop drops what the device held, and the note's release rings on afte
       CHECK(matches);
       CHECK(quiet(*heard, heardTo + (bounce->size() - stop)));
     }
+    // That release is over within 100 frames, a little over 2 ms: from there on
+    // only the held note's release is heard, as the bounce of it alone rings.
+    const auto& heard = played.heard->left;
+    bool onlyFirst = true;
+    for (std::size_t k = 100; k < alone.size() - stop; ++k) {
+      float expected = alone[stop + k];
+      if (k < fade) expected *= static_cast<float>(k + 1) / static_cast<float>(fade);
+      onlyFirst = onlyFirst && heard[heardTo + k] == expected;
+    }
+    CHECK(onlyFirst);
+    CHECK(std::any_of(heard.begin() + static_cast<std::ptrdiff_t>(heardTo + 100),
+                      heard.begin() + static_cast<std::ptrdiff_t>(heardTo + 4000),
+                      [](float sample) { return std::abs(sample) > 1e-3f; }));
     CHECK(played.heard->finished == 0);
+    // The playhead never moved past where Stop was pressed.
+    CHECK(played.session.view().transport.position ==
+          doctest::Approx(static_cast<double>(heardTo) / 24000.0).epsilon(1e-12));
     // A key after Stop, once the release has ended, sounds as its bounce
     // through the same Engine.
     played.ring(24000);

@@ -60,11 +60,13 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
 
 - [x] A test song whose last note's release rings past Stop, heard sample for sample as
       a bounce of the same notes with a stop.
-      *`daw_playback_tests`: "Stop drops what the device held, and the note's release
-      rings on after it, faded in, as a bounce of the note stopped there rings out, at
-      every block size" (1, 7, 64, 97, 509, 512), the device holding four blocks: the
-      song to the beat heard, then the release from the beat made, sample for sample as
-      the bounce of the note stopped there, its first 480 frames scaled by the fade.*
+      *`daw_playback_tests`: "Stop: no note from the beat heard on is heard but for the
+      release of one the dropped blocks began, and a note held across Stop rings out,
+      faded in, …, at every block size" (1, 7, 64, 97, 509, 512): the song to the beat
+      heard, then what the Engine sounded at the beat made, sample for sample as the
+      bounce of the notes stopped there, its first 480 frames scaled by the fade; a note
+      begun in the dropped blocks adds only its millisecond of release, and the playhead
+      stays at the beat heard.*
 - [x] `audition` on a soundfont track sounds the track's own preset through its strip
       (volume, pan and mute heard).
       *"audition sounds the track's own preset through its strip: its volume, pan and
@@ -95,7 +97,20 @@ below is the ticket's, for the user's review.
   stop and a key still held gets its own, and the releases and effects' tails ring on.
   Two drafts came before: one played the queue out so tails rang from the last beat
   heard, the notes ending about 100 ms late (the user's ticket 24 had refused that); one
-  released the Engine at Stop, cutting every tail (the hub's first reading).
+  released the Engine at Stop, cutting every tail (the hub's first reading). The user then
+  said what ticket 24 was for: the old Stop "plays the next note, which it should never
+  reach"; stopping the note there and keeping its release or tail "is reasonable ...
+  what Ableton Live does". So the rule: no note from the beat heard on is heard, the
+  playhead never moves past it, and what began before it rings on.
+- **The one exception the queue makes, for the user's review.** The Engine runs ahead of
+  the device by the device's queue, about 100 ms on Windows, so a note that begins
+  between the beat heard and the beat made has already reached its instrument at Stop.
+  Its start is dropped with the queue, but its instrument is releasing it from the beat
+  made, so its release is heard, faded in: a millisecond in the test, longer for a
+  sound with a long release. Nothing instrument-neutral can silence that one voice and
+  keep the others' tails (a "sound off" message would cut every tail). A device with a
+  shorter queue narrows the window to its own length, as in other DAWs; that is a later
+  claim's. The tail test states it exactly.
 - **The fade-in is 10 ms (480 frames at 48 kHz).** What rings comes in from where the
   Engine had got to, about a queue's length past what was heard, after the device's
   reset gap: without a fade the jump would click. 10 ms is long enough to hide it and
@@ -266,6 +281,10 @@ an Engine runs (above, "For later tickets").
 - Also passing: `check_docs.py`, `git diff --check`, `check_line_length.py origin/main
   HEAD` and `check_public_content.py origin/main HEAD`.
 - Release was run on the earlier draft (option B), not on this one.
+- After the run, the tail test gained the note begun after the Stop point and the
+  playhead check: `daw_playback_tests` 8 cases (354071 assertions) and `daw_tests` 115
+  cases pass; the Playback code is unchanged since the full run. Run once with Stop made
+  to release the Engine, the tail test fails on its release checks.
 
 **Not run here.** The `web` build and its Node run, which CI's `web` job does: no clang
 or Emscripten here. The new tests use stepped devices only, so they need no threads.

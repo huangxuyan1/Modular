@@ -1442,7 +1442,11 @@ sound device opens at play, closed
   releases and the effects' tails ring after the gap, as a reverb rings after Stop in
   other DAWs. They come in from where the Engine had got to, about the length of the queue
   past what was heard, so the first 10 ms after the drop fade in and the jump is no
-  click. A Play right after Stop is heard whole, with no fade. A seek while playing
+  click. A Play right after Stop is heard whole, with no fade. So no note from the beat
+  heard on is heard, and the playhead never moves past it: but for one thing the queue
+  cannot undo. A note that begins in the dropped blocks has already reached its
+  instrument; its start is dropped with them, and its release from the beat made is
+  heard, faded in. A device with a shorter queue narrows that window. A seek while playing
   drops the queue the same way, and the song goes on from the beat sought after that
   gap; a key still held sounds on.
 - **`quit`** stops Play, dropping the song's queue as Stop does, and closes the device.
@@ -1807,9 +1811,11 @@ rung out.
 
 `daw_playback_tests` (`tests/test_daw_playback.cpp`) covers the Engine while stopped, at
 block sizes 1, 7, 64, 97, 509 and 512. Stop drops the blocks the device held, so what is
-heard is the song to the beat heard, sample for sample as its bounce, and then the held
-note's release from the beat made, sample for sample as the bounce of the note stopped
-there, its first 10 ms faded in; a key auditioned after Stop is heard sample for sample
+heard is the song to the beat heard, sample for sample as its bounce, and then what the
+Engine sounded at the beat made, sample for sample as the bounce of the notes stopped
+there, its first 10 ms faded in: the release of a note held across Stop, and of a note
+begun in the dropped blocks only its millisecond of release; the playhead stays at the
+beat heard; a key auditioned after Stop is heard sample for sample
 as its bounce; a Play after Stop goes on with the same Engine, the release ringing into
 it; an audition on a track with its volume and pan set is heard
 sample for sample as the bounce of a one-beat note on that track, and not at all once it
