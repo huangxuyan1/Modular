@@ -111,9 +111,9 @@ DAW's; turning a knob in it is a gesture of `set` lines, one undo step, so the w
 console log still replays.
 
 Every path is lined up whatever a plugin delays, the playhead shows what is heard, and a
-bounce renders offline, the whole song or a range, with the plugins' tails rung out. The
-engine keeps running while stopped, so the keys sound through the track's own plugin and
-a reverb's tail rings after Stop.
+bounce renders offline: the whole song with the plugins' tails rung out, or a range that
+ends exactly at its end. The engine keeps running while stopped, so the keys sound
+through the track's own plugin and a reverb's tail rings after Stop.
 
 A project names each plugin by format, class id, name, vendor and version and stores its
 state, with a readable description of each sound beside it. A project whose plugin is not
@@ -261,12 +261,12 @@ value input.
 
 54. As a musician, I want a bounce to render offline, with plugins told so, so that a
     plugin may use its best quality and the bounce does not depend on my machine's speed.
-55. As a musician, I want a bounce to ring out the plugins' tails, up to the longest one a
-    plugin reports, so that a long reverb is not cut off.
+55. As a musician, I want a bounce of the whole song to ring out the plugins' tails, up to
+    the longest one a plugin reports, so that a long reverb is not cut off.
 56. As a musician, I want to bounce a range, from one position to another, so that I can
     export one section.
-57. As a musician, I want a range's tail to ring out past its end unless I ask for `exact`,
-    so that I choose between a natural ending and an exact length.
+57. As a musician, I want a range to end exactly at its end, as Ableton Live's export of a
+    selection does, unless I ask for its `tail`, so that a section has an exact length.
 58. As a musician, I want bar 1 at the file's first frame whatever the plugins delay, so
     that bounces line up with each other in another program.
 59. As a musician, I want the window's Bounce to offer the whole song or the loop range, so
@@ -606,16 +606,20 @@ adds plugins to it.
 - **The plugin thread in `daw_cli`** pumps messages between commands and while it waits for
   input (N13).
 
-### Bounce (user, R1 Q7, R2 Q12, R3 Q13; N25)
+### Bounce (user, R1 Q7, R2 Q12, R3 Q13, 2026-12-31; N25)
 
-- `bounce <file> [<start> <end>] [exact]`. A range starts as Play from `start` does; with
+- `bounce <file> [<start> <end> [tail]]`. A range starts as Play from `start` does; with
   none, the whole song.
 - The bounce prepares every node with `offline` set, and cuts the same blocks as today.
-- After the end the bounce rings out at least 2 s and up to the longest path tail into the
-  main output, at most 30 s, still trimmed below −80 dBFS; `exact` cuts at the end.
+- After the whole song's end the bounce rings out at least 2 s and up to the longest path
+  tail into the main output, at most 30 s, still trimmed below −80 dBFS.
+- A range ends exactly at `end`: its file holds what is heard from `start` to `end` and
+  nothing after (user, 2026-12-31, with Ableton Live as the reference). `tail` rings it
+  out past `end` by the whole song's rule.
 - Bar 1, or the range's start, is the file's first frame: the bounce drops the main
   output's path latency from the front (N25).
-- The window's Bounce offers the whole song or the loop range.
+- The window's Bounce offers the whole song or the loop range; the loop range ends
+  exactly at its end, and the window offers no `tail`.
 
 ### The graph editor (user, R3 Q15, R4 Q17)
 
