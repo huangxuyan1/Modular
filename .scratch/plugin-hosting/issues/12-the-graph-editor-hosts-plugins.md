@@ -126,6 +126,13 @@ compiled in) and a `--plugins` mode of `tests/test_graph_editor_app.cpp`
   every message of its thread, plugin windows' and the plugins' own included; Ctrl+N,
   Ctrl+O and Ctrl+S are now translated only for the editor's window and its controls,
   so a plugin window keeps its keys.
+- **Checks, at `61b27f7`:** the full suite, Debug, `scripts/build_windows.ps1`, 46 of 46,
+  the `desktop` tests included (2,152 s). The `MODULAR_VST3=OFF` configuration of
+  `docs/windows.md` (`build/no-plugins`), 42 of 42 with the `desktop` tests, before the
+  review's fixes; after them its editor, execution, authoring and purity tests again, 5
+  of 5. `graph_execution_tests` 20 times and `graph_editor_plugins` 6 times in a row,
+  none failing. `check_line_length.py`, `check_docs.py`, `check_public_content.py` and
+  `git diff --check`: clean.
 - **Docs:** `docs/graph-editor.md` (Host a plugin; Run and Edit; Verification),
   `docs/node-io.md` (the node's threads, the list's and the windows' status),
   `docs/graph-persistence.md` (the editor's codecs) and `docs/windows.md` (the tests).
