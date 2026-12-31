@@ -28,7 +28,7 @@ namespace modular::editor {
 class PluginCatalog {
 public:
   // Reads the list kept at pluginPlaces(), to be scanned by plugin_scan beside this
-  // program. Never throws: with no place to keep a list there is none, and trouble()
+  // program. Never throws: with no place to keep a list there is none, and summary()
   // says why.
   PluginCatalog();
   // Waits for a scan under way, which ends within the helper's time limit per bundle.
@@ -36,16 +36,16 @@ public:
   PluginCatalog(const PluginCatalog&) = delete;
   PluginCatalog& operator=(const PluginCatalog&) = delete;
 
-  // Starts a scan of the bundles new or changed since their last scan, or with
-  // `everything` of every bundle, unless one is under way or there is no list.
-  void scan(bool everything);
-  // On the window's thread: takes a scan that has ended. True when the list changed.
+  // Starts a scan of the bundles new or changed since their last scan (PluginList::
+  // scan()), unless one is under way or there is no list.
+  void scan() { start(false); }
+  // The same for every bundle (PluginList::rescan()).
+  void rescan() { start(true); }
+  // On the window's thread: takes a scan that has ended. True when it took one.
   bool poll();
   bool scanning() const;
   // The list as the last scan left it; null when there is none.
   const nodes::PluginList* list() const;
-  // Why there is no list, or why the last scan failed; empty when nothing did.
-  const std::string& trouble() const { return trouble_; }
   // Goes up each time the list changes or a scan starts or ends, so a picker that shows
   // it knows to show it again.
   std::uint64_t generation() const { return generation_; }
@@ -59,8 +59,10 @@ private:
     std::string trouble;
   };
 
+  void start(bool everything);
+
   std::optional<nodes::PluginList> list_;
-  std::string trouble_;
+  std::string trouble_; // why there is no list, or why the last scan failed
   std::future<Scanned> scan_;
   std::uint64_t generation_ = 0;
 };

@@ -173,7 +173,7 @@ LRESULT EditorWindow::handle(UINT message, WPARAM w, LPARAM l) {
       SetTimer(window_, 1, 30, nullptr);
 #ifdef MODULAR_VST3
       // At start, the bundles new or changed since the last scan (the list's own rule).
-      catalog_.scan(false);
+      catalog_.scan();
 #endif
       refreshInspector();
       updateSummary();
@@ -398,7 +398,7 @@ void EditorWindow::refreshInspector() {
   const auto* plugin = dynamic_cast<const nodes::PluginNode*>(selected);
   if (plugin) help = widen(describePlugin(*plugin)) + L"\r\n" + help;
 #ifdef MODULAR_VST3
-  if (selected_ == kNoNode && !entry.create) help = catalog_.summary() + L"\r\n" + help;
+  if (selected_ == kNoNode && !entry.create) help = pluginEntryHelp();
   for (const int id : {kPluginWindow, kGenericWindow}) {
     ShowWindow(GetDlgItem(window_, id), plugin ? SW_SHOW : SW_HIDE);
     EnableWindow(GetDlgItem(window_, id), plugin && plugin->loaded());
@@ -747,11 +747,8 @@ void EditorWindow::fireSelected() {
 const nodes::PluginResolver& EditorWindow::plugins() const {
 #ifdef MODULAR_VST3
   if (const auto* list = catalog_.list()) return *list;
-  static const NoPlugins nowhere;
-  return nowhere;
-#else
-  return no_plugins_;
 #endif
+  return no_plugins_;
 }
 
 nodes::PluginNode* EditorWindow::pluginAt(NodeId node) {
@@ -760,30 +757,12 @@ nodes::PluginNode* EditorWindow::pluginAt(NodeId node) {
   return dynamic_cast<nodes::PluginNode*>(&workspace_.graph().node(node));
 }
 
-// A plugin asks to be set up again (a new latency, params or buses): in Edit at once,
-// in Run between two blocks, compiling the graph again with what it now says.
-void EditorWindow::answerRestarts() {
-  std::vector<nodes::PluginNode*> wanting;
-  for (const auto id : workspace_.graph().nodeIds())
-    if (auto* node = pluginAt(id); node && node->restartWanted()) wanting.push_back(node);
-  if (wanting.empty()) return;
-  const auto restart = [&] {
-    for (auto* node : wanting) node->restart();
-  };
-  if (!execution_.active()) {
-    restart();
-  } else if (execution_.state() == GraphExecution::State::Running) {
-    try {
-      execution_.recompile(restart);
-    } catch (const std::invalid_argument&) {
-      // A worker that ended meanwhile refuses; anything else is the recompile's own.
-      if (execution_.state() == GraphExecution::State::Running) throw;
-    }
-  }
-  // A run that is stopping is released first; its next poll restarts them in Edit.
+#ifdef MODULAR_VST3
+// The Plugin palette entry's help: what the plugin list holds, then how to place one.
+std::wstring EditorWindow::pluginEntryHelp() const {
+  return catalog_.summary() + L"\r\n" + palette()[palette_index_].help;
 }
 
-#ifdef MODULAR_VST3
 void EditorWindow::placePlugin() {
   requireEdit();
   const auto chosen = pickPlugin(window_, catalog_);
@@ -816,11 +795,12 @@ void EditorWindow::placePlugin() {
 void EditorWindow::openPluginWindow(nodes::PluginWindow::Kind kind) {
   auto* node = pluginAt(selected_);
   if (!node) return;
-  std::erase_if(plugin_windows_, [](const auto& open) { return !open.window->isOpen(); });
+  sweepPluginWindows();
   // One of each kind per plugin: asked again, the open one comes forward.
-  for (const auto& open : plugin_windows_)
-    if (open.node == selected_ && (open.window->kind() == kind || open.asked == kind)) {
-      const auto handle = static_cast<HWND>(open.window->handle());
+  for (const auto& shown : plugin_windows_)
+    if (shown.node == selected_ &&
+        (shown.window->kind() == kind || shown.asked == kind)) {
+      const auto handle = static_cast<HWND>(shown.window->handle());
       ShowWindow(handle, SW_SHOWNORMAL);
       SetForegroundWindow(handle);
       return;
@@ -845,11 +825,18 @@ void EditorWindow::openPluginWindow(nodes::PluginWindow::Kind kind) {
   plugin_windows_.push_back({selected_, kind, std::move(window)});
 }
 
-void EditorWindow::closePluginWindows(NodeId node) {
-  std::erase_if(plugin_windows_, [node](const auto& open) {
-    return node == kNoNode || open.node == node;
-  });
+// A window a person closed goes.
+void EditorWindow::sweepPluginWindows() {
+  std::erase_if(plugin_windows_,
+                [](const auto& shown) { return !shown.window->isOpen(); });
 }
+
+void EditorWindow::closePluginWindows(NodeId node) {
+  std::erase_if(plugin_windows_,
+                [node](const auto& shown) { return shown.node == node; });
+}
+
+void EditorWindow::closeAllPluginWindows() { plugin_windows_.clear(); }
 
 void EditorWindow::takePluginEdits() {
   std::vector<PluginEditNote> edits;
@@ -860,20 +847,12 @@ void EditorWindow::takePluginEdits() {
   }
   bool changed = false;
   for (const auto& [id, edit] : edits) {
-    auto* node = pluginAt(id);
-    if (!node) continue;
-    if (edit.kind != nodes::PluginEdit::Kind::kValue &&
-        edit.kind != nodes::PluginEdit::Kind::kChanged)
-      continue;
-    changed = true;
-    // In Edit no block runs, so the plugin's processor, whose state Save writes, has not
-    // heard a value its window set: the node keeps it as a value set by hand, which
-    // Save writes beside the state and Open sets again. In Run the next block hears it.
-    if (edit.kind == nodes::PluginEdit::Kind::kValue && !execution_.active() &&
-        node->loaded())
-      if (const auto value = node->paramValue(edit.param))
-        node->setParam(edit.param, *value);
+    if (edit.kind == nodes::PluginEdit::Kind::kValue)
+      unheard_.edited(id, edit.param, execution_.state());
+    changed = changed || edit.kind == nodes::PluginEdit::Kind::kValue ||
+              edit.kind == nodes::PluginEdit::Kind::kChanged;
   }
+  unheard_.keep(workspace_.graph(), execution_);
   if (changed) authoredChange();
   showParamChoices(pluginAt(selected_));
 }
@@ -889,14 +868,12 @@ void EditorWindow::showParamChoices(const nodes::PluginNode* node) {
   }
   const auto params = node && node->loaded() ? paramChoices(*node)
                                              : std::vector<nodes::PluginParam>{};
-  std::vector<nodes::PluginParamId> ids;
-  for (const auto& param : params) ids.push_back(param.id);
-  const NodeId owner = node ? selected_ : kNoNode;
-  const auto touched = node ? node->lastTouched() : std::nullopt;
-  if (owner == params_node_ && ids == shown_params_ && touched == shown_touched_) return;
-  params_node_ = owner;
-  shown_params_ = ids;
-  shown_touched_ = touched;
+  ShownParams shown{node ? selected_ : kNoNode, {},
+                    node ? node->lastTouched() : std::nullopt};
+  for (const auto& param : params) shown.ids.push_back(param.id);
+  if (shown == shown_params_) return;
+  shown_params_ = shown;
+  const auto touched = shown.touched;
   SendMessageW(choices, CB_RESETCONTENT, 0, 0);
   for (const auto& param : params) {
     const auto text =
@@ -1048,8 +1025,9 @@ void EditorWindow::finishTransition() {
   const auto completed = pending_transition_;
   pending_transition_ = Transition::None;
 #ifdef MODULAR_VST3
-  // A plugin's windows go before its node does.
-  closePluginWindows(kNoNode);
+  // A plugin's windows go before its node does, and what they did with it.
+  closeAllPluginWindows();
+  unheard_.clear();
   {
     std::lock_guard lock(plugin_edits_mutex_);
     plugin_edits_.clear();
@@ -1084,14 +1062,13 @@ void EditorWindow::toggleMode() {
 void EditorWindow::pollExecution() {
   // A run whose worker has ended is released here, on the thread that made its nodes.
   execution_.poll();
-  answerRestarts();
+  answerRestarts(workspace_.graph(), execution_);
 #ifdef MODULAR_VST3
-  // A window a person closed goes; a scan that ended shows its list.
-  std::erase_if(plugin_windows_, [](const auto& open) { return !open.window->isOpen(); });
-  if (catalog_.poll() && selected_ == kNoNode && !palette()[palette_index_].create) {
-    const auto help = catalog_.summary() + L"\r\n" + palette()[palette_index_].help;
-    SetDlgItemTextW(window_, kHelp, help.c_str());
-  }
+  unheard_.keep(workspace_.graph(), execution_);
+  sweepPluginWindows();
+  // A scan that ended shows its list in the Plugin entry's help.
+  if (catalog_.poll() && selected_ == kNoNode && !palette()[palette_index_].create)
+    SetDlgItemTextW(window_, kHelp, pluginEntryHelp().c_str());
 #endif
   refreshRecorderStatus();
   if (execution_.active()) {

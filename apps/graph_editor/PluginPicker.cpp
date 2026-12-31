@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "PluginHosting.h"
 #include "PrimitivePalette.h"
 
 namespace modular::editor {
@@ -34,7 +35,7 @@ public:
   DialogTemplate(const wchar_t* title, short width, short height) {
     put32(DS_MODALFRAME | DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
     put32(0);
-    put16(0); // the item count, kept up to date by item()
+    put16(0); // the item count, word kItemCount, kept up to date by item()
     put16(0);
     put16(0);
     put16(static_cast<WORD>(width));
@@ -57,13 +58,14 @@ public:
     put16(kind);
     text(title);
     put16(0); // no creation data
-    words_[4] = ++count_;
+    words_[kItemCount] = ++count_;
   }
   const DLGTEMPLATE* get() const {
     return reinterpret_cast<const DLGTEMPLATE*>(words_.data());
   }
 
 private:
+  static constexpr std::size_t kItemCount = 4; // after the style and extended style
   void put16(WORD word) { words_.push_back(word); }
   void put32(DWORD value) {
     put16(LOWORD(value));
@@ -95,8 +97,7 @@ std::wstring entryText(const nodes::PluginListEntry& entry) {
     if (!reference.vendor.empty() && !reference.version.empty()) text += L" ";
     text += widen(reference.version) + L")";
   }
-  return text + (entry.plugin.kind == nodes::PluginKind::kInstrument ? L", instrument"
-                                                                    : L", effect");
+  return text + L", " + widen(kindName(entry.plugin.kind));
 }
 
 // Each word typed is in the plugin's name or vendor, case aside.
@@ -116,7 +117,8 @@ bool matches(const nodes::PluginListEntry& entry, const std::wstring& filter) {
   return true;
 }
 
-void fill(HWND dialog, Picker& picker) {
+// Shows the list's plugins the filter finds, by name, and what the last scan skipped.
+void showPlugins(HWND dialog, Picker& picker) {
   picker.generation = picker.catalog.generation();
   picker.plugins.clear();
   if (const auto* list = picker.catalog.list())
@@ -155,29 +157,31 @@ void choose(HWND dialog, Picker& picker) {
 }
 
 INT_PTR CALLBACK pickerProc(HWND dialog, UINT message, WPARAM w, LPARAM l) {
-  auto* picker = reinterpret_cast<Picker*>(GetWindowLongPtrW(dialog, DWLP_USER));
-  switch (message) {
-  case WM_INITDIALOG:
+  if (message == WM_INITDIALOG) {
     SetWindowLongPtrW(dialog, DWLP_USER, l);
-    fill(dialog, *reinterpret_cast<Picker*>(l));
+    showPlugins(dialog, *reinterpret_cast<Picker*>(l));
     // A scan under way, or a rescan asked for here, shows its list when it ends.
     SetTimer(dialog, 1, 100, nullptr);
     return TRUE;
+  }
+  auto* picker = reinterpret_cast<Picker*>(GetWindowLongPtrW(dialog, DWLP_USER));
+  if (!picker) return FALSE; // a message before WM_INITDIALOG
+  switch (message) {
   case WM_TIMER:
     picker->catalog.poll();
-    if (picker->catalog.generation() != picker->generation) fill(dialog, *picker);
+    if (picker->catalog.generation() != picker->generation) showPlugins(dialog, *picker);
     return TRUE;
   case WM_COMMAND:
     switch (LOWORD(w)) {
     case kPickerFilter:
-      if (HIWORD(w) == EN_CHANGE) fill(dialog, *picker);
+      if (HIWORD(w) == EN_CHANGE) showPlugins(dialog, *picker);
       return TRUE;
     case kPickerList:
       if (HIWORD(w) == LBN_DBLCLK) choose(dialog, *picker);
       return TRUE;
     case kPickerRescan:
-      picker->catalog.scan(true);
-      fill(dialog, *picker);
+      picker->catalog.rescan();
+      showPlugins(dialog, *picker);
       return TRUE;
     case IDOK: choose(dialog, *picker); return TRUE;
     case IDCANCEL: EndDialog(dialog, IDCANCEL); return TRUE;
@@ -202,7 +206,7 @@ PluginCatalog::~PluginCatalog() {
   if (scan_.valid()) scan_.wait();
 }
 
-void PluginCatalog::scan(bool everything) {
+void PluginCatalog::start(bool everything) {
   if (!list_ || scanning()) return;
   scan_ = std::async(std::launch::async, [copy = *list_, everything]() mutable {
     Scanned scanned;

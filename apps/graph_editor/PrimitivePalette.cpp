@@ -30,7 +30,7 @@ constexpr PrimitivePresentation kPlugin{
     L"plugin; its ports are the plugin's. An instrument takes midi and the seven "
     L"instrument controls, an effect takes audio, and both give stereo out. Its window "
     L"opens in Edit and in Run. Add param input puts a param on the node as a value "
-    L"input; a wire then drives that knob.",
+    L"input; a wire then drives that param.",
     false, false, false, isPlugin, nullptr, noSettings, applyNoSettings};
 }
 

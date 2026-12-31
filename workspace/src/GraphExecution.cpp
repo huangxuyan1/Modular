@@ -132,20 +132,20 @@ GraphExecution::State GraphExecution::poll() {
 }
 
 bool GraphExecution::recompile(const std::function<void()>& edit) {
-  if (state() != State::Running)
-    throw std::invalid_argument("execution: only a running worker is recompiled");
+  if (!active()) throw std::invalid_argument("execution: no run to recompile");
   requireClient("execution: recompile a run on the thread that started it");
+  if (state() != State::Running) return false;
   std::unique_lock lock(hold_mutex_);
   hold_ = Hold::Wanted;
   hold_changed_.wait(lock, [this] { return hold_ == Hold::Held || ended_; });
   // The worker waits for this to change, whatever the edit or the compile does.
-  struct Release {
+  struct Resume {
     GraphExecution& run;
-    ~Release() {
+    ~Resume() {
       run.hold_ = Hold::None;
       run.hold_changed_.notify_all();
     }
-  } release{*this};
+  } resume{*this};
   if (hold_ != Hold::Held) return false; // it ended first: poll() releases it
   edit();
   auto next = std::make_unique<Engine>(*graph_, std::move(*engine_));

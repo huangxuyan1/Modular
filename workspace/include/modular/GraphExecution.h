@@ -26,9 +26,9 @@ namespace modular {
 //                the Engine to the worker: Running, or Failed when the compile
 //                or a prepare throws.
 //   stop()       asks the worker to end, without waiting for it: Stopping.
-//   poll()       the client's, often (the graph editor's 30 ms timer): once
-//                the worker has ended, by stop() or by a failure, releases the
-//                Engine and every node here, then publishes Idle or Failed.
+//   poll()       the client's, often (on a timer, say): once the worker has
+//                ended, by stop() or by a failure, releases the Engine and
+//                every node here, then publishes Idle or Failed.
 //   recompile()  between two blocks, runs an edit here and compiles the graph
 //                again, carrying the running nodes over (ADR-0011).
 //
@@ -66,11 +66,12 @@ public:
   // Holds the worker between two blocks, runs `edit` on this thread, then
   // compiles the edited graph from the running Engine, which prepares new
   // nodes and releases removed ones here, and lets the worker go on with it.
-  // Throws std::invalid_argument unless Running, or on another thread than
-  // the run's; false, with nothing run, when the worker ends before it is
-  // held, which poll() then releases. If `edit` or the compile throws, the
+  // False, with nothing run, once the worker has ended or been asked to:
+  // poll() releases it. Throws std::invalid_argument when nothing runs, or on
+  // another thread than the run's. If `edit` or the compile throws, the
   // worker goes on with the Engine it had and the exception reaches the
-  // caller, who takes back what the edit did.
+  // caller, who takes back what the edit did. `edit` runs while the worker
+  // waits for it, so it must not call poll() or recompile().
   bool recompile(const std::function<void()>& edit);
 
 private:

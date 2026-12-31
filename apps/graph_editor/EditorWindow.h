@@ -83,20 +83,49 @@ private:
   // Plugin nodes (docs/graph-editor.md#host-a-plugin).
   const nodes::PluginResolver& plugins() const;
   nodes::PluginNode* pluginAt(NodeId node);
-  void answerRestarts();
 #ifdef MODULAR_VST3
+  std::wstring pluginEntryHelp() const;
   void placePlugin();
   void openPluginWindow(nodes::PluginWindow::Kind kind);
+  void sweepPluginWindows();
   void closePluginWindows(NodeId node);
+  void closeAllPluginWindows();
   void takePluginEdits();
   void showParamChoices(const nodes::PluginNode* node);
   void addParamInput();
+
+  // An edit a plugin window made, which the window's thread takes once its message is
+  // handled: a careless plugin may edit from another thread.
+  struct PluginEditNote {
+    NodeId node;
+    nodes::PluginEdit edit;
+  };
+  // A plugin window on show, and the kind asked for, which a fallback may differ from.
+  struct ShownPluginWindow {
+    NodeId node;
+    nodes::PluginWindow::Kind asked;
+    std::unique_ptr<nodes::PluginWindow> window;
+  };
+  // The params Add param input offers on show, so they are shown again only on a change.
+  struct ShownParams {
+    NodeId node = kNoNode;
+    std::vector<nodes::PluginParamId> ids;
+    std::optional<nodes::PluginParamId> touched; // marked last touched
+    bool operator==(const ShownParams&) const = default;
+  };
 #endif
 
   HWND window_ = nullptr;
   HFONT font_ = nullptr;
   HFONT title_font_ = nullptr;
   HFONT port_font_ = nullptr;
+  NoPlugins no_plugins_;
+#ifdef MODULAR_VST3
+  // Before the graph, so a plugin that reports an edit as it goes still finds them.
+  std::mutex plugin_edits_mutex_;
+  std::vector<PluginEditNote> plugin_edits_; // guarded by plugin_edits_mutex_
+  bool plugin_edits_posted_ = false;         // likewise
+#endif
   Workspace workspace_;
   GraphExecution execution_;
   std::optional<GraphExecution::State> shown_state_ = GraphExecution::State::Idle;
@@ -117,29 +146,12 @@ private:
   NodePosition pan_{};
   bool error_ = false;
 #ifdef MODULAR_VST3
-  // An edit a plugin window made, which the window's thread takes once its message is
-  // handled: a careless plugin may edit from another thread.
-  struct PluginEditNote {
-    NodeId node;
-    nodes::PluginEdit edit;
-  };
-  struct OpenPluginWindow {
-    NodeId node;
-    nodes::PluginWindow::Kind asked;
-    std::unique_ptr<nodes::PluginWindow> window;
-  };
   PluginCatalog catalog_;
   POINT plugin_drop_{};
-  std::mutex plugin_edits_mutex_;
-  std::vector<PluginEditNote> plugin_edits_; // guarded by plugin_edits_mutex_
-  bool plugin_edits_posted_ = false;         // likewise
-  std::vector<nodes::PluginParamId> shown_params_; // the param choices on show, in order
-  std::optional<nodes::PluginParamId> shown_touched_; // the one marked last touched
-  NodeId params_node_ = kNoNode;                   // whose they are
+  UnheardValues unheard_;
+  ShownParams shown_params_;
   // Last, so they close before the nodes they show go.
-  std::vector<OpenPluginWindow> plugin_windows_;
-#else
-  NoPlugins no_plugins_;
+  std::vector<ShownPluginWindow> plugin_windows_;
 #endif
 };
 

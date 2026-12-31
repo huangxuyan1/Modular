@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -51,6 +52,15 @@ bool pollUntil(GraphExecution& execution, const std::function<bool()>& done) {
 
 bool settles(GraphExecution& execution, GraphExecution::State expected) {
   return pollUntil(execution, [&] { return execution.state() == expected; });
+}
+
+// Waits, without polling, for a worker that fails to end and leave its run Stopping.
+bool endsByItself(const GraphExecution& execution) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (execution.state() == GraphExecution::State::Running &&
+         std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return execution.state() == GraphExecution::State::Stopping;
 }
 
 // A node that writes down the threads it is prepared, processed and released on.
@@ -199,11 +209,7 @@ TEST_CASE("a worker's processing failure is released at the client's poll, Faile
   GraphExecution execution;
   execution.start(graph);
   // The worker ends on the failure and waits for the client, still active.
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (execution.state() == GraphExecution::State::Running &&
-         std::chrono::steady_clock::now() < deadline)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  CHECK(execution.state() == GraphExecution::State::Stopping);
+  REQUIRE(endsByItself(execution));
   CHECK(execution.active());
   CHECK(log.released().empty());
   CHECK(execution.poll() == GraphExecution::State::Failed);
@@ -297,13 +303,9 @@ TEST_CASE("a recompile does nothing once the worker has ended, and needs a run")
   GraphExecution execution;
   CHECK_THROWS_AS(execution.recompile([] {}), std::invalid_argument);
   execution.start(graph);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (execution.state() == GraphExecution::State::Running &&
-         std::chrono::steady_clock::now() < deadline)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  REQUIRE(execution.state() == GraphExecution::State::Stopping);
+  REQUIRE(endsByItself(execution));
   bool edited = false;
-  CHECK_THROWS_AS(execution.recompile([&] { edited = true; }), std::invalid_argument);
+  CHECK_FALSE(execution.recompile([&] { edited = true; }));
   CHECK_FALSE(edited);
   CHECK(execution.poll() == GraphExecution::State::Failed);
   CHECK_THROWS_AS(execution.recompile([] {}), std::invalid_argument);
@@ -327,6 +329,30 @@ namespace {
 using test::FixtureResolver;
 
 constexpr PluginParamId kLevel = 1; // Test Synth's Level
+constexpr PluginParamId kLong = 1;  // Test Delay's: its delay is 37 frames, or 101 on
+const std::vector<std::uint32_t> kBlockSizes = {1, 7, 64, 97, 509, 512};
+
+PluginNode& pluginAt(Graph& graph, NodeId id) {
+  return static_cast<PluginNode&>(graph.node(id));
+}
+
+// A param moved in a plugin's window, as a person moves it: a begin, a value, an end.
+void move(PluginNode& node, PluginParamId param, double value) {
+  node.edit({PluginEdit::Kind::kBegin, param, 0});
+  node.edit({PluginEdit::Kind::kValue, param, value});
+  node.edit({PluginEdit::Kind::kEnd, param, 0});
+}
+
+// Handles this thread's window messages until the plugin asks to be set up again, as
+// Test Delay does from a timer once Long moves; two seconds at most.
+bool restartArrives(PluginNode& node) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!node.restartWanted() && std::chrono::steady_clock::now() < deadline) {
+    pumpPluginMessages();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return node.restartWanted();
+}
 
 // A tune for Test Synth from the editor's own nodes: Start, then a MIDI block.
 struct Tune {
@@ -445,7 +471,7 @@ TEST_CASE("the editor's codecs reopen Test Synth with its value and input, and i
   CHECK(again.warnings().empty());
   CHECK(again.paramInputs() == std::vector<PluginParamId>{kLevel});
   CHECK(again.paramValue(kLevel) == 0.375);
-  for (const std::uint32_t block : {1u, 7u, 64u, 97u, 509u, 512u}) {
+  for (const auto block : kBlockSizes) {
     CAPTURE(block);
     const auto first = render(workspace, tune.start, tune.synth, block);
     CHECK_FALSE(silent(first));
@@ -473,8 +499,162 @@ TEST_CASE("with Test Synth missing, the editor's codecs save its bytes back unch
     REQUIRE(node.warnings().size() == 1);
     CHECK(node.warnings()[0] == "cannot find Test Synth (Modular Tests 1.0.0)");
     CHECK(save(missing, resolver) == saved);
-    CHECK(silent(render(missing, tune.start, tune.synth, 97)));
+    for (const auto block : kBlockSizes) {
+      CAPTURE(block);
+      CHECK(silent(render(missing, tune.start, tune.synth, block)));
+    }
   }
+}
+
+namespace {
+// A known signal on both channels, every value an exact float.
+class Signal : public Node {
+public:
+  explicit Signal(Graph& graph) : Node(graph) {
+    out = addOutput(PortType::audio(2), "out");
+  }
+  void process(ProcessContext& ctx) override {
+    const auto view = ctx.audioOut(out);
+    for (std::uint32_t c = 0; c < 2; ++c)
+      for (std::uint32_t i = 0; i < ctx.numFrames(); ++i) {
+        const auto frame = ctx.blockStartFrame() + i;
+        const int step = static_cast<int>(frame * (37 + 16 * c) % 101) - 50;
+        view.channels[c][i] = static_cast<float>(step) / 64;
+      }
+  }
+  PortId out;
+};
+} // namespace
+
+TEST_CASE("with Test Gain missing, the editor's codecs open it passing its input on") {
+  FixtureResolver fixtures;
+  Workspace workspace;
+  PluginSetup setup;
+  setup.reference = fixtures.reference("Test Gain");
+  const NodeId gain = workspace.graph().addNode<PluginNode>(fixtures, setup);
+  const auto saved = save(workspace, fixtures);
+  fixtures.remove(setup.reference.classId);
+  auto missing = open(saved, fixtures);
+  auto& graph = missing.graph();
+  CHECK_FALSE(pluginAt(graph, gain).loaded());
+  CHECK(save(missing, fixtures) == saved);
+  const NodeId signal = graph.addNode<Signal>();
+  const NodeId capture = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(signal, static_cast<Signal&>(graph.node(signal)).out, gain,
+                pluginAt(graph, gain).audioIn());
+  graph.connect(gain, pluginAt(graph, gain).out(), capture,
+                static_cast<CaptureSinkNode&>(graph.node(capture)).in());
+  const NodeId heard = graph.addNode<CaptureSinkNode>(2);
+  graph.connect(signal, static_cast<Signal&>(graph.node(signal)).out, heard,
+                static_cast<CaptureSinkNode&>(graph.node(heard)).in());
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    std::vector<float> through, plain;
+    {
+      Engine engine(graph, 48000, block);
+      for (std::uint64_t done = 0; done < 1499; done += block)
+        engine.process(
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(block, 1499 - done)));
+      through = static_cast<CaptureSinkNode&>(graph.node(capture)).samples();
+      plain = static_cast<CaptureSinkNode&>(graph.node(heard)).samples();
+    }
+    CHECK_FALSE(silent(plain));
+    CHECK(through == plain);
+  }
+}
+
+TEST_CASE("a constant wired to Test Synth's Level input drives it") {
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto tune = placeTune(graph, fixtures);
+  const auto full = render(workspace, tune.start, tune.synth, 97);
+  const PortId level = pluginAt(graph, tune.synth).addParamInput(kLevel);
+  const NodeId constant = graph.addNode<ConstFloatNode>(0.25f);
+  graph.connect(constant, static_cast<ConstFloatNode&>(graph.node(constant)).value(),
+                tune.synth, level);
+  // Level scales the output, and a quarter is exact in floats.
+  std::vector<float> quarter;
+  for (const float sample : full) quarter.push_back(sample * 0.25f);
+  CHECK_FALSE(silent(full));
+  for (const auto block : kBlockSizes) {
+    CAPTURE(block);
+    CHECK(render(workspace, tune.start, tune.synth, block) == quarter);
+  }
+}
+
+TEST_CASE("a plugin that asks to be set up again is, in Run between blocks and in Edit") {
+  const FixtureResolver fixtures;
+  Graph graph;
+  PluginSetup setup;
+  setup.reference = fixtures.reference("Test Delay");
+  const NodeId id = graph.addNode<PluginNode>(fixtures, setup);
+  auto& delay = pluginAt(graph, id);
+  const NodeId log = graph.addNode<ThreadLog>();
+  GraphExecution execution;
+  execution.start(graph, 48000, 64);
+  REQUIRE(execution.state() == GraphExecution::State::Running);
+  // Long reaches the processor at its next block; the plugin then asks from a timer.
+  move(delay, kLong, 1);
+  const int heard = logAt(graph, log).blocks() + 2;
+  REQUIRE(pollUntil(execution, [&] { return logAt(graph, log).blocks() >= heard; }));
+  REQUIRE(restartArrives(delay));
+  CHECK(delay.latencySamples() == 37);
+  editor::answerRestarts(graph, execution);
+  CHECK_FALSE(delay.restartWanted());
+  CHECK(delay.latencySamples() == 101);
+  const int after = logAt(graph, log).blocks() + 2;
+  REQUIRE(pollUntil(execution, [&] { return logAt(graph, log).blocks() >= after; }));
+  CHECK(execution.state() == GraphExecution::State::Running);
+  CHECK(delay.warnings().empty());
+  CHECK(logAt(graph, log).prepared().size() == 1); // carried over by the recompile
+
+  // A run that is ending is left alone, and its request answered once it is released.
+  execution.stop();
+  move(delay, kLong, 0);
+  REQUIRE(restartArrives(delay));
+  editor::answerRestarts(graph, execution);
+  if (execution.active()) CHECK(delay.restartWanted());
+  REQUIRE(settles(execution, GraphExecution::State::Idle));
+  editor::answerRestarts(graph, execution);
+  CHECK_FALSE(delay.restartWanted());
+}
+
+TEST_CASE("a value a window set that no block heard is kept as one set by hand") {
+  const FixtureResolver fixtures;
+  Workspace workspace;
+  auto& graph = workspace.graph();
+  const auto tune = placeTune(graph, fixtures);
+  auto& synth = pluginAt(graph, tune.synth);
+  GraphExecution execution;
+  editor::UnheardValues unheard;
+
+  // In Edit, at once.
+  synth.edit({PluginEdit::Kind::kValue, kLevel, 0.5});
+  unheard.edited(tune.synth, kLevel, execution.state());
+  unheard.keep(graph, execution);
+  CHECK(synth.setValues() == std::map<PluginParamId, double>{{kLevel, 0.5}});
+
+  // In Run the next block hears it, and nothing is kept.
+  execution.start(graph, 48000, 64);
+  synth.edit({PluginEdit::Kind::kValue, kLevel, 0.75});
+  unheard.edited(tune.synth, kLevel, execution.state());
+  unheard.keep(graph, execution);
+  // While the run is ending no block will hear it: kept once the run is released.
+  execution.stop();
+  synth.edit({PluginEdit::Kind::kValue, kLevel, 0.125});
+  unheard.edited(tune.synth, kLevel, execution.state());
+  unheard.keep(graph, execution);
+  CHECK(synth.setValues() == std::map<PluginParamId, double>{{kLevel, 0.5}});
+  REQUIRE(settles(execution, GraphExecution::State::Idle));
+  unheard.keep(graph, execution);
+  CHECK(synth.setValues() == std::map<PluginParamId, double>{{kLevel, 0.125}});
+
+  // A node deleted since is skipped.
+  unheard.edited(tune.synth, kLevel, execution.state());
+  graph.disconnect(tune.synth, synth.midiIn());
+  graph.removeNode(tune.synth);
+  CHECK_NOTHROW(unheard.keep(graph, execution));
 }
 
 TEST_CASE("Add param input offers each param with no input, the last touched first") {

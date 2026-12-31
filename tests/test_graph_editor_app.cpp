@@ -679,7 +679,7 @@ void pluginChecks(const wchar_t* executable) {
     chooseFile(app, L"Save graph", path);
     waitContains(window, kStatus, L"Graph saved");
 
-    // Its own window in Edit: a knob turned marks the file unsaved, and Level is offered
+    // Its own window in Edit: Level moved there marks the file unsaved, and is offered
     // first as the param last touched. Asked again, the same window comes forward.
     press(window, kPluginWindow);
     contains(window, kStatus, L"Opened Test Synth's window");
@@ -703,7 +703,7 @@ void pluginChecks(const wchar_t* executable) {
     send(window, WM_COMMAND, kSave);
     dirty(window, false);
 
-    // In Run the window stays open, and a knob turned there marks the file unsaved.
+    // In Run the window stays open, and Level moved there marks the file unsaved.
     press(window, kMode);
     waitContains(window, kStatus, L"processing enabled");
     turnLevel(own, 200);

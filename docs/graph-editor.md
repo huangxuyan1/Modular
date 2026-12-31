@@ -254,17 +254,18 @@ and in Run and float above the editor, one of each per plugin: asked again, the 
 one comes forward. Opening or closing them saves nothing. Deleting the node, New, Open
 and Exit close its windows.
 
-**Knobs.** A knob turned in either window marks the file unsaved, in Edit and in Run.
-The editor keeps no journal, so a knob makes no line and Undo is still deferred. In
-Run the plugin hears the value from its next block, and its state, which Save writes,
-holds it. In Edit no block runs, so the editor keeps the value as one set by hand,
-which Save writes beside the state and Open sets again.
+**Edits in a window.** A param moved in either window marks the file unsaved, in Edit
+and in Run. The editor keeps no journal, so an edit makes no line and Undo is still
+deferred. In Run the plugin hears the value from its next block, and its state, which
+Save writes, holds it. With no run, or while one is ending, no block will hear it, so
+once no run holds the graph the editor keeps the value as one set by hand, which Save
+writes beside the state and Open sets again.
 
 **Add param input.** In Edit, the list under the window buttons offers each
 automatable param that has no input yet, the one last touched in a window first and
 marked `(last touched)`. **Add param input** puts it on the node as a `value<float>`
 input after the others, named by the param. Wire a value to it, a constant for
-instance, and from the next Run the wire drives the knob, 0 to 1, clamped. The palette
+instance, and from the next Run the wire drives the param, 0 to 1, clamped. The palette
 has no LFO or other modulator yet, so a constant is what drives one here. Removing a
 param input is not offered: deleting the node removes it.
 

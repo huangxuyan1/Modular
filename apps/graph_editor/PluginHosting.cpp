@@ -26,17 +26,21 @@ std::vector<nodes::PluginParam> paramChoices(const nodes::PluginNode& node) {
   return choices;
 }
 
+const char* kindName(nodes::PluginKind kind) {
+  return kind == nodes::PluginKind::kInstrument ? "instrument" : "effect";
+}
+
 std::string describePlugin(const nodes::PluginNode& node) {
   const auto& reference = node.reference();
+  const bool instrument = node.kind() == nodes::PluginKind::kInstrument;
   std::string text = reference.name;
   if (!reference.vendor.empty()) text += " by " + reference.vendor;
   if (!reference.version.empty()) text += ", version " + reference.version;
-  text += " (" + reference.format +
-          (node.kind() == nodes::PluginKind::kInstrument ? " instrument)" : " effect)");
+  text += " (" + reference.format + " " + kindName(node.kind()) + ")";
   if (!node.loaded())
-    text += node.kind() == nodes::PluginKind::kInstrument
-                ? ", missing: it plays silence, and Save keeps it as it was"
-                : ", missing: it passes its input through, and Save keeps it as it was";
+    text += std::string(", missing: it ") +
+            (instrument ? "plays silence" : "passes its input through") +
+            ", and Save keeps it as it was";
   text += ".";
   for (const auto& warning : node.warnings()) text += "\r\n" + warning;
   text += "\r\nInputs: ";
@@ -45,6 +49,37 @@ std::string describePlugin(const nodes::PluginNode& node) {
     text += (i == 0 ? "" : ", ") + inputs[i].name;
   text += ".\r\nOutput: " + node.outputs().front().name + ".";
   return text;
+}
+
+void answerRestarts(Graph& graph, GraphExecution& execution) {
+  std::vector<nodes::PluginNode*> wanting;
+  for (const auto id : graph.nodeIds())
+    if (auto* node = dynamic_cast<nodes::PluginNode*>(&graph.node(id));
+        node && node->restartWanted())
+      wanting.push_back(node);
+  if (wanting.empty()) return;
+  const auto setUpAgain = [&] {
+    for (auto* node : wanting) node->restart();
+  };
+  if (!execution.active()) setUpAgain();
+  else execution.recompile(setUpAgain); // false for a run that is ending
+}
+
+void UnheardValues::edited(NodeId node, nodes::PluginParamId param,
+                           GraphExecution::State state) {
+  if (state != GraphExecution::State::Running) edits_.emplace_back(node, param);
+}
+
+void UnheardValues::keep(Graph& graph, const GraphExecution& execution) {
+  if (edits_.empty() || execution.active()) return;
+  const auto ids = graph.nodeIds();
+  for (const auto& [id, param] : edits_) {
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
+    auto* node = dynamic_cast<nodes::PluginNode*>(&graph.node(id));
+    if (!node || !node->loaded()) continue;
+    if (const auto value = node->paramValue(param)) node->setParam(param, *value);
+  }
+  edits_.clear();
 }
 
 } // namespace modular::editor
