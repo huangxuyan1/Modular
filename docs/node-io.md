@@ -1311,10 +1311,12 @@ control's modulation through a [product](#value-nodes) with a depth
 
 ## PluginNode
 
-Status: plugin-hosting tickets 01, 03, 04 and 05. See `.scratch/plugin-hosting/spec.md`
+Status: plugin-hosting tickets 01, 03, 04, 05 and 12. See `.scratch/plugin-hosting/spec.md`
 ("The plugin node") for the end state: ticket 03 added [the plugin list](#the-plugin-list)
-a project's plugins are found in, ticket 04 the saved form and ticket 05
-[plugin windows](#plugin-windows); later tickets add the tail and offline mode.
+a project's plugins are found in, ticket 04 the saved form, ticket 05
+[plugin windows](#plugin-windows) and ticket 12 the node in the graph editor
+([graph-editor.md](graph-editor.md#host-a-plugin)); later tickets add the tail and
+offline mode.
 
 Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which every build has.
 The node hosts a plugin of any format in process: VST3 plugin hosting is the only
@@ -1430,9 +1432,11 @@ whose value is not its default, in the plugin's order, with `paramText`.
 that made the node: an Engine is built and released there, as the DAW's `Playback`
 does. A node prepared on another thread is silent with a warning. That thread also
 pumps its window messages between its other work, with `pumpPluginMessages()`, since
-plugins post work to themselves that way. `GraphExecution` still builds its Engine on
-its worker, so the graph editor cannot host plugins until its ticket changes that. A
-plugin that crashes takes the process with it: hosting in process cannot contain that.
+plugins post work to themselves that way. The graph editor's `GraphExecution` builds
+its Engine on the window's thread, hands it to its worker for `process()` alone and
+releases it on the window's thread, whose message loop pumps the plugins' messages
+([graph-editor.md](graph-editor.md#run-and-edit)). A plugin that crashes takes the
+process with it: hosting in process cannot contain that.
 
 **Block size.** The node hands the plugin the Engine's blocks unchanged, so it is
 block-size invariant exactly when its plugin is. The fixtures are; the SDK's Note
@@ -1455,9 +1459,10 @@ SDK's own example plugins were run through the node by hand: see the ticket,
 ## The plugin list
 
 Status: plugin-hosting ticket 03
-(`.scratch/plugin-hosting/issues/03-the-plugin-list-and-its-scan.md`). No app keeps one
-yet: the DAW's `plugins` commands (ticket 07) and the windows' panels (tickets 12 and
-13) read it.
+(`.scratch/plugin-hosting/issues/03-the-plugin-list-and-its-scan.md`). The graph
+editor keeps one and scans it at start ([graph-editor.md](graph-editor.md#host-a-plugin),
+ticket 12); the DAW's `plugins` commands (ticket 07) and its window's panel (ticket 13)
+read it later.
 
 Include `modular/nodes/PluginList.h` and link `modular_plugin_list`, which the build has
 with `MODULAR_VST3` on. The list is every plugin class installed on this machine, found
@@ -1547,8 +1552,9 @@ them. Test Gain's `moduleinfo.json` says it replaces the id an older Test Gain h
 
 ## Plugin windows
 
-Status: plugin-hosting ticket 05. The DAW's window and the graph editor open them in
-later tickets of `.scratch/plugin-hosting/`; until then only code and tests do.
+Status: plugin-hosting ticket 05. The graph editor opens them
+([graph-editor.md](graph-editor.md#host-a-plugin), ticket 12), owned by its window; the
+DAW's window opens them in a later ticket of `.scratch/plugin-hosting/`.
 
 Include `modular/nodes/PluginWindow.h` and link `modular_plugin_window`, built with
 `MODULAR_VST3` and so on Windows alone: the windows are plain Win32

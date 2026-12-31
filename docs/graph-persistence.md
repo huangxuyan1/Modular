@@ -830,6 +830,10 @@ its own`) and a reference the saved form cannot name, with the same words as Ope
 `save:`. The codec matches the exact concrete type. It is outside `primitiveCodecs()`
 for the soundfont codec's reason, and holds the resolver, so a client builds it for
 each Open, keeps the resolver alive while Open runs and passes it beside the others.
+The graph editor passes it beside `primitiveCodecs()`, with its plugin list as the
+resolver, or in a build with no format one that finds nothing (`editorCodecs()` in
+`apps/graph_editor/PluginHosting.h`; see
+[graph-editor.md](graph-editor.md#host-a-plugin)).
 
 **Size.** CONTENT is hex, so the file's 256 MiB holds about 128 MiB of plugin state in
 all. Save past it names the node whose record takes the most, as

@@ -21,7 +21,9 @@ signatures (`daw_signatures_tests`), lanes (`daw_lanes_tests`), modulators
 claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
-window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
+window (`daw_gui_window_tests`), a graph's run on a worker and the graph editor's
+plugin hosting with no window (`graph_execution_tests`, native only), the plugin node
+on Modular's fixture plugins
 (`plugin_node_tests`), its saved form (`plugin_persistence_tests`) and the plugin list
 over its scan helper (`plugin_list_tests`, see
 [VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
@@ -33,8 +35,9 @@ DAW window's sources use only the session (`daw_gui_sources`, with its self-test
 `daw_gui_check`) and the soundfont
 node's portable-maths check (`soundfont_portable_maths`). The `desktop` label
 covers the graph-editor app check (`graph_editor_app`), the focused gesture
-regression (`graph_editor_gesture`) and, with plugin hosting, the plugin windows'
-tests (`plugin_window_tests`). The extract tool's test runs
+regression (`graph_editor_gesture`) and, with plugin hosting, the editor's plugin
+check (`graph_editor_plugins`) and the plugin windows' tests (`plugin_window_tests`).
+The extract tool's test runs
 `scripts/soundfont_extract.py` with the Python 3 (3.8 or later) that CMake finds
 when it configures; with none found, that test fails and says so. The portable-maths
 check, like the purity check, reads the source: it fails when a soundfont node source other than
@@ -120,6 +123,10 @@ The build adds:
   `build/windows/tests/fixtures/plugins/scan/<config>/`;
 - `modular_plugin_window`, the [plugin windows](node-io.md#plugin-windows) both apps
   open;
+- in the graph editor, the Plugin palette entry, its picker over the plugin list and
+  plugin windows ([graph-editor.md](graph-editor.md#host-a-plugin)), with
+  `plugin_scan.exe` built beside `graph_editor.exe`, the Test Synth cases of
+  `graph_execution_tests` and the editor's plugin check, `graph_editor_plugins`;
 - `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run,
   the fixture cases of `plugin_persistence_tests`, and `plugin_window_tests`, which
   opens the plugin windows on a private Win32 desktop of its own, so nothing reaches
@@ -190,8 +197,9 @@ makes it fail rather than pass.
 
 CI does not cover:
 
-- the `desktop`-labelled tests, `graph_editor_app` and `graph_editor_gesture`,
-  which drive the real graph-editor window. The local script runs them by
+- the `desktop`-labelled tests, `graph_editor_app`, `graph_editor_gesture` and
+  `graph_editor_plugins`, which drive the real graph-editor window. The local script
+  runs them by
   default (or use `ctest --preset windows -L desktop`); when a change affects the
   graph editor, record that local result as the ticket's GUI evidence;
 - whether external links resolve, audible playback through an audio device, or native

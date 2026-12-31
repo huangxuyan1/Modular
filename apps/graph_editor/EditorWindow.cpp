@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/AudioOutputNode.h"
@@ -769,9 +770,16 @@ void EditorWindow::answerRestarts() {
   const auto restart = [&] {
     for (auto* node : wanting) node->restart();
   };
-  if (!execution_.active()) restart();
-  else if (execution_.state() == GraphExecution::State::Running)
-    execution_.recompile(restart);
+  if (!execution_.active()) {
+    restart();
+  } else if (execution_.state() == GraphExecution::State::Running) {
+    try {
+      execution_.recompile(restart);
+    } catch (const std::invalid_argument&) {
+      // A worker that ended meanwhile refuses; anything else is the recompile's own.
+      if (execution_.state() == GraphExecution::State::Running) throw;
+    }
+  }
   // A run that is stopping is released first; its next poll restarts them in Edit.
 }
 
