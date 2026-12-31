@@ -23,12 +23,13 @@
 // plays the project whether or not the song plays (docs/daw.md, "The sound
 // device"). The Engine runs whenever the device is open, so a key auditioned
 // sounds through its track's own instrument (Audition.h), stopped or playing.
-// Play starts the timeline; Stop cuts the song at once, as a by-hand try asked
-// (daw-gui ticket 24): it drops what the device queued and releases the Engine
-// with every voice and tail the song left, and a fresh one runs on. Each turn
-// the thread takes one block of the Engine, or silence while there is none,
-// and writes it to the device, which sets the pace. A seek while playing drops
-// the blocks the device still queues, so the beat sought is heard next.
+// Play starts the timeline. Stop cuts the song at once, as a by-hand try asked
+// (daw-gui ticket 24), dropping what the device queued, and the Engine runs
+// on, so every note's release and every effect's tail ring after it, as the
+// user asked of a running engine. Each turn the thread takes one block of the
+// Engine, or silence while there is none, and writes it to the device, which
+// sets the pace. A seek while playing drops the blocks the device still
+// queues, so the beat sought is heard next.
 //
 // The project may be edited while the Engine runs, playing or not (ADR-0011).
 // The device's thread and whoever edits share one lock: the thread holds it
@@ -105,8 +106,9 @@ public:
   void wake(Workspace& project, const char* command);
   // Builds the project's Engine when the device is open and there is none, so
   // that it runs whenever the device is open: the session asks after each
-  // command, since the device opens on its own thread and Stop releases the
-  // Engine. A project the Engine cannot run is left without one; Play says why.
+  // command, since the device opens on its own thread and new, open and bounce
+  // release the Engine. A project the Engine cannot run is left without one;
+  // Play says why.
   void runIfOpen(Workspace& project) noexcept;
   // Starts Play from the timer's position, as wake() first does, and returns
   // that beat. The song's first block goes to the device once it runs.
@@ -118,12 +120,14 @@ public:
   // call, the playhead the views last drew, on the loop's lap where there is a
   // loop node, so the next Play continues from what was heard and nothing
   // dropped is skipped; a failed Engine keeps the beat it made. The song's
-  // blocks the device still queues are dropped, so the sound ends within about
-  // a block, and the Engine is released, so no voice or tail the song left
-  // sounds after Stop: a key still held is cut with it. The device's thread
-  // drops them at its next turn, and a device that is off then closes; stepped
-  // by hand, at once. With the device open, the session then starts a fresh
-  // Engine (runIfOpen), for the keys.
+  // blocks the device still queues are dropped, so the song ends within about
+  // a block: the device's thread drops them at its next turn, or at once when
+  // stepped by hand. The Engine runs on: every note gets its note-off on the
+  // next block's first frame, the clips' at the timer's stop and a key still
+  // held through its live notes, and the releases and tails they leave ring
+  // out. They come in from where the Engine has got to, past what was dropped,
+  // so the first kStopFadeFrames after the drop fade in. A device that is off
+  // closes once they are quiet (setAlwaysOn).
   void stop();
   // Stops the timeline, as stop() does, and releases the project's Engine:
   // every instrument and effect falls silent from the next block. new, open
@@ -140,9 +144,9 @@ public:
 
   // The device's setting. Always on, the default, it stays open from when it
   // first opens until close(), the Engine running in it. Off, Play and an
-  // audition open it, and Stop closes it. An audition while stopped keeps it
-  // open until the main output has stayed quiet, below -80 dBFS, for
-  // kQuietToClose frames, or kLongestRing frames at most; the quiet waits the
+  // audition open it, and once stopped it closes as soon as what rings after
+  // Stop or an audition is quiet: the main output below -80 dBFS for
+  // kQuietToClose frames, or kLongestRing frames at most. The quiet waits the
   // main output's path latency more, so a delayed sound is not cut.
   bool alwaysOn() const { return alwaysOn_.load(std::memory_order_acquire); }
   void setAlwaysOn(bool on);
@@ -211,13 +215,17 @@ public:
   // followed. A value change builds none.
   std::uint64_t enginesBuilt() const { return built_; }
 
-  // After an audition while stopped, how long the main output stays quiet
-  // before a device that is off closes, and the longest it rings before it
-  // closes anyway.
+  // After Stop or an audition, how long the main output stays quiet before a
+  // device that is off closes, and the longest it rings before it closes
+  // anyway.
   static constexpr std::uint64_t kQuietToClose =
       static_cast<std::uint64_t>(kPlayRate / 10);
   static constexpr std::uint64_t kLongestRing =
       static_cast<std::uint64_t>(kPlayRate * 30);
+  // How long what rings after a Stop's drop fades in: 10 ms, long enough that
+  // the jump into it is no click, short enough that a tail is heard whole.
+  static constexpr std::uint64_t kStopFadeFrames =
+      static_cast<std::uint64_t>(kPlayRate / 100);
 
 private:
   struct Run;
@@ -250,9 +258,12 @@ private:
   std::unique_ptr<Run> run_;
   // The failure of an Engine released before reap() reported it.
   std::string unreported_;
-  // A Play or an audition since the Engine was built: a device that is off
-  // waits for what they sound before it closes.
+  // A Play, a Stop or an audition since the Engine was built: a device that
+  // is off waits for what they sound before it closes.
   bool awake_ = false;
+  // Frames of a Stop's fade-in made so far; kStopFadeFrames when none runs.
+  // Under block_.
+  std::uint64_t fadeAt_ = kStopFadeFrames;
   bool playing_ = false; // the timeline runs; changed only under block_
 
   // The device, its thread and what they are asked. `device_` is set and

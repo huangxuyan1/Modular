@@ -324,45 +324,94 @@ TEST_CASE("track add builds a track's live notes; a project saved before them sa
 
 // --- Stop -------------------------------------------------------------------
 
-TEST_CASE("Stop cuts the song at once, at every block size: what the device held is "
-          "dropped, nothing of the song sounds after it, and a key auditioned after "
-          "Stop rings out as its bounce") {
+TEST_CASE("Stop drops what the device held, and the note's release rings on after it, "
+          "faded in, as a bounce of the note stopped there rings out, at every block "
+          "size") {
+  constexpr auto fade = daw::Playback::kStopFadeFrames;
   for (const auto frames : kBlockSizes) {
     CAPTURE(frames);
+    // The beat made at Stop falls on a block's edge and on a beat a double holds
+    // exactly: a whole number of 64ths of a beat, each 375 frames at tempo 120.
+    const std::size_t stop = std::lcm<std::size_t>(frames, 375);
+    const double stopBeat = static_cast<double>(stop) / 24000.0;
     Player played(frames);
     addNotes(played, {{0.0, 10.0}}, 10.0);
-    Player song(frames);
-    addNotes(song, {{0.0, 10.0}}, 10.0);
-    const auto left = bounced(song, 0);
-    Player key(frames);
-    addNotes(key, {{0.0, 1.0, 64}}, 1.0);
-    const auto keyLeft = bounced(key, 0);
+    Player stopped(frames);
+    addNotes(stopped, {{0.0, stopBeat}}, stopBeat);
+    const auto left = bounced(stopped, 0), right = bounced(stopped, 1);
+    // The bounce rings on past the stop for most of a second.
+    REQUIRE(left.size() > stop + 4000);
 
     played.heard->queued = 4;
     played.run("play");
-    played.play(24000);
-    const auto made = played.heard->left.size();
+    played.play(stop);
+    REQUIRE(played.heard->left.size() == stop);
     played.run("stop");
-    // The four blocks the device held are dropped: what was heard is the song
-    // to the beat heard, where the timer now is.
-    const auto& heard = played.heard->left;
-    REQUIRE(heard.size() == made - 4 * frames);
-    CHECK(std::equal(heard.begin(), heard.end(), left.begin()));
+    // The four blocks the device held are dropped: the song ends at the beat
+    // heard, four blocks before the beat made, and the playhead stays there.
+    const auto heardTo = stop - 4 * frames;
+    REQUIRE(played.heard->left.size() == heardTo);
     CHECK(played.heard->dropped == 1);
-    // The held note is not released into a tail: the Engine went with it, and
-    // a fresh one runs on, silent.
+    CHECK(played.session.view().transport.position ==
+          doctest::Approx(static_cast<double>(heardTo) / 24000.0).epsilon(1e-12));
     played.heard->queued = 0;
-    played.ring(4800);
-    const auto stoppedAt = made - 4 * frames;
-    CHECK(std::all_of(heard.begin() + static_cast<std::ptrdiff_t>(stoppedAt), heard.end(),
-                      [](float sample) { return sample == 0.0f; }));
-    // A key after Stop sounds through the fresh Engine and rings out whole.
-    const auto keyFrom = heard.size();
+    played.ring(left.size() - stop + 2400);
+    // Then the note's release from the beat made, where the Engine had got to,
+    // as the bounce of the note stopped there plays it, its first frames fading
+    // in.
+    for (const auto& [heard, bounce] :
+         {std::pair{&played.heard->left, &left}, {&played.heard->right, &right}}) {
+      const auto songEnd = heard->begin() + static_cast<std::ptrdiff_t>(heardTo);
+      CHECK(std::equal(heard->begin(), songEnd, bounce->begin()));
+      bool matches = true;
+      for (std::size_t k = 0; k < bounce->size() - stop; ++k) {
+        float expected = (*bounce)[stop + k];
+        if (k < fade)
+          expected *= static_cast<float>(k + 1) / static_cast<float>(fade);
+        matches = matches && (*heard)[heardTo + k] == expected;
+      }
+      CHECK(matches);
+      CHECK(quiet(*heard, heardTo + (bounce->size() - stop)));
+    }
+    CHECK(played.heard->finished == 0);
+    // A key after Stop, once the release has ended, sounds as its bounce
+    // through the same Engine.
+    played.ring(24000);
+    Player key(frames);
+    addNotes(key, {{0.0, 1.0, 64}}, 1.0);
+    const auto keyLeft = bounced(key, 0);
+    const auto keyFrom = played.heard->left.size();
     played.run("audition Steady 64 127");
     played.ring(keyLeft.size() + 4800);
-    const std::vector<float> after(heard.begin() + static_cast<std::ptrdiff_t>(keyFrom),
-                                   heard.end());
+    const std::vector<float> after(
+        played.heard->left.begin() + static_cast<std::ptrdiff_t>(keyFrom),
+        played.heard->left.end());
     CHECK(same(after, keyLeft));
+  }
+}
+
+TEST_CASE("Play after Stop goes on with the running Engine, and the release of the last "
+          "note rings into it") {
+  for (const auto frames : kBlockSizes) {
+    CAPTURE(frames);
+    Player player(frames);
+    // A note held past the stop, near beat 1, and another at beat 2.
+    addNotes(player, {{0.0, 4.0}, {2.0, 2.5, 64}}, 4.0);
+    player.run("play");
+    player.play(24000);
+    const auto built = player.session.enginesBuilt();
+    CHECK(player.run("stop").rfind("stopped at bar 1:", 0) == 0);
+    const auto stoppedAt = player.heard->left.size();
+    player.ring(2048);
+    const auto resumedAt = player.heard->left.size();
+    CHECK(player.run("play").rfind("playing from bar 1:", 0) == 0);
+    player.play(4096);
+    CHECK(player.session.enginesBuilt() == built);
+    // The release rang through the stopped blocks and on into the Play: no new
+    // Engine cut it.
+    const auto& heard = player.heard->left;
+    CHECK(heard[resumedAt] != 0.0f);
+    CHECK(std::abs(heard[resumedAt]) < std::abs(heard[stoppedAt - 1]));
   }
 }
 
@@ -518,7 +567,7 @@ TEST_CASE("new, open and bounce halt the Engine first: what rang stops, and with
       player.run("play");
       player.play(2048);
       player.run("stop");
-      // A key rings after Stop.
+      // The held note's release, and a key, ring after Stop.
       player.run("audition Steady 60 127");
       player.ring(512);
       const auto built = player.session.enginesBuilt();

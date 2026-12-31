@@ -27,14 +27,14 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
       clips, and instruments and effects keep processing. `new`, `open` and `bounce` still
       stop it first. With "always on" off, behaviour while stopped is the ticket's to
       choose and document, keeping today's promise that the device closes.
-      *Done but for Stop. `Playback` builds the Engine whenever the device is open
-      (`runIfOpen`, after each command, and at Play and audition), and it runs while
-      stopped, for the keys. Stop keeps daw-gui ticket 24's cut, as the hub ruled on
-      2026-12-21: it drops the device's queue, keeps the playhead where it was pressed,
-      and releases the Engine, so the song's instruments and effects do not keep
-      processing past it; a fresh Engine runs on. `new`, `open` and `bounce` call
-      `halt()` just before they replace or render the project. Off, Stop closes the
-      device; an audition while stopped keeps it open until quiet. See "Decided here".*
+      *`Playback` builds the Engine whenever the device is open (`runIfOpen`, after
+      each command, and at Play and audition). Stop halts the timer and keeps the Engine,
+      so every note's release and every effect's tail ring on; it also keeps daw-gui
+      ticket 24's cut, dropping the device's queue and leaving the playhead where it was
+      pressed, and what rings fades in over 10 ms after the drop. `new`, `open` and
+      `bounce` call `halt()` just before they replace or render the project. Off, the
+      device closes once what rings after Stop or an audition is quiet. See "Decided
+      here".*
 - [x] Each track gains a live-notes source merged with its clips: a media-neutral event
       source the session writes between blocks, with no saved content. `track add` builds
       it; an older project gains it on open, as older projects gained strips.
@@ -58,15 +58,13 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
 
 **Proof**
 
-- [ ] A test song whose last note's release rings past Stop, heard sample for sample as
+- [x] A test song whose last note's release rings past Stop, heard sample for sample as
       a bounce of the same notes with a stop.
-      *Not done, by the hub's ruling of 2026-12-21: Stop cuts the song at once, as daw-gui
-      ticket 24 (the user's by-hand try) asks, so nothing of the song rings past Stop. A
-      first version did this, and passed at the six block sizes; see "Decided here" for
-      what the spec asks and the option left for the user. In its place:
-      `daw_playback_tests`' "Stop cuts the song at once, at every block size: …", the
-      song to the beat heard sample for sample as its bounce, nothing of it after Stop,
-      and a key auditioned after Stop sample for sample as its bounce.*
+      *`daw_playback_tests`: "Stop drops what the device held, and the note's release
+      rings on after it, faded in, as a bounce of the note stopped there rings out, at
+      every block size" (1, 7, 64, 97, 509, 512), the device holding four blocks: the
+      song to the beat heard, then the release from the beat made, sample for sample as
+      the bounce of the note stopped there, its first 480 frames scaled by the fade.*
 - [x] `audition` on a soundfont track sounds the track's own preset through its strip
       (volume, pan and mute heard).
       *"audition sounds the track's own preset through its strip: its volume, pan and
@@ -85,32 +83,27 @@ playhead heard), a live event source node in `nodes/` (new, media-neutral),
 Nobody could be asked while this was built (the user's word of 2026-12-18). Each choice
 below is the ticket's, for the user's review.
 
-- **Stop cuts the song at once, as daw-gui ticket 24 asks.** The hub ruled on
-  2026-12-21 that the user's by-hand finding of 2026-12-09 ("Whenever I hit stop, the
-  playhead kind of jumps forward a little bit... it kind of still going for a little
-  while") outranks the ticket. Stop drops the device's queue, sets the timer to the beat
-  heard, and releases the Engine, so no release or tail of the song, and no key still
-  held, sounds after it; a fresh Engine then runs on in the open device, for the keys. A
-  first version of this ticket kept the Engine and played the queue out, so tails rang
-  after Stop as a bounce rings out; it is gone.
-- **The conflict, for the user**, which the hub has since put to them as three options
-  (2026-12-21): A, drop the queue but keep the Engine, so tails ring on from about 100 ms
-  into their fade, perhaps faded in (the hub's recommendation); B, this ticket as it is;
-  C, its first version. Stop is not changed again until they answer.
-  The spec asks for tails after Stop: "Stop halts the
-  timeline, and instruments and effects keep processing, so tails ring after Stop"
-  (Implementation Decisions, Sound), user story 51 ("so that a reverb's tail rings out
-  after Stop and the keys sound at any time"), and grilling R1 Q13, which the user
-  accepted on 2026-12-14. Ticket 24's finding came first. Ringing after Stop cannot also
-  cut at once: the Engine has made about 100 ms of song the device has not played yet
-  (waveOut's queue), so a tail must either play that out, the notes ending about 100 ms
-  late, or ring on from a beat never heard. Proposed for the user, not built: a setting,
-  "ring out at Stop", off by default, that keeps the Engine and plays the queue out (the
-  first version's behaviour); with a device of a short queue (a later claim) it could
-  become the default. Ticket 10's bounce rings tails out whatever this setting.
-- **Stop releases and rebuilds the Engine**, so each Stop prepares every node again, as
-  every Play did before this ticket. With plugins (tickets 07 and 08) that is each
-  plugin's activation once per Stop, on the session's thread.
+- **Stop: the song ends at the press, and what it sounded rings on (option A).** The
+  user's two rulings had to meet: daw-gui ticket 24's by-hand finding (2026-12-09, "the
+  sound ends at the press, and the playhead stays where I saw it") and grilling R1 Q13
+  (2026-12-14, "tails ring after Stop"). Asked, the user answered on 2026-12-21: "Is it
+  when the track receives the stop signal? Then that means like there's no more input.
+  But what is already there keeps playing. Like Ableton Live, if you throw on a reverb
+  after playing note, then you hit stop, you're still gonna hear the reverb tail." So
+  Stop drops the device's queue and sets the timer to the beat heard, as ticket 24 did,
+  and keeps the Engine running: the clips' notes get their note-offs at the timeline's
+  stop and a key still held gets its own, and the releases and effects' tails ring on.
+  Two drafts came before: one played the queue out so tails rang from the last beat
+  heard, the notes ending about 100 ms late (the user's ticket 24 had refused that); one
+  released the Engine at Stop, cutting every tail (the hub's first reading).
+- **The fade-in is 10 ms (480 frames at 48 kHz).** What rings comes in from where the
+  Engine had got to, about a queue's length past what was heard, after the device's
+  reset gap: without a fade the jump would click. 10 ms is long enough to hide it and
+  short enough that a tail, which lasts hundreds of milliseconds, is heard whole and
+  does not swell. The gain rises linearly, (k + 1) / 480 for the k-th frame after the
+  drop. A Play right after Stop is heard whole, with no fade: Play cancels it.
+- **The Engine is not released at Stop**, so a Play after Stop goes on with it, and
+  what still rings rings into the Play; Stop prepares nothing again.
 - **The playhead**, while playing, is the timeline's beat at the frame heard: frames
   made, less the blocks the device queues, less the main output's path latency, looked
   up in the beat each block began and ended at and spread evenly within the block, so it
@@ -124,17 +117,17 @@ below is the ticket's, for the user's review.
   it starts again for the project `new`, `open` or `bounce` leaves.
 - **`new`, `open` and `bounce` halt the Engine just before they replace or render the
   project**, so one that fails (a missing file, a usage error) halts nothing.
-- **With "always on" off,** Stop closes the device, as before. An audition while
-  stopped opens it, and it closes once the main output has stayed below -80 dBFS (the
-  bounce's threshold) for 0.1 s and the main output's path latency more, so a delayed
-  sound is not cut, or after 30 s (the spec's bounce bound). The Engine stays built while the
+- **With "always on" off,** once stopped the device plays what rings after Stop or an
+  audition and closes once the main output has stayed below -80 dBFS (the bounce's
+  threshold) for 0.1 s and the main output's path latency more, so a delayed sound is
+  not cut, or after 30 s (the spec's bounce bound). The Engine stays built while the
   device is closed and goes on from where it was at the next opening. Turned off while
   stopped, the device closes at once only if it is quiet.
 - **A key is held for half a second at 48 kHz**, a beat at 120 beats per minute, as the
   rendered key was, then released and rung out as the instrument rings.
 - **A new key on a track releases the keys that track still holds**, on the new key's
-  frame (`LiveEventNode::flush`); keys on other tracks go on. Stop cuts a key still held,
-  with the song, as ticket 24 decided.
+  frame (`LiveEventNode::flush`); keys on other tracks go on. Stop releases a key still
+  held, as it releases every note, and it rings out.
 - **A seek while playing still drops the queue**, as before: a seek is a jump, and the
   beat sought is heard next.
 - **The live-notes source** is a new node, `LiveEventNode`: header-only, media-neutral
@@ -203,7 +196,8 @@ below is the ticket's, for the user's review.
 (`claude/plugin-02-kernel-pdc`) with `origin/main` merged in, and both merged again as
 they moved (PR 129's web heap fix; automation 21, PR 126; automation 22, PR 131). PR 129
 merged as `a499dd0`; its final branch and then `origin/main` (with PRs 128, 135 and 127)
-were merged in, the second merge changing nothing.
+were merged in, the second merge changing nothing; then `origin/main` again at `155ce4b`
+(plugin tickets 03, 04 and 05).
 
 - *The node.* `nodes/include/modular/nodes/LiveEventNode.h` (new, header-only):
   `send(payload, after)`, `flush()`, `pending()`; its queue cleared at `prepare()`.
@@ -212,9 +206,10 @@ were merged in, the second merge changing nothing.
   `liveNotesOf`, `ensureLiveNotes`; the soundfont template only `renderKey` used is
   gone. `ProjectFile.cpp` saves the node.
 - *The play loop.* `Playback.{h,cpp}`: the Engine (`Run`) lives from `wake()`/`start()`
-  or `runIfOpen()` to Stop or `halt()`; Stop drops the device's queue, sets the timer to
-  the beat heard and releases the Engine, and the session starts a fresh one; off, the
-  device closes at Stop, or once an audition has rung out; `heard()` reads the beats
+  or `runIfOpen()` to `halt()`; Stop drops the device's queue, sets the timer to the
+  beat heard, releases every note and keeps the Engine, and what rings fades in over
+  `kStopFadeFrames`; off, the device closes once what rings is quiet; `heard()` reads
+  the beats
   each block began and ended at, less the queue and the path latency; `follow()` runs
   stopped too and releases the keys live notes taken away still hold.
 - *The keys.* `Audition.{h,cpp}`: `auditionKey` flushes and sends through the live notes.
@@ -225,12 +220,13 @@ were merged in, the second merge changing nothing.
   `runIfOpen`.
 - *Docs.* `docs/daw.md`, `docs/node-io.md`, `docs/daw-gui.md`, `CONTEXT.md` (Live notes),
   and a dated line in daw-gui ticket 24.
-- *Tests.* `tests/test_daw_playback.cpp` (`daw_playback_tests`, 7 cases) and
+- *Tests.* `tests/test_daw_playback.cpp` (`daw_playback_tests`, 8 cases) and
   `tests/test_live_event_node.cpp` (`live_event_node_tests`, 5 cases), new;
-  `tests/test_daw_session.cpp` (ticket 24's Stop cases as `main` has them, but for a
-  stopped step now making a block; the audition cases rewritten for the live notes;
-  clip ids; the merge's extra input), `test_daw_rules.cpp`, `test_daw_controllers.cpp`,
-  `test_daw_mixer.cpp`.
+  `tests/test_daw_session.cpp` (ticket 24's Stop cases as `main` has them, but for the
+  release now ringing after Stop and a stopped step now making a block; the audition
+  cases rewritten for the live notes; clip ids; the merge's extra input),
+  `test_daw_rules.cpp`, `test_daw_controllers.cpp`, `test_daw_mixer.cpp`,
+  `test_daw_tempo_lane.cpp`.
 
 **Red and green.** The code came first here and the ticket's tests after it, so most
 were never seen red against the old code; that is a departure from test-first, recorded
@@ -242,9 +238,12 @@ once the code was put back. The old session tests went red where they pinned the
 behaviour (Stop dropping the queue, nothing made while stopped, the private audition),
 and were rewritten to the new one. Among the review's fixes, the older-project test
 uses the saved fixture and fails if an `undo` of the first audition leaves its key
-sounding. After the hub's ruling on Stop, ticket 24's Stop cases were taken back from
-`main`; they failed against the ringing Stop (the queue played out, the playhead
-gliding) and pass against the restored one.
+sounding. Ticket 24's Stop cases, taken back from `main`, failed against the first
+draft, which played the queue out; they pass against option A, with their checks for
+silence after Stop moved past the release that now rings there (a millisecond in the
+steady test font). The tail test of option A, run once with Stop made to release the
+Engine as the second draft did, failed on its release check; it passes against option
+A.
 
 **Review** (`/code-review` over `git diff a81af6c..HEAD`, the ticket's own commits, two
 independent reviewers). The findings and what was done are in the PR description:
@@ -255,21 +254,7 @@ Recorded rather than changed: copied test helpers, the repeated -80 dBFS constan
 `status`-level latency check left to ticket 08, and the refusal that depends on whether
 an Engine runs (above, "For later tickets").
 
-**Checks.** On the tree after the hub's ruling (`origin/main` at `f2c3e8e`, PR
-131 included, and PR 129's branch at `caa1863`, both merged in):
-
-- `scripts/build_windows.ps1` in Debug built every target and ran 42 tests, the
-  `desktop` ones included: 41 passed, and `daw_tempo_lane_tests` failed on an Engine
-  count read after Stop, which now builds a fresh Engine. With that count read before
-  Stop, its only change since, it passes (18 cases). Among the 41: `daw_tests` (115
-  cases), `daw_playback_tests` (7), `live_event_node_tests` (5), the mixer, controls,
-  lanes, modulators, automation demo, transport, CLI and both window suites, the kernel
-  and delay compensation, and both purity tests.
-- In Release: `live_event_node_tests` (5 cases, 85 assertions), `daw_playback_tests`
-  (7 cases, 307575 assertions), `daw_tempo_lane_tests` (18 cases) and `daw_tests` (115
-  cases) pass.
-- Also passing: `check_docs.py`, `git diff --check`, `check_line_length.py origin/main
-  HEAD` and `check_public_content.py origin/main HEAD`.
+**Checks.** CHECKS_PLACEHOLDER
 
 **Not run here.** The `web` build and its Node run, which CI's `web` job does: no clang
 or Emscripten here. The new tests use stepped devices only, so they need no threads.

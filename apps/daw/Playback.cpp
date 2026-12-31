@@ -209,6 +209,8 @@ double Playback::start(Workspace& project, std::function<void()> afterBlock) {
   if (run_->loop) run_->loop->setPosition(from);
   timer.play();
   songFrom_.store(written_.load(std::memory_order_acquire), std::memory_order_release);
+  // Play's first block is heard whole, a Stop's fade-in or not.
+  fadeAt_ = kStopFadeFrames;
   playing_ = true;
   return from;
 }
@@ -278,8 +280,8 @@ void Playback::stopThread() {
 }
 
 // Under block_: whether a device that is off closes now, the song stopped:
-// at once unless an audition since the song stopped may still sound, and then
-// once quiet. The quiet waits the path latency more: a sound on a delayed path
+// at once unless a Stop's tails or an audition may still sound, and then once
+// quiet. The quiet waits the path latency more: a sound on a delayed path
 // is still on its way.
 bool Playback::closeDue() const {
   const bool sounding = awake_ && run_ && !run_->done.load(std::memory_order_acquire);
@@ -315,6 +317,15 @@ Playback::Block Playback::make() {
   } else {
     std::fill(left_.begin(), left_.end(), 0.0f);
     std::fill(right_.begin(), right_.end(), 0.0f);
+  }
+  // After a Stop's drop, what rings comes in from where the Engine has got to,
+  // past what was dropped: it fades in, so the jump is not a click.
+  for (std::uint32_t i = 0; i < blockFrames_ && fadeAt_ < kStopFadeFrames; ++i) {
+    const float gain =
+        static_cast<float>(fadeAt_ + 1) / static_cast<float>(kStopFadeFrames);
+    left_[i] *= gain;
+    right_[i] *= gain;
+    ++fadeAt_;
   }
   starts_[number % history_].store(from, std::memory_order_relaxed);
   ends_[number % history_].store(run ? run->made() : from, std::memory_order_relaxed);
@@ -471,24 +482,27 @@ void Playback::stop() {
   const double beat = failed ? run_->made() : heard().value_or(made);
   playing_ = false;
   auto& timer = *run_->timer;
-  // The Engine goes, and every voice and tail the song left with it: nothing
-  // of the song is heard after Stop. The session starts a fresh one in the
-  // open device for the keys (runIfOpen).
-  releaseEngine();
   timer.stop();
   timer.setPosition(beat);
-  // The device drops what it queued, so the sound ends at the press: at the
-  // device thread's next turn, or now when stepped by hand, and a device that
-  // is off then closes.
-  if (!stepByHand_) {
-    cut_ = true;
-  } else if (device_) {
-    write(Block::Cut);
-    if (!alwaysOn()) {
-      closeNow();
-      write(Block::None);
-    }
+  run_->afterBlock = {};
+  if (failed) {
+    releaseEngine();
+  } else {
+    // The Engine runs on. Every note gets its note-off on the next block's
+    // first frame, the clips' at the timer's stop and a key still held through
+    // its live notes, and what they fed rings out: releases and effects' tails.
+    for (const LiveFeed& feed : run_->live) feed.notes->flush();
+    // A reason to sound: a device that is off stays open until it is quiet.
+    awake_ = true;
+    quiet_ = 0;
+    ringing_ = 0;
   }
+  // The device drops what it queued, so the song ends at the press: at the
+  // device thread's next turn, or now when stepped by hand. What rings after
+  // it comes in from where the Engine has got to, so it fades in.
+  fadeAt_ = 0;
+  if (!stepByHand_) cut_ = true;
+  else if (device_) write(Block::Cut);
 }
 
 void Playback::halt() {
