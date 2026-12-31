@@ -1350,16 +1350,18 @@ control's modulation through a [product](#value-nodes) with a depth
 
 ## PluginNode
 
-Status: plugin-hosting ticket 01. See `.scratch/plugin-hosting/spec.md` ("The plugin
-node") for the end state: later tickets add the plugin list a project's plugins are
-found in, the saved form, a plugin's own window, the tail and offline mode.
+Status: plugin-hosting tickets 01, 03, 04 and 05. See `.scratch/plugin-hosting/spec.md`
+("The plugin node") for the end state: ticket 03 added [the plugin list](#the-plugin-list)
+a project's plugins are found in, ticket 04 the saved form and ticket 05
+[plugin windows](#plugin-windows); later tickets add the tail and offline mode.
 
-Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which the build has
-with `MODULAR_VST3` on ([windows.md](windows.md#vst3-plugin-hosting)). The node hosts a
-plugin of any format in process: VST3 plugin hosting is the only format built, behind
-a format seam (`modular/nodes/PluginFormat.h`) that a later format or a sandbox fills
-the same way. The node names no format's type; only `nodes/src/Vst3Format.cpp` reads
-the SDK.
+Include `modular/nodes/PluginNode.h` and link `modular_plugin`, which every build has.
+The node hosts a plugin of any format in process: VST3 plugin hosting is the only
+format built, behind a format seam (`modular/nodes/PluginFormat.h`) that a later format
+or a sandbox fills the same way, and only with `MODULAR_VST3` on
+([windows.md](windows.md#vst3-plugin-hosting)). A build without it, the `web` build
+among them, has no format, so every plugin node there is missing. The node names no
+format's type; only `nodes/src/Vst3Format.cpp` reads the SDK.
 
 **Words.** A *plugin* is a class a *bundle* holds: VST3 lays a bundle out as a folder,
 `Synth.vst3/Contents/x86_64-win/Synth.vst3`. A *reference* names the class by what it
@@ -1372,7 +1374,7 @@ or load.
 
 | Surface | Behavior |
 | --- | --- |
-| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults) and its param inputs. Throws for another width, a param named twice, or a missing plugin with no kind |
+| Construction | `graph.addNode<PluginNode>(resolver, setup)`: the setup's reference, its kind (absent: the plugin's own), its width (1 or 2), its state (empty: the plugin's defaults), its param inputs and the sound sheet a missing node keeps. Throws for another width, a param named twice, or a missing plugin with no kind |
 | `reference()` | What a project saves: the installed class's own once loaded, the given one byte for byte while missing |
 | `kind()` / `channels()` / `loaded()` | Instrument or effect, the audio ports' width, and whether the plugin loaded |
 | `midiIn()`, `controlIn(control)` inputs | An instrument's: `midi`, `event<midi>`, then seven `value<float>` inputs, `sustain`, `mod-wheel`, `volume`, `pan`, `expression`, `pitch-bend`, `pressure`; `kNoPort` on an effect |
@@ -1383,11 +1385,15 @@ or load.
 | `setParam(id, value)` / `setValues()` | Edit-only: sets a param, clamped, and keeps the value; see Params |
 | `addParamInput(id)` / `paramInput(id)` / `paramOf(port)` / `paramInputs()` | Edit-only: a `value<float>` input for a param, named by it, after the others; `graph.removePort()` removes one |
 | `lastTouched()` / `bypassParam()` | The param the plugin's own window touched last, and the plugin's bypass param |
-| `onEdit(handler)` | Each edit the plugin's own window makes: a param's begin, values and end, and "changed" for a change that is no param |
+| `onEdit(handler)` | Each edit the plugin's own window makes, and each `edit()`: a param's begin, values and end, and "changed" for a change that is no param |
+| `edit(edit)` | An edit made in a window an app draws for the plugin, the generic one: taken as the plugin's own window's edits are (see [Plugin windows](#plugin-windows)). Throws while missing, and for a begin or a value of a param it lacks or a value that is no number; an end is never refused |
+| `editsUnderWay()` | The params whose edit the plugin itself began and nobody has ended: a gesture under way in its own window |
 | `state()` / `setState(bytes)` | The plugin's state now, a `.vstpreset`'s bytes for VST3; a missing node's as it was given. `setState` throws for another plugin's state, bytes not in the layout, or while missing |
+| `sheet()` | The sound sheet: the preset the plugin says it is on, and each listed param moved from its default, with its value and text; a missing node's as it was given. See Saving |
 | `latencySamples()` | What the plugin last said it lags by: 37 for Test Delay |
 | `restartWanted()` / `restart()` | The plugin asked to be set up again, and the answer, between blocks |
-| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none. Close it before the node goes |
+| `openOwnWindow(parent)` | The plugin's own window (its interface) in a native parent window an app made; null while missing or when it has none, and `std::runtime_error` when it has one that would not open, saying why. Close it before the node goes; [Plugin windows](#plugin-windows) wrap it |
+| `thread()` | The thread that made the node, and so its plugin |
 | `warnings()` | Why it is missing or silent: see Missing and failing |
 
 **Ports.** An instrument has `midi`, its seven control inputs, then its param inputs,
@@ -1450,6 +1456,15 @@ than the reference's loads with a warning naming both (`Synth is version 1.1 her
 older than the 1.2 it was saved with`); a newer one loads silently, and so does a
 class that replaces the saved one.
 
+**Saving.** The codec `modular.plugin/1`, from `pluginCodecs(resolver)` in
+`modular_plugin_persistence`, saves the reference, the state, the param inputs, the
+values `setParam` gave and the sound sheet, and opens a plugin the resolver cannot find
+as a missing node that saves all of it back byte for byte; see
+[graph-persistence.md](graph-persistence.md#plugin-representation). The sheet is worked
+out from the plugin at every Save: the preset's name, which a VST3 plugin reports
+through its root unit's program list (`IUnitInfo`), and every param `params()` lists
+whose value is not its default, in the plugin's order, with `paramText`.
+
 **Threads.** Every call that reaches the plugin but `process()` is made on the thread
 that made the node: an Engine is built and released there, as the DAW's `Playback`
 does. A node prepared on another thread is silent with a warning. That thread also
@@ -1465,12 +1480,191 @@ Expression Synth is not.
 **The fixture plugins** are Modular's own, built from the fetched SDK into the build
 folder and never installed (`tests/fixtures/plugins/`, each documented in its source):
 Test Synth, an instrument whose output is a formula of its notes, its `Level` param and
-the seven controls; Test Delay, an effect delaying by 37 frames; Test Gain, with a gain,
-a bypass and a side-chain; Test Mono, with mono buses only; and Not a plugin. Fixture.h
-gives each bundle hooks a test calls in place of a person at the plugin's own window.
-`plugin_node_tests` drives them through the node, every sound case at block sizes 1, 7,
-64, 97, 509 and 512. The SDK's own example plugins were run through the node by hand: see the ticket,
+the seven controls, with a minimal window of its own; Test Delay, an effect delaying by
+37 frames; Test Gain, with a gain, a bypass and a side-chain; Test Mono, with mono buses
+only; Test Big State, whose state is as big as a test chooses and which names its
+preset; Test Params, passing its input through, with 1,800 params; and Not a plugin.
+Fixture.h gives each bundle hooks a test calls in place of a person at the plugin's own
+window.
+`plugin_node_tests` drives them through the node, and `plugin_persistence_tests`
+through Save and Open, every sound case at block sizes 1, 7, 64, 97, 509 and 512. The
+SDK's own example plugins were run through the node by hand: see the ticket,
 `.scratch/plugin-hosting/issues/01-the-plugin-node-plays-fixture-plugins.md`.
+
+## The plugin list
+
+Status: plugin-hosting ticket 03
+(`.scratch/plugin-hosting/issues/03-the-plugin-list-and-its-scan.md`). No app keeps one
+yet: the DAW's `plugins` commands (ticket 07) and the windows' panels (tickets 12 and
+13) read it.
+
+Include `modular/nodes/PluginList.h` and link `modular_plugin_list`, which the build has
+with `MODULAR_VST3` on. The list is every plugin class installed on this machine, found
+by a scan and kept in a file outside any project that every app shares, and it is the
+resolver an app hands a [plugin node](#pluginnode). It is portable C++: only the formats
+behind the seam load bundles, and running the helper has a Windows branch and a POSIX
+one, which no build compiles yet.
+
+| Surface | Behavior |
+| --- | --- |
+| `pluginPlaces()` | Where the list looks and keeps itself: each format's standard folders, in the formats' order, and `plugin-list.txt` in a `Modular` folder of the user's local application data folder (`%LOCALAPPDATA%` on Windows), unless the two variables below say otherwise |
+| `PluginList(places, helper)` | Reads the list kept in the places' file, if there is one. `helper` is the `plugin_scan` program, which the apps ship beside them |
+| `scan()` | What a start does: scans each bundle new or changed since its last scan, skipped or not, keeps what it knew of the rest, forgets those no longer there, writes the file and returns the bundles it scanned |
+| `rescan()` | Scans every bundle again, those skipped included |
+| `entries()` | Each class listed: its reference (format, class id, bundle name, name, vendor, version), its kind, the ids it replaces, its bundle's path on this machine and whether it has a window of its own |
+| `skipped()` | Each bundle, or class of one, the scan could not list, with why |
+| `find(reference)` | The resolver's answer: see Finding a class |
+| `named(name, vendor, format)` | The class a command line names: see Finding a class |
+
+**Bundles.** The list searches its folders and their subfolders, eight deep, for what a
+format calls its bundle, by name alone: VST3's are files or folders named `Name.vst3`,
+which are not searched further. VST3's folders are the user's own,
+`%LOCALAPPDATA%\Programs\Common\VST3`, then the shared `Common Files\VST3` under
+Program Files, as the SDK's own host searches them, and no other (the spec's R2 Q11).
+Bundles are listed folder by folder, each folder's in the order of their paths.
+
+**The scan.** Each bundle is scanned by one run of the helper, `plugin_scan <format>
+<bundle> <out>`, in a process of its own with no window: it lists the bundle's classes,
+loads each to ask whether it has a window of its own, and writes what it found to
+`<out>`. That runs the plugin's own code, so a plugin that crashes or hangs takes only
+the helper with it. A run that crashes, fails or runs past 10 s (`kPluginScanLimit`)
+leaves its bundle skipped with its reason: `Synth.vst3 crashed its scan (exception
+0xC0000005)`, `Synth.vst3 failed its scan (exit code 3)`, `Synth.vst3 took longer than
+10 s to scan`, or the format's own (`NotAPlugin.vst3 is not a plugin: it has no plugin
+factory`). A class that will not load is skipped by itself (`Synth would not load: it
+would not initialize`) and the bundle's others are listed. A helper that will not start
+throws and changes nothing; a file that cannot be written throws after the scan.
+
+**What changed.** A bundle's signature is a digest of each of its files' modified time
+and place in it, and their sizes together, each read from the file itself: Windows'
+folder listings can lag until a file is next opened, as a scan opens a plugin's library.
+A file put back with an older time counts as a change, as an installer may put one. A
+start scans a bundle whose signature differs from its last scan's, so a plugin
+installed, updated or replaced is scanned, and a skipped bundle stays skipped until it
+changes or a rescan.
+
+**Its file.** Text, a header line and then each bundle's line followed by what its scan
+found, fields separated by tabs, with a tab, a line end or a backslash in a field
+escaped as `\t`, `\n`, `\r` or `\\`, and paths written with `/` (the tabs shown here as
+spaces):
+
+```text
+modular.plugin-list/1
+bundle  VST3  C:/Program Files/Common Files/VST3/Synth.vst3  134420590955418018  6539776
+class   VST3  <class id>  Synth.vst3  Synth  Vendor  1.2  instrument  window  <old id>…
+skipped <reason>
+```
+
+The helper writes the same `class` and `skipped` lines, then `end`. The list is written
+beside its file and moved into place, so it is never half written. It only saves
+scanning again: a file that is no such list is read as an empty one, which the next
+scan rewrites. No project names it or anything in it (ADR-0013).
+
+**Finding a class.** `find()` answers a saved reference, within its format: the class
+with its class id, compared in either case, else the first class listing that id among
+those it replaces, which VST3 reads from the `Compatibility` of the bundle's
+`Contents/Resources/moduleinfo.json`. Of two bundles holding one class, the first listed
+is found, so the user's own folder comes before the shared one. A format this build
+lacks finds nothing. `named()` matches a name exactly, a vendor and a format narrowing
+it: plugins of one name by two vendors with no vendor given throw `plugin list: plugins
+by more than one vendor are named Echo (Acme, Beta): name the vendor`; with no format,
+the first format in the fixed order (`pluginFormats()`, VST3 first) that has the plugin,
+so a line keeps its meaning when a format is added (the spec's R4 Q16).
+
+**Two variables, for tests and scripts only.** `MODULAR_PLUGIN_FOLDERS` replaces the
+folders searched (separated as in `PATH`: `;` on Windows, `:` elsewhere) and
+`MODULAR_PLUGIN_LIST` the list's file, so a test never scans or writes the user's own.
+Set to nothing, each counts as unset. They are not a setting for musicians: Modular
+reads the standard folders only.
+
+**Tests.** `plugin_list_tests` copies the fixture bundles into a folder of its own and
+runs the real helper over them. Two fixtures are the scan's own: Crashes on scan
+(`CrashesOnScan.vst3`, whose plugin factory crashes whoever asks for it) and Hangs on
+scan (`HangsOnScan.vst3`, whose factory never returns), built apart under
+`MODULAR_PLUGIN_SCAN_FIXTURES` so nothing that loads bundles in its own process meets
+them. Test Gain's `moduleinfo.json` says it replaces the id an older Test Gain had.
+
+## Plugin windows
+
+Status: plugin-hosting ticket 05. The DAW's window and the graph editor open them in
+later tickets of `.scratch/plugin-hosting/`; until then only code and tests do.
+
+Include `modular/nodes/PluginWindow.h` and link `modular_plugin_window`, built with
+`MODULAR_VST3` and so on Windows alone: the windows are plain Win32
+(`nodes/src/PluginWindowWin32.cpp`), so both apps use them whatever draws their own.
+A plugin window is a floating window of its own for one [plugin node](#pluginnode),
+holding the plugin's own interface or the *generic window*: a slider per automatable
+param under a box that filters them by name.
+
+| Surface | Behavior |
+| --- | --- |
+| `PluginWindow(node, kind, title)` | Opens and shows a window for the node's plugin, titled `title` or else the plugin's name: `kOwn` the plugin's own, `kGeneric` the generic one. Throws on another thread than the node's, while the node is missing (`plugin window: Synth (Vendor 1.2) is missing`) and while the kind that would open is open (`plugin window: Synth has its own window open already`, `... has its generic window open already`, or `plugin window: Gain has no window of its own, and its generic window is open already`) |
+| `kind()` / `notice()` | Which window opened, and why the plugin's own did not: `Test Gain has no window of its own`, or `Synth's own window would not open: it refused the window it was given` |
+| `isOpen()` / `handle()` / `close()` | Open until `close()`, a person at its close box or its destruction closes it; its HWND while open |
+| `rows()` | The generic window's sliders after the filter: each param's id, name, value and the plugin's own text for it |
+| `sliderArea(id)` | Where a param's slider lies in the list while its row is in view: a press at x gives the value (x - left) / (right - 1 - left), clamped |
+| `kFilterBox` / `kParamList` | The generic window's filter box and list, as a person finds them: child control ids of `handle()` |
+
+**One of each per plugin, on its thread.** A plugin has at most one window of each kind
+open, so its own window and its generic one may stand side by side, and a plugin view
+is never opened twice; once one is closed, another may open. A window is made, used and
+destroyed on the thread that made its node, which pumps its messages with
+`pumpPluginMessages()`, and goes before the node.
+It is a top-level window with no owner: a window owned across threads joins the two
+threads' input, so a plugin window owned by the DAW's window would freeze that window
+while a command runs (the spec's R2 Q7). An app that opens one on its own window's
+thread may give it an owner through `handle()`.
+
+**The plugin's own window.** The plugin draws in the window, which is sized as the
+plugin says. When the plugin asks for another size, the window takes it. When the
+plugin says it can be resized, a person may drag the window's edge: as the edge moves
+the plugin takes each size or the nearest it allows (VST3's `checkSizeConstraint`), and
+the edge holds to what it took. Closing the window removes the plugin's view first and
+leaves the plugin loaded and as it was.
+
+**Asking for the plugin's own window** gets the generic window in its place, with a
+notice above its filter box that names the plugin, when the plugin has none here or its
+own will not open. A plugin whose own window draws in no Windows window has none here,
+as [the plugin list](#the-plugin-list) also says; one that refuses the window it is
+given will not open.
+
+**The generic window.** A row per automatable param in the plugin's order: its name, its
+slider and the plugin's own text for its value (`-6.0 dB`). A param is listed when its
+name holds each word typed in the filter box, case aside: `osc 2 lev` finds
+`Osc 2 Level`. The list draws only the rows in view, so 1,800 params cost the same three
+child windows as two. It scrolls by its scroll bar, the wheel (three rows a notch) and
+the arrow, Page Up, Page Down, Home and End keys. Ten times a second it reads the params
+afresh, as after a restart, and draws again when a value it shows was changed elsewhere,
+by a command or the plugin itself.
+
+A press on a slider begins its param's edit and moves the param to where it was
+pressed; each move while pressed moves it again when that changes the value, even off
+the row; the release ends the edit. So a drag is one begin, its values and one end, as
+an edit in a plugin's own window is.
+
+**Edits.** Whichever window makes them, a person's edits reach the node's `onEdit()`
+handler, in order, on the node's thread: a param's begin, its values and its end, and
+"changed" for a change that is no param (VST3's dirty flag), so that an app turns them
+into what it keeps, such as command lines. The generic window's go through
+`PluginNode::edit()`, which the plugin takes as an edit in its own window: the param
+moves in the plugin at once and in its processor at its next block, and becomes the
+last touched, with `setValues()` left as it is. Every begin gets its end: a window
+closed mid-drag ends its edit, and a plugin's own window that goes with an edit the
+plugin left open (`editsUnderWay()`) ends that too; an end is never refused, so a
+gesture whose param a restart took away still ends. The handler runs inside the
+window's message handling: it may queue work, but it must not close or destroy the
+window there.
+
+**Nothing saved.** Neither window is part of a project: opening or closing one changes
+neither the plugin's state nor its node.
+
+**Tests.** `plugin_window_tests` opens Test Synth's own window (laid out in
+`tests/fixtures/plugins/TestSynth.cpp`), the generic windows of Test Gain, Test Synth and
+Test Params, and Test Synth's own refusing to open, on a private desktop, and acts as a
+person does: by messages to the windows a person would press, drag, type into or
+scroll. `rows()` and `sliderArea()` are what a test reads there in place of the pixels;
+an app's own tests can drive the windows the same way. See
+[windows.md](windows.md#vst3-plugin-hosting).
 
 ## MainOutputNode
 

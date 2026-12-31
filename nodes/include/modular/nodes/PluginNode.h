@@ -19,6 +19,23 @@
 
 namespace modular::nodes {
 
+// What a person can read of a plugin's sound (CONTEXT.md, "Sound sheet"): its preset's
+// name when the plugin reports one, and each listed param moved from its default, with
+// its value and the plugin's own text for it. Saved beside the state, which only the
+// plugin can read, so someone without the plugin can rebuild the sound by hand.
+struct SoundSheet {
+  struct Param {
+    PluginParamId id = 0;
+    std::string name;
+    double value = 0; // 0 to 1
+    std::string text; // the plugin's own words for the value, "1.2 kHz"
+    bool operator==(const Param&) const = default;
+  };
+  std::string preset;       // empty when the plugin reports none
+  std::vector<Param> moved; // in the plugin's order
+  bool operator==(const SoundSheet&) const = default;
+};
+
 // What a plugin node is made from: what a project keeps about it.
 struct PluginSetup {
   PluginReference reference;
@@ -29,6 +46,9 @@ struct PluginSetup {
   std::vector<std::uint8_t> state;
   // The params with a value input, in the order of their ports.
   std::vector<PluginParamId> paramInputs;
+  // The sound sheet a missing node keeps, as it was saved; a loaded one works out its
+  // own.
+  SoundSheet sheet;
 };
 
 // A plugin of any format, hosted in process (docs/node-io.md#pluginnode). It names its
@@ -132,6 +152,9 @@ public:
   std::vector<std::uint8_t> state() const;
   // Edit-only. Throws for bytes that are not this plugin's state, and while missing.
   void setState(std::span<const std::uint8_t> state);
+  // The sound sheet: worked out from the plugin as it is now once loaded; while
+  // missing, the one it was given, as it was given.
+  SoundSheet sheet() const;
 
   // What the plugin last said it lags by, which it may change at a restart.
   std::uint32_t latencySamples() const override { return latency_.load(); }
@@ -143,11 +166,27 @@ public:
   // latency and params afresh, and clears the request. A client recompiles after.
   void restart();
 
-  // Each edit the plugin's own window makes, as it makes it, on the node's thread.
+  // Each edit the plugin's own window makes, as it makes it, on the node's thread, and
+  // each edit() a window the app draws for it makes.
   void onEdit(std::function<void(const PluginEdit&)> handler);
   // Opens the plugin's own window into a native parent window; null while missing,
-  // or when the plugin has none. Close it before the node goes.
+  // or when the plugin has none. Throws std::runtime_error, saying why without the
+  // plugin's name, when it has one that would not open. Close it before the node goes.
   std::unique_ptr<PluginOwnWindow> openOwnWindow(void* parent);
+  // An edit made in a window an app draws for the plugin, such as the generic one
+  // (PluginWindow.h), taken as an edit in the plugin's own window is: a value moves
+  // the param, clamped, in the plugin's controls at once and its processor at its next
+  // block, leaving setValues() as it is; a begin or a value makes the param the last
+  // touched; and each edit reaches onEdit()'s handler. Throws while missing, and for a
+  // begin or a value of a param the plugin lacks or a value that is no number; an end
+  // is never refused, so a gesture whose param a restart took away still ends.
+  void edit(PluginEdit edit);
+  // The params whose edit the plugin itself began and nobody has ended, in the order
+  // they began: a gesture under way in its own window, which a window that closes
+  // ends for a plugin that leaves it open.
+  std::vector<PluginParamId> editsUnderWay() const;
+  // The thread that made the node, and so its plugin.
+  std::thread::id thread() const { return thread_; }
 
   // Events the last run could not hand over, beyond kPluginEventCapacity in a block.
   std::uint64_t droppedEvents() const;
@@ -169,7 +208,8 @@ private:
 
   void load(const PluginResolver& resolver, const PluginSetup& setup);
   void readParams();
-  void edited(const PluginEdit& edit);
+  void edited(const PluginEdit& edit, bool byPlugin);
+  static double checkedValue(double value);
   void start(const PrepareInfo& info);
   void sizeBuffers(std::uint32_t frames);
   void forgetValues();
@@ -194,10 +234,14 @@ private:
   std::vector<PortId> paramIns_; // the live ones, in port order
 
   std::vector<std::uint8_t> keptState_; // a missing node's, as it was given
+  SoundSheet keptSheet_;                // likewise
   std::string trouble_;                  // why it is missing, or an older version
   std::map<PluginParamId, double> setValues_;
   std::function<void(const PluginEdit&)> editHandler_;
   std::atomic<std::int64_t> touched_{-1}; // the last param touched, -1 for none
+  // A careless plugin may edit from another thread than its own.
+  mutable std::mutex underWayMutex_;
+  std::vector<PluginParamId> underWay_; // see editsUnderWay()
 
   std::unique_ptr<Host> host_;
   std::unique_ptr<Pending> pending_;

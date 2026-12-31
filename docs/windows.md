@@ -22,7 +22,9 @@ claim's demo (`daw_automation_demo_tests`), project
 file (`daw_project_tests`) and program (`daw_cli_tests`), the DAW window's plain C++ layer
 (`daw_gui_core_tests`) and its drawing code run on Dear ImGui's null backend with no
 window (`daw_gui_window_tests`), the plugin node on Modular's fixture plugins
-(`plugin_node_tests`, see [VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
+(`plugin_node_tests`), its saved form (`plugin_persistence_tests`) and the plugin list
+over its scan helper (`plugin_list_tests`, see
+[VST3 plugin hosting](#vst3-plugin-hosting)), plus the CLI
 smoke tests
 (`midi_cli_smoke`, `daw_cli_open`),
 the soundfont extract tool (`soundfont_extract`), the purity check of the kernel and
@@ -30,8 +32,9 @@ the workspace (`kernel_purity`, with its self-test `purity_check`), the check th
 DAW window's sources use only the session (`daw_gui_sources`, with its self-test
 `daw_gui_check`) and the soundfont
 node's portable-maths check (`soundfont_portable_maths`). The `desktop` label
-covers the graph-editor app check (`graph_editor_app`) and the focused gesture
-regression (`graph_editor_gesture`). The extract tool's test runs
+covers the graph-editor app check (`graph_editor_app`), the focused gesture
+regression (`graph_editor_gesture`) and, with plugin hosting, the plugin windows'
+tests (`plugin_window_tests`). The extract tool's test runs
 `scripts/soundfont_extract.py` with the Python 3 (3.8 or later) that CMake finds
 when it configures; with none found, that test fails and says so. The portable-maths
 check, like the purity check, reads the source: it fails when a soundfont node source other than
@@ -41,8 +44,11 @@ Any failed step stops the script. The execution-policy option applies only to
 this PowerShell process; it allows the local script without changing the
 machine's policy.
 
-The `desktop` tests launch the real editor on a private Win32 desktop that the
-test creates. The editor's window, file choosers and dialogs open there, so
+The `desktop` tests open real windows on a private Win32 desktop that the
+test creates: the editor's tests launch the real editor there, and
+`plugin_window_tests` opens the plugin windows in its own process, with the input
+method off, since on a desktop with no text service focusing a text box waits two
+seconds. The editor's window, file choosers and dialogs open there, so
 nothing appears on the screen or takes focus, and the editor is killed with the
 test, even when a CTest timeout ends it. They add about 20 seconds per
 configuration. Append `-ExcludeDesktop` to run only the headless tests.
@@ -84,9 +90,13 @@ so non-ASCII comments work regardless of the Windows display language.
 
 ## VST3 plugin hosting
 
-The CMake option `MODULAR_VST3` builds the [plugin node](node-io.md#pluginnode), its VST3
-format, the fixture plugins its tests load and `plugin_node_tests`. The `windows` preset
-turns it on, so the script, the individual commands above and CI all build it. It
+The [plugin node](node-io.md#pluginnode), its format seam and its saved form build
+in every configuration, as `modular_plugin` and `modular_plugin_persistence`, with
+`plugin_persistence_tests`. The CMake option `MODULAR_VST3` adds the VST3 format,
+[the plugin list](node-io.md#the-plugin-list) and its scan helper, the fixture plugins
+their tests load, the cases on them, `plugin_node_tests` and `plugin_list_tests`. The
+`windows` preset turns it on, so the script, the individual commands above and CI all
+build it. It
 exists only on Windows and never under Emscripten: the `web` presets fetch and build
 nothing of it.
 
@@ -100,11 +110,22 @@ The build adds:
 - `modular_plugin_sdk` and `modular_plugin_host`: the SDK files a host compiles, with
   `/Zc:__cplusplus`, `UNICODE`, `_UNICODE` and `DEVELOPMENT=1` (Debug) or `RELEASE=1`
   as public usage requirements;
-- `modular_plugin`: the plugin node and its VST3 format (`cmake/PluginSdk.cmake`);
+- the VST3 format, compiled into `modular_plugin` (`cmake/PluginSdk.cmake`);
+- `modular_plugin_list` and `plugin_scan`: the plugin list and the helper program it
+  scans each bundle in, which an app that keeps a list ships beside it;
 - the fixture plugins, as bundle folders under
   `build/windows/tests/fixtures/plugins/<config>/`, with no install, symlink or admin
   rights (`tests/fixtures/plugins/`);
-- `plugin_node_tests`, a headless doctest suite in the CTest run.
+- the scan's own fixtures, Crashes on scan and Hangs on scan, apart under
+  `build/windows/tests/fixtures/plugins/scan/<config>/`;
+- `modular_plugin_window`, the [plugin windows](node-io.md#plugin-windows) both apps
+  open;
+- `plugin_node_tests` and `plugin_list_tests`, headless doctest suites in the CTest run,
+  the fixture cases of `plugin_persistence_tests`, and `plugin_window_tests`, which
+  opens the plugin windows on a private Win32 desktop of its own, so nothing reaches
+  the screen. `plugin_list_tests` takes about 11 s, 10 of them waiting out Hangs on
+  scan. `plugin_window_tests` is labelled `desktop`, so hosted CI and `-ExcludeDesktop`
+  leave it out; it takes about a second.
 
 What it costs, measured on 2026-12-18 on a developer machine (MSVC 19.43, parallel
 MSBuild), each build in a fresh folder:
@@ -116,13 +137,15 @@ MSBuild), each build in a fresh folder:
 | the plugin parts after the kernel (SDK, fixtures, node, tests), Debug | 16.6 s |
 | the same, Release | 18.3 s |
 | `plugin_node_tests` | 1.2 s Debug, 0.6 s Release |
+| `plugin_persistence_tests` | 8.3 s Debug, 1.5 s Release, most of it the size limit's 131 MiB of Test Big State |
 | disk, `_deps/vst3sdk/` | 21 MB, most of it the SDK's examples, which are not compiled |
 
 CI caches nothing: each Windows job fetches the SDK again, which a cache keyed on the
 tag could save later.
 
-To build without it, as before the option existed, configure with it off into another
-folder:
+To build without it, configure with it off into another folder. The node and its saved
+form still build, with no format, so every plugin is missing there, as in the `web`
+build, and `plugin_persistence_tests` runs its cases that need none:
 
 ```powershell
 cmake -S . -B build/no-plugins -G "Visual Studio 17 2022" -A x64 -DMODULAR_VST3=OFF

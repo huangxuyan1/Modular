@@ -122,19 +122,38 @@ struct PluginNode::Pending {
 class PluginNode::Host final : public PluginHost {
 public:
   explicit Host(PluginNode& node) : node_(node) {}
-  void edited(const PluginEdit& edit) override { node_.edited(edit); }
+  void edited(const PluginEdit& edit) override { node_.edited(edit, true); }
   void restartWanted() override { node_.restart_.store(true); }
 
 private:
   PluginNode& node_;
 };
 
-void PluginNode::edited(const PluginEdit& edit) {
+void PluginNode::edited(const PluginEdit& edit, bool byPlugin) {
   if (edit.kind == PluginEdit::Kind::kBegin || edit.kind == PluginEdit::Kind::kValue)
     touched_.store(edit.param);
   if (edit.kind == PluginEdit::Kind::kValue && pending_)
     pending_->put(edit.param, edit.value);
+  {
+    std::lock_guard lock(underWayMutex_);
+    const auto at = std::find(underWay_.begin(), underWay_.end(), edit.param);
+    if (edit.kind == PluginEdit::Kind::kBegin && byPlugin && at == underWay_.end())
+      underWay_.push_back(edit.param);
+    else if (edit.kind == PluginEdit::Kind::kEnd && at != underWay_.end())
+      underWay_.erase(at);
+  }
   if (editHandler_) editHandler_(edit);
+}
+
+std::vector<PluginParamId> PluginNode::editsUnderWay() const {
+  std::lock_guard lock(underWayMutex_);
+  return underWay_;
+}
+
+double PluginNode::checkedValue(double value) {
+  if (std::isnan(value))
+    throw std::invalid_argument("plugin: a param's value is a number");
+  return std::clamp(value, 0.0, 1.0);
 }
 
 PluginNode::PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup setup)
@@ -147,7 +166,10 @@ PluginNode::PluginNode(Graph& graph, const PluginResolver& resolver, PluginSetup
                    setup.paramInputs[i]) > 1)
       throw std::invalid_argument("plugin: a param has one value input at most");
   load(resolver, setup);
-  if (!instance_) keptState_ = std::move(setup.state);
+  if (!instance_) {
+    keptState_ = std::move(setup.state);
+    keptSheet_ = std::move(setup.sheet);
+  }
 
   controls_.fill(kNoPort);
   if (kind_ == PluginKind::kInstrument) {
@@ -256,9 +278,7 @@ std::string PluginNode::paramText(PluginParamId id, double value) const {
 }
 
 void PluginNode::setParam(PluginParamId id, double value) {
-  if (std::isnan(value))
-    throw std::invalid_argument("plugin: a param's value is a number");
-  value = std::clamp(value, 0.0, 1.0);
+  value = checkedValue(value);
   if (instance_) {
     requireParam(id);
     instance_->setParamValue(id, value);
@@ -341,12 +361,38 @@ void PluginNode::setState(std::span<const std::uint8_t> state) {
   }
 }
 
+SoundSheet PluginNode::sheet() const {
+  if (!instance_) return keptSheet_;
+  SoundSheet sheet{instance_->presetName(), {}};
+  for (const auto& param : params()) {
+    const double value = instance_->paramValue(param.id);
+    if (value != param.defaultValue)
+      sheet.moved.push_back(
+          {param.id, param.name, value, instance_->paramText(param.id, value)});
+  }
+  return sheet;
+}
+
 void PluginNode::onEdit(std::function<void(const PluginEdit&)> handler) {
   editHandler_ = std::move(handler);
 }
 
 std::unique_ptr<PluginOwnWindow> PluginNode::openOwnWindow(void* parent) {
   return instance_ ? instance_->openOwnWindow(parent) : nullptr;
+}
+
+// What a plugin does when a param in its own window moves: its window's side takes the
+// value, then the host hears the edit, which hands the value to the processor. An end
+// is never refused, so a gesture whose param a restart took away still ends.
+void PluginNode::edit(PluginEdit edit) {
+  requireLoaded();
+  if (edit.kind == PluginEdit::Kind::kBegin || edit.kind == PluginEdit::Kind::kValue)
+    requireParam(edit.param);
+  if (edit.kind == PluginEdit::Kind::kValue) {
+    edit.value = checkedValue(edit.value);
+    instance_->setParamValue(edit.param, edit.value);
+  }
+  edited(edit, false);
 }
 
 std::uint64_t PluginNode::droppedEvents() const {

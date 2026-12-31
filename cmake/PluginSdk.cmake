@@ -58,12 +58,14 @@ target_compile_definitions(modular_plugin_sdk PUBLIC
 target_compile_options(modular_plugin_sdk PUBLIC /Zc:__cplusplus)
 
 # The host side: the host context, the event list a block hands over, the memory stream
-# and the preset file a state is read and written through, and the ids of a plugin's
-# own window. Modular loads the library, creates, initializes and connects the plugin
-# and lays out its buses itself (nodes/src/Vst3Format.cpp), so the SDK's module.cpp,
-# module_win32.cpp, plugprovider.cpp, connectionproxy.cpp and processdata.cpp are not
-# compiled: their errors carry absolute paths or go to a process-wide stream. Nor is
-# parameterchanges.cpp: the format keeps its own queues, sized before a run.
+# and the preset file a state is read and written through, the ids of a plugin's own
+# window, and the reader of the moduleinfo.json a bundle lists the ids its classes
+# replace in (with the public-domain json.h beside it). Modular loads the library,
+# creates, initializes and connects the plugin and lays out its buses itself
+# (nodes/src/Vst3Format.cpp), so the SDK's module.cpp, module_win32.cpp,
+# plugprovider.cpp, connectionproxy.cpp and processdata.cpp are not compiled: their
+# errors carry absolute paths or go to a process-wide stream. Nor is parameterchanges.cpp:
+# the format keeps its own queues, sized before a run.
 add_library(modular_plugin_host STATIC
   ${S}/public.sdk/source/vst/hosting/hostclasses.cpp
   ${S}/public.sdk/source/vst/hosting/eventlist.cpp
@@ -73,7 +75,8 @@ add_library(modular_plugin_host STATIC
   ${S}/public.sdk/source/common/memorystream.cpp
   ${S}/public.sdk/source/common/commoniids.cpp
   ${S}/public.sdk/source/vst/vstpresetfile.cpp
-  ${S}/public.sdk/source/vst/vstinitiids.cpp)
+  ${S}/public.sdk/source/vst/vstinitiids.cpp
+  ${S}/public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp)
 target_link_libraries(modular_plugin_host PUBLIC modular_plugin_sdk)
 
 unset(S)
