@@ -473,8 +473,8 @@ closes the claim. As grilled:
   or the song's chain is drawn in the Device tab.
   The graph editor hosts the same node.
 - **Sound.** Delay compensation lines up every path. The engine keeps running while
-  stopped, so keys and tails sound. A bounce renders offline, the whole song or a range,
-  with tails.
+  stopped, so keys and tails sound. A bounce renders offline: the whole song with its
+  tails, or a range cut exactly at its end.
 - **Projects.** A plugin is named, never linked by path (ADR-0013). A missing one plays
   silence and keeps its state, and Save writes a readable description of each sound.
 - **Kernel.** Three media-free changes: delays added at compile, a tail length beside the
