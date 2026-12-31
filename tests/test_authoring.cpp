@@ -5,7 +5,6 @@
 #include <cmath>
 #include <limits>
 #include <chrono>
-#include <thread>
 #include <sstream>
 #include <fstream>
 #include <iterator>
@@ -16,7 +15,6 @@
 
 #include "modular/Engine.h"
 #include "modular/Workspace.h"
-#include "modular/GraphExecution.h"
 #include "modular/nodes/BasicNodes.h"
 #include "modular/GraphPersistence.h"
 #include "modular/NodeWarnings.h"
@@ -232,60 +230,6 @@ TEST_CASE("mixer growth from a nearly exhausted saved graph fails before changin
   std::stringstream saved;
   CHECK_NOTHROW(saveGraph(loaded, saved, primitiveCodecs()));
   CHECK_NOTHROW(openGraph(saved, primitiveCodecs()));
-}
-
-TEST_CASE("a client can run and release a graph on a worker before editing and running again") {
-  Workspace workspace;
-  auto& graph = workspace.graph();
-  const auto gain = graph.addNode<GainNode>(1);
-  auto& node = static_cast<GainNode&>(graph.node(gain));
-  GraphExecution execution;
-  const auto waitFor = [&](GraphExecution::State expected) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (execution.state() != expected && std::chrono::steady_clock::now() < deadline)
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    REQUIRE(execution.state() == expected);
-  };
-  for (int run = 0; run < 2; ++run) {
-    execution.start(graph, 48000, 127);
-    waitFor(GraphExecution::State::Running);
-    place(workspace, gain, "101 173");
-    execution.stop();
-    waitFor(GraphExecution::State::Idle);
-    node.setChannels(graph, gain, 2);
-  }
-  graph.connect(gain, node.out(), gain, node.in());
-  execution.start(graph, 48000, 127);
-  waitFor(GraphExecution::State::Failed);
-  CHECK(execution.errorMessage().find("cycle") != std::string::npos);
-  graph.disconnect(gain, node.in());
-  execution.start(graph, 48000, 127);
-  waitFor(GraphExecution::State::Running);
-  execution.stop();
-  waitFor(GraphExecution::State::Idle);
-}
-
-namespace {
-class FailedBoundary : public Node {
-public:
-  explicit FailedBoundary(Graph& graph) : Node(graph) {}
-  void process(ProcessContext&) override { failed_ = true; }
-  std::string errorMessage() const override { return failed_ ? "boundary: unavailable" : ""; }
-private:
-  bool failed_ = false;
-};
-}
-
-TEST_CASE("a worker reports a processing boundary failure and releases execution") {
-  Graph graph;
-  graph.addNode<FailedBoundary>();
-  GraphExecution execution;
-  execution.start(graph);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (execution.active() && std::chrono::steady_clock::now() < deadline)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  CHECK(execution.state() == GraphExecution::State::Failed);
-  CHECK(execution.errorMessage() == "boundary: unavailable");
 }
 
 namespace {

@@ -833,6 +833,8 @@ void EditorWindow::toggleMode() {
 }
 
 void EditorWindow::pollExecution() {
+  // A run whose worker has ended is released here, on the thread that made its nodes.
+  execution_.poll();
   refreshRecorderStatus();
   if (execution_.active()) {
     const auto canvas = canvasRect();
@@ -849,7 +851,6 @@ void EditorWindow::pollExecution() {
   refreshInspector();
   updateSummary();
   switch (state) {
-    case GraphExecution::State::Starting: status(L"Compiling and preparing nodes..."); break;
     case GraphExecution::State::Running:
       status(L"Run: processing enabled. Operate the Start/Stop nodes you wired."); break;
     case GraphExecution::State::Stopping: status(L"Releasing execution resources..."); break;
