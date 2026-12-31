@@ -9,14 +9,23 @@
 #include <windows.h>
 
 #include <array>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <filesystem>
+#include <vector>
 
 #include "NodeLayout.h"
+#include "PluginHosting.h"
 #include "PrimitivePalette.h"
 #include "modular/Workspace.h"
 #include "modular/GraphExecution.h"
+#include "modular/nodes/PluginNode.h"
+#ifdef MODULAR_VST3
+#include "PluginPicker.h"
+#include "modular/nodes/PluginWindow.h"
+#endif
 
 namespace modular::editor {
 
@@ -71,6 +80,18 @@ private:
   bool confirmAbandon();
   void transition(Transition);
   void finishTransition();
+  // Plugin nodes (docs/graph-editor.md#host-a-plugin).
+  const nodes::PluginResolver& plugins() const;
+  nodes::PluginNode* pluginAt(NodeId node);
+  void answerRestarts();
+#ifdef MODULAR_VST3
+  void placePlugin();
+  void openPluginWindow(nodes::PluginWindow::Kind kind);
+  void closePluginWindows(NodeId node);
+  void takePluginEdits();
+  void showParamChoices(const nodes::PluginNode* node);
+  void addParamInput();
+#endif
 
   HWND window_ = nullptr;
   HFONT font_ = nullptr;
@@ -95,6 +116,31 @@ private:
   NodePosition drag_origin_{};
   NodePosition pan_{};
   bool error_ = false;
+#ifdef MODULAR_VST3
+  // An edit a plugin window made, which the window's thread takes once its message is
+  // handled: a careless plugin may edit from another thread.
+  struct PluginEditNote {
+    NodeId node;
+    nodes::PluginEdit edit;
+  };
+  struct OpenPluginWindow {
+    NodeId node;
+    nodes::PluginWindow::Kind asked;
+    std::unique_ptr<nodes::PluginWindow> window;
+  };
+  PluginCatalog catalog_;
+  POINT plugin_drop_{};
+  std::mutex plugin_edits_mutex_;
+  std::vector<PluginEditNote> plugin_edits_; // guarded by plugin_edits_mutex_
+  bool plugin_edits_posted_ = false;         // likewise
+  std::vector<nodes::PluginParamId> shown_params_; // the param choices on show, in order
+  std::optional<nodes::PluginParamId> shown_touched_; // the one marked last touched
+  NodeId params_node_ = kNoNode;                   // whose they are
+  // Last, so they close before the nodes they show go.
+  std::vector<OpenPluginWindow> plugin_windows_;
+#else
+  NoPlugins no_plugins_;
+#endif
 };
 
 } // namespace modular::editor

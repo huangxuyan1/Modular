@@ -33,9 +33,18 @@ struct PrimitivePresentation {
   bool hasRecording = false;
 };
 
+// With plugin hosting the last entry is Plugin, whose create is null: placing one asks
+// the person to choose a plugin first.
+#ifdef MODULAR_VST3
+inline constexpr std::size_t kPaletteSize = 11;
+#else
 inline constexpr std::size_t kPaletteSize = 10;
+#endif
 const std::array<PrimitivePresentation, kPaletteSize>& palette();
 const PrimitivePresentation& presentation(const Node& node);
+// What the canvas and the inspector call a node: a plugin node by its plugin's name,
+// marked when missing, and any other by its presentation's.
+std::wstring nodeTitle(const Node& node);
 std::wstring portTypeName(PortType type);
 std::wstring widen(const std::string& utf8);
 

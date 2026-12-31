@@ -814,4 +814,18 @@ if(MODULAR_VST3)
   # It opens real windows, on a private desktop of its own so nothing reaches the
   # screen: hosted CI excludes it with --label-exclude desktop, as the editor's.
   set_tests_properties(plugin_window_tests PROPERTIES LABELS desktop TIMEOUT 60)
+
+  # The graph editor keeps the plugin list, scanned by the helper the build puts beside
+  # it, and opens plugin windows (docs/graph-editor.md#host-a-plugin). Its app test
+  # places, plays, saves and reopens Test Synth over the fixtures.
+  target_sources(graph_editor PRIVATE apps/graph_editor/PluginPicker.cpp)
+  target_link_libraries(graph_editor PRIVATE modular_plugin_list modular_plugin_window)
+  target_compile_definitions(graph_editor PRIVATE MODULAR_VST3)
+  add_dependencies(graph_editor plugin_scan)
+  target_compile_definitions(graph_editor_ui_tests PRIVATE MODULAR_VST3
+    MODULAR_PLUGIN_FIXTURES=L"${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(graph_editor_ui_tests modular_plugin_fixtures)
+  add_test(NAME graph_editor_plugins COMMAND graph_editor_ui_tests
+    "$<TARGET_FILE:graph_editor>" --plugins)
+  set_tests_properties(graph_editor_plugins PROPERTIES LABELS desktop TIMEOUT 60)
 endif()

@@ -10,6 +10,7 @@
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/AudioOutputNode.h"
+#include "modular/nodes/PluginNode.h"
 #include "modular/nodes/WavRecorderNode.h"
 
 namespace modular::editor {
@@ -18,6 +19,19 @@ using namespace nodes;
 namespace {
 CreationSettings noSettings(const Node&) { return {}; }
 void applyNoSettings(Graph&, NodeId, const CreationSettings&) {}
+
+bool isPlugin(const Node& n) { return dynamic_cast<const PluginNode*>(&n) != nullptr; }
+
+// A plugin node: in the palette with plugin hosting, and otherwise for one a saved
+// graph holds, which opens missing.
+constexpr PrimitivePresentation kPlugin{
+    L"Plugin",
+    L"Hosts an installed instrument or effect. Drop it on the canvas, then choose the "
+    L"plugin; its ports are the plugin's. An instrument takes midi and the seven "
+    L"instrument controls, an effect takes audio, and both give stereo out. Its window "
+    L"opens in Edit and in Run. Add param input puts a param on the node as a value "
+    L"input; a wire then drives that knob.",
+    false, false, false, isPlugin, nullptr, noSettings, applyNoSettings};
 }
 
 const std::array<PrimitivePresentation, kPaletteSize>& palette() {
@@ -145,6 +159,9 @@ const std::array<PrimitivePresentation, kPaletteSize>& palette() {
      [](Graph& g, NodeId id, const CreationSettings& s) {
        static_cast<WavRecorderNode&>(g.node(id)).configure(
            g, id, s.directory, s.prefix, s.channels); }, true}
+#ifdef MODULAR_VST3
+    , kPlugin
+#endif
   }};
   return entries;
 }
@@ -161,7 +178,14 @@ const PrimitivePresentation& presentation(const Node& node) {
       [](const Node& n) { return typeid(n) == typeid(MidiBlockNode); },
       nullptr, noSettings, applyNoSettings};
   if (block.matches(node)) return block;
+  if (kPlugin.matches(node)) return kPlugin;
   throw std::invalid_argument("palette: unsupported primitive node");
+}
+
+std::wstring nodeTitle(const Node& node) {
+  if (const auto* plugin = dynamic_cast<const PluginNode*>(&node))
+    return widen(plugin->reference().name) + (plugin->loaded() ? L"" : L" (missing)");
+  return presentation(node).name;
 }
 
 std::wstring portTypeName(PortType type) {
