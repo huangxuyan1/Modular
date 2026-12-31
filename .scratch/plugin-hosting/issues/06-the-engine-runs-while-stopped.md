@@ -197,7 +197,8 @@ below is the ticket's, for the user's review.
 they moved (PR 129's web heap fix; automation 21, PR 126; automation 22, PR 131). PR 129
 merged as `a499dd0`; its final branch and then `origin/main` (with PRs 128, 135 and 127)
 were merged in, the second merge changing nothing; then `origin/main` again at `155ce4b`
-(plugin tickets 03, 04 and 05).
+(plugin tickets 03, 04 and 05) and at `e71e6dc` (PR 136, planning docs only, merged after
+the full run below).
 
 - *The node.* `nodes/include/modular/nodes/LiveEventNode.h` (new, header-only):
   `send(payload, after)`, `flush()`, `pending()`; its queue cleared at `prepare()`.
@@ -254,10 +255,21 @@ Recorded rather than changed: copied test helpers, the repeated -80 dBFS constan
 `status`-level latency check left to ticket 08, and the refusal that depends on whether
 an Engine runs (above, "For later tickets").
 
-**Checks.** CHECKS_PLACEHOLDER
+**Checks.** On the final code (`origin/main` at `155ce4b` merged in, Stop as option A):
+
+- `scripts/build_windows.ps1` in Debug built every target and ran 46 of 46 tests, the
+  `desktop` ones and the plugin suites included: among them `daw_tests` (115 cases),
+  `daw_playback_tests` (8 cases; run again after a line was wrapped during the build:
+  352892 assertions), `live_event_node_tests` (5), the mixer, controls, lanes,
+  modulators, tempo lane, automation demo, transport, CLI and both window suites, the
+  kernel and delay compensation, and both purity tests.
+- Also passing: `check_docs.py`, `git diff --check`, `check_line_length.py origin/main
+  HEAD` and `check_public_content.py origin/main HEAD`.
+- Release was run on the earlier draft (option B), not on this one.
 
 **Not run here.** The `web` build and its Node run, which CI's `web` job does: no clang
 or Emscripten here. The new tests use stepped devices only, so they need no threads.
-Release in full, which CI runs. Nothing was listened to: how a key sounds through a
-track and how Stop sounds on the real device are the user's to try, and the playhead's
-lag is checked through `Playback`, not through `status` with a latent node.
+Release, which CI runs, on this version. Nothing was listened to: how a key sounds
+through a track, and how Stop's tail and its 10 ms fade-in sound on the real device,
+are the user's to try; and the playhead's lag is checked through `Playback`, not through
+`status` with a latent node.
