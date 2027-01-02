@@ -1394,21 +1394,22 @@ TEST_CASE("an audition sounds at its track's level, with a level stage or withou
       },
       true}};
   runOk(session, "open " + folder.write("old.modular", std::string(kSavedBeforeStrips)));
+  // Stopped, the device runs the project on, the key through the track's own
+  // instrument: two seconds of it, the key held for half of one and rung out.
+  const auto ring = [&] {
+    for (int block = 0; block < 192; ++block) session.step();
+  };
   runOk(session, "audition Keys 57 127");
+  ring();
   const auto without = heard->left;
-  REQUIRE(peak(without, 0, without.size()) > 0.0f);
+  REQUIRE(peak(without, 0, 24000) > 0.0f);
   heard->left.clear();
   runOk(session, "track sound Keys " + font);
   runOk(session, "audition Keys 57 127");
-  // The louder key's ring-out is cut later, where it falls below -80 dBFS, and
-  // the device's last block is filled out with silence: compared up to where
-  // the quieter key ends.
-  REQUIRE(heard->left.size() >= without.size());
-  auto sounded = without.size();
-  while (sounded > 0 && without[sounded - 1] == 0.0f) --sounded;
-  REQUIRE(sounded > 24000);
+  ring();
+  REQUIRE(heard->left.size() == without.size());
   bool scaled = true;
-  for (std::size_t i = 0; i < sounded; ++i)
+  for (std::size_t i = 0; i < without.size(); ++i)
     scaled = scaled && heard->left[i] == doctest::Approx(without[i] * gainAt(kToneLevel))
                                              .epsilon(1e-5);
   CHECK(scaled);

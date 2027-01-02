@@ -14,6 +14,12 @@ saw it.
 
 **Status:** done
 
+**2026-12-21, plugin-hosting ticket 06:** kept, with tails. The project's Engine now
+runs while stopped, and Stop still drops the device's queue and keeps the playhead where
+it was pressed, so the song ends at the press; the Engine runs on, so the notes'
+releases and effects' tails ring after it, faded in over 10 ms, as the user answered
+when asked how the two of their rulings meet.
+
 **Behaviour**
 
 - [x] Stop drops the song's blocks the device still queues, so the sound ends soon
