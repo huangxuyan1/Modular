@@ -562,6 +562,223 @@ void persistenceChecks(const RunningApp& app) {
   send(window, WM_COMMAND, kNew);
 }
 
+// Where the editors this test launches keep their plugin list and look for plugins:
+// never the user's own (docs/node-io.md#the-plugin-list). Each launch inherits them.
+void plugInPlaces(const std::filesystem::path& folders,
+                  const std::filesystem::path& list) {
+  require(SetEnvironmentVariableW(L"MODULAR_PLUGIN_FOLDERS", folders.c_str()) != 0 &&
+              SetEnvironmentVariableW(L"MODULAR_PLUGIN_LIST", list.c_str()) != 0,
+          "could not set the plugin places");
+}
+
+#ifdef MODULAR_VST3
+// The editor's plugin controls and its picker's, as a person finds them.
+constexpr int kPluginWindow = 124, kGenericWindow = 125, kParamChoice = 126;
+constexpr int kAddParam = 127;
+constexpr int kPickerFilter = 1001, kPickerList = 1002, kPickerNote = 1003;
+
+// The plugin windows the editor shows, found by their class.
+std::vector<HWND> pluginWindows(const RunningApp& app) {
+  std::vector<HWND> found;
+  EnumThreadWindows(app.process.dwThreadId, [](HWND window, LPARAM parameter) -> BOOL {
+    wchar_t name[64]{};
+    GetClassNameW(window, name, 64);
+    if (std::wstring(name) == L"ModularPluginWindow" && IsWindowVisible(window))
+      reinterpret_cast<std::vector<HWND>*>(parameter)->push_back(window);
+    return TRUE;
+  }, reinterpret_cast<LPARAM>(&found));
+  return found;
+}
+
+HWND childOfClass(HWND parent, const wchar_t* kind) {
+  struct Search { const wchar_t* kind; HWND found = nullptr; } search{kind};
+  EnumChildWindows(parent, [](HWND child, LPARAM parameter) -> BOOL {
+    auto& search = *reinterpret_cast<Search*>(parameter);
+    wchar_t name[64]{};
+    GetClassNameW(child, name, 64);
+    if (std::wstring(name) != search.kind) return TRUE;
+    search.found = child;
+    return FALSE;
+  }, reinterpret_cast<LPARAM>(&search));
+  require(search.found != nullptr, "the plugin window has no such child");
+  return search.found;
+}
+
+// A press on Test Synth's Level bar in its own window, as a person makes one: the plugin
+// begins an edit, sets Level from x and ends it (tests/fixtures/plugins/TestSynth.cpp).
+void turnLevel(HWND own, int x) {
+  send(own, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, 20));
+  send(own, WM_LBUTTONUP, 0, MAKELPARAM(x, 20));
+}
+
+// A plugin's edits reach the editor once their message is handled.
+void waitDirty(HWND window, bool expected) {
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    wchar_t title[1024]{};
+    send(window, WM_GETTEXT, 1024, reinterpret_cast<LPARAM>(title));
+    if (std::wstring(title).ends_with(L" *") == expected) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  dirty(window, expected);
+}
+
+void waitWindows(const RunningApp& app, std::size_t expected) {
+  for (int attempt = 0; attempt < 200 && pluginWindows(app).size() != expected; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  require(pluginWindows(app).size() == expected, "unexpected count of plugin windows");
+}
+
+// Test Synth in the editor (docs/graph-editor.md#host-a-plugin): the picker over the
+// fixtures, its own and generic windows in Edit and in Run, Add param input with a
+// constant driving Level, Save and Open, and the same file opened where Test Synth is
+// missing, saved back byte for byte.
+void pluginChecks(const wchar_t* executable) {
+  const auto work = std::filesystem::temp_directory_path() /
+      (L"modular-editor-plugins-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+       std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()));
+  require(std::filesystem::create_directories(work / L"nowhere"),
+          "could not create the plugin test folder");
+  struct Cleanup {
+    std::filesystem::path path;
+    ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
+  } cleanup{work};
+  const auto path = work / L"synth.modular";
+  plugInPlaces(MODULAR_PLUGIN_FIXTURES, work / L"plugin-list.txt");
+  {
+    RunningApp app;
+    launch(app, executable);
+    const HWND window = app.window;
+    // The Plugin entry, under the primitives, says what the scan at start listed.
+    click(window, 100, 351);
+    contains(window, kSelection, L"Create Plugin");
+    waitContains(window, kHelp, L"6 plugins listed, 1 skipped.", 1500);
+
+    drag(window, 100, 351, 660, 150);
+    PostMessageW(waitDialog(app, L"Choose a plugin"), WM_COMMAND, IDCANCEL, 0);
+    waitContains(window, kStatus, L"No plugin placed");
+    contains(window, kSummary, L"0 nodes | 0 wires");
+
+    drag(window, 100, 351, 660, 150);
+    const auto picker = waitDialog(app, L"Choose a plugin");
+    contains(picker, kPickerNote, L"NotAPlugin.vst3 is not a plugin");
+    require(send(GetDlgItem(picker, kPickerList), LB_GETCOUNT) == 6,
+            "the picker does not list every fixture");
+    edit(picker, kPickerFilter, L"SYNTH test");
+    require(send(GetDlgItem(picker, kPickerList), LB_GETCOUNT) == 1,
+            "the picker's filter did not find Test Synth alone");
+    PostMessageW(picker, WM_COMMAND, IDOK, 0);
+    waitContains(window, kStatus, L"Placed Test Synth");
+    contains(window, kSummary, L"1 nodes | 0 wires");
+    contains(window, kSelection, L"Test Synth #");
+    contains(window, kHelp,
+             L"Test Synth by Modular Tests, version 1.0.0 (VST3 instrument).");
+    contains(window, kHelp, L"Inputs: midi, sustain, mod-wheel, volume, pan, expression, "
+                            L"pitch-bend, pressure.\r\nOutput: out.");
+    contains(window, kParamChoice, L"Level");
+    requestTransition(window, kSaveAs);
+    chooseFile(app, L"Save graph", path);
+    waitContains(window, kStatus, L"Graph saved");
+
+    // Its own window in Edit: Level moved there marks the file unsaved, and is offered
+    // first as the param last touched. Asked again, the same window comes forward.
+    press(window, kPluginWindow);
+    contains(window, kStatus, L"Opened Test Synth's window");
+    waitWindows(app, 1);
+    const HWND own = childOfClass(pluginWindows(app)[0], L"ModularTestSynthWindow");
+    dirty(window, false);
+    turnLevel(own, 100);
+    waitDirty(window, true);
+    waitContains(window, kParamChoice, L"Level (last touched)");
+    press(window, kPluginWindow);
+    waitWindows(app, 1);
+
+    // Add param input puts Level on the node, and a constant drives it.
+    press(window, kAddParam);
+    contains(window, kStatus, L"Added the input Level");
+    contains(window, kHelp, L"pressure, Level.");
+    drag(window, 100, 131, 300, 150);
+    click(window, 588, 208);
+    click(window, 672, 432); // Level, the ninth input
+    contains(window, kSummary, L"2 nodes | 1 wires");
+    send(window, WM_COMMAND, kSave);
+    dirty(window, false);
+
+    // In Run the window stays open, and Level moved there marks the file unsaved.
+    press(window, kMode);
+    waitContains(window, kStatus, L"processing enabled");
+    turnLevel(own, 200);
+    waitDirty(window, true);
+    click(window, 760, 168);
+    press(window, kGenericWindow);
+    waitWindows(app, 2);
+    press(window, kMode);
+    waitContains(window, kStatus, L"resources released");
+    send(window, WM_COMMAND, kSave);
+    dirty(window, false);
+    const auto saved = fileBytes(path);
+    require(saved.find("\"modular.plugin/1\"") != std::string::npos,
+            "the plugin node was not saved in its own form");
+    const auto fixtures = std::filesystem::path(MODULAR_PLUGIN_FIXTURES).u8string();
+    require(saved.find(std::string(fixtures.begin(), fixtures.end())) ==
+                std::string::npos,
+            "a saved graph names where its plugin is installed");
+
+    // Deleting the node closes its windows; Open brings it back, and New closes them.
+    click(window, 760, 168);
+    press(window, kDelete);
+    waitWindows(app, 0);
+    contains(window, kSummary, L"1 nodes | 0 wires");
+    requestTransition(window, kOpen);
+    chooseUnsaved(app, IDNO);
+    chooseFile(app, L"Open graph", path);
+    waitContains(window, kStatus, L"Graph opened in Edit");
+    contains(window, kSummary, L"2 nodes | 1 wires");
+    click(window, 760, 168);
+    contains(window, kSelection, L"Test Synth #");
+    require(text(window, kHelp).find(L"missing") == std::wstring::npos,
+            "the reopened Test Synth is missing");
+    press(window, kPluginWindow);
+    waitWindows(app, 1);
+    send(window, WM_COMMAND, kNew);
+    waitWindows(app, 0);
+    PostMessageW(window, WM_CLOSE, 0, 0);
+    require(WaitForSingleObject(app.process.hProcess, 3000) == WAIT_OBJECT_0,
+            "the editor did not close");
+    app.window = nullptr;
+  }
+
+  // Where no plugin is installed, Test Synth opens missing, plays silence and saves back
+  // as it was.
+  plugInPlaces(work / L"nowhere", work / L"nowhere-list.txt");
+  RunningApp app;
+  launch(app, executable);
+  const HWND window = app.window;
+  requestTransition(window, kOpen);
+  chooseFile(app, L"Open graph", path);
+  waitContains(window, kStatus, L"Graph opened in Edit");
+  click(window, 760, 168);
+  contains(window, kSelection, L"Test Synth (missing) #");
+  contains(window, kHelp, L"missing: it plays silence, and Save keeps it as it was.");
+  contains(window, kHelp, L"cannot find Test Synth (Modular Tests 1.0.0)");
+  require(!IsWindowEnabled(GetDlgItem(window, kPluginWindow)),
+          "a missing plugin offers its window");
+  press(window, kMode);
+  waitContains(window, kStatus, L"processing enabled");
+  press(window, kMode);
+  waitContains(window, kStatus, L"resources released");
+  const auto copy = work / L"missing.modular";
+  requestTransition(window, kSaveAs);
+  chooseFile(app, L"Save graph", copy);
+  waitContains(window, kStatus, L"Graph saved");
+  require(fileBytes(copy) == fileBytes(path),
+          "a missing plugin did not save back unchanged");
+  PostMessageW(window, WM_CLOSE, 0, 0);
+  require(WaitForSingleObject(app.process.hProcess, 3000) == WAIT_OBJECT_0,
+          "the editor did not close");
+  app.window = nullptr;
+}
+#endif
+
 void saveOnCloseCheck(const wchar_t* executable) {
   RunningApp app;
   launch(app, executable);
@@ -820,6 +1037,30 @@ int wmain(int argc, wchar_t** argv) {
     const bool gesture = argc == 3 && std::wstring(argv[2]) == L"--gesture";
     require(argc == 2 || argc == 3 || (argc == 4 && std::wstring(argv[3]) == L"--audio"),
             "usage: graph_editor_ui_tests path-to-graph_editor.exe [capture.bmp [--audio] | --gesture]");
+    // Every editor this test launches looks for plugins in an empty folder of its own and
+    // keeps its list beside it, so none scans or writes the user's.
+    const auto places = std::filesystem::temp_directory_path() /
+        (L"modular-editor-places-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+         std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(std::filesystem::create_directories(places / L"plugins"),
+            "could not create the plugin places");
+    struct PlacesCleanup {
+      std::filesystem::path path;
+      ~PlacesCleanup() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+      }
+    } placesCleanup{places};
+    plugInPlaces(places / L"plugins", places / L"plugin-list.txt");
+    if (argc == 3 && std::wstring(argv[2]) == L"--plugins") {
+#ifdef MODULAR_VST3
+      pluginChecks(argv[1]);
+      std::cout << "Plugin placement, windows, param inputs and Save/Open passed.\n";
+      return 0;
+#else
+      throw std::runtime_error("this build hosts no plugins");
+#endif
+    }
     if (gesture) {
       RunningApp app;
       launch(app, argv[1]);

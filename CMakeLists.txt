@@ -60,6 +60,8 @@ target_link_libraries(modular_recorder PUBLIC modular_nodes)
 # Shared authoring and presentation, with no GUI dependency.
 add_library(modular_workspace workspace/src/GraphPersistence.cpp
   workspace/src/GraphFiles.cpp workspace/src/Workspace.cpp)
+# A client's run on a worker, its nodes prepared and released on the client's thread.
+target_sources(modular_workspace PRIVATE workspace/src/GraphExecution.cpp)
 target_include_directories(modular_workspace PUBLIC workspace/include)
 target_link_libraries(modular_workspace PUBLIC modular_kernel)
 
@@ -282,6 +284,10 @@ if(WIN32)
   target_link_libraries(graph_editor PRIVATE modular_workspace modular_midi
     modular_windows_audio modular_primitive_persistence user32 gdi32 comdlg32 comctl32)
   target_compile_definitions(graph_editor PRIVATE UNICODE _UNICODE)
+  # Plugin nodes, saved and opened in every build; with MODULAR_VST3 the editor also
+  # keeps the plugin list and opens plugin windows (below).
+  target_sources(graph_editor PRIVATE apps/graph_editor/PluginHosting.cpp)
+  target_link_libraries(graph_editor PRIVATE modular_plugin_persistence)
 endif()
 
 # --- tests ---
@@ -340,10 +346,7 @@ target_compile_definitions(authoring_tests PRIVATE
 if(WIN32)
   target_link_libraries(authoring_tests PRIVATE modular_windows_audio)
 endif()
-# The web build has no threads, so a graph cannot run on a worker.
-set(authoring_excluded_cases
-  "a client can run and release a graph on a worker before editing and running again"
-  "a worker reports a processing boundary failure and releases execution")
+set(authoring_excluded_cases "")
 if(CMAKE_HOST_WIN32)
   # As for node_tests: no directory removal under Node on a Windows host.
   list(APPEND authoring_excluded_cases
@@ -757,6 +760,20 @@ if(EMSCRIPTEN)
                       -sNODERAWFS=1)
 endif()
 
+# GraphExecution, a client's run on a worker that prepares and releases every node on
+# the client's thread, and the graph editor's plugin hosting that needs no window: its
+# codecs, the params it offers and what its inspector says. Native only: the web build
+# has no threads.
+if(NOT EMSCRIPTEN)
+  add_executable(graph_execution_tests tests/test_graph_execution.cpp
+    apps/graph_editor/PluginHosting.cpp)
+  target_include_directories(graph_execution_tests PRIVATE third_party/doctest
+    apps/graph_editor)
+  target_link_libraries(graph_execution_tests PRIVATE modular_nodes modular_workspace
+    modular_primitive_persistence modular_plugin_persistence)
+  add_test(NAME graph_execution_tests COMMAND graph_execution_tests)
+endif()
+
 if(MODULAR_VST3)
   include(cmake/PluginSdk.cmake)
   add_subdirectory(tests/fixtures/plugins)
@@ -770,6 +787,11 @@ if(MODULAR_VST3)
   target_compile_definitions(plugin_persistence_tests PRIVATE MODULAR_VST3
     MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
   add_dependencies(plugin_persistence_tests modular_plugin_fixtures)
+
+  # Test Synth run, saved and opened as the graph editor does.
+  target_compile_definitions(graph_execution_tests PRIVATE MODULAR_VST3
+    MODULAR_PLUGIN_FIXTURES="${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(graph_execution_tests modular_plugin_fixtures)
 
   add_executable(plugin_node_tests tests/test_plugin_node.cpp)
   target_include_directories(plugin_node_tests PRIVATE third_party/doctest)
@@ -813,4 +835,18 @@ if(MODULAR_VST3)
   # It opens real windows, on a private desktop of its own so nothing reaches the
   # screen: hosted CI excludes it with --label-exclude desktop, as the editor's.
   set_tests_properties(plugin_window_tests PROPERTIES LABELS desktop TIMEOUT 60)
+
+  # The graph editor keeps the plugin list, scanned by the helper the build puts beside
+  # it, and opens plugin windows (docs/graph-editor.md#host-a-plugin). Its app test
+  # places, plays, saves and reopens Test Synth over the fixtures.
+  target_sources(graph_editor PRIVATE apps/graph_editor/PluginPicker.cpp)
+  target_link_libraries(graph_editor PRIVATE modular_plugin_list modular_plugin_window)
+  target_compile_definitions(graph_editor PRIVATE MODULAR_VST3)
+  add_dependencies(graph_editor plugin_scan)
+  target_compile_definitions(graph_editor_ui_tests PRIVATE MODULAR_VST3
+    MODULAR_PLUGIN_FIXTURES=L"${MODULAR_PLUGIN_FIXTURES}")
+  add_dependencies(graph_editor_ui_tests modular_plugin_fixtures)
+  add_test(NAME graph_editor_plugins COMMAND graph_editor_ui_tests
+    "$<TARGET_FILE:graph_editor>" --plugins)
+  set_tests_properties(graph_editor_plugins PROPERTIES LABELS desktop TIMEOUT 60)
 endif()

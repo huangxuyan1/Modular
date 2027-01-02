@@ -2,6 +2,8 @@
 
 Tickets 01–05 provide one graph session with Edit/Run, Windows playback, wired
 WAV recording and shared Save/Open with owned MIDI content. Undo/Redo remains deferred.
+Plugin-hosting ticket 12 lets it host plugins, the same node the DAW hosts: see
+[Host a plugin](#host-a-plugin).
 
 ## Build and launch
 
@@ -65,7 +67,8 @@ node kind modular.soundfont/1` or `modular.event-merge/1`. Nor has it one for a
 supernode: a file that holds one opens in the shared container but the editor
 refuses it with `open: the graph editor cannot show supernodes`.
 Invalid Open retains the current graph. A saved inner graph uses the
-ordinary format; importing it as a supernode is deferred.
+ordinary format; importing it as a supernode is deferred. Plugin nodes save and
+open too, a missing plugin included: see [Host a plugin](#host-a-plugin).
 
 See [graph-persistence.md](graph-persistence.md) for the shared client API,
 versioned format, reconstruction contract and node-content extension.
@@ -83,6 +86,7 @@ versioned format, reconstruction contract and node-content extension.
 | SineSynthNode | None | `midi` input, mono `out` |
 | VoiceAllocatorNode | 1–32 voices | `midi` input, `voice0`… MIDI outputs |
 | AudioOutputNode | 1 or 2 channels | Mono/stereo `in`, Windows default device |
+| Plugin | The plugin, chosen when placed; **Add param input** | An instrument's `midi`, seven `value<float>` controls and its param inputs, or an effect's `in`, `audio<2>`, and its param inputs; `out`, `audio<2>` |
 
 The constant setter is authored configuration, not a thread-safe runtime input.
 Gain comes from a wire; an unconnected gain input reads zero. The mixer sums its
@@ -149,14 +153,30 @@ identifies notes by note number, ignores channel identity and drops non-note
 messages; it chooses the lowest free voice, then steals the oldest. Its voice
 count is editable under the same trailing-port RESTRICT rule as the mixer.
 
-Shared `GraphExecution` owns the processing worker; the graph must outlive it.
-Only `Idle` or `Failed` permits authored edits: both are published after Engine
-destruction. `stop()` is nonblocking; the worker finishes bounded device waits
-before releasing resources. `Node::release()` pairs with every attempted prepare,
-including failures. Node error messages are read between blocks on the worker.
-Teardown emits no musical Stop. Each new Run resets MIDI, synth, allocator and
-manual-trigger execution state. Processing uses 48 kHz and 512-frame blocks;
-buffered device playback has no low-latency or seamless-resume guarantee.
+## Run and Edit
+
+Shared `GraphExecution` (`workspace/include/modular/GraphExecution.h`) owns the
+processing worker; the graph must outlive it. **Run** compiles the graph and prepares
+every node on the window's thread, then hands the Engine to the worker, which only
+processes: a compile or prepare that fails shows in the status line at once.
+**Return to Edit** asks the worker to end without waiting for it; at the editor's
+next 30 ms poll the window's thread releases the Engine and every node, and only then
+is the run `Idle`, or `Failed` after a processing failure, which ends the worker the
+same way. Only `Idle` or `Failed` permits authored edits. So a node whose set-up and
+teardown belong to the thread that made it, as a plugin's do, runs here. `stop()` is
+nonblocking; the worker finishes bounded device waits before it ends.
+`Node::release()` pairs with every attempted prepare, including failures. Node error
+messages are read between blocks on the worker. Teardown emits no musical Stop. Each
+new Run resets MIDI, synth, allocator and manual-trigger execution state. Processing
+uses 48 kHz and 512-frame blocks; buffered device playback has no low-latency or
+seamless-resume guarantee.
+
+`GraphExecution::recompile(edit)` holds the worker between two blocks, runs the edit
+on the client's thread and compiles the graph again from the running Engine
+([ADR-0011](adr/0011-a-recompile-carries-running-nodes-over.md)): new nodes are
+prepared and removed ones released there, and the rest carry on. The editor uses it
+for one thing, a plugin's restart in Run (see [Host a plugin](#host-a-plugin)); other
+edits still wait for Edit.
 
 ## Recording takes
 
@@ -197,6 +217,75 @@ with the rest of the graph, and reopens idle in Edit. Captures and failed takes
 are transient. Save/Discard/Cancel still governs unsaved authored work separately:
 Cancel or a failed Save leaves the current running capture intact.
 
+## Host a plugin
+
+With plugin hosting (`MODULAR_VST3`, which the `windows` preset turns on; see
+[windows.md](windows.md#vst3-plugin-hosting)) the palette's last entry is **Plugin**,
+the [plugin node](node-io.md#pluginnode) the DAW hosts too. A build without it has no
+Plugin entry and opens every plugin node missing.
+
+**The plugin list.** The editor keeps [the plugin list](node-io.md#the-plugin-list),
+the file the DAW shares, in the user's local application data folder. At start it
+scans the bundles new or changed since their last scan, with the scan helper
+`plugin_scan.exe` beside `graph_editor.exe`, on a thread of its own: the window stays
+responsive, and no plugin loads in the editor while it scans. Click **Plugin** in the
+palette: its help says how many plugins are listed, how many bundles were skipped and
+whether a scan is under way.
+
+**Place one.** Drag **Plugin** onto the canvas, and the picker opens there. Type words
+to find a plugin by name or vendor, choose it and press **Place** (or double-click
+it); **Cancel** places nothing. The picker shows what the last scan skipped and why,
+and **Rescan** scans every bundle again. A listed plugin that will not load here is not
+placed; the status line says why. The node's title is the plugin's name, and its
+help says what it is (name, vendor, version, format, instrument or effect), its ports
+and its warnings.
+
+**Ports** come from the plugin. An instrument has `midi`, then seven `value<float>`
+controls in a soundfont's units, `sustain`, `mod-wheel`, `volume`, `pan`,
+`expression`, `pitch-bend` and `pressure`, then its param inputs, and `out`; an effect
+has `in`, then its param inputs, and `out`. Its audio ports are stereo. A control or
+param input with nothing wired leaves the plugin as it is.
+
+**Its window.** Select the node: **Plugin window** opens the plugin's own window, or
+its generic window when it has none, which the status line then says; **Generic
+window** opens the generic one, a slider per automatable param under a box that
+filters them by name ([Plugin windows](node-io.md#plugin-windows)). Both open in Edit
+and in Run and float above the editor, one of each per plugin: asked again, the open
+one comes forward. Opening or closing them saves nothing. Deleting the node, New, Open
+and Exit close its windows.
+
+**Edits in a window.** A param moved in either window marks the file unsaved, in Edit
+and in Run. The editor keeps no journal, so an edit makes no line and Undo is still
+deferred. In Run the plugin hears the value from its next block, and its state, which
+Save writes, holds it. With no run, or while one is ending, no block will hear it, so
+once no run holds the graph the editor keeps the value as one set by hand, which Save
+writes beside the state and Open sets again.
+
+**Add param input.** In Edit, the list under the window buttons offers each
+automatable param that has no input yet, the one last touched in a window first and
+marked `(last touched)`. **Add param input** puts it on the node as a `value<float>`
+input after the others, named by the param. Wire a value to it, a constant for
+instance, and from the next Run the wire drives the param, 0 to 1, clamped. The palette
+has no LFO or other modulator yet, so a constant is what drives one here. Removing a
+param input is not offered: deleting the node removes it.
+
+**Save and Open.** The node saves as `modular.plugin/1`, opened with the plugin list as
+resolver ([Plugin representation](graph-persistence.md#plugin-representation)): it
+names the plugin by what it is, never where it is installed, and stores its state. A
+plugin not installed here opens missing: its title says `(missing)`, its help names
+it (`cannot find Synth (Vendor 1.2)`), an instrument plays silence and an effect
+passes its input through, its windows do not open, and Save writes back what Open read,
+byte for byte.
+
+**Threads.** A plugin lives on the window's thread: it is made there, Run prepares and
+releases it there (see [Run and Edit](#run-and-edit)), and the window's message loop
+handles the messages plugins post to themselves. Only its processing runs on the
+worker. Ctrl+N, Ctrl+O and Ctrl+S act only in the editor's window, so a plugin window
+keeps its keys. A plugin that asks to be set up again (a new latency, new params or
+buses) is set up at the next poll: in Edit at once, and in Run between two blocks,
+the graph compiled again with what it now says. A plugin that crashes takes the editor
+with it.
+
 ## Verification
 
 The normal build script runs the full CTest suite, including the
@@ -205,8 +294,16 @@ The normal build script runs the full CTest suite, including the
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Target authoring_tests -TestRegex '^authoring_tests$'
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Target graph_editor_ui_tests -TestRegex '^graph_editor_app$'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Target graph_execution_tests -TestRegex '^graph_execution_tests$'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1 -Target graph_editor_ui_tests -TestRegex '^graph_editor_(app|plugins)$'
 ```
+
+`graph_execution_tests` checks `GraphExecution` with a node that records the threads
+it is prepared, processed and released on, and with plugin hosting runs Test Synth
+on the worker, saves and reopens it through the editor's codecs (`editorCodecs()` in
+`apps/graph_editor/PluginHosting.h`), renders it the same at every block size, and
+saves it back unchanged where it is missing. It is native only: the web build has no
+threads.
 
 The integration tests use real Graph, Engine and node implementations to verify
 identity, layout association, deletion, rejected edits, and rendered values and
@@ -226,7 +323,18 @@ desktop access is required for this check.
 The app test also covers Run/Edit, cycle and readiness failures, MIDI import
 repair, manual node buttons, disabled edits, movement in Run, and normal close
 during processing. Its ordinary CTest path places no output device. Playback
-canvas captures have an additional `.playback.bmp` suffix.
+canvas captures have an additional `.playback.bmp` suffix. Every editor it launches
+keeps its plugin list in a folder of the test's own and looks for plugins in an
+empty one, through the plugin list's two test variables, so no test scans or writes
+the user's.
+
+With plugin hosting, `graph_editor_plugins` (`--plugins`, labelled `desktop`) points
+an editor at the fixture plugins: it places Test Synth through the picker, turns its
+Level in its own window in Edit and in Run and sees the file marked unsaved and Level
+offered first, adds a Level input that a constant drives, opens the generic window,
+saves, deletes and reopens the node, and checks that New and deletion close its
+windows. A second editor with no plugin installed opens the same file, shows Test
+Synth missing, runs it and saves it back byte for byte.
 
 Recorder tests inspect actual WAV headers, channel order and PCM at odd trigger
 frames across multiple block sizes. They cover duplicate/tied triggers, MIDI

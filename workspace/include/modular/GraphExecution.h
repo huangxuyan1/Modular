@@ -1,11 +1,13 @@
 #pragma once
 
 #include <atomic>
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 
@@ -13,77 +15,84 @@
 
 namespace modular {
 
-// Single-client control of a worker borrowing a graph. Only Idle/Failed permit
-// authored edits: they are published after Engine destruction and node release.
-// Layout and node-declared thread-safe runtime inputs may change while active.
+// One client's control of a run: a worker that processes a graph in real time
+// while the client goes on with its own work. Every node is prepared and
+// released on the client's thread, the one that calls start(); the worker
+// calls nothing but process() and reads the Engine's errors between blocks.
+// So a node whose set-up and teardown belong to the thread that made it runs
+// here as anywhere else.
+//
+//   start()      compiles the graph and prepares its nodes here, then hands
+//                the Engine to the worker: Running, or Failed when the compile
+//                or a prepare throws.
+//   stop()       asks the worker to end, without waiting for it: Stopping.
+//   poll()       the client's, often (on a timer, say): once the worker has
+//                ended, by stop() or by a failure, releases the Engine and
+//                every node here, then publishes Idle or Failed.
+//   recompile()  between two blocks, runs an edit here and compiles the graph
+//                again, carrying the running nodes over (ADR-0011).
+//
+// Only Idle and Failed permit authored edits, beside those recompile() runs:
+// both are published after the Engine and every node it ran are released.
+// The layout and node-declared thread-safe runtime inputs may change at any
+// time. The graph must outlive the run. The client destroys this on its own
+// thread, which stops and releases a run still going.
 class GraphExecution {
 public:
-  enum class State { Idle, Starting, Running, Stopping, Failed };
-  ~GraphExecution() { stop(); if (worker_.joinable()) worker_.join(); }
+  enum class State { Idle, Running, Stopping, Failed };
+
+  GraphExecution() = default;
+  ~GraphExecution();
+  GraphExecution(const GraphExecution&) = delete;
+  GraphExecution& operator=(const GraphExecution&) = delete;
 
   State state() const { return state_.load(); }
-  bool active() const {
-    const auto current = state();
-    return current != State::Idle && current != State::Failed;
-  }
-  std::string errorMessage() const {
-    std::lock_guard lock(error_mutex_);
-    return error_;
-  }
+  // Running or Stopping: a worker holds the graph, or its Engine waits for
+  // the client's next poll() to be released.
+  bool active() const;
+  std::string errorMessage() const;
 
-  void start(Graph& graph, double sampleRate = 48000, std::uint32_t block = 512) {
-    if (active()) throw std::invalid_argument("execution: already active");
-    if (!std::isfinite(sampleRate) || sampleRate <= 0 || block == 0)
-      throw std::invalid_argument("execution: invalid rate or block size");
-    if (worker_.joinable()) worker_.join();
-    { std::lock_guard lock(error_mutex_); error_.clear(); }
-    state_.store(State::Starting);
-    try {
-      worker_ = std::jthread([this, &graph, sampleRate, block](std::stop_token stop) {
-        try {
-          {
-            Engine engine(graph, sampleRate, block);
-            auto expected = State::Starting;
-            state_.compare_exchange_strong(expected, State::Running);
-            const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(block / sampleRate));
-            auto next = std::chrono::steady_clock::now();
-            std::mutex waitMutex;
-            std::condition_variable_any wake;
-            while (!stop.stop_requested()) {
-              engine.process(block);
-              if (const auto error = engine.errorMessage(); !error.empty())
-                throw std::runtime_error(error);
-              next = std::max(next + period, std::chrono::steady_clock::now());
-              std::unique_lock lock(waitMutex);
-              wake.wait_until(lock, stop, next, [] { return false; });
-            }
-          }
-          state_.store(State::Idle);
-        } catch (const std::exception& error) {
-          { std::lock_guard lock(error_mutex_); error_ = error.what(); }
-          state_.store(State::Failed);
-        }
-      });
-    } catch (...) {
-      state_.store(State::Idle);
-      throw;
-    }
-  }
-
-  // Nonblocking: the client remains responsive while a bounded node wait ends.
-  void stop() {
-    if (!active()) return;
-    worker_.request_stop();
-    auto current = state();
-    while ((current == State::Starting || current == State::Running) &&
-           !state_.compare_exchange_weak(current, State::Stopping)) {}
-  }
+  // Throws std::invalid_argument while active and for a rate that is not a
+  // positive finite number or a block of no frames; a compile or a prepare
+  // that throws leaves it Failed instead, with the error, every node prepared
+  // released already.
+  void start(Graph& graph, double sampleRate = 48000, std::uint32_t block = 512);
+  // Nonblocking: the client stays responsive while a bounded node wait ends.
+  void stop();
+  // Releases a run whose worker has ended and returns the state. Throws
+  // std::invalid_argument when that release would happen on another thread
+  // than the one that started the run.
+  State poll();
+  // Holds the worker between two blocks, runs `edit` on this thread, then
+  // compiles the edited graph from the running Engine, which prepares new
+  // nodes and releases removed ones here, and lets the worker go on with it.
+  // False, with nothing run, once the worker has ended or been asked to:
+  // poll() releases it. Throws std::invalid_argument when nothing runs, or on
+  // another thread than the run's. If `edit` or the compile throws, the
+  // worker goes on with the Engine it had and the exception reaches the
+  // caller, who takes back what the edit did. `edit` runs while the worker
+  // waits for it, so it must not call poll() or recompile().
+  bool recompile(const std::function<void()>& edit);
 
 private:
+  enum class Hold { None, Wanted, Held };
+
+  void requireClient(const char* message) const;
+  void work(std::stop_token stop, std::uint32_t block,
+            std::chrono::steady_clock::duration period);
+
   std::atomic<State> state_{State::Idle};
   mutable std::mutex error_mutex_;
   std::string error_;
+  bool failed_ = false; // guarded by error_mutex_: the worker ended on an error
+  Graph* graph_ = nullptr;
+  std::thread::id client_;
+  std::unique_ptr<Engine> engine_; // the client's, lent to the worker while it runs
+  // The worker's hold between blocks for recompile(), and its end.
+  std::mutex hold_mutex_;
+  std::condition_variable_any hold_changed_;
+  Hold hold_ = Hold::None; // guarded by hold_mutex_
+  bool ended_ = false;     // guarded by hold_mutex_
   std::jthread worker_;
 };
 

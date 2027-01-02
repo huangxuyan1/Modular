@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include "modular/nodes/ManualTriggerNode.h"
 #include "modular/nodes/MidiFileNode.h"
 #include "modular/nodes/AudioOutputNode.h"
@@ -29,10 +30,16 @@ constexpr int kHelp = 109, kValueLabel = 110, kChannelsLabel = 111, kInputsLabel
 constexpr int kMode = 113, kFilePath = 114, kBrowse = 115, kLoad = 116, kFire = 117;
 constexpr int kDirectory = 118, kPrefix = 119, kDirectoryLabel = 120, kPrefixLabel = 121;
 constexpr int kRetry = 122, kDiscard = 123;
+constexpr int kPluginWindow = 124, kGenericWindow = 125, kParamChoice = 126;
+constexpr int kAddParam = 127;
 constexpr int kNew = 201, kOpen = 202, kSave = 203, kSaveAs = 204, kClose = 205;
+// Work the window's thread does once the message it is handling has ended: placing the
+// plugin dropped on the canvas, and taking the edits plugin windows made.
+constexpr UINT kPlacePlugin = WM_APP + 1, kPluginEdits = WM_APP + 2;
 constexpr COLORREF kInk = RGB(31, 45, 59), kMuted = RGB(94, 112, 129);
 constexpr COLORREF kAccent = RGB(0, 122, 117), kBackground = RGB(243, 246, 249);
 
+// With plugin hosting the eleventh row, Plugin, ends at 361; the inspector starts below.
 RECT paletteRowRect(std::size_t index) {
   const LONG y = 120 + static_cast<LONG>(index) * 22;
   return {16, y, kSidebar - 16, y + 21};
@@ -120,7 +127,9 @@ int EditorWindow::run(HINSTANCE instance, int show) {
   MSG message{};
   int result = 0;
   while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-    if (!TranslateAcceleratorW(window_, accelerators, &message) &&
+    // Ctrl+N, Ctrl+O and Ctrl+S are the editor's own: a plugin window's keys are its.
+    const bool ours = message.hwnd == window_ || IsChild(window_, message.hwnd);
+    if (!(ours && TranslateAcceleratorW(window_, accelerators, &message)) &&
         !IsDialogMessageW(window_, &message)) {
       TranslateMessage(&message);
       DispatchMessageW(&message);
@@ -162,18 +171,26 @@ LRESULT EditorWindow::handle(UINT message, WPARAM w, LPARAM l) {
     case WM_CREATE:
       createControls();
       SetTimer(window_, 1, 30, nullptr);
+#ifdef MODULAR_VST3
+      // At start, the bundles new or changed since the last scan (the list's own rule).
+      catalog_.scan();
+#endif
       refreshInspector();
       updateSummary();
       updateTitle();
       status(L"Drag a primitive from the palette onto the canvas.");
       return 0;
     case WM_TIMER: pollExecution(); return 0;
+#ifdef MODULAR_VST3
+    case kPlacePlugin: placePlugin(); return 0;
+    case kPluginEdits: takePluginEdits(); return 0;
+#endif
     case WM_CLOSE:
       transition(Transition::Close);
       return 0;
     case WM_SIZE: resizeControls(); InvalidateRect(window_, nullptr, FALSE); return 0;
     case WM_GETMINMAXINFO:
-      reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {1080, 840};
+      reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {1080, 862};
       return 0;
     case WM_PAINT: paint(); return 0;
     case WM_PRINTCLIENT: paintContent(reinterpret_cast<HDC>(w)); return 0;
@@ -220,6 +237,13 @@ LRESULT EditorWindow::handle(UINT message, WPARAM w, LPARAM l) {
       if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kBrowse) importMidi(true);
       if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kLoad) importMidi(false);
       if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kFire) fireSelected();
+#ifdef MODULAR_VST3
+      if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kPluginWindow)
+        openPluginWindow(nodes::PluginWindow::Kind::kOwn);
+      if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kGenericWindow)
+        openPluginWindow(nodes::PluginWindow::Kind::kGeneric);
+      if (HIWORD(w) == BN_CLICKED && LOWORD(w) == kAddParam) addParamInput();
+#endif
       if (HIWORD(w) == BN_CLICKED && (LOWORD(w) == kRetry || LOWORD(w) == kDiscard) &&
           selected_ != kNoNode && execution_.state() == GraphExecution::State::Running) {
         if (auto* recorder = dynamic_cast<nodes::WavRecorderNode*>(
@@ -273,30 +297,38 @@ void EditorWindow::createControls() {
       SendMessageW(child, EM_SETLIMITTEXT,
           id == kFilePath || id == kDirectory ? 32767 : id == kHelp ? 8192 : 64, 0);
   };
-  control(L"STATIC", L"", kSelection, 16, 342, 220, 48);
-  control(L"STATIC", L"Value", kValueLabel, 16, 400, 100, 24);
-  control(L"EDIT", L"1", kValue, 120, 394, 116, 28, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL);
-  control(L"STATIC", L"Channels (1-64)", kChannelsLabel, 16, 452, 105, 42);
-  control(L"EDIT", L"1", kChannels, 120, 450, 116, 28, WS_BORDER | WS_TABSTOP);
-  control(L"STATIC", L"Inputs (1-32)", kInputsLabel, 16, 512, 100, 24);
-  control(L"EDIT", L"2", kInputs, 120, 506, 116, 28, WS_BORDER | WS_TABSTOP);
-  control(L"BUTTON", L"Apply settings", kApply, 16, 554, 220, 32, WS_TABSTOP);
-  control(L"BUTTON", L"Delete node and wires", kDelete, 16, 598, 220, 32, WS_TABSTOP);
-  control(L"EDIT", L"", kHelp, 16, 650, 220, 100,
+  control(L"STATIC", L"", kSelection, 16, 364, 220, 48);
+  control(L"STATIC", L"Value", kValueLabel, 16, 422, 100, 24);
+  control(L"EDIT", L"1", kValue, 120, 416, 116, 28,
+          WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL);
+  control(L"STATIC", L"Channels (1-64)", kChannelsLabel, 16, 474, 105, 42);
+  control(L"EDIT", L"1", kChannels, 120, 472, 116, 28, WS_BORDER | WS_TABSTOP);
+  control(L"STATIC", L"Inputs (1-32)", kInputsLabel, 16, 534, 100, 24);
+  control(L"EDIT", L"2", kInputs, 120, 528, 116, 28, WS_BORDER | WS_TABSTOP);
+  control(L"BUTTON", L"Apply settings", kApply, 16, 576, 220, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Delete node and wires", kDelete, 16, 620, 220, 32, WS_TABSTOP);
+  control(L"EDIT", L"", kHelp, 16, 672, 220, 100,
           ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL);
-  control(L"EDIT", L"", kFilePath, 16, 394, 220, 28,
+  control(L"EDIT", L"", kFilePath, 16, 416, 220, 28,
           WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL);
-  control(L"BUTTON", L"Browse MIDI...", kBrowse, 16, 438, 220, 32, WS_TABSTOP);
-  control(L"BUTTON", L"Load MIDI", kLoad, 16, 482, 220, 32, WS_TABSTOP);
-  control(L"BUTTON", L"Start", kFire, 16, 394, 220, 38, WS_TABSTOP);
-  control(L"STATIC", L"Output directory", kDirectoryLabel, 16, 394, 220, 22);
-  control(L"EDIT", L".", kDirectory, 16, 416, 220, 28,
+  control(L"BUTTON", L"Browse MIDI...", kBrowse, 16, 460, 220, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Load MIDI", kLoad, 16, 504, 220, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Start", kFire, 16, 416, 220, 38, WS_TABSTOP);
+  control(L"STATIC", L"Output directory", kDirectoryLabel, 16, 416, 220, 22);
+  control(L"EDIT", L".", kDirectory, 16, 438, 220, 28,
           WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL);
-  control(L"STATIC", L"Filename prefix", kPrefixLabel, 16, 486, 220, 22);
-  control(L"EDIT", L"take", kPrefix, 16, 510, 220, 28,
+  control(L"STATIC", L"Filename prefix", kPrefixLabel, 16, 508, 220, 22);
+  control(L"EDIT", L"take", kPrefix, 16, 532, 220, 28,
           WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL);
-  control(L"BUTTON", L"Retry", kRetry, 16, 554, 106, 32, WS_TABSTOP);
-  control(L"BUTTON", L"Discard", kDiscard, 130, 554, 106, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Retry", kRetry, 16, 576, 106, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Discard", kDiscard, 130, 576, 106, 32, WS_TABSTOP);
+#ifdef MODULAR_VST3
+  control(L"BUTTON", L"Plugin window", kPluginWindow, 16, 416, 106, 32, WS_TABSTOP);
+  control(L"BUTTON", L"Generic window", kGenericWindow, 130, 416, 106, 32, WS_TABSTOP);
+  control(L"COMBOBOX", L"", kParamChoice, 16, 460, 220, 300,
+          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
+  control(L"BUTTON", L"Add param input", kAddParam, 16, 500, 220, 32, WS_TABSTOP);
+#endif
   control(L"STATIC", L"", kStatus, 16, 764, 1208, 28);
   control(L"STATIC", L"", kSummary, 948, 28, 276, 26, SS_RIGHT);
   control(L"BUTTON", L"Run", kMode, 650, 18, 130, 34, WS_TABSTOP);
@@ -309,15 +341,15 @@ void EditorWindow::resizeControls() {
   MoveWindow(GetDlgItem(window_, kStatus), 16, client.bottom - 32,
               client.right - 32, 28, TRUE);
   MoveWindow(GetDlgItem(window_, kSummary), client.right - 292, 28, 276, 26, TRUE);
-  MoveWindow(GetDlgItem(window_, kHelp), 16, 650, 220,
-              std::max(70L, client.bottom - 700), TRUE);
+  MoveWindow(GetDlgItem(window_, kHelp), 16, 672, 220,
+              std::max(70L, client.bottom - 722), TRUE);
 }
 
 void EditorWindow::updateSelectionLabel() {
   std::wstring text;
   if (selected_ != kNoNode) {
     const auto position = nodePosition(workspace_, selected_);
-    text = presentation(workspace_.graph().node(selected_)).name;
+    text = nodeTitle(workspace_.graph().node(selected_));
     text += L" #" + std::to_wstring(selected_) + L"\r\n(" +
         std::to_wstring(static_cast<int>(position.x)) + L", " +
         std::to_wstring(static_cast<int>(position.y)) + L") | " +
@@ -363,6 +395,16 @@ void EditorWindow::refreshInspector() {
   } else if (const auto* block = dynamic_cast<const nodes::MidiBlockNode*>(selected)) {
     help = std::to_wstring(block->entries().size()) + L" stored MIDI messages.\r\n" + help;
   }
+  const auto* plugin = dynamic_cast<const nodes::PluginNode*>(selected);
+  if (plugin) help = widen(describePlugin(*plugin)) + L"\r\n" + help;
+#ifdef MODULAR_VST3
+  if (selected_ == kNoNode && !entry.create) help = pluginEntryHelp();
+  for (const int id : {kPluginWindow, kGenericWindow}) {
+    ShowWindow(GetDlgItem(window_, id), plugin ? SW_SHOW : SW_HIDE);
+    EnableWindow(GetDlgItem(window_, id), plugin && plugin->loaded());
+  }
+  showParamChoices(plugin);
+#endif
   SetDlgItemTextW(window_, kHelp, help.c_str());
   for (const int id : {kFilePath, kBrowse, kLoad}) {
     ShowWindow(GetDlgItem(window_, id), midi ? SW_SHOW : SW_HIDE);
@@ -467,6 +509,9 @@ void EditorWindow::deleteSelected() {
   requireEdit();
   if (selected_ == kNoNode) return;
   cancelGesture();
+#ifdef MODULAR_VST3
+  closePluginWindows(selected_);
+#endif
   workspace_.deleteNodeWithConnections(selected_);
   authoredChange();
   selected_ = kNoNode;
@@ -593,6 +638,15 @@ void EditorWindow::leftUp(POINT point) {
   if (previous == Drag::Place && PtInRect(&canvas, point)) {
     requireEdit();
     const auto& entry = palette()[palette_index_];
+#ifdef MODULAR_VST3
+    if (!entry.create) {
+      // The picker is modal: it opens once this mouse message has been handled.
+      plugin_drop_ = point;
+      PostMessageW(window_, kPlacePlugin, 0, 0);
+      status(L"Choose the plugin to place.");
+      return;
+    }
+#endif
     selected_ = entry.create(workspace_.graph(), creation_settings_[palette_index_]);
     setNodePosition(workspace_, selected_, worldPoint(point));
     authoredChange();
@@ -690,6 +744,170 @@ void EditorWindow::fireSelected() {
   }
 }
 
+const nodes::PluginResolver& EditorWindow::plugins() const {
+#ifdef MODULAR_VST3
+  if (const auto* list = catalog_.list()) return *list;
+#endif
+  return no_plugins_;
+}
+
+nodes::PluginNode* EditorWindow::pluginAt(NodeId node) {
+  const auto ids = workspace_.graph().nodeIds();
+  if (std::find(ids.begin(), ids.end(), node) == ids.end()) return nullptr;
+  return dynamic_cast<nodes::PluginNode*>(&workspace_.graph().node(node));
+}
+
+#ifdef MODULAR_VST3
+// The Plugin palette entry's help: what the plugin list holds, then how to place one.
+std::wstring EditorWindow::pluginEntryHelp() const {
+  return catalog_.summary() + L"\r\n" + palette()[palette_index_].help;
+}
+
+void EditorWindow::placePlugin() {
+  requireEdit();
+  const auto chosen = pickPlugin(window_, catalog_);
+  if (!chosen) {
+    status(L"No plugin placed.");
+    return;
+  }
+  requireEdit();
+  auto& graph = workspace_.graph();
+  nodes::PluginSetup setup;
+  setup.reference = chosen->reference;
+  setup.kind = chosen->kind;
+  const NodeId id = graph.addNode<nodes::PluginNode>(plugins(), std::move(setup));
+  auto& node = static_cast<nodes::PluginNode&>(graph.node(id));
+  if (!node.loaded()) {
+    // Listed but not loading here: say why, and place nothing.
+    const auto warnings = node.warnings();
+    graph.removeNode(id);
+    throw std::invalid_argument(
+        "plugin: " + (warnings.empty() ? std::string("it would not load") : warnings[0]));
+  }
+  selected_ = id;
+  setNodePosition(workspace_, id, worldPoint(plugin_drop_));
+  authoredChange();
+  refreshInspector();
+  updateSummary();
+  status(L"Placed " + widen(node.reference().name) + L". Wire it, or open its window.");
+}
+
+void EditorWindow::openPluginWindow(nodes::PluginWindow::Kind kind) {
+  auto* node = pluginAt(selected_);
+  if (!node) return;
+  sweepPluginWindows();
+  // One of each kind per plugin: asked again, the open one comes forward.
+  for (const auto& shown : plugin_windows_)
+    if (shown.node == selected_ &&
+        (shown.window->kind() == kind || shown.asked == kind)) {
+      const auto handle = static_cast<HWND>(shown.window->handle());
+      ShowWindow(handle, SW_SHOWNORMAL);
+      SetForegroundWindow(handle);
+      return;
+    }
+  // Each edit, from its own window or the generic one, waits for this thread to take it.
+  node->onEdit([this, id = selected_](const nodes::PluginEdit& edit) {
+    bool post = false;
+    {
+      std::lock_guard lock(plugin_edits_mutex_);
+      plugin_edits_.push_back({id, edit});
+      post = !std::exchange(plugin_edits_posted_, true);
+    }
+    if (post) PostMessageW(window_, kPluginEdits, 0, 0);
+  });
+  auto window = std::make_unique<nodes::PluginWindow>(*node, kind);
+  // Owned by the editor's window, on the same thread: it stays above it.
+  SetWindowLongPtrW(static_cast<HWND>(window->handle()), GWLP_HWNDPARENT,
+                    reinterpret_cast<LONG_PTR>(window_));
+  status(window->notice().empty()
+             ? L"Opened " + widen(node->reference().name) + L"'s window."
+             : widen(window->notice()) + L": its generic window opened.");
+  plugin_windows_.push_back({selected_, kind, std::move(window)});
+}
+
+// A window a person closed goes.
+void EditorWindow::sweepPluginWindows() {
+  std::erase_if(plugin_windows_,
+                [](const auto& shown) { return !shown.window->isOpen(); });
+}
+
+void EditorWindow::closePluginWindows(NodeId node) {
+  std::erase_if(plugin_windows_,
+                [node](const auto& shown) { return shown.node == node; });
+}
+
+void EditorWindow::closeAllPluginWindows() { plugin_windows_.clear(); }
+
+void EditorWindow::takePluginEdits() {
+  std::vector<PluginEditNote> edits;
+  {
+    std::lock_guard lock(plugin_edits_mutex_);
+    edits.swap(plugin_edits_);
+    plugin_edits_posted_ = false;
+  }
+  bool changed = false;
+  for (const auto& [id, edit] : edits) {
+    if (edit.kind == nodes::PluginEdit::Kind::kValue)
+      unheard_.edited(id, edit.param, execution_.state());
+    changed = changed || edit.kind == nodes::PluginEdit::Kind::kValue ||
+              edit.kind == nodes::PluginEdit::Kind::kChanged;
+  }
+  unheard_.keep(workspace_.graph(), execution_);
+  if (changed) authoredChange();
+  showParamChoices(pluginAt(selected_));
+}
+
+// The params Add param input offers, the last touched first and marked, shown again
+// only when they change, so a person's choice stays chosen.
+void EditorWindow::showParamChoices(const nodes::PluginNode* node) {
+  const HWND choices = GetDlgItem(window_, kParamChoice);
+  const bool editable = node && node->loaded() && !execution_.active();
+  for (const int id : {kParamChoice, kAddParam}) {
+    ShowWindow(GetDlgItem(window_, id), node ? SW_SHOW : SW_HIDE);
+    EnableWindow(GetDlgItem(window_, id), editable);
+  }
+  const auto params = node && node->loaded() ? paramChoices(*node)
+                                             : std::vector<nodes::PluginParam>{};
+  ShownParams shown{node ? selected_ : kNoNode, {},
+                    node ? node->lastTouched() : std::nullopt};
+  for (const auto& param : params) shown.ids.push_back(param.id);
+  if (shown == shown_params_) return;
+  shown_params_ = shown;
+  const auto touched = shown.touched;
+  SendMessageW(choices, CB_RESETCONTENT, 0, 0);
+  for (const auto& param : params) {
+    const auto text =
+        widen(param.name) + (touched == param.id ? L" (last touched)" : L"");
+    const auto at = SendMessageW(choices, CB_ADDSTRING, 0,
+                                 reinterpret_cast<LPARAM>(text.c_str()));
+    SendMessageW(choices, CB_SETITEMDATA, at, param.id);
+  }
+  SendMessageW(choices, CB_SETCURSEL, 0, 0);
+  if (params.empty()) EnableWindow(GetDlgItem(window_, kAddParam), FALSE);
+}
+
+void EditorWindow::addParamInput() {
+  requireEdit();
+  auto* node = pluginAt(selected_);
+  if (!node) return;
+  const auto index = SendDlgItemMessageW(window_, kParamChoice, CB_GETCURSEL, 0, 0);
+  if (index == CB_ERR) {
+    status(L"Choose a param to put on the node.");
+    return;
+  }
+  const auto id = static_cast<nodes::PluginParamId>(
+      SendDlgItemMessageW(window_, kParamChoice, CB_GETITEMDATA, index, 0));
+  node->addParamInput(id);
+  authoredChange();
+  refreshInspector();
+  updateSummary();
+  const auto port = node->paramInput(id);
+  for (const auto& input : node->inputs())
+    if (input.id == port)
+      status(L"Added the input " + widen(input.name) + L". Wire a value to it.");
+}
+#endif
+
 void EditorWindow::authoredChange() {
   dirty_ = true;
   updateTitle();
@@ -733,7 +951,7 @@ bool EditorWindow::save(bool choosePath) {
     if (!chosen) { status(L"Save cancelled. Graph retained."); return false; }
     path = *chosen;
   }
-  saveGraphFile(workspace_, path, nodes::primitiveCodecs());
+  saveGraphFile(workspace_, path, editorCodecs(plugins()));
   graph_path_ = std::move(path);
   dirty_ = false;
   updateTitle();
@@ -778,7 +996,7 @@ void EditorWindow::transition(Transition next) {
         status(L"Open cancelled. Graph retained.");
         return;
       }
-      auto loaded = openGraphFile(*path, nodes::primitiveCodecs());
+      auto loaded = openGraphFile(*path, editorCodecs(plugins()));
       // The editor draws a flat graph only; Open never puts a boundary node
       // at the top, so a supernode is all that can arrive here.
       for (const auto id : loaded.graph().nodeIds())
@@ -806,6 +1024,15 @@ void EditorWindow::transition(Transition next) {
 void EditorWindow::finishTransition() {
   const auto completed = pending_transition_;
   pending_transition_ = Transition::None;
+#ifdef MODULAR_VST3
+  // A plugin's windows go before its node does, and what they did with it.
+  closeAllPluginWindows();
+  unheard_.clear();
+  {
+    std::lock_guard lock(plugin_edits_mutex_);
+    plugin_edits_.clear();
+  }
+#endif
   if (completed == Transition::Close) { DestroyWindow(window_); return; }
   workspace_ = std::move(*replacement_);
   replacement_.reset();
@@ -833,6 +1060,16 @@ void EditorWindow::toggleMode() {
 }
 
 void EditorWindow::pollExecution() {
+  // A run whose worker has ended is released here, on the thread that made its nodes.
+  execution_.poll();
+  answerRestarts(workspace_.graph(), execution_);
+#ifdef MODULAR_VST3
+  unheard_.keep(workspace_.graph(), execution_);
+  sweepPluginWindows();
+  // A scan that ended shows its list in the Plugin entry's help.
+  if (catalog_.poll() && selected_ == kNoNode && !palette()[palette_index_].create)
+    SetDlgItemTextW(window_, kHelp, pluginEntryHelp().c_str());
+#endif
   refreshRecorderStatus();
   if (execution_.active()) {
     const auto canvas = canvasRect();
@@ -849,7 +1086,6 @@ void EditorWindow::pollExecution() {
   refreshInspector();
   updateSummary();
   switch (state) {
-    case GraphExecution::State::Starting: status(L"Compiling and preparing nodes..."); break;
     case GraphExecution::State::Running:
       status(L"Run: processing enabled. Operate the Start/Stop nodes you wired."); break;
     case GraphExecution::State::Stopping: status(L"Releasing execution resources..."); break;
@@ -932,7 +1168,7 @@ void EditorWindow::paintContent(HDC dc) {
     fill(dc, {rect.left + 2, rect.top + 2, rect.right - 2, rect.top + 38},
           selected_ == id ? RGB(220, 243, 239) : RGB(234, 240, 245));
     label(dc, {rect.left + 14, rect.top + 4, rect.right - 14, rect.top + 35},
-          presentation(node).name);
+          nodeTitle(node));
     for (const bool input : {true, false}) {
       const auto ports = input ? node.inputs() : node.outputs();
       for (const auto& port : ports) {
